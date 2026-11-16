@@ -7,6 +7,7 @@
 //   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeMeasurementTests --test_output=all
 // KB are deterministic and are the measurements of record; times depend on the machine, and wall times on its load too
 // (the thread asks for user-interactive QoS, so it is not left on an efficiency core).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <pthread.h>
 
 #include <algorithm>
@@ -157,7 +158,7 @@ WR_TEST(testMeasurements) {
         for (const std::string& file : files) {
             std::string html = readFile(file);
             wr_test::DOMEnv env;
-            JSContext* ctx = env.ctx();
+            wr::Cx* ctx = env.ctx();
             std::vector<double> ms;
             wr::ParseOutcome outcome;
             for (int run = 0; run < 5; run++) {

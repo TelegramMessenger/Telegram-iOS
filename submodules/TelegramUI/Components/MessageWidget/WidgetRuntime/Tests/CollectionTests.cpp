@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <string>
 
@@ -88,12 +89,12 @@ namespace {
 
 /// The node in global `name`, or nullptr. Borrowed: the global holds it.
 wr::Node* globalNode(DOMEnv& env, const char* name) {
-    JSContext* ctx = env.ctx();
-    JSValue globalObject = JS_GetGlobalObject(ctx);
-    JSValue value = JS_GetPropertyStr(ctx, globalObject, name);
+    wr::Cx* ctx = env.ctx();
+    JSValue globalObject = JS_GetGlobalObject(wr::qjs::raw(ctx));
+    JSValue value = JS_GetPropertyStr(wr::qjs::raw(ctx), globalObject, name);
     wr::Node* node = wr::nodeOf(ctx, value);
-    JS_FreeValue(ctx, value);
-    JS_FreeValue(ctx, globalObject);
+    JS_FreeValue(wr::qjs::raw(ctx), value);
+    JS_FreeValue(wr::qjs::raw(ctx), globalObject);
     return node;
 }
 
@@ -153,7 +154,7 @@ WR_TEST(testACachedDocumentCannotBeImpersonated) {
 // ASCII case-insensitively in quirks mode) and adopting into a document.
 WR_TEST(testEveryWriterBumpsTheVersion) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     wr::Atom name = wr::Atom::fromUTF8(ctx, "i");
     wr::Ref<wr::Element> parent = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
@@ -226,7 +227,7 @@ WR_TEST(testMatchingRules) {
 
 WR_TEST(testClassNamesInQuirksMode) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     env.eval("var b = document.documentElement.lastChild; var d = document.createElement('div'); d.className = 'Foo bar\\u212A'; b.append(d); var foo = document.getElementsByClassName('foo')");
     CHECK_JS(env, "foo.length === 0 && document.getElementsByClassName('Foo').length === 1");
@@ -258,7 +259,7 @@ WR_TEST(testClassNamesInQuirksMode) {
 // was quadratic under crafted collisions.
 WR_TEST(testClassOrderedSetIsSorted) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     auto joined = [&](const wr::String& s) {
         std::string out;
         for (const wr::TokenRange& t : wr::orderedSetTokens(ctx, s)) {
@@ -276,9 +277,9 @@ WR_TEST(testClassOrderedSetIsSorted) {
     // Many distinct classes sharing a 32-unit prefix (every comparison reads past it), each twice and in an unsorted
     // order: 200,000 tokens, 100,000 kept.
     env.eval("var names = Array.from({length: 100000}, (_, i) => 'p'.repeat(32) + ((i * 7919) % 100000)); var value = names.concat(names).join(' ');");
-    JSValue global = JS_GetGlobalObject(ctx);
-    wr::String value = wr::String::adopt(ctx, JS_GetPropertyStr(ctx, global, "value"));
-    JS_FreeValue(ctx, global);
+    JSValue global = JS_GetGlobalObject(wr::qjs::raw(ctx));
+    wr::String value = wr::String::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global, "value"));
+    JS_FreeValue(wr::qjs::raw(ctx), global);
     wr::Vector<wr::TokenRange> kept = wr::orderedSetTokens(ctx, value);
     CHECK(kept.size() == 100000);
     CHECK_JS(env, "names[0] === 'p'.repeat(32) + '0' && names[1] === 'p'.repeat(32) + '7919'");
@@ -349,7 +350,7 @@ WR_TEST(testCollectionsAreCollected) {
 // A static list (querySelectorAll's, Task 17) holds its nodes: they outlive every other reference, and go with it.
 WR_TEST(testAStaticListHoldsItsNodes) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     JSRuntime* rt = env.runtime().jsRuntime();
     wr::Document& document = wr::globalDocument(ctx);
     JS_RunGC(rt);

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Crypto.h"
 
 #include "Sources/Runtime/Runtime.h"
@@ -5,7 +6,7 @@
 
 namespace wr {
 
-Value Crypto::getRandomValues(JSContext* ctx, Value array) {
+Value Crypto::getRandomValues(Cx* ctx, Value array) {
     const int type = JS_GetTypedArrayType(array.get());
     if (type < 0) {
         if (JS_IsDataView(array.get())) {
@@ -17,7 +18,7 @@ Value Crypto::getRandomValues(JSContext* ctx, Value array) {
         throw DOMError{"TypeMismatchError", "getRandomValues takes an integer typed array."};
     }
     size_t offset = 0, length = 0, elementSize = 0;
-    Value buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(ctx, array.get(), &offset, &length, &elementSize));
+    Value buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(wr::qjs::raw(ctx), array.get(), &offset, &length, &elementSize));
     if (JS_IsException(buffer.get())) {
         throw Thrown{};
     }
@@ -25,14 +26,14 @@ Value Crypto::getRandomValues(JSContext* ctx, Value array) {
         throw DOMError{"QuotaExceededError", "getRandomValues fills at most 65536 bytes."};
     }
     size_t size = 0;
-    uint8_t* bytes = JS_GetArrayBuffer(ctx, &size, buffer.get());
+    uint8_t* bytes = JS_GetArrayBuffer(wr::qjs::raw(ctx), &size, buffer.get());
     if (bytes && offset + length <= size) {
         Runtime::from(ctx).host().randomBytes(bytes + offset, length);
     }
     return array;
 }
 
-String Crypto::randomUUID(JSContext* ctx) {
+String Crypto::randomUUID(Cx* ctx) {
     uint8_t bytes[16];
     Runtime::from(ctx).host().randomBytes(bytes, sizeof(bytes));
     bytes[6] = uint8_t((bytes[6] & 0x0f) | 0x40);

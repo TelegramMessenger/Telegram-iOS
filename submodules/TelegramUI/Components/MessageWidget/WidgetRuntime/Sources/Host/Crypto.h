@@ -2,6 +2,7 @@
 // Host::randomBytes.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstddef>
 #include <optional>
 
@@ -17,9 +18,9 @@ public:
     Crypto() = default;
     /// An integer typed array (Int8 … BigUint64, Uint8Clamped) of at most kMaxRandomBytes, filled and returned; another
     /// view is a TypeMismatchError, anything else a TypeError.
-    Value getRandomValues(JSContext* ctx, Value array);
+    Value getRandomValues(Cx* ctx, Value array);
     /// RFC 9562 §5.4: a version 4 UUID in lowercase hex.
-    String randomUUID(JSContext* ctx);
+    String randomUUID(Cx* ctx);
 };
 
 } // namespace wr

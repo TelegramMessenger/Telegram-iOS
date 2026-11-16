@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/PromiseRejections.h"
 
 #include <new>
@@ -16,7 +17,7 @@ namespace wr {
 namespace {
 
 /// Fires a trusted PromiseRejectionEvent at the window; whether it was not canceled. Throws as dispatch does.
-bool firePromiseRejectionEvent(JSContext* ctx, const char* type, JSValueConst promise, JSValueConst reason, bool cancelable) {
+bool firePromiseRejectionEvent(Cx* ctx, const char* type, JSValueConst promise, JSValueConst reason, bool cancelable) {
     idl::PromiseRejectionEventInit init;
     init.cancelable = cancelable;
     init.promise = Object(Value::dup(ctx, promise));
@@ -48,8 +49,8 @@ static_assert(PromiseRejections::kMaxPending == 1024, "the dropped diagnostic's 
 
 } // namespace
 
-PromiseRejections::PromiseRejections(JSContext* ctx)
-    : m_rt(JS_GetRuntime(ctx)),
+PromiseRejections::PromiseRejections(Cx* ctx)
+    : m_rt(JS_GetRuntime(wr::qjs::raw(ctx))),
       m_aboutToBeNotified(JSAllocator<Rejection>(m_rt)),
       m_notifying(JSAllocator<Rejection>(m_rt)),
       m_outstanding(JSAllocator<Rejection>(m_rt)),
@@ -71,11 +72,12 @@ PromiseRejections::~PromiseRejections() {
 }
 
 void PromiseRejections::release(Rejection& r) {
-    r.promise.clear(m_rt);
-    r.reason.clear(m_rt);
+    Heap& heap = qjs::heapOf(m_rt);
+    r.promise.clear(heap);
+    r.reason.clear(heap);
 }
 
-void PromiseRejections::noteDropped(JSContext* ctx) {
+void PromiseRejections::noteDropped(Cx* ctx) {
     if (m_droppedReported) {
         return;
     }
@@ -83,7 +85,7 @@ void PromiseRejections::noteDropped(JSContext* ctx) {
     Runtime::from(ctx).host().diagnostic("unhandled-rejection-dropped", "more than 1024 rejections awaiting notification");
 }
 
-void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool isHandled) noexcept {
+void PromiseRejections::track(Cx* ctx, JSValueConst promise, JSValueConst reason, bool isHandled) noexcept {
     try {
         if (!isHandled) {
             // "reject": append to the about-to-be-notified list.
@@ -94,8 +96,8 @@ void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst
             m_aboutToBeNotified.emplace_back();
             Rejection& r = m_aboutToBeNotified.back();
             r.id = m_nextId++;
-            r.promise.value = JS_DupValue(ctx, promise);
-            r.reason.value = JS_DupValue(ctx, reason);
+            r.promise.value = JS_DupValue(wr::qjs::raw(ctx), promise);
+            r.reason.value = JS_DupValue(wr::qjs::raw(ctx), reason);
             return;
         }
         // "handle". Most often the newest record: a promise handled by the script that rejected it.
@@ -131,7 +133,7 @@ void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst
     }
 }
 
-void PromiseRejections::notify(JSContext* ctx) {
+void PromiseRejections::notify(Cx* ctx) {
     EventLoop& loop = EventLoop::of(ctx);
     // The rejectionhandled tasks the tracker deferred, one per record. A record's references go to its task once the
     // task is queued; on a throw, the records queued so far hold nothing, the rest still hold theirs, and the runtime is
@@ -139,7 +141,7 @@ void PromiseRejections::notify(JSContext* ctx) {
     for (Rejection& r : m_handledLater) {
         Value promise = Value::dup(ctx, r.promise.value);
         Value reason = Value::dup(ctx, r.reason.value);
-        loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [promise = std::move(promise), reason = std::move(reason)](JSContext* ctx) {
+        loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [promise = std::move(promise), reason = std::move(reason)](Cx* ctx) {
             firePromiseRejectionEvent(ctx, "rejectionhandled", promise.get(), reason.get(), false);
         }));
         this->release(r);
@@ -169,12 +171,12 @@ void PromiseRejections::notify(JSContext* ctx) {
     if (!moved) {
         return;
     }
-    loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [batch](JSContext* ctx) {
+    loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [batch](Cx* ctx) {
         EventLoop::of(ctx).rejections().fireUnhandled(ctx, batch);
     }));
 }
 
-void PromiseRejections::fireUnhandled(JSContext* ctx, uint64_t batch) {
+void PromiseRejections::fireUnhandled(Cx* ctx, uint64_t batch) {
     // One pass from the front. Only this task removes records, and tasks do not nest, so the record being dispatched
     // stays at the front while its listeners run; the checkpoint after each listener can append a later batch behind
     // it (a deque keeps the front's place), which the next notification task takes.

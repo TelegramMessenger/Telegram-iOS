@@ -1,11 +1,12 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/DOMHarness.h"
 
 #include "Sources/DOM/DOM.h"
 
 namespace wr_test {
 
-static JSValue runGC(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JS_RunGC(JS_GetRuntime(ctx));
+static JSValue runGC(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+    JS_RunGC(JS_GetRuntime(wr::qjs::raw(ctx)));
     return JS_UNDEFINED;
 }
 
@@ -14,12 +15,12 @@ namespace {
 // `doc` stays valid after installDOM took the reference: the DOM state and the global `document` hold the document
 // alive.
 void buildSkeleton(JSEnv& env) {
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
     wr::Document* doc = document.get();
     wr::installDOM(ctx, std::move(document));
     // No Window here: the DOM-only harness gives the global a plain `document`, as M1a had.
-    env.runtime().setFixedGlobal("document", JS_DupValue(ctx, doc->object()));
+    env.runtime().setFixedGlobal("document", JS_DupValue(wr::qjs::raw(ctx), doc->object()));
     wr::Atom html = wr::Atom::fromUTF8(ctx, "html");
     wr::Atom head = wr::Atom::fromUTF8(ctx, "head");
     wr::Atom body = wr::Atom::fromUTF8(ctx, "body");
@@ -29,19 +30,19 @@ void buildSkeleton(JSEnv& env) {
     doc->insertChildAt(ctx, 0, *htmlElement);
     htmlElement->insertChildAt(ctx, 0, *headElement);
     htmlElement->insertChildAt(ctx, 1, *bodyElement);
-    env.runtime().setGlobal("gc", JS_NewCFunction(ctx, runGC, "gc", 0));
+    env.runtime().setGlobal("gc", JS_NewCFunction(wr::qjs::raw(ctx), runGC, "gc", 0));
 }
 
 // installDOM first: the element factory reads the DOM state's interned names.
 void buildParsed(JSEnv& env, std::string_view html) {
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
     wr::Document* doc = document.get();
     wr::installDOM(ctx, std::move(document));
     // No Window here: the DOM-only harness gives the global a plain `document`, as M1a had.
-    env.runtime().setFixedGlobal("document", JS_DupValue(ctx, doc->object()));
+    env.runtime().setFixedGlobal("document", JS_DupValue(wr::qjs::raw(ctx), doc->object()));
     wr::parseDocumentInto(ctx, *doc, html);
-    env.runtime().setGlobal("gc", JS_NewCFunction(ctx, runGC, "gc", 0));
+    env.runtime().setGlobal("gc", JS_NewCFunction(wr::qjs::raw(ctx), runGC, "gc", 0));
 }
 
 } // namespace

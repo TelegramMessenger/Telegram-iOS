@@ -1,6 +1,7 @@
 // AnimationEffect and KeyframeEffect (V5e plan, Task 2; Web Animations Level 1 §4.8–4.11 and §5, Level 2's time
 // members): timing input and its read-back, the timing model, keyframe processing in both forms, the property-name
 // rules, the reference's limits, and script running while keyframes are read.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -59,7 +60,7 @@ WR_TEST(testComputedTimingWithoutAnAnimation) {
 
 WR_TEST(testComputeTiming) {
     HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     EffectTiming both;
     both.duration = 1000;
     both.fill = Fill::Both;

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/DOM.h"
 #include "Tests/DOMHarness.h"
 
@@ -318,12 +319,12 @@ namespace {
 
 class AttributeRecorder : public wr::MutationListener {
 public:
-    explicit AttributeRecorder(JSContext* ctx) : m_ctx(ctx) {}
+    explicit AttributeRecorder(wr::Cx* ctx) : m_ctx(ctx) {}
     std::string log;
     void attributeChanged(wr::Element&, JSAtom localName, wr::Namespace) override { log += wr::String::fromAtom(m_ctx, localName).utf8() + " "; }
 
 private:
-    JSContext* m_ctx;
+    wr::Cx* m_ctx;
 };
 
 } // namespace

@@ -2,6 +2,7 @@
 // objects"): an interface with `iterable<K, V>` gets entries, keys, values and forEach, and @@iterator is entries. An
 // iterator object holds its target, its kind and an index, and each next() reads the target's list afresh, so a change
 // to the list during the iteration is seen as WebIDL's index-based iterator sees it.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Runtime/Runtime.h"
 
 #include "Sources/Support/Bindings.h"
@@ -40,14 +41,14 @@ void markPairIterator(JSRuntime* rt, JSValueConst value, JS_MarkFunc* mark) {
 }
 
 /// { value, done }, built with data properties so a widget's Object.prototype setters see nothing.
-JSValue iteratorResult(JSContext* ctx, JSValue value, bool done) {
-    Value result = Value::adopt(ctx, JS_NewObject(ctx));
+JSValue iteratorResult(Cx* ctx, JSValue value, bool done) {
+    Value result = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
     if (JS_IsException(result.get())) {
-        JS_FreeValue(ctx, value);
+        JS_FreeValue(wr::qjs::raw(ctx), value);
         throw Thrown{};
     }
-    if (JS_DefinePropertyValueStr(ctx, result.get(), "value", value, JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, result.get(), "done", JS_NewBool(ctx, done), JS_PROP_C_W_E) < 0) {
+    if (JS_DefinePropertyValueStr(wr::qjs::raw(ctx), result.get(), "value", value, JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(wr::qjs::raw(ctx), result.get(), "done", JS_NewBool(wr::qjs::raw(ctx), done), JS_PROP_C_W_E) < 0) {
         throw Thrown{};
     }
     return result.release();
@@ -68,39 +69,39 @@ void registerPairIteratorClass(JSRuntime* rt, JSClassID& id) {
 }
 
 void Runtime::definePairIteration(uint16_t iface, JSValueConst proto) {
-    JSContext* ctx = m_ctx;
+    Cx* ctx = m_cx.get();
     const InterfaceInfo& info = m_table->interfaces[iface];
     auto method = [&](const char* name, int length, JSCFunctionMagic* fn, int magic) {
-        return checked(ctx, JS_NewCFunctionMagic(ctx, fn, name, length, JS_CFUNC_generic_magic, magic));
+        return checked(ctx, JS_NewCFunctionMagic(wr::qjs::raw(ctx), fn, name, length, JS_CFUNC_generic_magic, magic));
     };
     Value entries = Value::adopt(ctx, method("entries", 0, &Runtime::pairIteratorMethod, (int(iface) << 2) | int(PairKind::Entries)));
-    check(ctx, JS_DefinePropertyValueStr(ctx, proto, "entries", JS_DupValue(ctx, entries.get()), JS_PROP_C_W_E));
-    check(ctx, JS_DefinePropertyValueStr(ctx, proto, "keys", method("keys", 0, &Runtime::pairIteratorMethod, (int(iface) << 2) | int(PairKind::Keys)), JS_PROP_C_W_E));
-    check(ctx, JS_DefinePropertyValueStr(ctx, proto, "values", method("values", 0, &Runtime::pairIteratorMethod, (int(iface) << 2) | int(PairKind::Values)), JS_PROP_C_W_E));
-    check(ctx, JS_DefinePropertyValueStr(ctx, proto, "forEach", method("forEach", 1, &Runtime::pairForEach, iface), JS_PROP_C_W_E));
-    check(ctx, JS_DefinePropertyValue(ctx, proto, m_iterator, entries.release(), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto, "entries", JS_DupValue(wr::qjs::raw(ctx), entries.get()), JS_PROP_C_W_E));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto, "keys", method("keys", 0, &Runtime::pairIteratorMethod, (int(iface) << 2) | int(PairKind::Keys)), JS_PROP_C_W_E));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto, "values", method("values", 0, &Runtime::pairIteratorMethod, (int(iface) << 2) | int(PairKind::Values)), JS_PROP_C_W_E));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto, "forEach", method("forEach", 1, &Runtime::pairForEach, iface), JS_PROP_C_W_E));
+    check(ctx, JS_DefinePropertyValue(wr::qjs::raw(ctx), proto, m_iterator, entries.release(), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
     // The interface's iterator prototype.
-    Value iteratorProto = Value::adopt(ctx, checked(ctx, JS_NewObjectProto(ctx, m_iteratorPrototype)));
-    check(ctx, JS_DefinePropertyValueStr(ctx, iteratorProto.get(), "next", method("next", 0, &Runtime::pairIteratorNext, iface), JS_PROP_C_W_E));
+    Value iteratorProto = Value::adopt(ctx, checked(ctx, JS_NewObjectProto(wr::qjs::raw(ctx), m_iteratorPrototype)));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), iteratorProto.get(), "next", method("next", 0, &Runtime::pairIteratorNext, iface), JS_PROP_C_W_E));
     const std::string tag = std::string(info.name) + " Iterator";
-    check(ctx, JS_DefinePropertyValue(ctx, iteratorProto.get(), m_toStringTag, JS_NewString(ctx, tag.c_str()), JS_PROP_CONFIGURABLE));
-    JS_FreeValue(ctx, m_pairIteratorPrototypes[iface]);
+    check(ctx, JS_DefinePropertyValue(wr::qjs::raw(ctx), iteratorProto.get(), m_toStringTag, JS_NewString(wr::qjs::raw(ctx), tag.c_str()), JS_PROP_CONFIGURABLE));
+    JS_FreeValue(wr::qjs::raw(ctx), m_pairIteratorPrototypes[iface]);
     m_pairIteratorPrototypes[iface] = iteratorProto.release();
 }
 
-JSValue Runtime::pairIteratorMethod(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*, int magic) {
+JSValue Runtime::pairIteratorMethod(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         Runtime& runtime = Runtime::from(ctx);
         const uint16_t iface = uint16_t(magic >> 2);
         const PairIteration& iteration = *runtime.m_table->interfaces[iface].pairIteration;
         // The brand check: the adapter's thisAs throws a TypeError for anything that is not an instance.
         iteration.length(ctx, thisVal);
-        Value iterator = Value::adopt(ctx, checked(ctx, JS_NewObjectProtoClass(ctx, runtime.m_pairIteratorPrototypes[iface], runtime.m_pairIteratorClass)));
-        auto* state = static_cast<PairIteratorState*>(js_mallocz(ctx, sizeof(PairIteratorState)));
+        Value iterator = Value::adopt(ctx, checked(ctx, JS_NewObjectProtoClass(wr::qjs::raw(ctx), runtime.m_pairIteratorPrototypes[iface], runtime.m_pairIteratorClass)));
+        auto* state = static_cast<PairIteratorState*>(js_mallocz(wr::qjs::raw(ctx), sizeof(PairIteratorState)));
         if (!state) {
             throw Thrown{};
         }
-        state->target = JS_DupValue(ctx, thisVal);
+        state->target = JS_DupValue(wr::qjs::raw(ctx), thisVal);
         state->iface = iface;
         state->kind = PairKind(magic & 3);
         state->index = 0;
@@ -109,14 +110,14 @@ JSValue Runtime::pairIteratorMethod(JSContext* ctx, JSValueConst thisVal, int, J
     });
 }
 
-JSValue Runtime::pairForEach(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+JSValue Runtime::pairForEach(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         Runtime& runtime = Runtime::from(ctx);
         const PairIteration& iteration = *runtime.m_table->interfaces[magic].pairIteration;
         JSValueConst callback = argc > 0 ? argv[0] : JS_UNDEFINED;
         JSValueConst thisArg = argc > 1 ? argv[1] : JS_UNDEFINED;
         iteration.length(ctx, thisVal);
-        if (!JS_IsFunction(ctx, callback)) {
+        if (!JS_IsFunction(wr::qjs::raw(ctx), callback)) {
             throw TypeError{"forEach: the callback is not a function."};
         }
         // WebIDL: the length is read again before every step.
@@ -125,7 +126,7 @@ JSValue Runtime::pairForEach(JSContext* ctx, JSValueConst thisVal, int argc, JSV
             iteration.pair(ctx, thisVal, i, &key, &value);
             Value k = Value::adopt(ctx, key), v = Value::adopt(ctx, value);
             JSValueConst args[] = {v.get(), k.get(), thisVal};
-            Value result = Value::adopt(ctx, JS_Call(ctx, callback, thisArg, 3, args));
+            Value result = Value::adopt(ctx, JS_Call(wr::qjs::raw(ctx), callback, thisArg, 3, args));
             if (JS_IsException(result.get())) {
                 throw Thrown{};
             }
@@ -134,7 +135,7 @@ JSValue Runtime::pairForEach(JSContext* ctx, JSValueConst thisVal, int argc, JSV
     });
 }
 
-JSValue Runtime::pairIteratorNext(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*, int magic) {
+JSValue Runtime::pairIteratorNext(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         Runtime& runtime = Runtime::from(ctx);
         auto* state = static_cast<PairIteratorState*>(JS_GetOpaque(thisVal, runtime.m_pairIteratorClass));
@@ -152,16 +153,16 @@ JSValue Runtime::pairIteratorNext(JSContext* ctx, JSValueConst thisVal, int, JSV
         state->index++;
         switch (state->kind) {
         case PairKind::Keys:
-            JS_FreeValue(ctx, value);
+            JS_FreeValue(wr::qjs::raw(ctx), value);
             return iteratorResult(ctx, key, false);
         case PairKind::Values:
-            JS_FreeValue(ctx, key);
+            JS_FreeValue(wr::qjs::raw(ctx), key);
             return iteratorResult(ctx, value, false);
         case PairKind::Entries: {
             Value k = Value::adopt(ctx, key), v = Value::adopt(ctx, value);
-            Value pair = Value::adopt(ctx, checked(ctx, JS_NewArray(ctx)));
-            check(ctx, JS_DefinePropertyValueUint32(ctx, pair.get(), 0, k.release(), JS_PROP_C_W_E));
-            check(ctx, JS_DefinePropertyValueUint32(ctx, pair.get(), 1, v.release(), JS_PROP_C_W_E));
+            Value pair = Value::adopt(ctx, checked(ctx, JS_NewArray(wr::qjs::raw(ctx))));
+            check(ctx, JS_DefinePropertyValueUint32(wr::qjs::raw(ctx), pair.get(), 0, k.release(), JS_PROP_C_W_E));
+            check(ctx, JS_DefinePropertyValueUint32(wr::qjs::raw(ctx), pair.get(), 1, v.release(), JS_PROP_C_W_E));
             return iteratorResult(ctx, pair.release(), false);
         }
         }

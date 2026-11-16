@@ -1,16 +1,17 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Render/Journal.h"
 
 #include "Sources/DOM/DOM.h"
 
 namespace wr {
 
-Journal::Journal(JSContext* ctx)
-    : m_entries(JSAllocator<JournalEntry>(JS_GetRuntime(ctx))),
-      m_index(0, std::hash<Node*>(), std::equal_to<Node*>(), JSAllocator<std::pair<Node* const, size_t>>(JS_GetRuntime(ctx))) {}
+Journal::Journal(Cx* ctx)
+    : m_entries(JSAllocator<JournalEntry>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_index(0, std::hash<Node*>(), std::equal_to<Node*>(), JSAllocator<std::pair<Node* const, size_t>>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
 
 Journal::~Journal() = default;
 
-void Journal::record(JSContext* ctx, Node& node, JournalKind kind) {
+void Journal::record(Cx* ctx, Node& node, JournalKind kind) {
     if (!m_built) {
         return;
     }

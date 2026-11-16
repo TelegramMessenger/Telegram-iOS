@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Selectors.h"
 
 #include <algorithm>
@@ -265,7 +266,7 @@ bool userAction(PseudoClass p) {
 /// 6's caps sets `overLimit`, which no forgiving list drops.
 class Parser {
 public:
-    explicit Parser(JSContext* ctx) : m_ctx(ctx) {}
+    explicit Parser(Cx* ctx) : m_ctx(ctx) {}
 
     /// `nesting`: functional pseudo-classes around this list (0 at the top). Pseudo-elements are invalid inside one.
     bool list(Tokens tokens, bool forgiving, int nesting, SelectorList& out) {
@@ -613,7 +614,7 @@ private:
         return false;
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     int m_compounds = 0;
     bool m_overLimit = false;
 };
@@ -653,7 +654,7 @@ bool contains(Units h, Units n, bool ci, const std::vector<uint32_t>& failure) {
 
 class Matcher {
 public:
-    Matcher(JSContext* ctx, Node* scope) : m_ctx(ctx), m_state(DOMState::of(ctx)), m_scope(scope) {}
+    Matcher(Cx* ctx, Node* scope) : m_ctx(ctx), m_state(DOMState::of(ctx)), m_scope(scope) {}
 
     bool any(const SelectorList& list, Element& element) {
         for (const ComplexSelector& complex : list) {
@@ -787,7 +788,7 @@ private:
             }
             bool ci = s.caseSensitivity == SimpleSelector::Case::Insensitive ||
                       (s.caseSensitivity == SimpleSelector::Case::Default && s.htmlCaseInsensitive && html && a.ns == Namespace::None);
-            String value = String::adopt(m_ctx, JS_DupValue(m_ctx, a.value.value));
+            String value = String::adopt(m_ctx, JS_DupValue(wr::qjs::raw(m_ctx), a.value.value));
             if (this->valueMatches(s, value, ci)) {
                 return true;
             }
@@ -1016,14 +1017,14 @@ private:
         return false;
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     DOMState& m_state;
     Node* m_scope;
 };
 
 } // namespace
 
-SelectorList parseSelectors(JSContext* ctx, const String& text) {
+SelectorList parseSelectors(Cx* ctx, const String& text) {
     // Over the length cap: refused on the length alone, before any conversion or allocation (css::componentValues).
     std::optional<css_token_vector> tokens = css::componentValues(ctx, text);
     if (!tokens) {
@@ -1037,7 +1038,7 @@ SelectorList parseSelectors(JSContext* ctx, const String& text) {
     return list;
 }
 
-bool matchesSelectors(JSContext* ctx, const SelectorList& list, Element& element, Node* scope) {
+bool matchesSelectors(Cx* ctx, const SelectorList& list, Element& element, Node* scope) {
     Matcher matcher(ctx, scope);
     return matcher.any(list, element);
 }

@@ -1,26 +1,28 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/TokenList.h"
 
 #include "Sources/DOM/DOM.h"
 
 namespace wr {
 
-DOMTokenList::DOMTokenList(JSContext* ctx, Element& element, JSAtom attribute)
-    : m_element(&element), m_tokens(JSAllocator<Held>(JS_GetRuntime(ctx))) {
-    m_elementRef.value = JS_DupValue(ctx, element.object());
-    m_attribute.atom = JS_DupAtom(ctx, attribute);
+DOMTokenList::DOMTokenList(Cx* ctx, Element& element, JSAtom attribute)
+    : m_element(&element), m_tokens(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+    m_elementRef.value = JS_DupValue(wr::qjs::raw(ctx), element.object());
+    m_attribute.atom = JS_DupAtom(wr::qjs::raw(ctx), attribute);
 }
 
 void DOMTokenList::clearTokens(JSRuntime* rt) {
     for (Held& t : m_tokens) {
-        t.clear(rt);
+        t.clear(*this);
     }
     m_tokens.clear();
 }
 
-void DOMTokenList::dispose(JSRuntime* rt) {
-    m_elementRef.clear(rt);
-    m_attribute.clear(rt);
-    m_parsedFrom.clear(rt);
+void DOMTokenList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_elementRef.clear(*this);
+    m_attribute.clear(*this);
+    m_parsedFrom.clear(*this);
     this->clearTokens(rt);
 }
 
@@ -29,7 +31,7 @@ static char16_t unitAt(const JSStringView& v, uint32_t i) {
 }
 
 /// Whether the string `token` is `v`'s code units [start, end).
-static bool tokenIs(JSContext* ctx, JSValueConst token, const JSStringView& v, uint32_t start, uint32_t end) {
+static bool tokenIs(Cx* ctx, JSValueConst token, const JSStringView& v, uint32_t start, uint32_t end) {
     JSStringView t{nullptr, nullptr, 0};
     JS_GetStringView(token, &t);
     if (t.length != end - start) {
@@ -45,7 +47,7 @@ static bool tokenIs(JSContext* ctx, JSValueConst token, const JSStringView& v, u
 
 // The DOM's "ordered set parser": the tokens in order, each kept once. A token is cut out of the value only when it
 // is new, so a value repeating one token does not allocate per repeat.
-void DOMTokenList::parse(JSContext* ctx, const String& value) {
+void DOMTokenList::parse(Cx* ctx, const String& value) {
     JSStringView v = value.view();
     // Every unit is read once by the scan.
     uint32_t i = 0;
@@ -75,8 +77,8 @@ void DOMTokenList::parse(JSContext* ctx, const String& value) {
     }
 }
 
-const Vector<Held>& DOMTokenList::tokens(JSContext* ctx) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+const Vector<Held>& DOMTokenList::tokens(Cx* ctx) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     int i = m_element->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, m_attribute.atom);
     JSValueConst current = i < 0 ? JS_UNDEFINED : m_element->attributeAt(size_t(i)).value.value;
     bool same = m_parsed && JS_VALUE_GET_TAG(current) == JS_VALUE_GET_TAG(m_parsedFrom.value) &&
@@ -87,20 +89,20 @@ const Vector<Held>& DOMTokenList::tokens(JSContext* ctx) {
     // Not parsed until the parse below is complete: a parse the memory limit stops is redone on the next read.
     m_parsed = false;
     this->clearTokens(rt);
-    m_parsedFrom.set(rt, JS_DupValue(ctx, current));
+    m_parsedFrom.set(*this, JS_DupValue(wr::qjs::raw(ctx), current));
     if (!JS_IsUndefined(current)) {
-        this->parse(ctx, String::adopt(ctx, JS_DupValue(ctx, current)));
+        this->parse(ctx, String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), current)));
     }
     m_parsed = true;
     return m_tokens;
 }
 
-std::optional<String> DOMTokenList::item(JSContext* ctx, uint32_t index) {
+std::optional<String> DOMTokenList::item(Cx* ctx, uint32_t index) {
     const Vector<Held>& t = this->tokens(ctx);
     if (index >= t.size()) {
         return std::nullopt;
     }
-    return String::adopt(ctx, JS_DupValue(ctx, t[index].value));
+    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), t[index].value));
 }
 
 /// The DOM's "validation" of a token argument: SyntaxError when empty, InvalidCharacterError with ASCII whitespace.
@@ -110,7 +112,7 @@ static void checkNotEmpty(const String& token) {
     }
 }
 
-static void checkNoWhitespace(JSContext* ctx, const String& token) {
+static void checkNoWhitespace(Cx* ctx, const String& token) {
     JSStringView v = token.view();
     for (uint32_t i = 0; i < v.length; i++) {
         if (isASCIIWhitespace(unitAt(v, i))) {
@@ -119,13 +121,13 @@ static void checkNoWhitespace(JSContext* ctx, const String& token) {
     }
 }
 
-static void validateToken(JSContext* ctx, const String& token) {
+static void validateToken(Cx* ctx, const String& token) {
     checkNotEmpty(token);
     checkNoWhitespace(ctx, token);
 }
 
 /// The index of `token` in `set`, or -1.
-static int indexOf(JSContext* ctx, const Vector<String>& set, const String& token) {
+static int indexOf(Cx* ctx, const Vector<String>& set, const String& token) {
     for (size_t i = 0; i < set.size(); i++) {
         if (set[i].equals(ctx, token)) {
             return int(i);
@@ -134,17 +136,17 @@ static int indexOf(JSContext* ctx, const Vector<String>& set, const String& toke
     return -1;
 }
 
-Vector<String> DOMTokenList::copyOfTokens(JSContext* ctx) {
+Vector<String> DOMTokenList::copyOfTokens(Cx* ctx) {
     const Vector<Held>& tokens = this->tokens(ctx);
-    Vector<String> set{JSAllocator<String>(JS_GetRuntime(ctx))};
+    Vector<String> set{JSAllocator<String>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     set.reserve(tokens.size());
     for (const Held& t : tokens) {
-        set.push_back(String::adopt(ctx, JS_DupValue(ctx, t.value)));
+        set.push_back(String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), t.value)));
     }
     return set;
 }
 
-bool DOMTokenList::contains(JSContext* ctx, String token) {
+bool DOMTokenList::contains(Cx* ctx, String token) {
     const Vector<Held>& tokens = this->tokens(ctx);
     JSStringView v = token.view();
     for (const Held& t : tokens) {
@@ -155,8 +157,8 @@ bool DOMTokenList::contains(JSContext* ctx, String token) {
     return false;
 }
 
-void DOMTokenList::update(JSContext* ctx, const Vector<String>& set) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void DOMTokenList::update(Cx* ctx, const Vector<String>& set) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // No attribute and an empty set leave it absent.
     if (set.empty() && !m_element->hasAttributeAtom(ctx, m_attribute.atom)) {
         return;
@@ -182,11 +184,11 @@ void DOMTokenList::update(JSContext* ctx, const Vector<String>& set) {
     }
     this->clearTokens(rt);
     m_tokens = std::move(tokens);
-    m_parsedFrom.set(rt, value.toJS(ctx));
+    m_parsedFrom.set(*this, value.toJS(ctx));
     m_parsed = true;
 }
 
-void DOMTokenList::add(JSContext* ctx, std::vector<String> tokens) {
+void DOMTokenList::add(Cx* ctx, std::vector<String> tokens) {
     for (const String& token : tokens) {
         validateToken(ctx, token);
     }
@@ -199,7 +201,7 @@ void DOMTokenList::add(JSContext* ctx, std::vector<String> tokens) {
     this->update(ctx, set);
 }
 
-void DOMTokenList::remove(JSContext* ctx, std::vector<String> tokens) {
+void DOMTokenList::remove(Cx* ctx, std::vector<String> tokens) {
     for (const String& token : tokens) {
         validateToken(ctx, token);
     }
@@ -213,7 +215,7 @@ void DOMTokenList::remove(JSContext* ctx, std::vector<String> tokens) {
     this->update(ctx, set);
 }
 
-bool DOMTokenList::toggle(JSContext* ctx, String token, std::optional<bool> force) {
+bool DOMTokenList::toggle(Cx* ctx, String token, std::optional<bool> force) {
     validateToken(ctx, token);
     Vector<String> set = this->copyOfTokens(ctx);
     int i = indexOf(ctx, set, token);
@@ -233,7 +235,7 @@ bool DOMTokenList::toggle(JSContext* ctx, String token, std::optional<bool> forc
     return false;
 }
 
-bool DOMTokenList::replace(JSContext* ctx, String token, String newToken) {
+bool DOMTokenList::replace(Cx* ctx, String token, String newToken) {
     checkNotEmpty(token);
     checkNotEmpty(newToken);
     checkNoWhitespace(ctx, token);
@@ -243,7 +245,7 @@ bool DOMTokenList::replace(JSContext* ctx, String token, String newToken) {
         return false;
     }
     // Infra's "replace" within an ordered set: the first instance of either becomes newToken, every other goes.
-    Vector<String> replaced{JSAllocator<String>(JS_GetRuntime(ctx))};
+    Vector<String> replaced{JSAllocator<String>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     replaced.reserve(set.size());
     bool placed = false;
     for (String& t : set) {
@@ -260,15 +262,15 @@ bool DOMTokenList::replace(JSContext* ctx, String token, String newToken) {
     return true;
 }
 
-bool DOMTokenList::supports(JSContext*, String) {
+bool DOMTokenList::supports(Cx*, String) {
     throw TypeError{"This attribute has no supported tokens."};
 }
 
-String DOMTokenList::value(JSContext* ctx) {
+String DOMTokenList::value(Cx* ctx) {
     return m_element->attributeValue(ctx, m_attribute.atom).value_or(String());
 }
 
-void DOMTokenList::setValue(JSContext* ctx, String value) {
+void DOMTokenList::setValue(Cx* ctx, String value) {
     m_element->setAttributeValue(ctx, m_attribute.atom, value);
 }
 

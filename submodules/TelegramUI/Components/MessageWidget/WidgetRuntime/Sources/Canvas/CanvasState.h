@@ -3,6 +3,7 @@
 // getContext('2d') or <img>, and owned by the HostState.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -51,12 +52,12 @@ public:
     static constexpr uint64_t kMaxPixels = 4'194'304;
     static constexpr size_t kMaxFonts = 64;
 
-    explicit CanvasState(JSContext* ctx);
+    explicit CanvasState(Cx* ctx);
     ~CanvasState() override;
     CanvasState(const CanvasState&) = delete;
     CanvasState& operator=(const CanvasState&) = delete;
     /// The runtime's, made on first use.
-    static CanvasState& of(JSContext* ctx);
+    static CanvasState& of(Cx* ctx);
 
     /// A transparent `width` × `height` bitmap from the render tree's host; nullptr for a side past kMaxSide or 0, past
     /// what is left of kMaxPixels, without a render tree, or when the host makes none. The first refusal on the
@@ -98,7 +99,7 @@ public:
 private:
     RenderHost* host() const;
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     DOMState& m_dom;
     std::shared_ptr<uint64_t> m_used = std::make_shared<uint64_t>(0);
     std::vector<std::string> m_reported;
@@ -118,7 +119,7 @@ private:
     /// entry however many images stay alive (V5d fix-wave 2 review, I-1).
     size_t m_sweepAt = 256;
     /// In the JS heap, so the widget's memory limit counts it.
-    Vector<Ref<HTMLImageElement>> m_parsedImages{JSAllocator<Ref<HTMLImageElement>>(JS_GetRuntime(m_ctx))};
+    Vector<Ref<HTMLImageElement>> m_parsedImages{JSAllocator<Ref<HTMLImageElement>>(JS_GetRuntime(wr::qjs::raw(m_ctx)))};
 };
 
 } // namespace canvas

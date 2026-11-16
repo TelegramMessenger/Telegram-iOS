@@ -2,6 +2,7 @@
 // place in an event path.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -24,19 +25,19 @@ class MutationListener;
 class ElementState {
 public:
     virtual ~ElementState() = default;
-    virtual bool checked(JSContext* ctx, Element& element);
-    virtual bool indeterminate(JSContext* ctx, Element& element) { return false; }
+    virtual bool checked(Cx* ctx, Element& element);
+    virtual bool indeterminate(Cx* ctx, Element& element) { return false; }
     /// :default: a checked-by-default checkbox or radio, a selected-by-default option.
-    virtual bool isDefault(JSContext* ctx, Element& element) { return this->checked(ctx, element); }
+    virtual bool isDefault(Cx* ctx, Element& element) { return this->checked(ctx, element); }
     /// :disabled: a disabled attribute on button, input, select, textarea, optgroup, option or fieldset.
-    virtual bool disabled(JSContext* ctx, Element& element);
+    virtual bool disabled(Cx* ctx, Element& element);
     /// :placeholder-shown: an input or textarea with a placeholder and no value.
-    virtual bool placeholderShown(JSContext* ctx, Element& element);
-    virtual bool focused(JSContext* ctx, Element& element) { return false; }
-    virtual bool focusWithin(JSContext* ctx, Element& element) { return false; }
-    virtual bool focusVisible(JSContext* ctx, Element& element) { return false; }
-    virtual bool hovered(JSContext* ctx, Element& element) { return false; }
-    virtual bool active(JSContext* ctx, Element& element) { return false; }
+    virtual bool placeholderShown(Cx* ctx, Element& element);
+    virtual bool focused(Cx* ctx, Element& element) { return false; }
+    virtual bool focusWithin(Cx* ctx, Element& element) { return false; }
+    virtual bool focusVisible(Cx* ctx, Element& element) { return false; }
+    virtual bool hovered(Cx* ctx, Element& element) { return false; }
+    virtual bool active(Cx* ctx, Element& element) { return false; }
 };
 
 enum class Name : uint8_t {
@@ -50,17 +51,17 @@ enum class Name : uint8_t {
 
 class DOMState : public RuntimeExtension {
 public:
-    explicit DOMState(JSContext* ctx);
+    explicit DOMState(Cx* ctx);
     ~DOMState() override;
-    static DOMState& of(JSContext* ctx) { return *static_cast<DOMState*>(Runtime::from(ctx).extension(ExtensionSlot::DOM)); }
+    static DOMState& of(Cx* ctx) { return *static_cast<DOMState*>(Runtime::from(ctx).extension(ExtensionSlot::DOM)); }
     /// The DOM state, or nullptr in a runtime without the DOM (the generator's test table).
-    static DOMState* find(JSContext* ctx) { return static_cast<DOMState*>(Runtime::from(ctx).extension(ExtensionSlot::DOM)); }
+    static DOMState* find(Cx* ctx) { return static_cast<DOMState*>(Runtime::from(ctx).extension(ExtensionSlot::DOM)); }
 
     /// The main document (installDOM): the one the Window shows and the node constructors use (DOM "the current global
     /// object's associated Document"). Throws TypeError before installDOM.
     Document& document() const;
     bool hasDocument() const { return m_document != nullptr; }
-    void setDocument(JSContext* ctx, Document& document);
+    void setDocument(Cx* ctx, Document& document);
 
     JSAtom name(Name n) const { return m_names[size_t(n)]; }
     /// The interface of an HTML element by local name (atom), or -1 when the element has no interface of its own here.
@@ -112,12 +113,13 @@ public:
     };
 
 private:
-    JSContext* m_ctx;
+    Cx* m_ctx;
     Document* m_document = nullptr;
     bool m_parsingDocument = false;
     /// The reference behind m_document: an untraced root, released with the state (the document lives as long as the
     /// widget anyway).
-    JSValue m_documentValue = JS_UNDEFINED;
+    /// A root: the document the runtime holds.
+    Root m_documentValue;
     ListenedTypes m_listenedTypes;
     /// Not counted: the window is the global object, alive for the context's life, which outlives this state.
     EventTarget* m_windowTarget = nullptr;
@@ -134,6 +136,6 @@ private:
 };
 
 /// Makes the DOM state, with `document` as the main document. The global `document` is the Window's (installHost).
-void installDOM(JSContext* ctx, Ref<Document> document);
+void installDOM(Cx* ctx, Ref<Document> document);
 
 } // namespace wr

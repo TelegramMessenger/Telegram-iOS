@@ -1,6 +1,7 @@
 // Intl.NumberFormat (V5b plan, Task 2; ECMA-402 §15) and Number/BigInt.prototype.toLocaleString: the options read in
 // ECMA-402's order into a NumberFormatRecord and the ones given kept, then the host's `number`, `numberParts` and
 // `numberOptions` requests (Sources/Host/Intl.h).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <cctype>
 #include <climits>
@@ -93,13 +94,13 @@ bool isWellFormedCurrency(std::string_view code) {
 }
 
 /// ECMA-402 DefaultNumberOption over a value already read: nullopt for undefined; a defined one added to `given`.
-std::optional<int> defaultNumberOption(JSContext* ctx, const Value& value, int min, int max, const char* name,
+std::optional<int> defaultNumberOption(Cx* ctx, const Value& value, int min, int max, const char* name,
                                        GivenOptions* given) {
     if (JS_IsUndefined(value.get())) {
         return std::nullopt;
     }
     double number = 0;
-    if (JS_ToFloat64(ctx, &number, value.get()) < 0) {
+    if (JS_ToFloat64(wr::qjs::raw(ctx), &number, value.get()) < 0) {
         throw Thrown{};
     }
     if (number != number || number < min || number > max) {
@@ -111,8 +112,8 @@ std::optional<int> defaultNumberOption(JSContext* ctx, const Value& value, int m
     return int(number);
 }
 
-Value getRaw(JSContext* ctx, JSValueConst options, const char* name) {
-    return Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, options, name)));
+Value getRaw(Cx* ctx, JSValueConst options, const char* name) {
+    return Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options, name)));
 }
 
 /// What InitializeNumberFormat makes: the locale the requests name, the options given, and the record.
@@ -123,7 +124,7 @@ struct NumberFormatSetup {
 };
 
 /// ECMA-402 InitializeNumberFormat, every option in its order.
-NumberFormatSetup initializeNumberFormat(JSContext* ctx, JSValueConst locales, JSValueConst options) {
+NumberFormatSetup initializeNumberFormat(Cx* ctx, JSValueConst locales, JSValueConst options) {
     NumberFormatRecord r;
     GivenOptions given(ctx);
     const std::vector<std::string> requested = canonicalizeLocaleList(ctx, locales);
@@ -186,10 +187,10 @@ NumberFormatSetup initializeNumberFormat(JSContext* ctx, JSValueConst locales, J
     Value grouping = getRaw(ctx, o, "useGrouping");
     if (JS_IsUndefined(grouping.get())) {
         r.useGrouping = defaultGrouping;
-    } else if (JS_IsBool(grouping.get()) && JS_ToBool(ctx, grouping.get())) {
+    } else if (JS_IsBool(grouping.get()) && JS_ToBool(wr::qjs::raw(ctx), grouping.get())) {
         r.useGrouping = Always;
         given.addBool("useGrouping", true);
-    } else if (!JS_ToBool(ctx, grouping.get())) {
+    } else if (!JS_ToBool(wr::qjs::raw(ctx), grouping.get())) {
         r.useGrouping = GroupingOff;
         given.addBool("useGrouping", false);
     } else {
@@ -218,18 +219,18 @@ struct Numeric {
     std::string digits;
 };
 
-Numeric toIntlMathematicalValue(JSContext* ctx, JSValueConst x) {
+Numeric toIntlMathematicalValue(Cx* ctx, JSValueConst x) {
     Numeric n;
     if (JS_IsBigInt(x)) {
         size_t length = 0;
-        const char* text = JS_ToCStringLen(ctx, &length, x);
+        const char* text = JS_ToCStringLen(wr::qjs::raw(ctx), &length, x);
         if (!text) {
             throw Thrown{};
         }
         struct Owned {
-            JSContext* ctx;
+            Cx* ctx;
             const char* text;
-            ~Owned() { JS_FreeCString(ctx, text); }
+            ~Owned() { JS_FreeCString(wr::qjs::raw(ctx), text); }
         } owned{ctx, text};
         if (length > kMaxIntlString) {
             throw RangeError{"Intl.NumberFormat: the BigInt is too long."};
@@ -238,7 +239,7 @@ Numeric toIntlMathematicalValue(JSContext* ctx, JSValueConst x) {
         n.digits.assign(text, length);
         return n;
     }
-    if (JS_ToFloat64(ctx, &n.value, x) < 0) {
+    if (JS_ToFloat64(wr::qjs::raw(ctx), &n.value, x) < 0) {
         throw Thrown{};
     }
     return n;
@@ -246,7 +247,7 @@ Numeric toIntlMathematicalValue(JSContext* ctx, JSValueConst x) {
 
 /// The host's answer to `kind` for `nf` and `n`: a BigInt as its digits, a JSON number the glue reads as the shim's
 /// Number(value).
-std::string ask(JSContext* ctx, const char* kind, const NumberFormatObject& nf, const Numeric* n) {
+std::string ask(Cx* ctx, const char* kind, const NumberFormatObject& nf, const Numeric* n) {
     IntlRequest request(ctx, kind);
     request.string("locale", nf.locale).raw("opts", std::string_view(nf.opts.data(), nf.opts.size()));
     if (n) {
@@ -280,22 +281,22 @@ std::optional<NonFinite> nonFinite(const NumberFormatRecord& r, const Numeric& n
     return NonFinite{sign, "infinity", "∞"};
 }
 
-JSValue formatNumeric(JSContext* ctx, const NumberFormatObject& nf, const Numeric& n) {
+JSValue formatNumeric(Cx* ctx, const NumberFormatObject& nf, const Numeric& n) {
     if (std::optional<NonFinite> special = nonFinite(nf.record, n)) {
         return answerString(ctx, std::string(special->sign) + special->text);
     }
     return answerString(ctx, ask(ctx, "number", nf, &n));
 }
 
-JSValue formatNumericToParts(JSContext* ctx, const NumberFormatObject& nf, const Numeric& n) {
+JSValue formatNumericToParts(Cx* ctx, const NumberFormatObject& nf, const Numeric& n) {
     if (std::optional<NonFinite> special = nonFinite(nf.record, n)) {
-        Value parts = Value::adopt(ctx, checked(ctx, JS_NewArray(ctx)));
+        Value parts = Value::adopt(ctx, checked(ctx, JS_NewArray(wr::qjs::raw(ctx))));
         uint32_t count = 0;
         auto add = [&](const char* type, const char* value) {
-            Value part = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+            Value part = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
             defineString(ctx, part.get(), "type", type);
             defineString(ctx, part.get(), "value", value);
-            check(ctx, JS_DefinePropertyValueUint32(ctx, parts.get(), count++, part.release(), JS_PROP_C_W_E));
+            check(ctx, JS_DefinePropertyValueUint32(wr::qjs::raw(ctx), parts.get(), count++, part.release(), JS_PROP_C_W_E));
         };
         if (*special->sign) {
             add(*special->sign == '-' ? "minusSign" : "plusSign", special->sign);
@@ -306,11 +307,11 @@ JSValue formatNumericToParts(JSContext* ctx, const NumberFormatObject& nf, const
     return answerJSON(ctx, ask(ctx, "numberParts", nf, &n), true).release();
 }
 
-JSClassID numberFormatClass(JSContext* ctx) {
+JSClassID numberFormatClass(Cx* ctx) {
     return intlState(ctx).classIds[size_t(IntlClass::NumberFormat)];
 }
 
-JSValue boundFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+JSValue boundFormat(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         NumberFormatObject& nf = intlReceiver<NumberFormatObject>(ctx, data[0], numberFormatClass(ctx), "format");
         const Numeric n = toIntlMathematicalValue(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
@@ -318,18 +319,18 @@ JSValue boundFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, 
     });
 }
 
-JSValue getFormat(JSContext* ctx, JSValueConst thisVal) {
+JSValue getFormat(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         NumberFormatObject& nf = intlReceiver<NumberFormatObject>(ctx, thisVal, numberFormatClass(ctx),
                                                                   "Intl.NumberFormat.prototype.format");
         if (JS_IsUndefined(nf.bound)) {
             nf.bound = boundIntlFunction(ctx, boundFormat, 1, thisVal);
         }
-        return JS_DupValue(ctx, nf.bound);
+        return JS_DupValue(wr::qjs::raw(ctx), nf.bound);
     });
 }
 
-JSValue formatToParts(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue formatToParts(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         NumberFormatObject& nf = intlReceiver<NumberFormatObject>(ctx, thisVal, numberFormatClass(ctx),
                                                                   "Intl.NumberFormat.prototype.formatToParts");
@@ -338,12 +339,12 @@ JSValue formatToParts(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
     });
 }
 
-JSValue resolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue resolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const NumberFormatObject& nf = intlReceiver<NumberFormatObject>(ctx, thisVal, numberFormatClass(ctx),
                                                                         "Intl.NumberFormat.prototype.resolvedOptions");
         const NumberFormatRecord& r = nf.record;
-        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         defineString(ctx, o.get(), "locale", nf.locale);
         defineString(ctx, o.get(), "numberingSystem", r.numberingSystem);
         defineString(ctx, o.get(), "style", optionAt(kStyles, r.style));
@@ -380,7 +381,7 @@ JSValue resolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*
     });
 }
 
-JSValue construct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue construct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const JSClassID id = numberFormatClass(ctx);
         Value proto = prototypeFromConstructor(ctx, newTarget, id);
@@ -396,18 +397,18 @@ const JSCFunctionListEntry kPrototype[] = {
     JS_PROP_STRING_DEF("[Symbol.toStringTag]", "Intl.NumberFormat", JS_PROP_CONFIGURABLE),
 };
 
-JSValue toLocaleString(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+JSValue toLocaleString(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         // thisNumberValue / thisBigIntValue, through the engine's own valueOf.
         const Runtime::Intrinsic valueOf = magic ? Runtime::Intrinsic::BigIntValueOf : Runtime::Intrinsic::NumberValueOf;
-        Value x = Value::adopt(ctx, checked(ctx, JS_Call(ctx, Runtime::from(ctx).intrinsic(valueOf), thisVal, 0, nullptr)));
+        Value x = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), Runtime::from(ctx).intrinsic(valueOf), thisVal, 0, nullptr)));
         return formatNumberToLocaleString(ctx, x.get(), argc > 0 ? argv[0] : JS_UNDEFINED, argc > 1 ? argv[1] : JS_UNDEFINED);
     });
 }
 
 } // namespace
 
-void readDigitOptions(JSContext* ctx, JSValueConst o, int mnfdDefault, int mxfdDefault, Notation notation, DigitOptions& out,
+void readDigitOptions(Cx* ctx, JSValueConst o, int mnfdDefault, int mxfdDefault, Notation notation, DigitOptions& out,
                       GivenOptions* given) {
     out.minimumIntegerDigits = getNumberOption(ctx, o, "minimumIntegerDigits", 1, 21, given).value_or(1);
     Value mnfd = getRaw(ctx, o, "minimumFractionDigits");
@@ -487,7 +488,7 @@ void readDigitOptions(JSContext* ctx, JSValueConst o, int mnfdDefault, int mxfdD
     }
 }
 
-void defineDigitCounts(JSContext* ctx, JSValueConst o, const DigitOptions& d) {
+void defineDigitCounts(Cx* ctx, JSValueConst o, const DigitOptions& d) {
     defineInt(ctx, o, "minimumIntegerDigits", d.minimumIntegerDigits);
     if (d.roundingType != RoundingType::SignificantDigits) {
         defineInt(ctx, o, "minimumFractionDigits", d.minimumFractionDigits);
@@ -499,33 +500,33 @@ void defineDigitCounts(JSContext* ctx, JSValueConst o, const DigitOptions& d) {
     }
 }
 
-void defineRoundingOptions(JSContext* ctx, JSValueConst o, const DigitOptions& d) {
+void defineRoundingOptions(Cx* ctx, JSValueConst o, const DigitOptions& d) {
     defineInt(ctx, o, "roundingIncrement", d.roundingIncrement);
     defineString(ctx, o, "roundingMode", optionAt(kRoundingModes, d.roundingMode));
     defineString(ctx, o, "roundingPriority", optionAt(kRoundingPriorities, d.computedRoundingPriority));
     defineString(ctx, o, "trailingZeroDisplay", optionAt(kTrailingZeroDisplays, d.stripIfInteger ? 1 : 0));
 }
 
-JSValue formatNumberToLocaleString(JSContext* ctx, JSValueConst x, JSValueConst locales, JSValueConst options) {
+JSValue formatNumberToLocaleString(Cx* ctx, JSValueConst x, JSValueConst locales, JSValueConst options) {
     NumberFormatSetup setup = initializeNumberFormat(ctx, locales, options);
     const Numeric n = toIntlMathematicalValue(ctx, x);
     const NumberFormatObject nf(setup.locale, std::move(setup.opts), setup.record);
     return formatNumeric(ctx, nf, n);
 }
 
-void defineNumberFormat(JSContext* ctx, JSValueConst intl) {
+void defineNumberFormat(Cx* ctx, JSValueConst intl) {
     const JSClassID id = registerIntlClass(ctx, IntlClass::NumberFormat, "NumberFormat",
                                            finalizeIntlObject<NumberFormatObject>, markIntlObject<NumberFormatObject>);
     defineIntlConstructor(ctx, intl, id, "NumberFormat", construct, 0, kPrototype, int(std::size(kPrototype)));
 }
 
-void installNumberOverrides(JSContext* ctx) {
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(ctx));
+void installNumberOverrides(Cx* ctx) {
+    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
     for (int bigint = 0; bigint < 2; bigint++) {
-        Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), bigint ? "BigInt" : "Number")));
-        Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, constructor.get(), "prototype")));
-        JSValue function = checked(ctx, JS_NewCFunctionMagic(ctx, toLocaleString, "toLocaleString", 0, JS_CFUNC_generic_magic, bigint));
-        check(ctx, JS_DefinePropertyValueStr(ctx, proto.get(), "toLocaleString", function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+        Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), bigint ? "BigInt" : "Number")));
+        Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), constructor.get(), "prototype")));
+        JSValue function = checked(ctx, JS_NewCFunctionMagic(wr::qjs::raw(ctx), toLocaleString, "toLocaleString", 0, JS_CFUNC_generic_magic, bigint));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto.get(), "toLocaleString", function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
     }
 }
 

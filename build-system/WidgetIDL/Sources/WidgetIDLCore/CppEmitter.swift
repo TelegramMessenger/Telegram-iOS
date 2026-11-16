@@ -234,7 +234,7 @@ struct CppEmitter {
     /// string, then numbers and booleans.
     mutating func unionConverter(_ name: String, _ spelling: String, _ alternatives: [IDLType], _ context: String) throws -> String {
         var lines: [String] = []
-        lines.append("template <> \(spelling) wr::Converter<\(spelling)>::from(JSContext* ctx, JSValueConst v, const wr::ArgInfo& info) {")
+        lines.append("template <> \(spelling) wr::Converter<\(spelling)>::from(wr::Cx* ctx, JSValueConst v, const wr::ArgInfo& info) {")
         for alternative in alternatives {
             if case let .named(n) = alternative, self.interfaceNames.contains(n) {
                 lines.append("    if (auto* p = wr::unwrap<\(self.impl(n))>(ctx, v, \(self.options.tableNamespace)::k\(n))) return \(spelling)(p);")
@@ -244,7 +244,7 @@ struct CppEmitter {
             if case let .named(n) = alternative, let callback = self.model.callbacks[n], !callback.isInterface {
                 // WebIDL union conversion: a callable value is the callback function, before any dictionary, string
                 // or primitive alternative.
-                lines.append("    if (JS_IsFunction(ctx, v)) return \(spelling)(wr::Callback(wr::Value::dup(ctx, v)));")
+                lines.append("    if (JS_IsFunction(wr::qjs::raw(ctx), v)) return \(spelling)(wr::Callback(wr::Value::dup(ctx, v)));")
             }
         }
         for alternative in alternatives {
@@ -459,7 +459,7 @@ struct CppEmitter {
             header.append("template <> struct wr::InterfaceIndexOf<\(self.impl(interface.name))> { static constexpr uint16_t value = \(ns)::k\(interface.name); };")
         }
         for dictionary in self.model.dictionaries {
-            header.append("template <> \(ns)::\(dictionary.name) wr::Converter<\(ns)::\(dictionary.name)>::from(JSContext* ctx, JSValueConst v, const wr::ArgInfo& info);")
+            header.append("template <> \(ns)::\(dictionary.name) wr::Converter<\(ns)::\(dictionary.name)>::from(wr::Cx* ctx, JSValueConst v, const wr::ArgInfo& info);")
         }
 
         var body: [String] = []
@@ -509,7 +509,7 @@ struct CppEmitter {
                         let id = self.reflectedIndex(String(a.name.dropFirst(2)))
                         setter = "\(x)_set_\(a.name)"
                         body.append("""
-                        static JSValue \(getter)(JSContext* ctx, JSValueConst thisVal) {
+                        static JSValue \(getter)(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 return wr::getEventHandler(ctx, self, wr::tableAtom(ctx, \(id)));
@@ -517,7 +517,7 @@ struct CppEmitter {
                         }
                         """)
                         body.append("""
-                        static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
+                        static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 wr::setEventHandler(ctx, self, wr::tableAtom(ctx, \(id)), value);
@@ -538,7 +538,7 @@ struct CppEmitter {
                         let t = try self.cppType(a.type, context)
                         setter = "\(x)_set_\(a.name)"
                         body.append("""
-                        static JSValue \(getter)(JSContext* ctx, JSValueConst thisVal) {
+                        static JSValue \(getter)(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 return wr::toJS(ctx, self.propertyValue(ctx, wr::tableAtom(ctx, \(id))));
@@ -546,7 +546,7 @@ struct CppEmitter {
                         }
                         """)
                         body.append("""
-                        static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
+                        static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 self.setPropertyValue(ctx, wr::tableAtom(ctx, \(id)), wr::convert<\(t)>(ctx, value, \(self.info(x, a.name, 0))));
@@ -570,7 +570,7 @@ struct CppEmitter {
                         default: throw EmitError(description: "\(context): [Reflect] supports DOMString, boolean, long and unsigned long")
                         }
                         body.append("""
-                        static JSValue \(getter)(JSContext* ctx, JSValueConst thisVal) {
+                        static JSValue \(getter)(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<wr::Element>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 return wr::toJS(ctx, wr::reflect::get\(kind)(ctx, self, \(id)));
@@ -581,7 +581,7 @@ struct CppEmitter {
                             setter = "\(x)_set_\(a.name)"
                             let t = try self.cppType(a.type, context)
                             body.append("""
-                            static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
+                            static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                                 return wr::glue(ctx, [&]() -> JSValue {
                                     auto& self = wr::thisAs<wr::Element>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                     wr::reflect::set\(kind)(ctx, self, \(id), wr::convert<\(t)>(ctx, value, \(self.info(x, a.name, 0))));
@@ -594,7 +594,7 @@ struct CppEmitter {
                         let t = try self.cppType(a.type, context)
                         _ = t
                         body.append("""
-                        static JSValue \(getter)(JSContext* ctx, JSValueConst thisVal) {
+                        static JSValue \(getter)(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                 return wr::toJS(ctx, self.\(cppMemberName(a.name))(ctx));
@@ -605,11 +605,11 @@ struct CppEmitter {
                             // [PutForwards=name]: assigning the attribute assigns `name` on the object it returns.
                             setter = "\(x)_set_\(a.name)"
                             body.append("""
-                            static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
-                                JSValue target = \(getter)(ctx, thisVal);
+                            static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+                                JSValue target = \(getter)(jsctx, thisVal);
                                 if (JS_IsException(target)) return JS_EXCEPTION;
-                                int status = JS_SetPropertyStr(ctx, target, \(cppString(forward)), JS_DupValue(ctx, value));
-                                JS_FreeValue(ctx, target);
+                                int status = JS_SetPropertyStr(wr::qjs::raw(ctx), target, \(cppString(forward)), JS_DupValue(wr::qjs::raw(ctx), value));
+                                JS_FreeValue(wr::qjs::raw(ctx), target);
                                 return status < 0 ? JS_EXCEPTION : JS_UNDEFINED;
                             }
                             """)
@@ -617,7 +617,7 @@ struct CppEmitter {
                             // [Replaceable]: assigning makes an own data property that shadows the attribute (WebIDL 3.7.6).
                             setter = "\(x)_set_\(a.name)"
                             body.append("""
-                            static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
+                            static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                                 return wr::glue(ctx, [&]() -> JSValue {
                                     wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                     wr::replaceAttribute(ctx, thisVal, \(cppString(a.name)), value);
@@ -633,7 +633,7 @@ struct CppEmitter {
                             }
                             let st = try self.cppType(a.type, context)
                             body.append("""
-                            static JSValue \(setter)(JSContext* ctx, JSValueConst thisVal, JSValueConst value) {
+                            static JSValue \(setter)(JSContext* jsctx, JSValueConst thisVal, JSValueConst value) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                                 return wr::glue(ctx, [&]() -> JSValue {
                                     auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(a.name)));
                                     \(self.enumName(a.type) != nil ? "auto converted = wr::convert<\(st)>(ctx, value, \(self.info(x, a.name, 0)));\n        if (!enumValid_\(self.enumName(a.type)!)(converted)) return JS_UNDEFINED;\n        self.set\(upperFirst(a.name))(ctx, std::move(converted));" : "self.set\(upperFirst(a.name))(ctx, wr::convert<\(st)>(ctx, value, \(self.info(x, a.name, 0))));")
@@ -647,8 +647,8 @@ struct CppEmitter {
                         stringifier = "\(x)_toString"
                         stringifierUnforgeable = unforgeable
                         body.append("""
-                        static JSValue \(x)_toString(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
-                            return \(getter)(ctx, thisVal);
+                        static JSValue \(x)_toString(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+                            return \(getter)(jsctx, thisVal);
                         }
                         """)
                     }
@@ -679,7 +679,7 @@ struct CppEmitter {
                         stringifier = "\(x)_toString"
                         stringifierUnforgeable = o.extendedAttributes.has("LegacyUnforgeable")
                         body.append("""
-                        static JSValue \(x)_toString(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+                        static JSValue \(x)_toString(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                             return wr::glue(ctx, [&]() -> JSValue {
                                 auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), "toString");
                                 return wr::toJS(ctx, self.toString(ctx));
@@ -702,7 +702,7 @@ struct CppEmitter {
                     let call = "\(receiver)(\((["ctx"] + expressions).joined(separator: ", ")))"
                     let thisLine = o.isStatic ? "" : "auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), \(cppString(name)));\n        "
                     body.append("""
-                    static JSValue \(fn)(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+                    static JSValue \(fn)(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                         return wr::glue(ctx, [&]() -> JSValue {
                             \(thisLine)wr::requireArguments(argc, \(required), \(cppString(x)), \(cppString(name)));
                             \(self.returnStatement(call, o.returnType))
@@ -720,7 +720,7 @@ struct CppEmitter {
                     let (required, expressions) = try self.argumentExpressions(arguments, x, "constructor")
                     constructorLength = required
                     body.append("""
-                    static JSValue \(x)_construct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+                    static JSValue \(x)_construct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                         return wr::glue(ctx, [&]() -> JSValue {
                             wr::requireArguments(argc, \(required), \(cppString(x)), "constructor");
                             auto made = \(implType)::construct(\((["ctx"] + expressions).joined(separator: ", ")));
@@ -737,7 +737,7 @@ struct CppEmitter {
                 case .stringifier:
                     stringifier = "\(x)_toString"
                     body.append("""
-                    static JSValue \(x)_toString(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+                    static JSValue \(x)_toString(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
                         return wr::glue(ctx, [&]() -> JSValue {
                             auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), "toString");
                             return wr::toJS(ctx, self.toString(ctx));
@@ -770,11 +770,11 @@ struct CppEmitter {
                 _ = try self.cppType(pair.key, "\(x) iterable key")
                 _ = try self.cppType(pair.value, "\(x) iterable value")
                 body.append("""
-                static uint32_t \(x)_iterationLength(JSContext* ctx, JSValueConst thisVal) {
+                static uint32_t \(x)_iterationLength(wr::Cx* ctx, JSValueConst thisVal) {
                     auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), "entries");
                     return self.iterationLength(ctx);
                 }
-                static void \(x)_iterationPair(JSContext* ctx, JSValueConst thisVal, uint32_t index, JSValue* key, JSValue* value) {
+                static void \(x)_iterationPair(wr::Cx* ctx, JSValueConst thisVal, uint32_t index, JSValue* key, JSValue* value) {
                     auto& self = wr::thisAs<\(implType)>(ctx, thisVal, \(ns)::k\(x), "entries");
                     auto pair = self.iterationPair(ctx, index);
                     wr::Value k = wr::Value::adopt(ctx, wr::toJS(ctx, pair.first));
@@ -811,7 +811,7 @@ struct CppEmitter {
         source.append(contentsOf: self.enumHelpers())
         source.append(contentsOf: self.unionFunctions)
         for dictionary in self.model.dictionaries {
-            var lines = ["template <> \(ns)::\(dictionary.name) wr::Converter<\(ns)::\(dictionary.name)>::from(JSContext* ctx, JSValueConst v, const wr::ArgInfo& info) {"]
+            var lines = ["template <> \(ns)::\(dictionary.name) wr::Converter<\(ns)::\(dictionary.name)>::from(wr::Cx* ctx, JSValueConst v, const wr::ArgInfo& info) {"]
             lines.append("    \(ns)::\(dictionary.name) result;")
             lines.append("    if (JS_IsUndefined(v) || JS_IsNull(v)) {")
             for member in dictionary.members where member.required {
@@ -829,7 +829,7 @@ struct CppEmitter {
             for member in dictionary.members {
                 let t = try self.cppType(member.type, "\(dictionary.name).\(member.name)")
                 lines.append("    {")
-                lines.append("        wr::Value m = wr::Value::adopt(ctx, wr::checked(ctx, JS_GetPropertyStr(ctx, v, \(cppString(member.name)))));")
+                lines.append("        wr::Value m = wr::Value::adopt(ctx, wr::checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), v, \(cppString(member.name)))));")
                 let conversion = self.checkedConversion(member.type, "wr::convert<\(t)>(ctx, m.get(), info)", "info")
                 if self.isInterfacePointer(t) {
                     lines.append("        if (!JS_IsUndefined(m.get())) { result.\(member.name) = \(conversion); result.\(member.name)_keep = m; }")

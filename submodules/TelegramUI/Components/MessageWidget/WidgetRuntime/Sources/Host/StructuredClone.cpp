@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/StructuredClone.h"
 
 #include <optional>
@@ -30,10 +31,10 @@ constexpr std::string_view kErrorNames[] = {"Error", "EvalError", "RangeError", 
 /// One clone: the memory map from each source object to its copy (references and cycles), and the depth.
 class Cloner {
 public:
-    explicit Cloner(JSContext* ctx)
+    explicit Cloner(Cx* ctx)
         : m_ctx(ctx),
-          m_memory(JSAllocator<std::pair<void* const, Value>>(JS_GetRuntime(ctx))) {
-        Value plain = Value::adopt(ctx, checked(JS_NewObject(ctx)));
+          m_memory(JSAllocator<std::pair<void* const, Value>>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+        Value plain = Value::adopt(ctx, checked(JS_NewObject(wr::qjs::raw(ctx))));
         m_plainClass = JS_GetClassID(plain.get());
     }
 
@@ -61,11 +62,11 @@ public:
         }
         if (JS_IsArray(value)) {
             int64_t length = 0;
-            if (JS_GetLength(m_ctx, value, &length) < 0) {
+            if (JS_GetLength(wr::qjs::raw(m_ctx), value, &length) < 0) {
                 throw Thrown{};
             }
-            Value copy = Value::adopt(m_ctx, checked(JS_NewArray(m_ctx)));
-            if (JS_SetPropertyStr(m_ctx, copy.get(), "length", JS_NewInt64(m_ctx, length)) < 0) {
+            Value copy = Value::adopt(m_ctx, checked(JS_NewArray(wr::qjs::raw(m_ctx))));
+            if (JS_SetPropertyStr(wr::qjs::raw(m_ctx), copy.get(), "length", JS_NewInt64(wr::qjs::raw(m_ctx), length)) < 0) {
                 throw Thrown{};
             }
             this->remember(key, copy);
@@ -77,28 +78,28 @@ public:
         }
         if (JS_IsArrayBuffer(value)) {
             size_t size = 0;
-            const uint8_t* bytes = JS_GetArrayBuffer(m_ctx, &size, value);
+            const uint8_t* bytes = JS_GetArrayBuffer(wr::qjs::raw(m_ctx), &size, value);
             if (!bytes) {
                 // Detached (HTML: a DataCloneError). The engine's own TypeError is not this one's.
                 this->dropException();
                 dataCloneError("A detached ArrayBuffer cannot be cloned.");
             }
-            Value copy = Value::adopt(m_ctx, checked(JS_NewArrayBufferCopy(m_ctx, bytes, size)));
+            Value copy = Value::adopt(m_ctx, checked(JS_NewArrayBufferCopy(wr::qjs::raw(m_ctx), bytes, size)));
             this->remember(key, copy);
             return copy;
         }
         if (const int type = JS_GetTypedArrayType(value); type >= 0) {
             size_t offset = 0, length = 0, elementSize = 1;
-            Value buffer = Value::adopt(m_ctx, checked(JS_GetTypedArrayBuffer(m_ctx, value, &offset, &length, &elementSize)));
+            Value buffer = Value::adopt(m_ctx, checked(JS_GetTypedArrayBuffer(wr::qjs::raw(m_ctx), value, &offset, &length, &elementSize)));
             Value clonedBuffer = this->clone(buffer.get());
-            JSValueConst argv[] = {clonedBuffer.get(), JS_NewInt64(m_ctx, int64_t(offset)),
-                                   JS_NewInt64(m_ctx, int64_t(length / (elementSize ? elementSize : 1)))};
-            Value copy = Value::adopt(m_ctx, checked(JS_NewTypedArray(m_ctx, 3, argv, JSTypedArrayEnum(type))));
+            JSValueConst argv[] = {clonedBuffer.get(), JS_NewInt64(wr::qjs::raw(m_ctx), int64_t(offset)),
+                                   JS_NewInt64(wr::qjs::raw(m_ctx), int64_t(length / (elementSize ? elementSize : 1)))};
+            Value copy = Value::adopt(m_ctx, checked(JS_NewTypedArray(wr::qjs::raw(m_ctx), 3, argv, JSTypedArrayEnum(type))));
             this->remember(key, copy);
             return copy;
         }
         if (JS_GetClassID(value) == m_plainClass) {
-            Value copy = Value::adopt(m_ctx, checked(JS_NewObject(m_ctx)));
+            Value copy = Value::adopt(m_ctx, checked(JS_NewObject(wr::qjs::raw(m_ctx))));
             this->remember(key, copy);
             this->copyProperties(value, copy.get());
             return copy;
@@ -122,7 +123,7 @@ private:
         if (Runtime::from(m_ctx).stopReason() != StopReason::None) {
             throw Thrown{};
         }
-        JS_FreeValue(m_ctx, JS_GetException(m_ctx));
+        JS_FreeValue(wr::qjs::raw(m_ctx), JS_GetException(wr::qjs::raw(m_ctx)));
     }
 
     /// HTML's Map and Set serialization: the entries copied first, so a script a later entry runs (a getter) cannot change
@@ -133,33 +134,33 @@ private:
         using I = Runtime::Intrinsic;
         const Runtime& runtime = Runtime::from(m_ctx);
         JSValueConst undefined = JS_UNDEFINED;
-        Value copy = Value::adopt(m_ctx, checked(JS_CallConstructor(m_ctx, runtime.intrinsic(isMap ? I::MapConstructor : I::SetConstructor), 1, &undefined)));
+        Value copy = Value::adopt(m_ctx, checked(JS_CallConstructor(wr::qjs::raw(m_ctx), runtime.intrinsic(isMap ? I::MapConstructor : I::SetConstructor), 1, &undefined)));
         this->remember(key, copy);
-        Value iterator = Value::adopt(m_ctx, checked(JS_Call(m_ctx, runtime.intrinsic(isMap ? I::MapEntries : I::SetValues), value, 0, nullptr)));
+        Value iterator = Value::adopt(m_ctx, checked(JS_Call(wr::qjs::raw(m_ctx), runtime.intrinsic(isMap ? I::MapEntries : I::SetValues), value, 0, nullptr)));
         JSValueConst next = runtime.intrinsic(isMap ? I::MapIteratorNext : I::SetIteratorNext);
-        Vector<Value> entries{JSAllocator<Value>(JS_GetRuntime(m_ctx))};
+        Vector<Value> entries{JSAllocator<Value>(JS_GetRuntime(wr::qjs::raw(m_ctx)))};
         for (;;) {
-            Value result = Value::adopt(m_ctx, checked(JS_Call(m_ctx, next, iterator.get(), 0, nullptr)));
-            Value done = Value::adopt(m_ctx, checked(JS_GetPropertyStr(m_ctx, result.get(), "done")));
-            if (JS_ToBool(m_ctx, done.get())) {
+            Value result = Value::adopt(m_ctx, checked(JS_Call(wr::qjs::raw(m_ctx), next, iterator.get(), 0, nullptr)));
+            Value done = Value::adopt(m_ctx, checked(JS_GetPropertyStr(wr::qjs::raw(m_ctx), result.get(), "done")));
+            if (JS_ToBool(wr::qjs::raw(m_ctx), done.get())) {
                 break;
             }
-            entries.push_back(Value::adopt(m_ctx, checked(JS_GetPropertyStr(m_ctx, result.get(), "value"))));
+            entries.push_back(Value::adopt(m_ctx, checked(JS_GetPropertyStr(wr::qjs::raw(m_ctx), result.get(), "value"))));
         }
         JSValueConst add = runtime.intrinsic(isMap ? I::MapSet : I::SetAdd);
         for (const Value& entry : entries) {
             if (isMap) {
                 // A fresh [key, value] array the iterator made: its elements are data properties.
-                Value k = Value::adopt(m_ctx, checked(JS_GetPropertyUint32(m_ctx, entry.get(), 0)));
-                Value v = Value::adopt(m_ctx, checked(JS_GetPropertyUint32(m_ctx, entry.get(), 1)));
+                Value k = Value::adopt(m_ctx, checked(JS_GetPropertyUint32(wr::qjs::raw(m_ctx), entry.get(), 0)));
+                Value v = Value::adopt(m_ctx, checked(JS_GetPropertyUint32(wr::qjs::raw(m_ctx), entry.get(), 1)));
                 Value clonedKey = this->clone(k.get());
                 Value clonedValue = this->clone(v.get());
                 JSValueConst argv[] = {clonedKey.get(), clonedValue.get()};
-                Value ignored = Value::adopt(m_ctx, checked(JS_Call(m_ctx, add, copy.get(), 2, argv)));
+                Value ignored = Value::adopt(m_ctx, checked(JS_Call(wr::qjs::raw(m_ctx), add, copy.get(), 2, argv)));
             } else {
                 Value cloned = this->clone(entry.get());
                 JSValueConst argv[] = {cloned.get()};
-                Value ignored = Value::adopt(m_ctx, checked(JS_Call(m_ctx, add, copy.get(), 1, argv)));
+                Value ignored = Value::adopt(m_ctx, checked(JS_Call(wr::qjs::raw(m_ctx), add, copy.get(), 1, argv)));
             }
         }
         return copy;
@@ -170,19 +171,19 @@ private:
     void copyProperties(JSValueConst source, JSValueConst copy) {
         JSPropertyEnum* names = nullptr;
         uint32_t count = 0;
-        if (JS_GetOwnPropertyNames(m_ctx, &names, &count, source, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+        if (JS_GetOwnPropertyNames(wr::qjs::raw(m_ctx), &names, &count, source, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
             throw Thrown{};
         }
         struct Names {
-            JSContext* ctx;
+            Cx* ctx;
             JSPropertyEnum* names;
             uint32_t count;
-            ~Names() { JS_FreePropertyEnum(ctx, names, count); }
+            ~Names() { JS_FreePropertyEnum(wr::qjs::raw(ctx), names, count); }
         } owned{m_ctx, names, count};
         for (uint32_t i = 0; i < count; i++) {
-            Value value = Value::adopt(m_ctx, checked(JS_GetProperty(m_ctx, source, names[i].atom)));
+            Value value = Value::adopt(m_ctx, checked(JS_GetProperty(wr::qjs::raw(m_ctx), source, names[i].atom)));
             Value cloned = this->clone(value.get());
-            if (JS_DefinePropertyValue(m_ctx, copy, names[i].atom, JS_DupValue(m_ctx, cloned.get()), JS_PROP_C_W_E) < 0) {
+            if (JS_DefinePropertyValue(wr::qjs::raw(m_ctx), copy, names[i].atom, JS_DupValue(wr::qjs::raw(m_ctx), cloned.get()), JS_PROP_C_W_E) < 0) {
                 throw Thrown{};
             }
         }
@@ -193,9 +194,9 @@ private:
     /// error constructors format it through a 256-byte buffer, which cut a longer one and stopped at a NUL).
     Value cloneError(void* key, JSValueConst value) {
         std::string name = "Error";
-        Value nameValue = Value::adopt(m_ctx, checked(JS_GetPropertyStr(m_ctx, value, "name")));
+        Value nameValue = Value::adopt(m_ctx, checked(JS_GetPropertyStr(wr::qjs::raw(m_ctx), value, "name")));
         if (JS_IsString(nameValue.get())) {
-            const std::string candidate = String::adopt(m_ctx, JS_DupValue(m_ctx, nameValue.get())).utf8Prefix(32, nullptr);
+            const std::string candidate = String::adopt(m_ctx, JS_DupValue(wr::qjs::raw(m_ctx), nameValue.get())).utf8Prefix(32, nullptr);
             for (std::string_view known : kErrorNames) {
                 if (candidate == known) {
                     name = candidate;
@@ -205,36 +206,36 @@ private:
         std::optional<Value> message;
         Atom messageAtom = Atom::fromUTF8(m_ctx, "message");
         JSPropertyDescriptor descriptor;
-        const int own = JS_GetOwnProperty(m_ctx, &descriptor, value, messageAtom.get());
+        const int own = JS_GetOwnProperty(wr::qjs::raw(m_ctx), &descriptor, value, messageAtom.get());
         if (own < 0) {
             throw Thrown{};
         }
         if (own) {
             Value data = Value::adopt(m_ctx, descriptor.value);
-            JS_FreeValue(m_ctx, descriptor.getter);
-            JS_FreeValue(m_ctx, descriptor.setter);
+            JS_FreeValue(wr::qjs::raw(m_ctx), descriptor.getter);
+            JS_FreeValue(wr::qjs::raw(m_ctx), descriptor.setter);
             if (!(descriptor.flags & JS_PROP_GETSET)) {
-                message = Value::adopt(m_ctx, checked(JS_ToString(m_ctx, data.get())));
+                message = Value::adopt(m_ctx, checked(JS_ToString(wr::qjs::raw(m_ctx), data.get())));
             }
         }
         // The thrower makes an error with the right prototype; EvalError and URIError have none and come back as Error.
         if (name == "TypeError") {
-            JS_ThrowTypeError(m_ctx, "%s", "");
+            JS_ThrowTypeError(wr::qjs::raw(m_ctx), "%s", "");
         } else if (name == "RangeError") {
-            JS_ThrowRangeError(m_ctx, "%s", "");
+            JS_ThrowRangeError(wr::qjs::raw(m_ctx), "%s", "");
         } else if (name == "ReferenceError") {
-            JS_ThrowReferenceError(m_ctx, "%s", "");
+            JS_ThrowReferenceError(wr::qjs::raw(m_ctx), "%s", "");
         } else if (name == "SyntaxError") {
-            JS_ThrowSyntaxError(m_ctx, "%s", "");
+            JS_ThrowSyntaxError(wr::qjs::raw(m_ctx), "%s", "");
         } else {
-            JS_ThrowPlainError(m_ctx, "%s", "");
+            JS_ThrowPlainError(wr::qjs::raw(m_ctx), "%s", "");
         }
-        Value copy = Value::adopt(m_ctx, JS_GetException(m_ctx));
+        Value copy = Value::adopt(m_ctx, JS_GetException(wr::qjs::raw(m_ctx)));
         if (message) {
-            check(m_ctx, JS_DefinePropertyValue(m_ctx, copy.get(), messageAtom.get(), JS_DupValue(m_ctx, message->get()),
+            check(m_ctx, JS_DefinePropertyValue(wr::qjs::raw(m_ctx), copy.get(), messageAtom.get(), JS_DupValue(wr::qjs::raw(m_ctx), message->get()),
                                                 JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
         } else {
-            JS_DeleteProperty(m_ctx, copy.get(), messageAtom.get(), 0);
+            JS_DeleteProperty(wr::qjs::raw(m_ctx), copy.get(), messageAtom.get(), 0);
         }
         this->remember(key, copy);
         return copy;
@@ -242,23 +243,23 @@ private:
 
     Value throughSerializer(JSValueConst value) {
         size_t size = 0;
-        uint8_t* bytes = JS_WriteObject(m_ctx, &size, value, JS_WRITE_OBJ_REFERENCE);
+        uint8_t* bytes = JS_WriteObject(wr::qjs::raw(m_ctx), &size, value, JS_WRITE_OBJ_REFERENCE);
         if (!bytes) {
             if (Runtime::from(m_ctx).stopReason() != StopReason::None) {
                 throw Thrown{};
             }
-            JS_FreeValue(m_ctx, JS_GetException(m_ctx));
+            JS_FreeValue(wr::qjs::raw(m_ctx), JS_GetException(wr::qjs::raw(m_ctx)));
             dataCloneError("The value cannot be cloned.");
         }
         struct Bytes {
-            JSContext* ctx;
+            Cx* ctx;
             uint8_t* bytes;
-            ~Bytes() { js_free(ctx, bytes); }
+            ~Bytes() { js_free(wr::qjs::raw(ctx), bytes); }
         } owned{m_ctx, bytes};
-        return Value::adopt(m_ctx, checked(JS_ReadObject(m_ctx, bytes, size, JS_READ_OBJ_REFERENCE)));
+        return Value::adopt(m_ctx, checked(JS_ReadObject(wr::qjs::raw(m_ctx), bytes, size, JS_READ_OBJ_REFERENCE)));
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     JSClassID m_plainClass = 0;
     size_t m_depth = 0;
     std::unordered_map<void*, Value, std::hash<void*>, std::equal_to<void*>, JSAllocator<std::pair<void* const, Value>>> m_memory;
@@ -266,7 +267,7 @@ private:
 
 } // namespace
 
-Value structuredCloneValue(JSContext* ctx, JSValueConst value) {
+Value structuredCloneValue(Cx* ctx, JSValueConst value) {
     Cloner cloner(ctx);
     return cloner.clone(value);
 }

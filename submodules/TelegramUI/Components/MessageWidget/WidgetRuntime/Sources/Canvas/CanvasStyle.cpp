@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Canvas/CanvasStyle.h"
 
 #include <cmath>
@@ -95,7 +96,7 @@ bool isStretch(const std::string& ident) {
 
 } // namespace
 
-std::optional<Color> parseColor(JSContext* ctx, const String& text) {
+std::optional<Color> parseColor(Cx* ctx, const String& text) {
     std::optional<litehtml::css_token_vector> tokens = css::componentValues(ctx, text);
     if (!tokens) {
         return std::nullopt;
@@ -134,7 +135,7 @@ std::string serializeColor(const Color& c) {
     return buffer;
 }
 
-std::optional<std::string> serializedLength(JSContext* ctx, const String& text) {
+std::optional<std::string> serializedLength(Cx* ctx, const String& text) {
     std::optional<litehtml::css_token_vector> tokens = css::componentValues(ctx, text);
     if (!tokens) {
         return std::nullopt;
@@ -159,7 +160,7 @@ std::optional<std::string> serializedLength(JSContext* ctx, const String& text) 
     return std::nullopt;
 }
 
-std::optional<FontValue> parseFont(JSContext* ctx, const String& text) {
+std::optional<FontValue> parseFont(Cx* ctx, const String& text) {
     std::optional<litehtml::css_token_vector> tokens = css::componentValues(ctx, text);
     if (!tokens) {
         return std::nullopt;

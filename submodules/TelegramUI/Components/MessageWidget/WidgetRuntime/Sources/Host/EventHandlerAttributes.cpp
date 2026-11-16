@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/EventHandlerAttributes.h"
 
 #include <algorithm>
@@ -42,19 +43,19 @@ bool isBodyReflectedGlobalType(const char* type) {
 
 } // namespace
 
-EventHandlerAttributes::EventHandlerAttributes(JSContext* ctx)
+EventHandlerAttributes::EventHandlerAttributes(Cx* ctx)
     : m_ctx(ctx),
       m_dom(DOMState::of(ctx)),
-      m_names(JSAllocator<HandlerName>(JS_GetRuntime(ctx))),
-      m_windowReflecting(JSAllocator<JSAtom>(JS_GetRuntime(ctx))) {
+      m_names(JSAllocator<HandlerName>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_windowReflecting(JSAllocator<JSAtom>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
     // Reserved first, so no push below allocates: once an atom is made, only the registration can still fail.
     m_names.reserve(std::size(kGlobalTypes) + std::size(kWindowTypes));
     m_windowReflecting.reserve(std::size(kBodyReflectedGlobalTypes) + std::size(kWindowTypes));
     auto add = [&](const char* type, bool global) {
         std::string attribute = std::string("on") + type;
-        JSAtom typeAtom = JS_NewAtom(ctx, type);
+        JSAtom typeAtom = JS_NewAtom(wr::qjs::raw(ctx), type);
         bool reflecting = !global || isBodyReflectedGlobalType(type);
-        m_names.push_back(HandlerName{JS_NewAtom(ctx, attribute.c_str()), typeAtom, global, reflecting});
+        m_names.push_back(HandlerName{JS_NewAtom(wr::qjs::raw(ctx), attribute.c_str()), typeAtom, global, reflecting});
         if (reflecting) {
             m_windowReflecting.push_back(typeAtom);
         }
@@ -67,7 +68,7 @@ EventHandlerAttributes::EventHandlerAttributes(JSContext* ctx)
     }
     std::sort(m_names.begin(), m_names.end(), [](const HandlerName& a, const HandlerName& b) { return a.attribute < b.attribute; });
     std::sort(m_windowReflecting.begin(), m_windowReflecting.end());
-    m_error = JS_NewAtom(ctx, "error");
+    m_error = JS_NewAtom(wr::qjs::raw(ctx), "error");
     try {
         m_dom.attributeListeners().push_back(this);
     } catch (...) {
@@ -84,12 +85,12 @@ EventHandlerAttributes::~EventHandlerAttributes() {
 
 void EventHandlerAttributes::releaseAtoms() {
     for (const HandlerName& name : m_names) {
-        JS_FreeAtom(m_ctx, name.attribute);
-        JS_FreeAtom(m_ctx, name.type);
+        JS_FreeAtom(wr::qjs::raw(m_ctx), name.attribute);
+        JS_FreeAtom(wr::qjs::raw(m_ctx), name.type);
     }
     m_names.clear();
     m_windowReflecting.clear();
-    JS_FreeAtom(m_ctx, m_error);
+    JS_FreeAtom(wr::qjs::raw(m_ctx), m_error);
     m_error = JS_ATOM_NULL;
 }
 
@@ -98,12 +99,12 @@ const EventHandlerAttributes::HandlerName* EventHandlerAttributes::lookup(JSAtom
     return it != m_names.end() && it->attribute == attribute ? &*it : nullptr;
 }
 
-bool EventHandlerAttributes::isWindowReflecting(JSContext* ctx, JSAtom type) const {
+bool EventHandlerAttributes::isWindowReflecting(Cx* ctx, JSAtom type) const {
     return std::binary_search(m_windowReflecting.begin(), m_windowReflecting.end(), type);
 }
 
 void EventHandlerAttributes::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
-    JSContext* ctx = m_ctx;
+    Cx* ctx = m_ctx;
     try {
         // "If namespace is not null, or localName is not the name of an event handler content attribute on element,
         // then return."
@@ -138,7 +139,7 @@ void EventHandlerAttributes::attributeChanged(Element& element, JSAtom localName
     }
 }
 
-bool isWindowReflectingEventHandler(JSContext* ctx, JSAtom type) {
+bool isWindowReflectingEventHandler(Cx* ctx, JSAtom type) {
     if (HostState* host = HostState::find(ctx)) {
         return host->eventHandlerAttributes().isWindowReflecting(ctx, type);
     }

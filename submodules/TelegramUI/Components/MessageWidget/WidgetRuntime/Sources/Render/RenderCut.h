@@ -6,6 +6,7 @@
 // DOM as it now is would cut.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -93,7 +94,7 @@ struct RenderCutDiff {
 /// deciding and making nothing. An entry differs when a Rendered node has none, an entry with an element, pieces or a
 /// place in the render input is not Rendered, or a Rendered node's pieces, bytes or units are not its entry's. Throws
 /// Thrown (a conversion at the memory limit), std::bad_alloc or Aborted (a strict cap).
-RenderCutDiff renderCutDiff(JSContext* ctx, WidgetContainer& container, const RenderBuild& published,
+RenderCutDiff renderCutDiff(Cx* ctx, WidgetContainer& container, const RenderBuild& published,
                             const std::unordered_set<const Node*>& wanted, bool all = false);
 
 } // namespace wr

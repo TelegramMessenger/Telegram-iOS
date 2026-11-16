@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Document.h"
 
 #include "Generated/Bindings.h"
@@ -6,13 +7,13 @@
 
 namespace wr {
 
-Document::Document(JSContext* ctx, DocumentKind kind) : Node(ctx, NodeType::Document, nullptr), m_kind(kind) {}
+Document::Document(Cx* ctx, DocumentKind kind) : Node(ctx, NodeType::Document, nullptr), m_kind(kind) {}
 
-Ref<Document> Document::createHTML(JSContext* ctx) {
+Ref<Document> Document::createHTML(Cx* ctx) {
     return create<Document>(ctx, idl::kDocument, ctx, DocumentKind::HTML);
 }
 
-Ref<Document> Document::construct(JSContext* ctx) {
+Ref<Document> Document::construct(Cx* ctx) {
     return create<Document>(ctx, idl::kDocument, ctx, DocumentKind::XML);
 }
 
@@ -39,14 +40,14 @@ void Document::noteChildRemoved(Node& child) {
 }
 
 // HTML: a template contents owner document is its own owner; any other document makes one on first use.
-Document& Document::templateContentsOwner(JSContext* ctx) {
+Document& Document::templateContentsOwner(Cx* ctx) {
     if (m_isTemplateOwner) {
         return *this;
     }
     if (m_templateOwner.isUndefined()) {
         Ref<Document> owner = create<Document>(ctx, idl::kDocument, ctx, m_kind);
         owner->m_isTemplateOwner = true;
-        m_templateOwner.set(JS_GetRuntime(ctx), owner.release());
+        m_templateOwner.set(*this, owner.release());
     }
     return *static_cast<Document*>(payloadOfKnown(m_templateOwner.value));
 }
@@ -55,57 +56,58 @@ HTMLScriptElement* Document::currentScriptElement() const {
     return m_currentScript.isUndefined() ? nullptr : static_cast<HTMLScriptElement*>(payloadOfKnown(m_currentScript.value));
 }
 
-void Document::setCurrentScript(JSContext* ctx, HTMLScriptElement* script) {
-    m_currentScript.set(JS_GetRuntime(ctx), script ? JS_DupValue(ctx, script->object()) : JS_UNDEFINED);
+void Document::setCurrentScript(Cx* ctx, HTMLScriptElement* script) {
+    m_currentScript.set(*this, script ? JS_DupValue(wr::qjs::raw(ctx), script->object()) : JS_UNDEFINED);
 }
 
-void Document::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_templateOwner.mark(rt, mark);
-    m_currentScript.mark(rt, mark);
-    Node::trace(rt, mark);
+void Document::trace(Tracer& t) const {
+    m_templateOwner.mark(t);
+    m_currentScript.mark(t);
+    Node::trace(t);
 }
 
-void Document::dispose(JSRuntime* rt) {
+void Document::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_documentElement = nullptr;
     m_doctype = nullptr;
-    m_templateOwner.clear(rt);
-    m_currentScript.clear(rt);
-    m_url.clear(rt);
-    Node::dispose(rt);
+    m_templateOwner.clear(*this);
+    m_currentScript.clear(*this);
+    m_url.clear(*this);
+    Node::dispose();
 }
 
-String Document::nodeName(JSContext* ctx) {
+String Document::nodeName(Cx* ctx) {
     return String::fromUTF8(ctx, "#document");
 }
 
-void Document::setURL(JSContext* ctx, std::string_view url) {
-    m_url.set(JS_GetRuntime(ctx), String::fromUTF8(ctx, url).toJS(ctx));
+void Document::setURL(Cx* ctx, std::string_view url) {
+    m_url.set(*this, String::fromUTF8(ctx, url).toJS(ctx));
 }
 
-USVString Document::URL(JSContext* ctx) {
+USVString Document::URL(Cx* ctx) {
     if (m_url.isUndefined()) {
         return USVString(String::fromUTF8(ctx, "about:srcdoc"));
     }
-    return USVString(String::adopt(ctx, JS_DupValue(ctx, m_url.value)));
+    return USVString(String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_url.value)));
 }
 
-USVString Document::documentURI(JSContext* ctx) {
+USVString Document::documentURI(Cx* ctx) {
     return this->URL(ctx);
 }
 
-String Document::compatMode(JSContext* ctx) {
+String Document::compatMode(Cx* ctx) {
     return String::fromUTF8(ctx, m_mode == DocumentMode::Quirks ? "BackCompat" : "CSS1Compat");
 }
 
-String Document::characterSet(JSContext* ctx) {
+String Document::characterSet(Cx* ctx) {
     return String::fromUTF8(ctx, "UTF-8");
 }
 
-String Document::contentType(JSContext* ctx) {
+String Document::contentType(Cx* ctx) {
     return String::fromUTF8(ctx, m_kind == DocumentKind::HTML ? "text/html" : "application/xml");
 }
 
-String Document::readyState(JSContext* ctx) {
+String Document::readyState(Cx* ctx) {
     switch (m_readiness) {
     case DocumentReadiness::Loading:
         return String::fromUTF8(ctx, "loading");
@@ -121,7 +123,7 @@ static bool isASCIIAlpha(char16_t c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-bool isValidElementLocalName(JSContext* ctx, const String& name) {
+bool isValidElementLocalName(Cx* ctx, const String& name) {
     uint32_t n = name.length();
     if (n == 0) {
         return false;
@@ -149,7 +151,7 @@ bool isValidElementLocalName(JSContext* ctx, const String& name) {
     return true;
 }
 
-Ref<Element> Document::createElement(JSContext* ctx, String localName, std::variant<String, idl::ElementCreationOptions>) {
+Ref<Element> Document::createElement(Cx* ctx, String localName, std::variant<String, idl::ElementCreationOptions>) {
     if (!isValidElementLocalName(ctx, localName)) {
         throw DOMError{"InvalidCharacterError", "The tag name provided ('" + quotedForMessage(localName) + "') is not a valid name."};
     }
@@ -161,7 +163,7 @@ Ref<Element> Document::createElement(JSContext* ctx, String localName, std::vari
     return createElementNode(ctx, *this, ns, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
 }
 
-Ref<Element> Document::createElementNS(JSContext* ctx, std::optional<String> namespaceURI, String qualifiedName, std::variant<String, idl::ElementCreationOptions>) {
+Ref<Element> Document::createElementNS(Cx* ctx, std::optional<String> namespaceURI, String qualifiedName, std::variant<String, idl::ElementCreationOptions>) {
     // "validate and extract" (DOM).
     Namespace ns = namespaceOf(namespaceURI);
     std::optional<String> prefix;
@@ -200,26 +202,26 @@ Ref<Element> Document::createElementNS(JSContext* ctx, std::optional<String> nam
     return createElementNode(ctx, *this, ns, name.get(), prefixAtom.get(), otherNamespace.get());
 }
 
-Ref<DocumentFragment> Document::createDocumentFragment(JSContext* ctx) {
+Ref<DocumentFragment> Document::createDocumentFragment(Cx* ctx) {
     return create<DocumentFragment>(ctx, idl::kDocumentFragment, ctx, *this);
 }
 
-Ref<Text> Document::createTextNode(JSContext* ctx, String data) {
+Ref<Text> Document::createTextNode(Cx* ctx, String data) {
     return Text::make(ctx, *this, std::move(data));
 }
 
-Ref<Comment> Document::createComment(JSContext* ctx, String data) {
+Ref<Comment> Document::createComment(Cx* ctx, String data) {
     return Comment::make(ctx, *this, std::move(data));
 }
 
-Ref<Node> Document::importNode(JSContext* ctx, Node* node, bool subtree) {
+Ref<Node> Document::importNode(Cx* ctx, Node* node, bool subtree) {
     if (node->type() == NodeType::Document) {
         throw DOMError{"NotSupportedError", "A document cannot be imported."};
     }
     return cloneNodeInto(ctx, *node, *this, subtree);
 }
 
-Node* Document::adoptNode(JSContext* ctx, Node* node) {
+Node* Document::adoptNode(Cx* ctx, Node* node) {
     if (node->type() == NodeType::Document) {
         throw DOMError{"NotSupportedError", "A document cannot be adopted."};
     }
@@ -227,7 +229,7 @@ Node* Document::adoptNode(JSContext* ctx, Node* node) {
     return node;
 }
 
-Ref<Attr> Document::createAttribute(JSContext* ctx, String localName) {
+Ref<Attr> Document::createAttribute(Cx* ctx, String localName) {
     if (!isValidAttributeLocalName(ctx, localName)) {
         throw DOMError{"InvalidCharacterError", "'" + quotedForMessage(localName) + "' is not a valid attribute name."};
     }
@@ -238,18 +240,18 @@ Ref<Attr> Document::createAttribute(JSContext* ctx, String localName) {
     return create<Attr>(ctx, idl::kAttr, ctx, *this, Namespace::None, JS_ATOM_NULL, JS_ATOM_NULL, local.get(), String());
 }
 
-Ref<Attr> Document::createAttributeNS(JSContext* ctx, std::optional<String> namespaceURI, String qualifiedName) {
+Ref<Attr> Document::createAttributeNS(Cx* ctx, std::optional<String> namespaceURI, String qualifiedName) {
     AttributeName name = validateAndExtractAttributeName(ctx, namespaceURI, qualifiedName);
     return create<Attr>(ctx, idl::kAttr, ctx, *this, name.ns, name.otherNamespace.get(), name.prefix.get(), name.localName.get(), String());
 }
 
-Ref<Node> Document::cloneShallow(JSContext* ctx, Document&) {
+Ref<Node> Document::cloneShallow(Cx* ctx, Document&) {
     Ref<Document> copy = create<Document>(ctx, idl::kDocument, ctx, m_kind);
     copy->setMode(m_mode);
     return copy;
 }
 
-EventTarget* Document::getTheParent(JSContext* ctx, Event& event) {
+EventTarget* Document::getTheParent(Cx* ctx, Event& event) {
     DOMState* state = DOMState::find(ctx);
     if (!state || event.typeAtom() == state->name(Name::load)) {
         return nullptr;
@@ -260,11 +262,11 @@ EventTarget* Document::getTheParent(JSContext* ctx, Event& event) {
     return state->windowTarget();
 }
 
-Ref<DocumentFragment> DocumentFragment::construct(JSContext* ctx) {
+Ref<DocumentFragment> DocumentFragment::construct(Cx* ctx) {
     return globalDocument(ctx).createDocumentFragment(ctx);
 }
 
-Ref<Node> DocumentFragment::cloneShallow(JSContext* ctx, Document& document) {
+Ref<Node> DocumentFragment::cloneShallow(Cx* ctx, Document& document) {
     return document.createDocumentFragment(ctx);
 }
 

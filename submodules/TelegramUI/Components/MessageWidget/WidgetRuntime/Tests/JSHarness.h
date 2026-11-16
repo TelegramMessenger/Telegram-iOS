@@ -1,6 +1,7 @@
 // A runtime per test, and checks written in JavaScript.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -142,7 +143,7 @@ public:
     explicit JSEnv(const wr::InterfaceTable& table, wr::Host* host = nullptr);
     ~JSEnv();
     wr::Runtime& runtime() { return *m_runtime; }
-    JSContext* ctx() { return m_runtime->context(); }
+    wr::Cx* ctx() { return m_runtime->context(); }
     /// The completion value as a string, "THROW <Name>: <message>", or "ABORTED" when the script stopped the widget. A
     /// script of its own, as a task is: it starts an operations batch (limit.batch).
     std::string eval(std::string_view code);

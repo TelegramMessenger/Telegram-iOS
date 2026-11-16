@@ -1,4 +1,5 @@
 // End to end through the generator: Tests/IDL/test.webidl → Generated/TestBindings.{h,cpp} → Tests/TestImpl.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/JSHarness.h"
 #include "Tests/TestImpl.h"
 
@@ -266,14 +267,13 @@ WR_TEST(testAnyMembersDefaultToNull) {
 
 WR_TEST(testHeldCallbackMovesWithoutCopying) {
     Env env;
-    JSContext* ctx = env.ctx();
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
     static_assert(!std::is_copy_constructible_v<wr::HeldCallback>);
     static_assert(!std::is_copy_assignable_v<wr::HeldCallback>);
     static_assert(std::is_nothrow_move_constructible_v<wr::HeldCallback>);
     wr::HeldCallback a;
     CHECK(a.empty());
-    a.set(rt, JS_NewObject(ctx));
+    a.set(env.runtime().heap(), JS_NewObject(wr::qjs::raw(ctx)));
     wr::HeldCallback b(std::move(a));
     CHECK(a.empty());
     CHECK(!b.empty());
@@ -282,13 +282,13 @@ WR_TEST(testHeldCallbackMovesWithoutCopying) {
     list.push_back(std::move(b));
     for (int i = 0; i < 20; i++) {
         wr::HeldCallback h;
-        h.set(rt, JS_NewObject(ctx));
+        h.set(env.runtime().heap(), JS_NewObject(wr::qjs::raw(ctx)));
         list.push_back(std::move(h));
     }
     CHECK(b.empty());
     for (wr::HeldCallback& h : list) {
         CHECK(!h.empty());
-        h.clear(rt);
+        h.clear(env.runtime().heap());
     }
 }
 

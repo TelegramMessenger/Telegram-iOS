@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # The message-widget native runtime (docs/message-widgets-native-runtime.md): a
 # C++ DOM whose nodes are QuickJS objects, with bindings generated from WebIDL by //build-system/WidgetIDL. Optimized
@@ -17,8 +18,8 @@ WR_COPTS = [
 
 cc_library(
     name = "WidgetRuntimeSupport",
-    srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp"]),
-    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h"]),
+    srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp", "Sources/Engine/QuickJS/*.cpp"]),
+    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h", "Sources/Engine/*.h", "Sources/Engine/QuickJS/*.h"]),
     includes = ["."],
     copts = WR_COPTS,
     deps = [
@@ -170,13 +171,26 @@ cc_test(
     ],
 )
 
+# One binary, three targets (Tests/wr_test.h's categories): the default cases here, sharded; the cases that compare run
+# times alone (:WidgetRuntimeTimingTests), as tests beside them skew the times; the random-edit oracle
+# (:WidgetRuntimeRandomEditsTests), about 1,200 s of CPU in 8 slices, sharded.
+WIDGET_RUNTIME_TEST_DATA = [
+    "//third-party/widget-sandbox:PaintPolicyFixture",
+    "//third-party/widget-sandbox:ProfileJSON",
+    "//third-party/widget-sandbox:VersionJSON",
+]
+
+WIDGET_RUNTIME_TEST_ENV = {
+    "WR_PAINT_POLICY_JSON": "$(location //third-party/widget-sandbox:PaintPolicyFixture)",
+    "WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)",
+    "WR_VERSION_JSON": "$(location //third-party/widget-sandbox:VersionJSON)",
+}
+
 cc_test(
     name = "WidgetRuntimeTests",
-    # About 250 s on an idle machine (the randomized oracles), past the default 300 s timeout under load.
+    # The default cases: about 260 s of CPU, over 8 shards.
     size = "large",
-    # Alone: testTheRewritesAreLinear compares run times, which other tests running beside it skewed, and beside them
-    # the target took 807 s of large's 900.
-    tags = ["exclusive"],
+    shard_count = 8,
     srcs = glob(["Tests/*Tests.cpp"], exclude = [
         "Tests/BindingTests.cpp",
         "Tests/MeasurementTests.cpp",
@@ -215,21 +229,51 @@ cc_test(
     copts = WR_COPTS,
     # Profile 1's definition, for ProfileTablesTests; the release's versions, for VersionTests; the heavy-box fixture,
     # for PaintPolicyTests.
-    data = [
-        "//third-party/widget-sandbox:PaintPolicyFixture",
-        "//third-party/widget-sandbox:ProfileJSON",
-        "//third-party/widget-sandbox:VersionJSON",
-    ],
-    env = {
-        "WR_PAINT_POLICY_JSON": "$(location //third-party/widget-sandbox:PaintPolicyFixture)",
-        "WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)",
-        "WR_VERSION_JSON": "$(location //third-party/widget-sandbox:VersionJSON)",
-    },
+    data = WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "default"},
     deps = [
         ":WidgetRuntime",
         ":WidgetRuntimeTestSupport",
         # WidgetContainerTests lays fixtures out through litehtml_test::TestContainer as the metrics' oracle.
         "//third-party/twidget:litehtml_test_container",
+    ],
+)
+
+# The cases that compare run times (WR_TEST_IN(timing, …)): alone, as tests running beside them skew the times.
+sh_test(
+    name = "WidgetRuntimeTimingTests",
+    size = "medium",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "timing"},
+    tags = ["exclusive"],
+)
+
+# The random-edit oracle (testRandomEditsMatchARebuild0…7, WR_TEST_IN(randomEdits, …)): each slice a group in 8,
+# one slice a shard.
+sh_test(
+    name = "WidgetRuntimeRandomEditsTests",
+    size = "large",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "randomEdits"},
+    shard_count = 8,
+)
+
+# The QuickJS backend's own tests (the engine layer, docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md):
+# the only tests besides QuickJSAllowed.txt's that may reach QuickJS directly.
+cc_test(
+    name = "WidgetRuntimeQuickJSTests",
+    srcs = glob(["Tests/QuickJS/*Tests.cpp"]) + [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+    ],
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
     ],
 )
 

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Runtime/Runtime.h"
 
 #include <algorithm>
@@ -11,11 +12,11 @@
 
 namespace wr {
 
-JSClassID classIdFor(JSContext* ctx, uint16_t iface) {
+JSClassID classIdFor(Cx* ctx, uint16_t iface) {
     return Runtime::from(ctx).classId(iface);
 }
 
-void noteCreated(JSContext* ctx) {
+void noteCreated(Cx* ctx) {
     Runtime::from(ctx).noteObjectCreated();
 }
 
@@ -35,11 +36,11 @@ RefusingHost g_refusingHost;
 
 } // namespace
 
-void RuntimeExtension::reportException(JSContext* ctx, JSValue exception) {
+void RuntimeExtension::reportException(Cx* ctx, JSValue exception) {
     Runtime::from(ctx).logUncaughtException(ctx, exception);
 }
 
-NativeFrame::NativeFrame(JSContext* ctx) : m_ctx(ctx) {
+NativeFrame::NativeFrame(Cx* ctx) : m_ctx(ctx) {
     Runtime::from(ctx).m_nativeDepth++;
 }
 
@@ -64,7 +65,7 @@ void NativeFrame::leave() {
     }
 }
 
-void defineInstanceMembers(JSContext* ctx, JSValueConst object, uint16_t iface) {
+void defineInstanceMembers(Cx* ctx, JSValueConst object, uint16_t iface) {
     Runtime& runtime = Runtime::from(ctx);
     if (runtime.hasUnforgeableMembers(iface)) {
         runtime.defineUnforgeableMembers(object, iface);
@@ -87,6 +88,7 @@ std::unique_ptr<Runtime> Runtime::create(const Options& options) {
         throw std::bad_alloc();
     }
     JS_SetRuntimeOpaque(r->m_rt, r.get());
+    r->m_heap = std::make_unique<QuickJSHeap>(r->m_rt);
     JS_SetMemoryLimit(r->m_rt, options.memoryLimitBytes);
     // An allocation refused at that limit latches the stop (quickjs-ng change 9).
     JS_SetMemoryLimitFunc(r->m_rt, &Runtime::memoryLimitRefused, r.get());
@@ -160,56 +162,57 @@ std::unique_ptr<Runtime> Runtime::create(const Options& options) {
     if (!r->m_ctx) {
         throw std::bad_alloc();
     }
-    JS_SetContextOpaque(r->m_ctx, r.get());
-    JSContext* ctx = r->m_ctx;
-    JS_SetRandomSeed(ctx, options.randomSeed);
-    r->m_message = JS_NewAtom(ctx, "message");
+    r->m_cx = std::make_unique<QuickJSCx>(*r, r->m_ctx);
+    JS_SetContextOpaque(r->m_ctx, r->m_cx.get());
+    Cx* ctx = r->m_cx.get();
+    JS_SetRandomSeed(wr::qjs::raw(ctx), options.randomSeed);
+    r->m_message = JS_NewAtom(wr::qjs::raw(ctx), "message");
 
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(ctx));
+    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
     {
-        Value symbol = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), "Symbol")));
+        Value symbol = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "Symbol")));
         auto wellKnown = [&](const char* name) {
-            Value s = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, symbol.get(), name)));
-            return JS_ValueToAtom(ctx, s.get());
+            Value s = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), symbol.get(), name)));
+            return JS_ValueToAtom(wr::qjs::raw(ctx), s.get());
         };
         r->m_toStringTag = wellKnown("toStringTag");
         r->m_iterator = wellKnown("iterator");
         r->m_unscopables = wellKnown("unscopables");
-        Value array = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), "Array")));
-        Value arrayProto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, array.get(), "prototype")));
-        r->m_arrayValues = checked(ctx, JS_GetPropertyStr(ctx, arrayProto.get(), "values"));
-        r->m_arrayKeys = checked(ctx, JS_GetPropertyStr(ctx, arrayProto.get(), "keys"));
-        r->m_arrayEntries = checked(ctx, JS_GetPropertyStr(ctx, arrayProto.get(), "entries"));
-        r->m_arrayForEach = checked(ctx, JS_GetPropertyStr(ctx, arrayProto.get(), "forEach"));
+        Value array = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "Array")));
+        Value arrayProto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), array.get(), "prototype")));
+        r->m_arrayValues = checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), arrayProto.get(), "values"));
+        r->m_arrayKeys = checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), arrayProto.get(), "keys"));
+        r->m_arrayEntries = checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), arrayProto.get(), "entries"));
+        r->m_arrayForEach = checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), arrayProto.get(), "forEach"));
         // %IteratorPrototype%: the prototype of %ArrayIteratorPrototype%.
-        Value empty = Value::adopt(ctx, checked(ctx, JS_NewArray(ctx)));
-        Value arrayIterator = Value::adopt(ctx, checked(ctx, JS_Call(ctx, r->m_arrayValues, empty.get(), 0, nullptr)));
-        Value arrayIteratorProto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(ctx, arrayIterator.get())));
-        r->m_iteratorPrototype = checked(ctx, JS_GetPrototype(ctx, arrayIteratorProto.get()));
+        Value empty = Value::adopt(ctx, checked(ctx, JS_NewArray(wr::qjs::raw(ctx))));
+        Value arrayIterator = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), r->m_arrayValues, empty.get(), 0, nullptr)));
+        Value arrayIteratorProto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(wr::qjs::raw(ctx), arrayIterator.get())));
+        r->m_iteratorPrototype = checked(ctx, JS_GetPrototype(wr::qjs::raw(ctx), arrayIteratorProto.get()));
 
         using I = Intrinsic;
         r->m_intrinsics.fill(JS_UNDEFINED);
         auto prototypeOf = [&](const char* name, I constructor) {
-            Value c = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), name)));
+            Value c = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name)));
             if (constructor != I::Count) {
-                r->m_intrinsics[size_t(constructor)] = JS_DupValue(ctx, c.get());
+                r->m_intrinsics[size_t(constructor)] = JS_DupValue(wr::qjs::raw(ctx), c.get());
             }
-            return Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, c.get(), "prototype")));
+            return Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), c.get(), "prototype")));
         };
         auto take = [&](I which, JSValueConst object, const char* name) {
-            r->m_intrinsics[size_t(which)] = checked(ctx, JS_GetPropertyStr(ctx, object, name));
+            r->m_intrinsics[size_t(which)] = checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), object, name));
         };
         auto takeGetter = [&](I which, JSValueConst proto, const char* name) {
-            JSAtom atom = JS_NewAtom(ctx, name);
+            JSAtom atom = JS_NewAtom(wr::qjs::raw(ctx), name);
             JSPropertyDescriptor descriptor;
-            const int own = JS_GetOwnProperty(ctx, &descriptor, proto, atom);
-            JS_FreeAtom(ctx, atom);
+            const int own = JS_GetOwnProperty(wr::qjs::raw(ctx), &descriptor, proto, atom);
+            JS_FreeAtom(wr::qjs::raw(ctx), atom);
             check(ctx, own);
             if (!own) {
                 throw std::logic_error(std::string("the engine has no accessor DataView.prototype.") + name);
             }
-            JS_FreeValue(ctx, descriptor.value);
-            JS_FreeValue(ctx, descriptor.setter);
+            JS_FreeValue(wr::qjs::raw(ctx), descriptor.value);
+            JS_FreeValue(wr::qjs::raw(ctx), descriptor.setter);
             r->m_intrinsics[size_t(which)] = descriptor.getter;
         };
         Value dataViewProto = prototypeOf("DataView", I::Count);
@@ -219,9 +222,9 @@ std::unique_ptr<Runtime> Runtime::create(const Options& options) {
         // A collection's iterator `next`: the prototype of an iterator made from an empty one.
         auto takeIteratorNext = [&](I which, I constructor, I method) {
             JSValueConst undefined = JS_UNDEFINED;
-            Value empty = Value::adopt(ctx, checked(ctx, JS_CallConstructor(ctx, r->m_intrinsics[size_t(constructor)], 1, &undefined)));
-            Value iterator = Value::adopt(ctx, checked(ctx, JS_Call(ctx, r->m_intrinsics[size_t(method)], empty.get(), 0, nullptr)));
-            Value iteratorProto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(ctx, iterator.get())));
+            Value empty = Value::adopt(ctx, checked(ctx, JS_CallConstructor(wr::qjs::raw(ctx), r->m_intrinsics[size_t(constructor)], 1, &undefined)));
+            Value iterator = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), r->m_intrinsics[size_t(method)], empty.get(), 0, nullptr)));
+            Value iteratorProto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(wr::qjs::raw(ctx), iterator.get())));
             take(which, iteratorProto.get(), "next");
         };
         Value mapProto = prototypeOf("Map", I::MapConstructor);
@@ -237,16 +240,16 @@ std::unique_ptr<Runtime> Runtime::create(const Options& options) {
         take(I::DateGetTime, prototypeOf("Date", I::Count).get(), "getTime");
     }
     for (uint16_t i = 0; i < table.reflectedCount; i++) {
-        r->m_reflectedAtoms.push_back(JS_NewAtom(ctx, table.reflectedNames[i]));
+        r->m_reflectedAtoms.push_back(JS_NewAtom(wr::qjs::raw(ctx), table.reflectedNames[i]));
     }
     // One auto-init entry per exposed interface (quickjs-ng change 3): nothing is built until a script uses it.
     for (uint16_t i = 0; i < table.count; i++) {
         if (!table.interfaces[i].exposed) {
             continue;
         }
-        JSAtom name = JS_NewAtom(ctx, table.interfaces[i].name);
-        int status = JS_DefineHostAutoInitProperty(ctx, global.get(), name, reinterpret_cast<void*>(uintptr_t(i) + 1), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-        JS_FreeAtom(ctx, name);
+        JSAtom name = JS_NewAtom(wr::qjs::raw(ctx), table.interfaces[i].name);
+        int status = JS_DefineHostAutoInitProperty(wr::qjs::raw(ctx), global.get(), name, reinterpret_cast<void*>(uintptr_t(i) + 1), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        JS_FreeAtom(wr::qjs::raw(ctx), name);
         check(ctx, status);
     }
     return r;
@@ -320,13 +323,13 @@ JSValueConst Runtime::prototype(uint16_t iface) {
 }
 
 void Runtime::setGlobal(const char* name, JSValue value) {
-    Value global = Value::adopt(m_ctx, JS_GetGlobalObject(m_ctx));
-    check(m_ctx, JS_DefinePropertyValueStr(m_ctx, global.get(), name, value, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+    Value global = Value::adopt(m_cx.get(), JS_GetGlobalObject(m_ctx));
+    check(m_cx.get(), JS_DefinePropertyValueStr(m_ctx, global.get(), name, value, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
 }
 
 void Runtime::setFixedGlobal(const char* name, JSValue value) {
-    Value global = Value::adopt(m_ctx, JS_GetGlobalObject(m_ctx));
-    check(m_ctx, JS_DefinePropertyValueStr(m_ctx, global.get(), name, value, 0));
+    Value global = Value::adopt(m_cx.get(), JS_GetGlobalObject(m_ctx));
+    check(m_cx.get(), JS_DefinePropertyValueStr(m_ctx, global.get(), name, value, 0));
 }
 
 std::string Runtime::evaluateToString(std::string_view code, const char* filename, bool* threw) {
@@ -362,22 +365,22 @@ std::string Runtime::evaluateToString(std::string_view code, const char* filenam
     // The conversion runs a toString, whose polls can stop the widget too.
     this->throwIfStopped();
     // An Aborted from the cleanup hook (the checkpoint stopped the widget) propagates: HostEnv::eval reads it.
-    this->runCleanupIfOutermost(m_ctx);
+    this->runCleanupIfOutermost(m_cx.get());
     return out;
 }
 
 void Runtime::defineLazyGlobal(const char* name, LazyGlobal make) {
     m_lazyGlobals.push_back(make);
-    Value global = Value::adopt(m_ctx, JS_GetGlobalObject(m_ctx));
+    Value global = Value::adopt(m_cx.get(), JS_GetGlobalObject(m_ctx));
     JSAtom atom = JS_NewAtom(m_ctx, name);
     const int status = JS_DefineHostAutoInitProperty(m_ctx, global.get(), atom,
                                                      reinterpret_cast<void*>(kLazyGlobalTag | (m_lazyGlobals.size() - 1)),
                                                      JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
     JS_FreeAtom(m_ctx, atom);
-    check(m_ctx, status);
+    check(m_cx.get(), status);
 }
 
-JSValue Runtime::hostAutoInit(JSContext* ctx, JSValueConst obj, JSAtom prop, void* opaque) {
+JSValue Runtime::hostAutoInit(JSContext* jsctx, JSValueConst obj, JSAtom prop, void* opaque) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     Runtime& runtime = from(ctx);
     uintptr_t code = reinterpret_cast<uintptr_t>(opaque);
     try {
@@ -388,17 +391,17 @@ JSValue Runtime::hostAutoInit(JSContext* ctx, JSValueConst obj, JSAtom prop, voi
             // A [Global] interface's operation (installGlobalMembers): its shared function.
             uint16_t iface = uint16_t((code >> 16) & 0x7FFF);
             uint16_t member = uint16_t(code & 0xFFFF);
-            return JS_DupValue(ctx, runtime.memberFunction(iface, member, false));
+            return JS_DupValue(wr::qjs::raw(ctx), runtime.memberFunction(iface, member, false));
         }
         uint16_t iface = uint16_t(code - 1);
         runtime.materialize(iface);
-        return JS_DupValue(ctx, runtime.m_interfaceObjects[iface]);
+        return JS_DupValue(wr::qjs::raw(ctx), runtime.m_interfaceObjects[iface]);
     } catch (...) {
         return rethrowAsJS(ctx);
     }
 }
 
-JSValue Runtime::classProtoInit(JSContext* ctx, JSClassID classId) {
+JSValue Runtime::classProtoInit(JSContext* jsctx, JSClassID classId) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     Runtime& runtime = from(ctx);
     if (classId < runtime.m_firstClassId || classId >= runtime.m_firstClassId + runtime.m_table->count) {
         return JS_NULL;
@@ -409,7 +412,7 @@ JSValue Runtime::classProtoInit(JSContext* ctx, JSClassID classId) {
     } catch (...) {
         return rethrowAsJS(ctx);
     }
-    return JS_DupValue(ctx, runtime.m_prototypes[iface]);
+    return JS_DupValue(wr::qjs::raw(ctx), runtime.m_prototypes[iface]);
 }
 
 namespace {
@@ -424,7 +427,7 @@ std::string wholeMs(double ms) {
 
 } // namespace
 
-int Runtime::interrupt(JSContext* ctx, void* opaque) {
+int Runtime::interrupt(JSContext* jsctx, void* opaque) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     auto* runtime = static_cast<Runtime*>(opaque);
     if (runtime->m_stopReason != StopReason::None) {
         return 1;
@@ -614,9 +617,9 @@ Runtime::ScriptScope::~ScriptScope() {
     }
 }
 
-char* Runtime::refuseModule(JSContext* ctx, const char* baseName, const char* name, void* opaque) noexcept {
+char* Runtime::refuseModule(JSContext* jsctx, const char* baseName, const char* name, void* opaque) noexcept { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     static_cast<Runtime*>(opaque)->m_refusedImports++;
-    JS_ThrowReferenceError(ctx, "could not load module '%.200s'", name);
+    JS_ThrowReferenceError(wr::qjs::raw(ctx), "could not load module '%.200s'", name);
     return nullptr;
 }
 
@@ -651,15 +654,15 @@ void Runtime::throwIfStopped() const {
     }
 }
 
-bool Runtime::isOutOfMemory(JSContext* ctx, JSValueConst exception) const {
+bool Runtime::isOutOfMemory(Cx* ctx, JSValueConst exception) const {
     if (!JS_IsError(exception)) {
         return false;
     }
     JSPropertyDescriptor desc;
-    int has = JS_GetOwnProperty(ctx, &desc, exception, m_message);
+    int has = JS_GetOwnProperty(wr::qjs::raw(ctx), &desc, exception, m_message);
     if (has < 0) {
         // Even reading its own property failed: memory is gone.
-        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
         return true;
     }
     if (has == 0) {
@@ -672,13 +675,13 @@ bool Runtime::isOutOfMemory(JSContext* ctx, JSValueConst exception) const {
         view.length == sizeof(kText) - 1) {
         outOfMemory = std::memcmp(view.latin1, kText, sizeof(kText) - 1) == 0;
     }
-    JS_FreeValue(ctx, desc.value);
-    JS_FreeValue(ctx, desc.getter);
-    JS_FreeValue(ctx, desc.setter);
+    JS_FreeValue(wr::qjs::raw(ctx), desc.value);
+    JS_FreeValue(wr::qjs::raw(ctx), desc.getter);
+    JS_FreeValue(wr::qjs::raw(ctx), desc.setter);
     return outOfMemory;
 }
 
-StopReason Runtime::classifyFatal(JSContext* ctx, JSValueConst exception) const {
+StopReason Runtime::classifyFatal(Cx* ctx, JSValueConst exception) const {
     if (m_stopReason != StopReason::None) {
         return m_stopReason;
     }
@@ -692,7 +695,7 @@ StopReason Runtime::classifyFatal(JSContext* ctx, JSValueConst exception) const 
     return StopReason::Internal;
 }
 
-void Runtime::throwIfFatal(JSContext* ctx, JSValueConst exception) {
+void Runtime::throwIfFatal(Cx* ctx, JSValueConst exception) {
     StopReason reason = this->classifyFatal(ctx, exception);
     if (reason != StopReason::None) {
         this->stop(reason);
@@ -700,8 +703,8 @@ void Runtime::throwIfFatal(JSContext* ctx, JSValueConst exception) {
     }
 }
 
-void Runtime::abortWithPendingException(JSContext* ctx) {
-    Value exception = Value::adopt(ctx, JS_GetException(ctx));
+void Runtime::abortWithPendingException(Cx* ctx) {
+    Value exception = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
     StopReason reason = this->classifyFatal(ctx, exception.get());
     // A stop comes here (the interrupt latched its reason), and so does a Thrown that
     // abortForCaughtException caught on a path that may only abort. A catchable exception there is a failure of our
@@ -710,7 +713,7 @@ void Runtime::abortWithPendingException(JSContext* ctx) {
     throw Aborted{};
 }
 
-void Runtime::abortForCaughtException(JSContext* ctx) {
+void Runtime::abortForCaughtException(Cx* ctx) {
     try {
         throw;
     } catch (const Aborted&) {
@@ -725,7 +728,7 @@ void Runtime::abortForCaughtException(JSContext* ctx) {
     throw Aborted{};
 }
 
-void Runtime::runCleanupIfOutermost(JSContext* ctx) {
+void Runtime::runCleanupIfOutermost(Cx* ctx) {
     if (m_scriptDepth != 0 || m_inCleanup || m_stopReason != StopReason::None) {
         return;
     }
@@ -745,11 +748,11 @@ void Runtime::runCleanupIfOutermost(JSContext* ctx) {
     }
 }
 
-CallResult Runtime::leaveScript(JSContext* ctx, JSValue result) {
+CallResult Runtime::leaveScript(Cx* ctx, JSValue result) {
     m_scriptDepth--;
     if (JS_IsException(result)) {
         // Owned from here: an Aborted from the fatal check or the cleanup releases it on the way out.
-        Value thrown = Value::adopt(ctx, JS_GetException(ctx));
+        Value thrown = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         this->throwIfFatal(ctx, thrown.get());
         this->runCleanupIfOutermost(ctx);
         return CallResult{CallStatus::Threw, std::move(thrown)};
@@ -763,7 +766,7 @@ CallResult Runtime::leaveScript(JSContext* ctx, JSValue result) {
 }
 
 bool Runtime::runScript(std::string_view source, const char* filename, bool isModule) {
-    JSContext* ctx = m_ctx;
+    Cx* ctx = m_cx.get();
     // Ruling 6: the script starts at native depth 0, so its binding calls are outermost again.
     ScriptBoundary boundary(*this);
     this->throwIfStopped();
@@ -774,14 +777,14 @@ bool Runtime::runScript(std::string_view source, const char* filename, bool isMo
         this->abortForCaughtException(ctx);
     }
     m_scriptDepth++;
-    JSValue result = JS_Eval(ctx, text.c_str(), text.size(), filename, isModule ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+    JSValue result = JS_Eval(wr::qjs::raw(ctx), text.c_str(), text.size(), filename, isModule ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
     bool completed = true;
     if (JS_IsException(result)) {
         // HTML "run a classic script": the exception is reported while the script is still on the stack (listeners the
         // report runs are nested), and only then cleaned up. A fatal one aborts instead, and so does a C++ failure in
         // the report.
         try {
-            Value exception = Value::adopt(ctx, JS_GetException(ctx));
+            Value exception = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
             this->throwIfFatal(ctx, exception.get());
             this->reportException(ctx, exception.release());
         } catch (...) {
@@ -789,14 +792,14 @@ bool Runtime::runScript(std::string_view source, const char* filename, bool isMo
             this->abortForCaughtException(ctx);
         }
         completed = false;
-    } else if (isModule && JS_IsPromise(result) && JS_PromiseState(ctx, result) == JS_PROMISE_REJECTED) {
+    } else if (isModule && JS_IsPromise(result) && JS_PromiseState(wr::qjs::raw(ctx), result) == JS_PROMISE_REJECTED) {
         // HTML "run a module script": a throw in the module's body rejected its evaluation promise. The promise is
         // handled first (the rejection tracker drops it from its about-to-be-notified list: no allocation, no script),
         // then its reason goes the exception's way: the fatal check, then the report.
         try {
             Value promise = Value::adopt(ctx, result);
-            JS_PromiseMarkAsHandled(ctx, promise.get());
-            Value reason = Value::adopt(ctx, JS_PromiseResult(ctx, promise.get()));
+            JS_PromiseMarkAsHandled(wr::qjs::raw(ctx), promise.get());
+            Value reason = Value::adopt(ctx, JS_PromiseResult(wr::qjs::raw(ctx), promise.get()));
             this->throwIfFatal(ctx, reason.get());
             this->reportException(ctx, reason.release());
         } catch (...) {
@@ -808,7 +811,7 @@ bool Runtime::runScript(std::string_view source, const char* filename, bool isMo
         // A classic script's completion value, or a module's fulfilled (or still pending) evaluation promise: a
         // pending one that rejects later is an ordinary promise rejection, which Task 9 tracks (unhandledrejection, not
         // HTML's report).
-        JS_FreeValue(ctx, result);
+        JS_FreeValue(wr::qjs::raw(ctx), result);
     }
     m_scriptDepth--;
     // A script can complete on a runtime it stopped: QuickJS turns some exceptions, the stop's included, into a
@@ -819,7 +822,7 @@ bool Runtime::runScript(std::string_view source, const char* filename, bool isMo
     return completed;
 }
 
-void Runtime::reportException(JSContext* ctx, JSValue exception) {
+void Runtime::reportException(Cx* ctx, JSValue exception) {
     if (RuntimeExtension* host = this->extension(ExtensionSlot::Host)) {
         host->reportException(ctx, exception);
     } else {
@@ -827,7 +830,7 @@ void Runtime::reportException(JSContext* ctx, JSValue exception) {
     }
 }
 
-void Runtime::logUncaughtException(JSContext* ctx, JSValue exception) {
+void Runtime::logUncaughtException(Cx* ctx, JSValue exception) {
     Value owned = Value::adopt(ctx, exception);
     // ToString can run a script's own toString: at a safe point, counted as script (ConversionScope: no cleanup runs
     // inside it), and a stop it hits still stops the widget. Only the diagnostic's 4,000 bytes are converted to UTF-8.
@@ -836,9 +839,9 @@ void Runtime::logUncaughtException(JSContext* ctx, JSValue exception) {
         // A thrown rope: JS_ToString flattens it, a copy of all of it, which QuickJS counts toward the memory limit as
         // it allocates (as it does a rope an object's toString returns, in every conversion).
         ConversionScope conversion(*this);
-        text = String::adopt(ctx, checked(ctx, JS_ToString(ctx, owned.get())));
+        text = String::adopt(ctx, checked(ctx, JS_ToString(wr::qjs::raw(ctx), owned.get())));
     } catch (const Thrown&) {
-        Value failure = Value::adopt(ctx, JS_GetException(ctx));
+        Value failure = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         this->throwIfFatal(ctx, failure.get());
     }
     if (!text) {

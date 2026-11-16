@@ -23,10 +23,10 @@ final class EmitterTests: XCTestCase {
         XCTAssertTrue(out.header.contains("inline constexpr uint16_t kSample = 1;"))
         XCTAssertTrue(out.header.contains("extern const wr::InterfaceTable kTable;"))
         XCTAssertTrue(out.header.contains("template <> struct wr::InterfaceIndexOf<wr::testidl::Sample> { static constexpr uint16_t value = wr::testidl::kSample; };"), out.header)
-        XCTAssertTrue(out.source.contains("static JSValue Sample_get_count(JSContext* ctx, JSValueConst thisVal)"))
-        XCTAssertTrue(out.source.contains("static JSValue Sample_set_label(JSContext* ctx, JSValueConst thisVal, JSValueConst value)"))
+        XCTAssertTrue(out.source.contains("static JSValue Sample_get_count(JSContext* jsctx, JSValueConst thisVal)"))
+        XCTAssertTrue(out.source.contains("static JSValue Sample_set_label(JSContext* jsctx, JSValueConst thisVal, JSValueConst value)"))
         XCTAssertTrue(out.source.contains("self.setLabel(ctx, wr::convert<std::optional<wr::String>>(ctx, value, wr::ArgInfo{\"Sample\", \"label\", 0}));"), out.source)
-        XCTAssertTrue(out.source.contains("static JSValue Sample_find(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv)"))
+        XCTAssertTrue(out.source.contains("static JSValue Sample_find(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv)"))
         XCTAssertTrue(out.source.contains("argc > 1 && !JS_IsUndefined(argv[1]) ? wr::convert<bool>(ctx, argv[1], wr::ArgInfo{\"Sample\", \"find\", 1}) : false"), out.source)
         XCTAssertTrue(out.source.contains("wr::testidl::Sample::half(ctx, "), out.source)
         XCTAssertTrue(out.source.contains("{\"ONE\", wr::MemberKind::Constant"), out.source)
@@ -105,7 +105,7 @@ final class EmitterTests: XCTestCase {
           boolean toggle(DOMString token, optional boolean force);
         };
         """)
-        XCTAssertTrue(out.source.contains("JS_SetPropertyStr(ctx, target, \"value\", JS_DupValue(ctx, value))"), out.source)
+        XCTAssertTrue(out.source.contains("JS_SetPropertyStr(wr::qjs::raw(ctx), target, \"value\", JS_DupValue(wr::qjs::raw(ctx), value))"), out.source)
         XCTAssertTrue(out.source.contains("Sample_set_list"), out.source)
         XCTAssertTrue(out.source.contains("self.names(ctx)"), out.source)
         XCTAssertTrue(out.source.contains("std::optional<bool>(wr::convert<bool>(ctx, argv[1], "), out.source)

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/CSSAnimationRules.h"
 
 #include <algorithm>
@@ -98,7 +99,7 @@ std::vector<std::string> tokens(const std::string& item) {
     return out;
 }
 
-bool isEasing(JSContext* ctx, std::string_view text) { return parseEasing(ctx, text) != nullptr; }
+bool isEasing(Cx* ctx, std::string_view text) { return parseEasing(ctx, text) != nullptr; }
 
 } // namespace
 
@@ -180,7 +181,7 @@ std::optional<double> parseTimeMs(std::string_view raw) {
 namespace {
 
 /// One @keyframes rule: `body` is its block's text, the keyframe rules.
-void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::string_view body, CSSKeyframesRules& into) {
+void addKeyframesRule(Cx* ctx, JSRuntime* rt, std::string name, std::string_view body, CSSKeyframesRules& into) {
     {
         auto frames = std::allocate_shared<CSSKeyframesRule>(JSAllocator<CSSKeyframesRule>(rt), JSAllocator<CSSKeyframe>(rt));
         size_t p = 0;
@@ -233,7 +234,7 @@ void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::stri
 /// are the ones litehtml's container hooks give the same rules, so an animation can name only a rule the renderer kept.
 /// Keyframes inside a kept @media apply whether it matches now or not (plan OP5). Recursion is bounded by litehtml's
 /// component nesting (twidget edit 14).
-void collectKeyframes(JSContext* ctx, JSRuntime* rt, const litehtml::raw_rule::vector& rules, CSSKeyframesRules& into) {
+void collectKeyframes(Cx* ctx, JSRuntime* rt, const litehtml::raw_rule::vector& rules, CSSKeyframesRules& into) {
     for (const litehtml::raw_rule::ptr& rule : rules) {
         if (rule->type != litehtml::raw_rule::at || rule->block.type != litehtml::CURLY_BLOCK) {
             continue;
@@ -262,12 +263,12 @@ void collectKeyframes(JSContext* ctx, JSRuntime* rt, const litehtml::raw_rule::v
 
 } // namespace
 
-void parseKeyframesRules(JSContext* ctx, std::string_view sheet, CSSKeyframesRules& into) {
-    collectKeyframes(ctx, JS_GetRuntime(ctx), litehtml::css_parser::parse_stylesheet(std::string(sheet), true), into);
+void parseKeyframesRules(Cx* ctx, std::string_view sheet, CSSKeyframesRules& into) {
+    collectKeyframes(ctx, JS_GetRuntime(wr::qjs::raw(ctx)), litehtml::css_parser::parse_stylesheet(std::string(sheet), true), into);
 }
 
-Vector<Keyframe> keyframesFor(JSContext* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<Keyframe> keyframesFor(Cx* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Vector<Keyframe> frames{JSAllocator<Keyframe>(rt)};
     frames.reserve(rule.size());
     for (const CSSKeyframe& source : rule) {
@@ -305,14 +306,14 @@ EffectTiming animationTiming(const CSSAnimationSpec& spec) {
     return timing;
 }
 
-std::shared_ptr<const Easing> specEasing(JSContext* ctx, std::string_view text) {
+std::shared_ptr<const Easing> specEasing(Cx* ctx, std::string_view text) {
     if (std::shared_ptr<const Easing> easing = parseEasing(ctx, text)) {
         return easing;
     }
     return parseEasing(ctx, "ease");
 }
 
-std::vector<CSSAnimationSpec> animationSpecs(JSContext* ctx, const DeclaredLookup& declared) {
+std::vector<CSSAnimationSpec> animationSpecs(Cx* ctx, const DeclaredLookup& declared) {
     std::vector<CSSAnimationSpec> specs;
     const std::string shorthand = declared("animation");
     for (const std::string& item : listItems(shorthand)) {
@@ -378,7 +379,7 @@ std::vector<CSSAnimationSpec> animationSpecs(JSContext* ctx, const DeclaredLooku
     return specs;
 }
 
-std::vector<CSSTransitionSpec> transitionSpecs(JSContext* ctx, const DeclaredLookup& declared) {
+std::vector<CSSTransitionSpec> transitionSpecs(Cx* ctx, const DeclaredLookup& declared) {
     std::vector<CSSTransitionSpec> specs;
     const std::string shorthand = declared("transition");
     for (const std::string& item : listItems(shorthand)) {

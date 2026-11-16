@@ -1,4 +1,5 @@
 // Event handler IDL attributes and inline on* content attributes (M1b plan, Task 12).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -313,9 +314,9 @@ enum class ChangeOutcome { Completed, StoppedInTheListener, StoppedOutside, Esca
 template <class F>
 ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     JSRuntime* rt = env.runtime().jsRuntime();
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
+    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
     auto objects = [&] {
         JSMemoryUsage usage;
         JS_ComputeMemoryUsage(rt, &usage);
@@ -324,8 +325,8 @@ ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
     auto dropAndCollect = [&] {
         // Plain data properties of the global (made by assignment): setting them runs no script, so a stopped runtime
         // allows it.
-        JS_SetPropertyStr(ctx, global.get(), "d", JS_UNDEFINED);
-        JS_SetPropertyStr(ctx, global.get(), "f", JS_UNDEFINED);
+        JS_SetPropertyStr(wr::qjs::raw(ctx), global.get(), "d", JS_UNDEFINED);
+        JS_SetPropertyStr(wr::qjs::raw(ctx), global.get(), "f", JS_UNDEFINED);
         JS_RunGC(rt);
         return objects();
     };
@@ -335,8 +336,8 @@ ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
     env.eval(setup);
     ChangeOutcome outcome = ChangeOutcome::Completed;
     {
-        wr::Value d = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), "d"));
-        wr::Value f = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), "f"));
+        wr::Value d = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "d"));
+        wr::Value f = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "f"));
         wr::Element& element = *wr::unwrap<wr::Element>(ctx, d.get(), wr::idl::kElement);
         // Everything the change reads is made before the limit is set.
         wr::Atom onclick = wr::Atom::fromUTF8(ctx, "onclick");
@@ -351,12 +352,12 @@ ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
         } catch (const wr::Aborted&) {
             outcome = ChangeOutcome::StoppedInTheListener;
         } catch (const wr::Thrown&) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
             outcome = ChangeOutcome::StoppedOutside;
         } catch (const std::bad_alloc&) {
             outcome = ChangeOutcome::StoppedOutside;
         } catch (...) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
             outcome = ChangeOutcome::Escaped;
         }
         JS_SetMemoryLimit(rt, wr::Runtime::Options().memoryLimitBytes);
@@ -407,12 +408,12 @@ void sweepMemory(const char* what, bool listener, F&& change) {
 // once. The IDL setter is swept the same way. Removing or clearing a handler allocates nothing in the widget's heap, so
 // no refusal reaches those paths.
 WR_TEST(testARefusalInsideAHandlerChangeIsFinal) {
-    sweepMemory("setting the content attribute", true, [](JSContext* ctx, wr::Element& d, JSAtom onclick, JSAtom, const wr::String& body, JSValueConst, bool setup) {
+    sweepMemory("setting the content attribute", true, [](wr::Cx* ctx, wr::Element& d, JSAtom onclick, JSAtom, const wr::String& body, JSValueConst, bool setup) {
         if (!setup) {
             d.setAttributeValue(ctx, onclick, body);
         }
     });
-    sweepMemory("setting the IDL attribute", false, [](JSContext* ctx, wr::Element& d, JSAtom, JSAtom click, const wr::String&, JSValueConst f, bool setup) {
+    sweepMemory("setting the IDL attribute", false, [](wr::Cx* ctx, wr::Element& d, JSAtom, JSAtom click, const wr::String&, JSValueConst f, bool setup) {
         if (!setup) {
             wr::setEventHandler(ctx, d, click, f);
         }

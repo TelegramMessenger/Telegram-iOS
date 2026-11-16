@@ -3,6 +3,7 @@
 // runs, checks JSON. This converter gives the twin exactly what decides the shim's answer.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <optional>
 
 #include "quickjs.h"
@@ -23,6 +24,6 @@ namespace wr {
 /// (5), an array whose `length` or iterator gives fewer than 1 or more than 255 values (a transaction's messages), a
 /// string longer than 65,536 UTF-16 code units.
 /// Throws Thrown when script the conversion runs throws.
-std::optional<twidget::Json> walletArgumentJson(JSContext* ctx, JSValueConst value);
+std::optional<twidget::Json> walletArgumentJson(Cx* ctx, JSValueConst value);
 
 } // namespace wr

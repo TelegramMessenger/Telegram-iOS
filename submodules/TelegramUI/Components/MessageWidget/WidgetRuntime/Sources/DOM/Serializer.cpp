@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Serializer.h"
 
 #include <string_view>
@@ -13,8 +14,8 @@ namespace {
 /// (nodes, attribute entries) stay valid.
 class Serializer {
 public:
-    explicit Serializer(JSContext* ctx)
-        : m_ctx(ctx), m_state(DOMState::of(ctx)), m_out(JSAllocator<char16_t>(JS_GetRuntime(ctx))), m_stack(JSAllocator<Frame>(JS_GetRuntime(ctx))) {}
+    explicit Serializer(Cx* ctx)
+        : m_ctx(ctx), m_state(DOMState::of(ctx)), m_out(JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_stack(JSAllocator<Frame>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
 
     void children(Node& node) {
         // Step 1: a void element serializes as nothing, whatever children script gave it.
@@ -99,7 +100,7 @@ private:
                 this->unit(' ');
                 this->attributeName(attribute);
                 this->ascii("=\"");
-                this->escaped(String::adopt(m_ctx, JS_DupValue(m_ctx, attribute.value.value)), true);
+                this->escaped(String::adopt(m_ctx, JS_DupValue(wr::qjs::raw(m_ctx), attribute.value.value)), true);
                 this->unit('"');
             }
             this->unit('>');
@@ -240,7 +241,7 @@ private:
         m_out.insert(m_out.end(), units + written, units + length);
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     DOMState& m_state;
     Vector<char16_t> m_out;
     Vector<Frame> m_stack;
@@ -248,13 +249,13 @@ private:
 
 } // namespace
 
-String serializeChildren(JSContext* ctx, Node& node) {
+String serializeChildren(Cx* ctx, Node& node) {
     Serializer serializer(ctx);
     serializer.children(node);
     return serializer.finish();
 }
 
-String serializeOuter(JSContext* ctx, Node& node) {
+String serializeOuter(Cx* ctx, Node& node) {
     Serializer serializer(ctx);
     serializer.outer(node);
     return serializer.finish();

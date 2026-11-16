@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/URL.h"
 
 #include <algorithm>
@@ -53,21 +54,21 @@ void formEncode(const Vector<uint8_t>& bytes, std::string& out) {
     }
 }
 
-USVString toUSV(JSContext* ctx, const Text16& text) {
+USVString toUSV(Cx* ctx, const Text16& text) {
     return USVString(String::fromUTF16(ctx, text.data(), text.size()));
 }
 
-USVString usv(JSContext* ctx, JSValueConst value) {
+USVString usv(Cx* ctx, JSValueConst value) {
     return convert<USVString>(ctx, value, ArgInfo{"URLSearchParams", "constructor", 0});
 }
 
 } // namespace
 
-URLSearchParams::URLSearchParams(JSContext* ctx) : m_list(JSAllocator<Entry>(JS_GetRuntime(ctx))) {}
+URLSearchParams::URLSearchParams(Cx* ctx) : m_list(JSAllocator<Entry>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
 
-Text16 URLSearchParams::text(JSContext* ctx, const String& s) const {
+Text16 URLSearchParams::text(Cx* ctx, const String& s) const {
     const uint32_t n = s.length();
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     out.reserve(n);
     for (uint32_t i = 0; i < n; i++) {
         out.push_back(s.at(i));
@@ -75,7 +76,7 @@ Text16 URLSearchParams::text(JSContext* ctx, const String& s) const {
     return out;
 }
 
-Ref<URLSearchParams> URLSearchParams::construct(JSContext* ctx, std::optional<Value> init) {
+Ref<URLSearchParams> URLSearchParams::construct(Cx* ctx, std::optional<Value> init) {
     Ref<URLSearchParams> params = create<URLSearchParams>(ctx, idl::kURLSearchParams, ctx);
     if (!init || JS_IsUndefined(init->get())) {
         return params;
@@ -100,18 +101,18 @@ Ref<URLSearchParams> URLSearchParams::construct(JSContext* ctx, std::optional<Va
         // record<USVString, USVString>: the own enumerable string-keyed properties, in order.
         JSPropertyEnum* names = nullptr;
         uint32_t count = 0;
-        if (JS_GetOwnPropertyNames(ctx, &names, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+        if (JS_GetOwnPropertyNames(wr::qjs::raw(ctx), &names, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
             throw Thrown{};
         }
         struct Names {
-            JSContext* ctx;
+            Cx* ctx;
             JSPropertyEnum* names;
             uint32_t count;
-            ~Names() { JS_FreePropertyEnum(ctx, names, count); }
+            ~Names() { JS_FreePropertyEnum(wr::qjs::raw(ctx), names, count); }
         } owned{ctx, names, count};
         for (uint32_t i = 0; i < count; i++) {
-            Value key = Value::adopt(ctx, JS_AtomToString(ctx, names[i].atom));
-            Value item = Value::adopt(ctx, JS_GetProperty(ctx, value, names[i].atom));
+            Value key = Value::adopt(ctx, JS_AtomToString(wr::qjs::raw(ctx), names[i].atom));
+            Value item = Value::adopt(ctx, JS_GetProperty(wr::qjs::raw(ctx), value, names[i].atom));
             if (JS_IsException(key.get()) || JS_IsException(item.get())) {
                 throw Thrown{};
             }
@@ -127,9 +128,9 @@ Ref<URLSearchParams> URLSearchParams::construct(JSContext* ctx, std::optional<Va
     return params;
 }
 
-void URLSearchParams::parse(JSContext* ctx, const String& input) {
+void URLSearchParams::parse(Cx* ctx, const String& input) {
     m_list.clear();
-    Vector<uint8_t> bytes{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+    Vector<uint8_t> bytes{JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     encodeUTF8(input, bytes);
     size_t start = 0;
     while (start <= bytes.size()) {
@@ -143,31 +144,31 @@ void URLSearchParams::parse(JSContext* ctx, const String& input) {
                 equals++;
             }
             auto decode = [&](size_t from, size_t to) {
-                Vector<uint8_t> plus{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+                Vector<uint8_t> plus{JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
                 for (size_t i = from; i < to; i++) {
                     plus.push_back(bytes[i] == '+' ? uint8_t(' ') : bytes[i]);
                 }
-                Vector<uint8_t> decoded{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+                Vector<uint8_t> decoded{JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
                 percentDecode(plus.data(), plus.size(), decoded);
-                Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+                Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
                 decodeUTF8WithoutBOM(decoded.data(), decoded.size(), out);
                 return out;
             };
             Text16 name = decode(start, equals);
-            Text16 value = equals < end ? decode(equals + 1, end) : Text16{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+            Text16 value = equals < end ? decode(equals + 1, end) : Text16{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
             m_list.emplace_back(std::move(name), std::move(value));
         }
         start = end + 1;
     }
 }
 
-std::string URLSearchParams::serialize(JSContext* ctx) const {
+std::string URLSearchParams::serialize(Cx* ctx) const {
     std::string out;
     for (const Entry& entry : m_list) {
         if (!out.empty()) {
             out += '&';
         }
-        Vector<uint8_t> bytes{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+        Vector<uint8_t> bytes{JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
         encodeUTF8(String::fromUTF16(ctx, entry.first.data(), entry.first.size()), bytes);
         formEncode(bytes, out);
         out += '=';
@@ -178,12 +179,12 @@ std::string URLSearchParams::serialize(JSContext* ctx) const {
     return out;
 }
 
-void URLSearchParams::append(JSContext* ctx, USVString name, USVString value) {
+void URLSearchParams::append(Cx* ctx, USVString name, USVString value) {
     m_list.emplace_back(this->text(ctx, name), this->text(ctx, value));
     this->update(ctx);
 }
 
-void URLSearchParams::delete_(JSContext* ctx, USVString name, std::optional<USVString> value) {
+void URLSearchParams::delete_(Cx* ctx, USVString name, std::optional<USVString> value) {
     const Text16 n = this->text(ctx, name);
     const std::optional<Text16> v = value ? std::optional<Text16>(this->text(ctx, *value)) : std::nullopt;
     m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [&](const Entry& e) { return e.first == n && (!v || e.second == *v); }),
@@ -191,7 +192,7 @@ void URLSearchParams::delete_(JSContext* ctx, USVString name, std::optional<USVS
     this->update(ctx);
 }
 
-std::optional<USVString> URLSearchParams::get(JSContext* ctx, USVString name) {
+std::optional<USVString> URLSearchParams::get(Cx* ctx, USVString name) {
     const Text16 n = this->text(ctx, name);
     for (const Entry& e : m_list) {
         if (e.first == n) {
@@ -201,7 +202,7 @@ std::optional<USVString> URLSearchParams::get(JSContext* ctx, USVString name) {
     return std::nullopt;
 }
 
-std::vector<USVString> URLSearchParams::getAll(JSContext* ctx, USVString name) {
+std::vector<USVString> URLSearchParams::getAll(Cx* ctx, USVString name) {
     const Text16 n = this->text(ctx, name);
     std::vector<USVString> out;
     for (const Entry& e : m_list) {
@@ -212,13 +213,13 @@ std::vector<USVString> URLSearchParams::getAll(JSContext* ctx, USVString name) {
     return out;
 }
 
-bool URLSearchParams::has(JSContext* ctx, USVString name, std::optional<USVString> value) {
+bool URLSearchParams::has(Cx* ctx, USVString name, std::optional<USVString> value) {
     const Text16 n = this->text(ctx, name);
     const std::optional<Text16> v = value ? std::optional<Text16>(this->text(ctx, *value)) : std::nullopt;
     return std::any_of(m_list.begin(), m_list.end(), [&](const Entry& e) { return e.first == n && (!v || e.second == *v); });
 }
 
-void URLSearchParams::set(JSContext* ctx, USVString name, USVString value) {
+void URLSearchParams::set(Cx* ctx, USVString name, USVString value) {
     const Text16 n = this->text(ctx, name);
     Text16 v = this->text(ctx, value);
     auto first = std::find_if(m_list.begin(), m_list.end(), [&](const Entry& e) { return e.first == n; });
@@ -231,23 +232,23 @@ void URLSearchParams::set(JSContext* ctx, USVString name, USVString value) {
     this->update(ctx);
 }
 
-void URLSearchParams::sort(JSContext* ctx) {
+void URLSearchParams::sort(Cx* ctx) {
     std::stable_sort(m_list.begin(), m_list.end(), [](const Entry& a, const Entry& b) { return a.first < b.first; });
     this->update(ctx);
 }
 
-String URLSearchParams::toString(JSContext* ctx) {
+String URLSearchParams::toString(Cx* ctx) {
     return String::fromUTF8(ctx, this->serialize(ctx));
 }
 
-std::pair<USVString, USVString> URLSearchParams::iterationPair(JSContext* ctx, uint32_t index) {
+std::pair<USVString, USVString> URLSearchParams::iterationPair(Cx* ctx, uint32_t index) {
     return {toUSV(ctx, m_list[index].first), toUSV(ctx, m_list[index].second)};
 }
 
 namespace {
 
 /// The code units of `s`; nullopt past url::kMaxURLLength, which no URL can have.
-std::optional<std::u16string> urlUnits(JSContext* ctx, const String& s) {
+std::optional<std::u16string> urlUnits(Cx* ctx, const String& s) {
     if (s.length() > url::kMaxURLLength) {
         return std::nullopt;
     }
@@ -259,7 +260,7 @@ std::optional<std::u16string> urlUnits(JSContext* ctx, const String& s) {
     return out;
 }
 
-std::optional<url::Record> parseWith(JSContext* ctx, const String& input, const std::optional<USVString>& base) {
+std::optional<url::Record> parseWith(Cx* ctx, const String& input, const std::optional<USVString>& base) {
     std::optional<url::Record> baseRecord;
     if (base) {
         std::optional<std::u16string> b = urlUnits(ctx, *base);
@@ -281,11 +282,11 @@ std::optional<url::Record> parseWith(JSContext* ctx, const String& input, const 
     return record;
 }
 
-USVString usvFromASCII(JSContext* ctx, const std::string& s) {
+USVString usvFromASCII(Cx* ctx, const std::string& s) {
     return USVString(String::fromUTF8(ctx, s));
 }
 
-std::string encoded(JSContext* ctx, const String& value, url::EncodeSet set) {
+std::string encoded(Cx* ctx, const String& value, url::EncodeSet set) {
     std::optional<std::u16string> u = urlUnits(ctx, value);
     std::string out;
     if (u) {
@@ -298,36 +299,37 @@ std::string encoded(JSContext* ctx, const String& value, url::EncodeSet set) {
 
 } // namespace
 
-void URLSearchParams::attachURL(JSContext* ctx, URL& url) {
-    m_url.set(JS_GetRuntime(ctx), JS_DupValue(ctx, url.object()));
+void URLSearchParams::attachURL(Cx* ctx, URL& url) {
+    m_url.set(*this, JS_DupValue(wr::qjs::raw(ctx), url.object()));
 }
 
-void URLSearchParams::update(JSContext* ctx) {
+void URLSearchParams::update(Cx* ctx) {
     if (m_url.isUndefined()) {
         return;
     }
     static_cast<URL*>(payloadOfKnown(m_url.value))->paramsChanged(ctx, this->serialize(ctx));
 }
 
-void URLSearchParams::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_url.mark(rt, mark);
+void URLSearchParams::trace(Tracer& t) const {
+    m_url.mark(t);
 }
 
-void URLSearchParams::dispose(JSRuntime* rt) {
-    m_url.clear(rt);
+void URLSearchParams::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_url.clear(*this);
 }
 
-Ref<URL> URL::make(JSContext* ctx, const url::Record& record) {
+Ref<URL> URL::make(Cx* ctx, const url::Record& record) {
     Ref<URL> made = create<URL>(ctx, idl::kURL);
     made->store(ctx, record);
     Ref<URLSearchParams> params = create<URLSearchParams>(ctx, idl::kURLSearchParams, ctx);
     params->parse(ctx, String::fromUTF8(ctx, record.query.value_or("")));
     params->attachURL(ctx, *made);
-    made->m_searchParams.set(JS_GetRuntime(ctx), params.release());
+    made->m_searchParams.set(*made, params.release());
     return made;
 }
 
-Ref<URL> URL::construct(JSContext* ctx, USVString input, std::optional<USVString> base) {
+Ref<URL> URL::construct(Cx* ctx, USVString input, std::optional<USVString> base) {
     std::optional<url::Record> record = parseWith(ctx, input, base);
     if (!record) {
         throw TypeError{"URL: invalid URL."};
@@ -335,7 +337,7 @@ Ref<URL> URL::construct(JSContext* ctx, USVString input, std::optional<USVString
     return make(ctx, *record);
 }
 
-std::optional<Ref<URL>> URL::parse(JSContext* ctx, USVString input, std::optional<USVString> base) {
+std::optional<Ref<URL>> URL::parse(Cx* ctx, USVString input, std::optional<USVString> base) {
     std::optional<url::Record> record = parseWith(ctx, input, base);
     if (!record) {
         return std::nullopt;
@@ -343,43 +345,43 @@ std::optional<Ref<URL>> URL::parse(JSContext* ctx, USVString input, std::optiona
     return make(ctx, *record);
 }
 
-bool URL::canParse(JSContext* ctx, USVString input, std::optional<USVString> base) {
+bool URL::canParse(Cx* ctx, USVString input, std::optional<USVString> base) {
     return parseWith(ctx, input, base).has_value();
 }
 
-url::Record URL::record(JSContext* ctx) const {
-    const String href = String::adopt(ctx, JS_DupValue(ctx, m_href.value));
+url::Record URL::record(Cx* ctx) const {
+    const String href = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_href.value));
     std::optional<std::u16string> u = urlUnits(ctx, href);
     std::optional<url::Record> record = u ? url::parse(*u, nullptr) : std::nullopt;
     // A serialization parses back to its record (the URL Standard's idempotence).
     return record ? *record : url::Record{};
 }
 
-void URL::store(JSContext* ctx, const url::Record& record) {
+void URL::store(Cx* ctx, const url::Record& record) {
     const std::string href = record.serialize();
     // A setter whose result would be longer than the limit leaves the URL as it was, as a setter's failure does
     // (parseWith refuses such a URL to the constructor, parse, canParse and the href setter).
     if (href.size() > url::kMaxURLLength) {
         return;
     }
-    m_href.set(JS_GetRuntime(ctx), String::fromUTF8(ctx, href).toJS(ctx));
+    m_href.set(*this, String::fromUTF8(ctx, href).toJS(ctx));
 }
 
-void URL::syncParams(JSContext* ctx, const url::Record& record) {
+void URL::syncParams(Cx* ctx, const url::Record& record) {
     static_cast<URLSearchParams*>(payloadOfKnown(m_searchParams.value))->parse(ctx, String::fromUTF8(ctx, record.query.value_or("")));
 }
 
-void URL::paramsChanged(JSContext* ctx, const std::string& serialization) {
+void URL::paramsChanged(Cx* ctx, const std::string& serialization) {
     url::Record r = this->record(ctx);
     r.query = serialization.empty() ? std::nullopt : std::optional<std::string>(serialization);
     this->store(ctx, r);
 }
 
-USVString URL::href(JSContext* ctx) {
-    return USVString(String::adopt(ctx, JS_DupValue(ctx, m_href.value)));
+USVString URL::href(Cx* ctx) {
+    return USVString(String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_href.value)));
 }
 
-void URL::setHref(JSContext* ctx, USVString value) {
+void URL::setHref(Cx* ctx, USVString value) {
     std::optional<url::Record> record = parseWith(ctx, value, std::nullopt);
     if (!record) {
         throw TypeError{"URL: invalid URL."};
@@ -388,15 +390,15 @@ void URL::setHref(JSContext* ctx, USVString value) {
     this->syncParams(ctx, *record);
 }
 
-USVString URL::origin(JSContext* ctx) {
+USVString URL::origin(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).origin());
 }
 
-USVString URL::protocol(JSContext* ctx) {
+USVString URL::protocol(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).scheme + ":");
 }
 
-void URL::setProtocol(JSContext* ctx, USVString value) {
+void URL::setProtocol(Cx* ctx, USVString value) {
     std::optional<std::u16string> u = urlUnits(ctx, value);
     if (!u) {
         return;
@@ -430,11 +432,11 @@ void URL::setProtocol(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::username(JSContext* ctx) {
+USVString URL::username(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).username);
 }
 
-void URL::setUsername(JSContext* ctx, USVString value) {
+void URL::setUsername(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     if (!r.host || r.host->empty() || r.scheme == "file") {
         return;
@@ -443,11 +445,11 @@ void URL::setUsername(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::password(JSContext* ctx) {
+USVString URL::password(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).password);
 }
 
-void URL::setPassword(JSContext* ctx, USVString value) {
+void URL::setPassword(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     if (!r.host || r.host->empty() || r.scheme == "file") {
         return;
@@ -456,7 +458,7 @@ void URL::setPassword(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::host(JSContext* ctx) {
+USVString URL::host(Cx* ctx) {
     const url::Record r = this->record(ctx);
     if (!r.host) {
         return usvFromASCII(ctx, "");
@@ -464,7 +466,7 @@ USVString URL::host(JSContext* ctx) {
     return usvFromASCII(ctx, r.port ? *r.host + ":" + std::to_string(*r.port) : *r.host);
 }
 
-void URL::setHost(JSContext* ctx, USVString value) {
+void URL::setHost(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     std::optional<std::u16string> u = urlUnits(ctx, value);
     if (r.opaquePath || !u) {
@@ -497,11 +499,11 @@ void URL::setHost(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::hostname(JSContext* ctx) {
+USVString URL::hostname(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).host.value_or(""));
 }
 
-void URL::setHostname(JSContext* ctx, USVString value) {
+void URL::setHostname(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     std::optional<std::u16string> u = urlUnits(ctx, value);
     if (r.opaquePath || !u) {
@@ -529,12 +531,12 @@ void URL::setHostname(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::port(JSContext* ctx) {
+USVString URL::port(Cx* ctx) {
     const url::Record r = this->record(ctx);
     return usvFromASCII(ctx, r.port ? std::to_string(*r.port) : std::string());
 }
 
-void URL::setPort(JSContext* ctx, USVString value) {
+void URL::setPort(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     std::optional<std::u16string> u = urlUnits(ctx, value);
     if (!r.host || r.host->empty() || r.scheme == "file" || !u) {
@@ -564,11 +566,11 @@ void URL::setPort(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::pathname(JSContext* ctx) {
+USVString URL::pathname(Cx* ctx) {
     return usvFromASCII(ctx, this->record(ctx).pathname());
 }
 
-void URL::setPathname(JSContext* ctx, USVString value) {
+void URL::setPathname(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     std::optional<std::u16string> u = urlUnits(ctx, value);
     if (r.opaquePath || !u) {
@@ -596,12 +598,12 @@ void URL::setPathname(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-USVString URL::search(JSContext* ctx) {
+USVString URL::search(Cx* ctx) {
     const url::Record r = this->record(ctx);
     return usvFromASCII(ctx, r.query && !r.query->empty() ? "?" + *r.query : std::string());
 }
 
-void URL::setSearch(JSContext* ctx, USVString value) {
+void URL::setSearch(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     if (value.length() == 0) {
         r.query.reset();
@@ -613,16 +615,16 @@ void URL::setSearch(JSContext* ctx, USVString value) {
     this->syncParams(ctx, r);
 }
 
-URLSearchParams* URL::searchParams(JSContext*) {
+URLSearchParams* URL::searchParams(Cx*) {
     return static_cast<URLSearchParams*>(payloadOfKnown(m_searchParams.value));
 }
 
-USVString URL::hash(JSContext* ctx) {
+USVString URL::hash(Cx* ctx) {
     const url::Record r = this->record(ctx);
     return usvFromASCII(ctx, r.fragment && !r.fragment->empty() ? "#" + *r.fragment : std::string());
 }
 
-void URL::setHash(JSContext* ctx, USVString value) {
+void URL::setHash(Cx* ctx, USVString value) {
     url::Record r = this->record(ctx);
     if (value.length() == 0) {
         r.fragment.reset();
@@ -633,14 +635,15 @@ void URL::setHash(JSContext* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-void URL::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_href.mark(rt, mark);
-    m_searchParams.mark(rt, mark);
+void URL::trace(Tracer& t) const {
+    m_href.mark(t);
+    m_searchParams.mark(t);
 }
 
-void URL::dispose(JSRuntime* rt) {
-    m_href.clear(rt);
-    m_searchParams.clear(rt);
+void URL::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_href.clear(*this);
+    m_searchParams.clear(*this);
 }
 
 } // namespace wr

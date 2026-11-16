@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <optional>
 #include <string_view>
 
@@ -20,6 +21,6 @@ inline constexpr std::string_view kXMLNSNamespace = "http://www.w3.org/2000/xmln
 /// The namespace an URI names (None for null or "").
 Namespace namespaceOf(const std::optional<String>& uri);
 /// The URI of a namespace (nullopt for None; `other` for Other).
-std::optional<String> namespaceURIOf(JSContext* ctx, Namespace ns, JSAtom other);
+std::optional<String> namespaceURIOf(Cx* ctx, Namespace ns, JSAtom other);
 
 } // namespace wr

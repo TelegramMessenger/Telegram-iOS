@@ -2,6 +2,7 @@
 // (M1b plan, the header's harness contract), and HostEnv, a runtime with the DOM and the Window installed.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -103,7 +104,7 @@ public:
     ~HostEnv();
     TestHost& host() { return m_host; }
     wr::Runtime& runtime() { return *m_runtime; }
-    JSContext* ctx() { return m_runtime->context(); }
+    wr::Cx* ctx() { return m_runtime->context(); }
     /// Evaluates `code` as a global script at host.now, and the microtask checkpoint after it (the cleanup hook). The
     /// completion value as a string, or "THROW <Name>: <message>" for its own exception (evaluated directly, so not
     /// reported); "ABORTED" when the script or the checkpoint stopped the widget, and "STOPPED", running nothing, once

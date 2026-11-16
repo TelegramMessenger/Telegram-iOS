@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Window.h"
 #include "Sources/Host/TelegramWidget.h"
 
@@ -19,38 +20,38 @@ namespace {
 /// The job queueMicrotask queues. HTML invokes the callback with this undefined (QuickJS's own queueMicrotask, which
 /// installGlobalMembers deleted, passes the global object). What it throws is the job's exception: the checkpoint
 /// reports it.
-JSValue microtaskJob(JSContext* ctx, int argc, JSValueConst* argv) {
-    return JS_Call(ctx, argv[0], JS_UNDEFINED, 0, nullptr);
+JSValue microtaskJob(JSContext* jsctx, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
+    return JS_Call(wr::qjs::raw(ctx), argv[0], JS_UNDEFINED, 0, nullptr);
 }
 
 } // namespace
 
-Document* Window::document(JSContext* ctx) {
+Document* Window::document(Cx* ctx) {
     return &DOMState::of(ctx).document();
 }
 
-Location* Window::location(JSContext* ctx) {
+Location* Window::location(Cx* ctx) {
     if (m_location.isUndefined()) {
-        m_location.set(JS_GetRuntime(ctx), create<Location>(ctx, idl::kLocation).release());
+        m_location.set(*this, create<Location>(ctx, idl::kLocation).release());
     }
     return static_cast<Location*>(payloadOfKnown(m_location.value));
 }
 
-wr::TelegramWidget* Window::TelegramWidget(JSContext* ctx) {
+wr::TelegramWidget* Window::TelegramWidget(Cx* ctx) {
     if (m_telegramWidget.isUndefined()) {
-        m_telegramWidget.set(JS_GetRuntime(ctx), create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx).release());
+        m_telegramWidget.set(*this, create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx).release());
     }
     return static_cast<wr::TelegramWidget*>(payloadOfKnown(m_telegramWidget.value));
 }
 
-Navigator* Window::navigator(JSContext* ctx) {
+Navigator* Window::navigator(Cx* ctx) {
     if (m_navigator.isUndefined()) {
-        m_navigator.set(JS_GetRuntime(ctx), create<Navigator>(ctx, idl::kNavigator).release());
+        m_navigator.set(*this, create<Navigator>(ctx, idl::kNavigator).release());
     }
     return static_cast<Navigator*>(payloadOfKnown(m_navigator.value));
 }
 
-Value Window::open(JSContext* ctx, String url, String, String) {
+Value Window::open(Cx* ctx, String url, String, String) {
     // SDK v1 §2.5: an <a href>'s route, and always null (no browsing contexts).
     if (!url.empty()) {
         followLink(ctx, url);
@@ -58,14 +59,14 @@ Value Window::open(JSContext* ctx, String url, String, String) {
     return Value::adopt(ctx, JS_NULL);
 }
 
-Value Window::structuredClone(JSContext* ctx, Value value, std::optional<Value> options) {
+Value Window::structuredClone(Cx* ctx, Value value, std::optional<Value> options) {
     if (options && JS_IsObject(options->get())) {
-        Value transfer = Value::adopt(ctx, JS_GetPropertyStr(ctx, options->get(), "transfer"));
+        Value transfer = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options->get(), "transfer"));
         if (JS_IsException(transfer.get())) {
             throw Thrown{};
         }
         int64_t length = 0;
-        if (!JS_IsUndefined(transfer.get()) && (JS_GetLength(ctx, transfer.get(), &length) < 0)) {
+        if (!JS_IsUndefined(transfer.get()) && (JS_GetLength(wr::qjs::raw(ctx), transfer.get(), &length) < 0)) {
             throw Thrown{};
         }
         if (length > 0) {
@@ -75,100 +76,101 @@ Value Window::structuredClone(JSContext* ctx, Value value, std::optional<Value> 
     return structuredCloneValue(ctx, value.get());
 }
 
-String Window::btoa(JSContext* ctx, String data) {
+String Window::btoa(Cx* ctx, String data) {
     return base64Encode(ctx, data);
 }
 
-String Window::atob(JSContext* ctx, String data) {
+String Window::atob(Cx* ctx, String data) {
     return forgivingBase64Decode(ctx, data);
 }
 
-Crypto* Window::crypto(JSContext* ctx) {
+Crypto* Window::crypto(Cx* ctx) {
     if (m_crypto.isUndefined()) {
-        m_crypto.set(JS_GetRuntime(ctx), create<Crypto>(ctx, idl::kCrypto).release());
+        m_crypto.set(*this, create<Crypto>(ctx, idl::kCrypto).release());
     }
     return static_cast<Crypto*>(payloadOfKnown(m_crypto.value));
 }
 
-Performance* Window::performance(JSContext* ctx) {
+Performance* Window::performance(Cx* ctx) {
     if (m_performance.isUndefined()) {
-        m_performance.set(JS_GetRuntime(ctx), create<Performance>(ctx, idl::kPerformance).release());
+        m_performance.set(*this, create<Performance>(ctx, idl::kPerformance).release());
     }
     return static_cast<Performance*>(payloadOfKnown(m_performance.value));
 }
 
-void Window::queueMicrotask(JSContext* ctx, Callback callback) {
+void Window::queueMicrotask(Cx* ctx, Callback callback) {
     // The job holds its own reference to the callback until it has run.
     JSValueConst fn = callback.get();
-    check(ctx, JS_EnqueueJob(ctx, &microtaskJob, 1, &fn));
+    check(ctx, JS_EnqueueJob(wr::qjs::raw(ctx), &microtaskJob, 1, &fn));
 }
 
-void Window::reportError(JSContext* ctx, Value e) {
+void Window::reportError(Cx* ctx, Value e) {
     reportTheException(ctx, e.release());
 }
 
-int32_t Window::setTimeout(JSContext* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments) {
+int32_t Window::setTimeout(Cx* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments) {
     return EventLoop::of(ctx).timers().start(ctx, std::move(handler), timeout, std::move(arguments), false);
 }
 
-int32_t Window::setInterval(JSContext* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments) {
+int32_t Window::setInterval(Cx* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments) {
     return EventLoop::of(ctx).timers().start(ctx, std::move(handler), timeout, std::move(arguments), true);
 }
 
-void Window::clearTimeout(JSContext* ctx, int32_t id) {
+void Window::clearTimeout(Cx* ctx, int32_t id) {
     EventLoop::of(ctx).timers().clear(ctx, id);
 }
 
-void Window::clearInterval(JSContext* ctx, int32_t id) {
+void Window::clearInterval(Cx* ctx, int32_t id) {
     EventLoop::of(ctx).timers().clear(ctx, id);
 }
 
-uint32_t Window::requestAnimationFrame(JSContext* ctx, Callback callback) {
+uint32_t Window::requestAnimationFrame(Cx* ctx, Callback callback) {
     return EventLoop::of(ctx).animationFrames().request(ctx, std::move(callback));
 }
 
-void Window::cancelAnimationFrame(JSContext* ctx, uint32_t handle) {
+void Window::cancelAnimationFrame(Cx* ctx, uint32_t handle) {
     EventLoop::of(ctx).animationFrames().cancel(ctx, handle);
 }
 
-bool Window::defaultPassive(JSContext* ctx, JSAtom type) {
+bool Window::defaultPassive(Cx* ctx, JSAtom type) {
     DOMState& state = DOMState::of(ctx);
     return type == state.name(Name::touchstart) || type == state.name(Name::touchmove) || type == state.name(Name::wheel) ||
            type == state.name(Name::mousewheel);
 }
 
-void Window::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_location.mark(rt, mark);
-    m_telegramWidget.mark(rt, mark);
-    m_navigator.mark(rt, mark);
-    m_performance.mark(rt, mark);
-    m_localStorage.mark(rt, mark);
-    m_sessionStorage.mark(rt, mark);
-    m_crypto.mark(rt, mark);
+void Window::trace(Tracer& t) const {
+    m_location.mark(t);
+    m_telegramWidget.mark(t);
+    m_navigator.mark(t);
+    m_performance.mark(t);
+    m_localStorage.mark(t);
+    m_sessionStorage.mark(t);
+    m_crypto.mark(t);
     if (m_heldMediaQueryLists) {
         for (const Held& held : *m_heldMediaQueryLists) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
     if (m_observers) {
         for (const Held& held : *m_observers) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
-    EventTarget::trace(rt, mark);
+    EventTarget::trace(t);
 }
 
-void Window::dispose(JSRuntime* rt) {
-    m_location.clear(rt);
-    m_telegramWidget.clear(rt);
-    m_navigator.clear(rt);
-    m_performance.clear(rt);
-    m_localStorage.clear(rt);
-    m_sessionStorage.clear(rt);
-    m_crypto.clear(rt);
+void Window::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_location.clear(*this);
+    m_telegramWidget.clear(*this);
+    m_navigator.clear(*this);
+    m_performance.clear(*this);
+    m_localStorage.clear(*this);
+    m_sessionStorage.clear(*this);
+    m_crypto.clear(*this);
     if (m_heldMediaQueryLists) {
         for (Held& held : *m_heldMediaQueryLists) {
-            held.clear(rt);
+            held.clear(*this);
         }
         std::destroy_at(m_heldMediaQueryLists);
         js_free_rt(rt, m_heldMediaQueryLists);
@@ -176,27 +178,27 @@ void Window::dispose(JSRuntime* rt) {
     }
     if (m_observers) {
         for (Held& held : *m_observers) {
-            held.clear(rt);
+            held.clear(*this);
         }
         std::destroy_at(m_observers);
         js_free_rt(rt, m_observers);
         m_observers = nullptr;
     }
-    EventTarget::dispose(rt);
+    EventTarget::dispose();
 }
 
-void Window::holdObserver(JSContext* ctx, PlatformObject& observer) {
+void Window::holdObserver(Cx* ctx, PlatformObject& observer) {
     if (!m_observers) {
-        void* memory = js_malloc(ctx, sizeof(Vector<Held>));
+        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<Held>));
         if (!memory) {
             throw Thrown{};
         }
-        m_observers = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(ctx)));
+        m_observers = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx))));
     }
     m_observers->push_back(Held{observer.newRef(ctx)});
 }
 
-void Window::releaseObserver(JSContext* ctx, PlatformObject& observer) {
+void Window::releaseObserver(Cx* ctx, PlatformObject& observer) {
     if (!m_observers) {
         return;
     }
@@ -205,7 +207,7 @@ void Window::releaseObserver(JSContext* ctx, PlatformObject& observer) {
             Held held = (*m_observers)[i];
             m_observers->erase(m_observers->begin() + ptrdiff_t(i));
             // Possibly the observer's last reference: nothing touches it after this.
-            held.clear(JS_GetRuntime(ctx));
+            held.clear(*this);
             return;
         }
     }

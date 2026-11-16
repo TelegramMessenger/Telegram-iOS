@@ -2,10 +2,11 @@
 // with spaces and logs the line to the host at its level.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "quickjs.h"
 
 namespace wr {
 
-void installConsole(JSContext* ctx);
+void installConsole(Cx* ctx);
 
 } // namespace wr

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Canvas/DOMMatrix.h"
 
 #include "Generated/Bindings.h"
@@ -6,7 +7,7 @@
 
 namespace wr {
 
-Ref<DOMMatrix> DOMMatrix::construct(JSContext* ctx, std::optional<Value> init) {
+Ref<DOMMatrix> DOMMatrix::construct(Cx* ctx, std::optional<Value> init) {
     Ref<DOMMatrix> made = create<DOMMatrix>(ctx, idl::kDOMMatrix);
     if (!init) {
         return made;
@@ -38,7 +39,7 @@ Ref<DOMMatrix> DOMMatrix::construct(JSContext* ctx, std::optional<Value> init) {
     return made;
 }
 
-Ref<DOMMatrix> DOMMatrix::fromMatrix(JSContext* ctx, const canvas::Matrix& matrix) {
+Ref<DOMMatrix> DOMMatrix::fromMatrix(Cx* ctx, const canvas::Matrix& matrix) {
     Ref<DOMMatrix> made = create<DOMMatrix>(ctx, idl::kDOMMatrix);
     made->m[0] = matrix.a;
     made->m[1] = matrix.b;
@@ -49,7 +50,7 @@ Ref<DOMMatrix> DOMMatrix::fromMatrix(JSContext* ctx, const canvas::Matrix& matri
     return made;
 }
 
-bool DOMMatrix::isIdentity(JSContext*) const {
+bool DOMMatrix::isIdentity(Cx*) const {
     static constexpr double kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     for (size_t i = 0; i < 16; i++) {
         if (m[i] != kIdentity[i]) {

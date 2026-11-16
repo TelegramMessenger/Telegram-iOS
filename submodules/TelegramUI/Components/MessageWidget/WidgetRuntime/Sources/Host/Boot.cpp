@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Boot.h"
 
 #include <optional>
@@ -24,7 +25,7 @@ using Scripts = Vector<Ref<HTMLScriptElement>>;
 
 /// HTML's "update the current document readiness": sets it and fires readystatechange at the document. (Its first
 /// step, returning when the readiness is unchanged, never applies: the boot sets each value once, in order.)
-void updateReadiness(JSContext* ctx, Document& document, DocumentReadiness readiness) {
+void updateReadiness(Cx* ctx, Document& document, DocumentReadiness readiness) {
     document.setReadiness(readiness);
     fireEvent(ctx, document, Atom::fromUTF8(ctx, "readystatechange").get());
 }
@@ -51,13 +52,13 @@ struct Link {
     size_t index;
 };
 
-Link phaseLink(JSContext* ctx, Phase phase) {
-    return Link{phase, Scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(ctx))}, 0};
+Link phaseLink(Cx* ctx, Phase phase) {
+    return Link{phase, Scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))}, 0};
 }
 
 /// Step 9's work after the readiness: load, then "fire a page transition event named pageshow at window with false",
 /// a PageTransitionEvent, bubbling and cancelable, with the legacy target override.
-void loadAndShow(JSContext* ctx) {
+void loadAndShow(Cx* ctx) {
     Window& window = HostState::of(ctx).window();
     fireEvent(ctx, window, Atom::fromUTF8(ctx, "load").get(), false, false, true);
     idl::PageTransitionEventInit init;
@@ -70,7 +71,7 @@ void loadAndShow(JSContext* ctx) {
 }
 
 /// What a link's task does.
-void runLink(JSContext* ctx, Link& link) {
+void runLink(Cx* ctx, Link& link) {
     switch (link.phase) {
     case Phase::ParserScripts:
         HostState::of(ctx).scripts().prepare(ctx, *link.scripts[link.index], ScriptElements::Caller::Parser);
@@ -98,7 +99,7 @@ void runLink(JSContext* ctx, Link& link) {
 
 /// The link after `link`: the next script of its list, else the next phase (a script phase with no script is passed
 /// over). None after Load.
-std::optional<Link> nextLink(JSContext* ctx, Link link) {
+std::optional<Link> nextLink(Cx* ctx, Link link) {
     switch (link.phase) {
     case Phase::ParserScripts:
         if (++link.index < link.scripts.size()) {
@@ -128,11 +129,11 @@ std::optional<Link> nextLink(JSContext* ctx, Link link) {
     return std::nullopt;
 }
 
-void queueLink(JSContext* ctx, Link link);
+void queueLink(Cx* ctx, Link link);
 
 /// Queues the link after `link` while the widget runs. Never throws: its own failure (the memory limit) latches the
 /// stop, as a step's would.
-void queueNextLink(JSContext* ctx, Link& link) noexcept {
+void queueNextLink(Cx* ctx, Link& link) noexcept {
     if (Runtime::from(ctx).stopReason() != StopReason::None) {
         return;
     }
@@ -152,13 +153,13 @@ void queueNextLink(JSContext* ctx, Link& link) noexcept {
 /// queues the next link (a scope guard): a catchable error the work throws, which the loop reports and the widget
 /// survives, cannot end the chain. Never before the work: an async script's task, queued while a parse task prepares
 /// it, must run right after that task, ahead of the next one. Throws as queueTask and makeTask do.
-void queueLink(JSContext* ctx, Link link) {
+void queueLink(Cx* ctx, Link link) {
     // A script's link runs it: a slice of its own, `script` in a CPU stop's message (upstream's pumpScripts).
     const TaskSource source =
         link.phase == Phase::ParserScripts || link.phase == Phase::ScriptsAfterParsing ? TaskSource::Script : TaskSource::DOMManipulation;
-    EventLoop::of(ctx).queueTask(source, makeTask(ctx, [link = std::move(link)](JSContext* ctx) mutable {
+    EventLoop::of(ctx).queueTask(source, makeTask(ctx, [link = std::move(link)](Cx* ctx) mutable {
         struct QueueNext {
-            JSContext* ctx;
+            Cx* ctx;
             Link& link;
             ~QueueNext() { queueNextLink(ctx, link); }
         } queueNext{ctx, link};
@@ -169,7 +170,7 @@ void queueLink(JSContext* ctx, Link link) {
 
 } // namespace
 
-Window* Document::defaultView(JSContext* ctx) {
+Window* Document::defaultView(Cx* ctx) {
     DOMState* dom = DOMState::find(ctx);
     HostState* host = HostState::find(ctx);
     if (!dom || !host || !dom->hasDocument() || this != &dom->document()) {
@@ -178,7 +179,7 @@ Window* Document::defaultView(JSContext* ctx) {
     return &host->window();
 }
 
-ParseOutcome boot(JSContext* ctx, const BootOptions& options) {
+ParseOutcome boot(Cx* ctx, const BootOptions& options) {
     Runtime& runtime = Runtime::from(ctx);
     ParseOutcome outcome;
     // The host's entry, as a step is: a stopped widget boots nothing, and the boot may run on another thread than the
@@ -186,7 +187,7 @@ ParseOutcome boot(JSContext* ctx, const BootOptions& options) {
     if (runtime.stopReason() != StopReason::None) {
         return outcome;
     }
-    JS_UpdateStackTop(JS_GetRuntime(ctx));
+    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(ctx)));
     try {
         Document& document = DOMState::of(ctx).document();
         if (document.firstChildNode()) {
@@ -208,7 +209,7 @@ ParseOutcome boot(JSContext* ctx, const BootOptions& options) {
         }
         // The parse's scripts in tree order, held before any runs: scripts change the tree. Template contents live in
         // another document, so their scripts are not here.
-        Scripts scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(ctx))};
+        Scripts scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
         JSAtom script = DOMState::of(ctx).name(Name::script);
         for (Node* n = document.firstChildNode(); n; n = n->nextInTreeOrder(&document)) {
             if (n->isElement() && static_cast<Element*>(n)->hasHTMLName(script) && static_cast<HTMLScriptElement*>(n)->parserInserted()) {

@@ -1,6 +1,7 @@
 // C++ exceptions inside the runtime, and `glue`, the one place they become JS exceptions.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <exception>
 #include <new>
 #include <string>
@@ -35,7 +36,7 @@ struct Aborted {};
 /// DOMError becomes a DOMException, TypeError and RangeError their JS errors. Aborted, std::bad_alloc and any other
 /// C++ exception stop the runtime for good (Memory for bad_alloc, Internal for the rest) and become an uncatchable
 /// error. Every place C++ hands control back to QuickJS maps through this one function.
-JSValue rethrowAsJS(JSContext* ctx) noexcept;
+JSValue rethrowAsJS(Cx* ctx) noexcept;
 
 /// One native frame (Ruling 6, mutation depth): a binding call (glue) or a MutationScope. Runtime::nativeDepth counts
 /// them since the last call into JS. When the outermost one is left normally, the work an extension queued for
@@ -43,7 +44,7 @@ JSValue rethrowAsJS(JSContext* ctx) noexcept;
 /// Defined in Runtime.cpp.
 class NativeFrame {
 public:
-    explicit NativeFrame(JSContext* ctx);
+    explicit NativeFrame(Cx* ctx);
     /// Leaves on the unwinding path without running anything (an exception is on its way out).
     ~NativeFrame();
     /// Leaves normally. At the outermost frame it runs the queued native-exit work, which can throw (Aborted, Thrown).
@@ -52,14 +53,14 @@ public:
     NativeFrame& operator=(const NativeFrame&) = delete;
 
 private:
-    JSContext* m_ctx;
+    Cx* m_ctx;
     bool m_left = false;
 };
 
 /// Runs a binding's body: counts it as a native frame, and maps every C++ exception to a JS one.
 /// Nothing escapes. The native-exit work (scripts the body inserted) runs before the result goes back to JS.
 template <class F>
-JSValue glue(JSContext* ctx, F&& body) noexcept {
+JSValue glue(Cx* ctx, F&& body) noexcept {
     try {
         NativeFrame frame(ctx);
         JSValue result = body();
@@ -71,7 +72,7 @@ JSValue glue(JSContext* ctx, F&& body) noexcept {
         try {
             frame.leave();
         } catch (...) {
-            JS_FreeValue(ctx, result);
+            JS_FreeValue(wr::qjs::raw(ctx), result);
             throw;
         }
         return result;
@@ -81,7 +82,7 @@ JSValue glue(JSContext* ctx, F&& body) noexcept {
 }
 
 /// Returns `v`, or throws Thrown when it is the exception marker.
-inline JSValue checked(JSContext* ctx, JSValue v) {
+inline JSValue checked(Cx* ctx, JSValue v) {
     if (JS_IsException(v)) {
         throw Thrown{};
     }
@@ -89,7 +90,7 @@ inline JSValue checked(JSContext* ctx, JSValue v) {
 }
 
 /// Throws Thrown for a negative QuickJS status.
-inline void check(JSContext* ctx, int status) {
+inline void check(Cx* ctx, int status) {
     if (status < 0) {
         throw Thrown{};
     }

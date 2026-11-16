@@ -2,6 +2,7 @@
 // evaluation, ported (PROVENANCE.md). An Easing is immutable and lives in the JS heap: keyframes and effects share it.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -42,8 +43,8 @@ struct Easing {
 
 /// `text` as an easing function, or null when it is not one. The result is made in the JS heap (a bad_alloc at the
 /// memory limit propagates).
-std::shared_ptr<const Easing> parseEasing(JSContext* ctx, std::string_view text);
+std::shared_ptr<const Easing> parseEasing(Cx* ctx, std::string_view text);
 /// `linear`.
-std::shared_ptr<const Easing> linearEasing(JSContext* ctx);
+std::shared_ptr<const Easing> linearEasing(Cx* ctx);
 
 } // namespace wr::animation

@@ -41,7 +41,7 @@ final class WebIDLExtendedAttributeTests: XCTestCase {
 
     func testReplaceableGetsADataPropertySetter() throws {
         let out = try emit("interface W { [Replaceable] readonly attribute W self; };")
-        XCTAssertTrue(out.source.contains("static JSValue W_set_self(JSContext* ctx, JSValueConst thisVal, JSValueConst value)"), out.source)
+        XCTAssertTrue(out.source.contains("static JSValue W_set_self(JSContext* jsctx, JSValueConst thisVal, JSValueConst value)"), out.source)
         XCTAssertTrue(out.source.contains("wr::replaceAttribute(ctx, thisVal, \"self\", value);"), out.source)
         XCTAssertTrue(out.source.contains("{\"self\", wr::MemberKind::Attribute, nullptr, W_get_self, W_set_self, 0, 0, false, false, false},"), out.source)
     }

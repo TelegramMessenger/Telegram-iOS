@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Blob.h"
 
 #include <algorithm>
@@ -13,20 +14,20 @@ namespace {
 
 /// File API: a type of code units U+0020–U+007E only, ASCII-lowercased; anything else is "". A new string value, in the
 /// JS heap: the input itself when it is lowercase already.
-JSValue checkedType(JSContext* ctx, const String& type) {
+JSValue checkedType(Cx* ctx, const String& type) {
     const uint32_t n = type.length();
     bool lowercase = true;
     for (uint32_t i = 0; i < n; i++) {
         const char16_t c = type.at(i);
         if (c < 0x20 || c > 0x7E) {
-            return JS_NewString(ctx, "");
+            return JS_NewString(wr::qjs::raw(ctx), "");
         }
         lowercase = lowercase && !(c >= 'A' && c <= 'Z');
     }
     if (lowercase) {
         return type.toJS(ctx);
     }
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     out.reserve(n);
     for (uint32_t i = 0; i < n; i++) {
         const char16_t c = type.at(i);
@@ -35,16 +36,16 @@ JSValue checkedType(JSContext* ctx, const String& type) {
     return String::fromUTF16(ctx, out.data(), out.size()).toJS(ctx);
 }
 
-Value resolvedWith(JSContext* ctx, Value value) {
+Value resolvedWith(Cx* ctx, Value value) {
     JSValue resolving[2];
-    Value promise = Value::adopt(ctx, JS_NewPromiseCapability(ctx, resolving));
+    Value promise = Value::adopt(ctx, JS_NewPromiseCapability(wr::qjs::raw(ctx), resolving));
     if (JS_IsException(promise.get())) {
         throw Thrown{};
     }
     Value resolve = Value::adopt(ctx, resolving[0]);
     Value reject = Value::adopt(ctx, resolving[1]);
     JSValueConst argv[1] = {value.get()};
-    Value result = Value::adopt(ctx, JS_Call(ctx, resolve.get(), JS_UNDEFINED, 1, argv));
+    Value result = Value::adopt(ctx, JS_Call(wr::qjs::raw(ctx), resolve.get(), JS_UNDEFINED, 1, argv));
     if (JS_IsException(result.get())) {
         throw Thrown{};
     }
@@ -64,14 +65,14 @@ uint64_t relative(std::optional<int64_t> index, uint64_t size, uint64_t fallback
 
 } // namespace
 
-Blob::Blob(JSContext* ctx, JSValue type) : m_bytes(JSAllocator<uint8_t>(JS_GetRuntime(ctx))) {
-    m_type.set(JS_GetRuntime(ctx), type);
+Blob::Blob(Cx* ctx, JSValue type) : m_bytes(JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+    m_type.set(*this, type);
 }
 
-Ref<Blob> Blob::construct(JSContext* ctx, std::optional<Value> blobParts, std::optional<Value> options) {
-    Value type = Value::adopt(ctx, JS_NewString(ctx, ""));
+Ref<Blob> Blob::construct(Cx* ctx, std::optional<Value> blobParts, std::optional<Value> options) {
+    Value type = Value::adopt(ctx, JS_NewString(wr::qjs::raw(ctx), ""));
     if (options && JS_IsObject(options->get())) {
-        Value value = Value::adopt(ctx, JS_GetPropertyStr(ctx, options->get(), "type"));
+        Value value = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options->get(), "type"));
         if (JS_IsException(value.get())) {
             throw Thrown{};
         }
@@ -82,7 +83,7 @@ Ref<Blob> Blob::construct(JSContext* ctx, std::optional<Value> blobParts, std::o
     if (JS_IsException(type.get())) {
         throw Thrown{};
     }
-    Ref<Blob> blob = create<Blob>(ctx, idl::kBlob, ctx, JS_DupValue(ctx, type.get()));
+    Ref<Blob> blob = create<Blob>(ctx, idl::kBlob, ctx, JS_DupValue(wr::qjs::raw(ctx), type.get()));
     if (!blobParts || JS_IsUndefined(blobParts->get())) {
         return blob;
     }
@@ -107,23 +108,23 @@ Ref<Blob> Blob::construct(JSContext* ctx, std::optional<Value> blobParts, std::o
     return blob;
 }
 
-Ref<Blob> Blob::slice(JSContext* ctx, std::optional<int64_t> start, std::optional<int64_t> end, std::optional<String> contentType) {
+Ref<Blob> Blob::slice(Cx* ctx, std::optional<int64_t> start, std::optional<int64_t> end, std::optional<String> contentType) {
     const uint64_t size = m_bytes.size();
     const uint64_t from = relative(start, size, 0);
     const uint64_t to = relative(end, size, size);
-    Value type = Value::adopt(ctx, contentType ? checkedType(ctx, *contentType) : JS_NewString(ctx, ""));
+    Value type = Value::adopt(ctx, contentType ? checkedType(ctx, *contentType) : JS_NewString(wr::qjs::raw(ctx), ""));
     if (JS_IsException(type.get())) {
         throw Thrown{};
     }
-    Ref<Blob> sliced = create<Blob>(ctx, idl::kBlob, ctx, JS_DupValue(ctx, type.get()));
+    Ref<Blob> sliced = create<Blob>(ctx, idl::kBlob, ctx, JS_DupValue(wr::qjs::raw(ctx), type.get()));
     if (to > from) {
         sliced->m_bytes.assign(m_bytes.begin() + ptrdiff_t(from), m_bytes.begin() + ptrdiff_t(to));
     }
     return sliced;
 }
 
-Value Blob::text(JSContext* ctx) {
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+Value Blob::text(Cx* ctx) {
+    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     decodeUTF8WithoutBOM(m_bytes.data(), m_bytes.size(), out);
     // File API reads with "UTF-8 decode", which drops a leading BOM.
     if (!out.empty() && out.front() == 0xFEFF) {
@@ -132,8 +133,8 @@ Value Blob::text(JSContext* ctx) {
     return resolvedWith(ctx, Value::adopt(ctx, String::fromUTF16(ctx, out.data(), out.size()).toJS(ctx)));
 }
 
-Value Blob::arrayBuffer(JSContext* ctx) {
-    Value buffer = Value::adopt(ctx, JS_NewArrayBufferCopy(ctx, m_bytes.data(), m_bytes.size()));
+Value Blob::arrayBuffer(Cx* ctx) {
+    Value buffer = Value::adopt(ctx, JS_NewArrayBufferCopy(wr::qjs::raw(ctx), m_bytes.data(), m_bytes.size()));
     if (JS_IsException(buffer.get())) {
         throw Thrown{};
     }

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/EventTarget.h"
 
 #include <memory>
@@ -27,39 +28,41 @@ ListenerRef::~ListenerRef() {
     if (!m_listener || --m_listener->refs > 0) {
         return;
     }
-    m_listener->type.clear(m_rt);
-    m_listener->callback.clear(m_rt);
+    // A removed listener a dispatch still holds is no longer its target's edge: the hold is a root until here.
+    Heap& heap = qjs::heapOf(m_rt);
+    m_listener->type.clear(heap);
+    m_listener->callback.clear(heap);
     m_listener->~EventListener();
     js_free_rt(m_rt, m_listener);
 }
 
-Ref<EventTarget> EventTarget::construct(JSContext* ctx) {
+Ref<EventTarget> EventTarget::construct(Cx* ctx) {
     return create<EventTarget>(ctx, idl::kEventTarget);
 }
 
-Vector<ListenerRef>& EventTarget::ensureListeners(JSContext* ctx) {
+Vector<ListenerRef>& EventTarget::ensureListeners(Cx* ctx) {
     if (!m_listeners) {
-        void* memory = js_malloc(ctx, sizeof(Vector<ListenerRef>));
+        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<ListenerRef>));
         if (!memory) {
             throw Thrown{};
         }
-        m_listeners = new (memory) Vector<ListenerRef>(JSAllocator<ListenerRef>(JS_GetRuntime(ctx)));
+        m_listeners = new (memory) Vector<ListenerRef>(JSAllocator<ListenerRef>(JS_GetRuntime(wr::qjs::raw(ctx))));
     }
     return *m_listeners;
 }
 
-EventHandlerMap& EventTarget::ensureEventHandlers(JSContext* ctx) {
+EventHandlerMap& EventTarget::ensureEventHandlers(Cx* ctx) {
     if (!m_eventHandlers) {
-        void* memory = js_malloc(ctx, sizeof(EventHandlerMap));
+        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(EventHandlerMap));
         if (!memory) {
             throw Thrown{};
         }
-        m_eventHandlers = new (memory) EventHandlerMap(JS_GetRuntime(ctx));
+        m_eventHandlers = new (memory) EventHandlerMap(JS_GetRuntime(wr::qjs::raw(ctx)));
     }
     return *m_eventHandlers;
 }
 
-void EventTarget::addEventListener(JSContext* ctx, String type, std::optional<CallbackInterface> callback, std::variant<idl::AddEventListenerOptions, bool> options) {
+void EventTarget::addEventListener(Cx* ctx, String type, std::optional<CallbackInterface> callback, std::variant<idl::AddEventListenerOptions, bool> options) {
     // DOM "flatten more".
     bool capture = false;
     std::optional<bool> passive;
@@ -79,7 +82,7 @@ void EventTarget::addEventListener(JSContext* ctx, String type, std::optional<Ca
     this->addListener(ctx, atom.get(), callback->get(), capture, passive, once);
 }
 
-void EventTarget::removeEventListener(JSContext* ctx, String type, std::optional<CallbackInterface> callback, std::variant<idl::EventListenerOptions, bool> options) {
+void EventTarget::removeEventListener(Cx* ctx, String type, std::optional<CallbackInterface> callback, std::variant<idl::EventListenerOptions, bool> options) {
     bool capture = std::holds_alternative<bool>(options) ? std::get<bool>(options) : std::get<idl::EventListenerOptions>(options).capture;
     if (!callback || !m_listeners) {
         return;
@@ -88,7 +91,7 @@ void EventTarget::removeEventListener(JSContext* ctx, String type, std::optional
     this->removeListener(ctx, atom.get(), callback->get(), capture);
 }
 
-void EventTarget::addListener(JSContext* ctx, JSAtom type, JSValueConst callback, bool capture, std::optional<bool> passive, bool once) {
+void EventTarget::addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture, std::optional<bool> passive, bool once) {
     bool isPassive = passive ? *passive : this->defaultPassive(ctx, type);
     Vector<ListenerRef>& list = this->ensureListeners(ctx);
     for (const ListenerRef& l : list) {
@@ -101,14 +104,14 @@ void EventTarget::addListener(JSContext* ctx, JSAtom type, JSValueConst callback
     if (DOMState* dom = DOMState::find(ctx)) {
         dom->listenedTypes().note(ctx, type);
     }
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    void* memory = js_malloc(ctx, sizeof(EventListener));
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(EventListener));
     if (!memory) {
         throw Thrown{};
     }
     ListenerRef ref(rt, new (memory) EventListener());
-    ref->type.set(rt, JS_DupAtom(ctx, type));
-    ref->callback.set(rt, JS_DupValue(ctx, callback));
+    ref->type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
+    ref->callback.set(*this, JS_DupValue(wr::qjs::raw(ctx), callback));
     ref->capture = capture;
     ref->passive = isPassive;
     ref->once = once;
@@ -116,7 +119,7 @@ void EventTarget::addListener(JSContext* ctx, JSAtom type, JSValueConst callback
     this->listenersChanged(ctx);
 }
 
-void EventTarget::removeListener(JSContext* ctx, JSAtom type, JSValueConst callback, bool capture) {
+void EventTarget::removeListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture) {
     if (!m_listeners) {
         return;
     }
@@ -128,7 +131,7 @@ void EventTarget::removeListener(JSContext* ctx, JSAtom type, JSValueConst callb
     }
 }
 
-void EventTarget::removeListenerEntry(JSContext* ctx, EventListener& listener) {
+void EventTarget::removeListenerEntry(Cx* ctx, EventListener& listener) {
     listener.removed = true;
     if (!m_listeners) {
         return;
@@ -143,7 +146,7 @@ void EventTarget::removeListenerEntry(JSContext* ctx, EventListener& listener) {
     }
 }
 
-bool EventTarget::dispatchEvent(JSContext* ctx, Event* event) {
+bool EventTarget::dispatchEvent(Cx* ctx, Event* event) {
     if (event->dispatching() || !event->initialized()) {
         throw DOMError{"InvalidStateError", "The event is already being dispatched or has not been initialized."};
     }
@@ -151,7 +154,7 @@ bool EventTarget::dispatchEvent(JSContext* ctx, Event* event) {
     return dispatch(ctx, *event, *this);
 }
 
-bool EventTarget::hasListenersFor(JSContext* ctx, JSAtom type) const {
+bool EventTarget::hasListenersFor(Cx* ctx, JSAtom type) const {
     if (!m_listeners) {
         return false;
     }
@@ -163,25 +166,26 @@ bool EventTarget::hasListenersFor(JSContext* ctx, JSAtom type) const {
     return false;
 }
 
-void EventTarget::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void EventTarget::trace(Tracer& t) const {
     if (m_listeners) {
         for (const ListenerRef& l : *m_listeners) {
-            l->callback.mark(rt, mark);
+            l->callback.mark(t);
         }
     }
     if (m_eventHandlers) {
-        m_eventHandlers->trace(rt, mark);
+        m_eventHandlers->trace(t);
     }
 }
 
-void EventTarget::dispose(JSRuntime* rt) {
+void EventTarget::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     if (m_listeners) {
         std::destroy_at(m_listeners);
         js_free_rt(rt, m_listeners);
         m_listeners = nullptr;
     }
     if (m_eventHandlers) {
-        m_eventHandlers->dispose(rt);
+        m_eventHandlers->dispose(*this);
         std::destroy_at(m_eventHandlers);
         js_free_rt(rt, m_eventHandlers);
         m_eventHandlers = nullptr;

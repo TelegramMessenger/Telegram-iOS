@@ -1859,6 +1859,8 @@ Host tests, from the repo root:
 ```sh
 ./build-input/bazel-9.2.0-darwin-arm64 test \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTimingTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeRandomEditsTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBindingTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeIntlCasesTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBidiTests \
@@ -1868,6 +1870,17 @@ Host tests, from the repo root:
   //third-party/gumbo:GumboHtml5libTests --test_output=errors
 ./build-input/bazel-9.2.0-darwin-arm64 test //third-party/gumbo:GumboForkTests   # alone: its timing case is flaky under load
 ```
+
+**One binary, three targets.** `:WidgetRuntimeTests` builds every `Tests/*Tests.cpp` case into one binary, and three
+targets run it by category (`Tests/wr_test.h`: `WR_TEST_IN(category, name)`, selected by `WR_TEST_CATEGORY`):
+- `:WidgetRuntimeTests` runs the cases of no category, 8 shards;
+- `:WidgetRuntimeTimingTests` runs the cases that compare run times (`timing`), alone (`exclusive`), since tests beside
+  them skew the times. A new case that compares durations goes there.
+- `:WidgetRuntimeRandomEditsTests` runs the random-edit oracle, `testRandomEditsMatchARebuild0`…`7` (`randomEdits`), 8
+  shards. Each slice runs whole groups, largest first by the CPU seconds each group's summary line prints
+  (`kRandomEditCosts`): add a heavy new group there.
+
+The binary run by hand, with no `WR_TEST_CATEGORY`, runs every case.
 
 **Under AddressSanitizer**, where litehtml poisons a destroyed render item (twidget edit 128), so a read through a stale
 render-item pointer is reported. `make_shared` and the mirror's `weak_ptr`s keep that memory allocated, so plain ASan

@@ -1,5 +1,6 @@
 // The runtime's M1b hooks (M1b plan, Task 5): extension slots, the host, the CPU stop and its latch, script depth
 // and the cleanup hook, calls into JS, uncaught exceptions, out of memory, and the document through DOMState.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -18,7 +19,7 @@ namespace {
 /// A C++ failure on the host's side of a call into JS.
 enum class Failure { None, BadAlloc, Other, ThrownTypeError, ThrownOutOfMemory };
 
-void fail(JSContext* ctx, Failure failure) {
+void fail(wr::Cx* ctx, Failure failure) {
     switch (failure) {
     case Failure::None:
         return;
@@ -27,10 +28,10 @@ void fail(JSContext* ctx, Failure failure) {
     case Failure::Other:
         throw std::runtime_error("host failure");
     case Failure::ThrownTypeError:
-        JS_ThrowTypeError(ctx, "host failure");
+        JS_ThrowTypeError(wr::qjs::raw(ctx), "host failure");
         throw wr::Thrown{};
     case Failure::ThrownOutOfMemory:
-        JS_ThrowOutOfMemory(ctx);
+        JS_ThrowOutOfMemory(wr::qjs::raw(ctx));
         throw wr::Thrown{};
     }
 }
@@ -52,58 +53,58 @@ public:
             *sawDOMWhenDestroyed = runtime->extension(wr::ExtensionSlot::DOM) != nullptr;
         }
     }
-    void afterOutermostScript(JSContext* ctx) override {
+    void afterOutermostScript(wr::Cx* ctx) override {
         afterScripts++;
         if (abortInCleanup) {
             throw wr::Aborted{};
         }
         fail(ctx, failInCleanup);
     }
-    void reportException(JSContext* ctx, JSValue exception) override {
+    void reportException(wr::Cx* ctx, JSValue exception) override {
         if (failInReport != Failure::None) {
-            JS_FreeValue(ctx, exception);
+            JS_FreeValue(wr::qjs::raw(ctx), exception);
             fail(ctx, failInReport);
         }
-        const char* text = JS_ToCString(ctx, exception);
+        const char* text = JS_ToCString(wr::qjs::raw(ctx), exception);
         reported.push_back(text ? text : "?");
-        JS_FreeCString(ctx, text);
-        JS_FreeValue(ctx, exception);
+        JS_FreeCString(wr::qjs::raw(ctx), text);
+        JS_FreeValue(wr::qjs::raw(ctx), exception);
     }
 };
 
 /// globalThis.callThrough(f): calls f through wr::callFunction, as a native caller would.
-JSValue callThrough(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue callThrough(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return wr::glue(ctx, [&]() -> JSValue {
         wr::CallResult r = wr::callFunction(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, JS_UNDEFINED, 0, nullptr);
         if (r.status == wr::CallStatus::Threw) {
-            return JS_Throw(ctx, r.value.release());
+            return JS_Throw(wr::qjs::raw(ctx), r.value.release());
         }
         return r.value.release();
     });
 }
 
 /// globalThis.throwBadAlloc(): a native that runs out of C++ memory.
-JSValue throwBadAlloc(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+JSValue throwBadAlloc(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return wr::glue(ctx, []() -> JSValue { throw std::bad_alloc(); });
 }
 
 /// globalThis.throwUncatchable(): a native that leaves an uncatchable error pending without latching anything, as
 /// BindingTests' interrupting list does. Nothing in the runtime does that (its interrupt latches first), so
 /// an uncatchable error with work left is an internal failure.
-JSValue throwUncatchable(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+JSValue throwUncatchable(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return wr::glue(ctx, [&]() -> JSValue {
-        JS_ThrowInternalError(ctx, "uncatchable");
-        JSValue error = JS_GetException(ctx);
-        JS_SetUncatchableError(ctx, error);
-        JS_Throw(ctx, error);
+        JS_ThrowInternalError(wr::qjs::raw(ctx), "uncatchable");
+        JSValue error = JS_GetException(wr::qjs::raw(ctx));
+        JS_SetUncatchableError(wr::qjs::raw(ctx), error);
+        JS_Throw(wr::qjs::raw(ctx), error);
         throw wr::Thrown{};
     });
 }
 
 /// globalThis.squeezeMemory(): from here every allocation is refused (QuickJS refuses malloc_size + size > limit - 1),
 /// so every error QuickJS throws, its out-of-memory error and the interrupt's included, is bare null.
-JSValue squeezeMemory(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+JSValue squeezeMemory(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     JSMemoryUsage usage;
     JS_ComputeMemoryUsage(rt, &usage);
     JS_SetMemoryLimit(rt, size_t(usage.malloc_size));
@@ -117,7 +118,7 @@ struct Ticks {
 };
 Ticks g_ticks;
 
-JSValue tick(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+JSValue tick(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     g_ticks.calls++;
     if (wr::Runtime::from(ctx).stopReason() != wr::StopReason::None) {
         g_ticks.afterStop++;
@@ -127,23 +128,23 @@ JSValue tick(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 
 /// globalThis.stopAfter(n): the CPU deadline n fake milliseconds (interrupt checks) from now, so a stop lands inside what
 /// the script does next.
-JSValue stopAfterNative(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue stopAfterNative(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     int32_t n = 0;
-    JS_ToInt32(ctx, &n, argc > 0 ? argv[0] : JS_UNDEFINED);
+    JS_ToInt32(wr::qjs::raw(ctx), &n, argc > 0 ? argv[0] : JS_UNDEFINED);
     wr_test::stopAfter(wr::Runtime::from(ctx), double(n));
     return JS_UNDEFINED;
 }
 
 /// A value made by evaluating `code` directly (not a script call: no depth, no hook).
-wr::Value evalValue(JSContext* ctx, const char* code) {
+wr::Value evalValue(wr::Cx* ctx, const char* code) {
     std::string source(code);
-    return wr::Value::adopt(ctx, wr::checked(ctx, JS_Eval(ctx, source.c_str(), source.size(), "<value>", JS_EVAL_TYPE_GLOBAL)));
+    return wr::Value::adopt(ctx, wr::checked(ctx, JS_Eval(wr::qjs::raw(ctx), source.c_str(), source.size(), "<value>", JS_EVAL_TYPE_GLOBAL)));
 }
 
 /// A global's value, read without running script (works on a stopped runtime).
-wr::Value global(JSContext* ctx, const char* name) {
-    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    return wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, g.get(), name));
+wr::Value global(wr::Cx* ctx, const char* name) {
+    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    return wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), g.get(), name));
 }
 
 /// A global's int32 value (-1 when it is not a number), with the runtime's default memory limit put back first: reading
@@ -153,7 +154,7 @@ int32_t globalInt(wr::Runtime& runtime, const char* name) {
     int32_t n = -1;
     wr::Value v = global(runtime.context(), name);
     if (JS_IsNumber(v.get())) {
-        JS_ToInt32(runtime.context(), &n, v.get());
+        JS_ToInt32(wr::qjs::raw(runtime.context()), &n, v.get());
     }
     return n;
 }
@@ -180,7 +181,7 @@ Outcome run(wr::Runtime& runtime, const char* code, bool isModule = false) {
     }
 }
 
-Outcome call(JSContext* ctx, JSValueConst fn) {
+Outcome call(wr::Cx* ctx, JSValueConst fn) {
     try {
         wr::CallResult r = wr::callFunction(ctx, fn, JS_UNDEFINED, 0, nullptr);
         return r.status == wr::CallStatus::Returned ? Outcome::Completed : Outcome::Reported;
@@ -228,7 +229,7 @@ WR_TEST(testExtensionSlotsAreIndependent) {
 
 WR_TEST(testTheDocumentComesFromDOMState) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     CHECK(wr::DOMState::of(ctx).hasDocument());
     CHECK(&wr::globalDocument(ctx) == &wr::DOMState::of(ctx).document());
     CHECK_JS(env, "new Text('x').ownerDocument === document");
@@ -263,12 +264,12 @@ WR_TEST(testTryCatchCannotSwallowTheStop) {
 WR_TEST(testCallFunctionHasThreeOutcomes) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Value ok = evalValue(ctx, "(() => 42)");
     wr::CallResult r = wr::callFunction(ctx, ok.get(), JS_UNDEFINED, 0, nullptr);
     CHECK(r.status == wr::CallStatus::Returned);
     int32_t n = 0;
-    JS_ToInt32(ctx, &n, r.value.get());
+    JS_ToInt32(wr::qjs::raw(ctx), &n, r.value.get());
     CHECK_EQ(n, 42);
 
     wr::Value bad = evalValue(ctx, "(() => { throw new TypeError('t') })");
@@ -292,20 +293,20 @@ WR_TEST(testCallFunctionHasThreeOutcomes) {
 WR_TEST(testCallInterfaceFollowsWebIDL) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Value thisArg = evalValue(ctx, "({ marker: 1 })");
-    JSValue five = JS_NewInt32(ctx, 5);
+    JSValue five = JS_NewInt32(wr::qjs::raw(ctx), 5);
 
     // An object's operation is read at call time and called with the object as `this`.
     wr::Value object = evalValue(ctx, "globalThis.o = { handleEvent(x) { this.seen = x; return this === o } }");
     wr::CallResult r = wr::callInterface(ctx, object.get(), "handleEvent", thisArg.get(), 1, &five);
-    CHECK(r.status == wr::CallStatus::Returned && JS_ToBool(ctx, r.value.get()) == 1);
+    CHECK(r.status == wr::CallStatus::Returned && JS_ToBool(wr::qjs::raw(ctx), r.value.get()) == 1);
     CHECK_JS_EQ(env, "o.seen", "5");
 
     // A function is called with the given `this`.
     wr::Value fn = evalValue(ctx, "(function () { return this.marker })");
     wr::CallResult viaFunction = wr::callInterface(ctx, fn.get(), "handleEvent", thisArg.get(), 0, nullptr);
-    CHECK_EQ(JS_ToBool(ctx, viaFunction.value.get()), 1);
+    CHECK_EQ(JS_ToBool(wr::qjs::raw(ctx), viaFunction.value.get()), 1);
 
     // The getter runs once per call; a property that is not callable is a TypeError.
     wr::Value counted = evalValue(ctx, "globalThis.reads = 0, ({ get handleEvent() { reads++; return () => 3 } })");
@@ -320,11 +321,11 @@ WR_TEST(testCallInterfaceFollowsWebIDL) {
 WR_TEST(testTheCleanupHookRunsWhenTheOutermostScriptReturns) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     auto extension = std::make_unique<RecordingExtension>();
     RecordingExtension* recorder = extension.get();
     env.runtime().setExtension(wr::ExtensionSlot::Host, std::move(extension));
-    env.runtime().setGlobal("callThrough", JS_NewCFunction(ctx, callThrough, "callThrough", 1));
+    env.runtime().setGlobal("callThrough", JS_NewCFunction(wr::qjs::raw(ctx), callThrough, "callThrough", 1));
 
     // Nested calls run at depth >= 1: only the outermost one cleans up.
     CHECK(env.runtime().runScript("callThrough(() => callThrough(() => 1))", "<test>", false));
@@ -368,15 +369,15 @@ WR_TEST(testTheDefaultReportsConversionRunsNoCleanup) {
     class CleanupCounter : public wr::RuntimeExtension {
     public:
         int afterScripts = 0;
-        void afterOutermostScript(JSContext*) override { afterScripts++; }
+        void afterOutermostScript(wr::Cx*) override { afterScripts++; }
     };
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     auto extension = std::make_unique<CleanupCounter>();
     CleanupCounter* counter = extension.get();
     env.runtime().setExtension(wr::ExtensionSlot::Host, std::move(extension));
-    env.runtime().setGlobal("callThrough", JS_NewCFunction(ctx, callThrough, "callThrough", 1));
+    env.runtime().setGlobal("callThrough", JS_NewCFunction(wr::qjs::raw(ctx), callThrough, "callThrough", 1));
     wr::Value thrown = evalValue(ctx, "({ toString() { callThrough(() => 1); return 'probe'; } })");
     env.runtime().logUncaughtException(ctx, thrown.release());
     CHECK_EQ(counter->afterScripts, 0);
@@ -484,7 +485,7 @@ WR_TEST(testAStopIsNotCaughtWhenItsErrorCannotBeBuilt) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     wr::Runtime& runtime = env.runtime();
-    runtime.setGlobal("squeezeMemory", JS_NewCFunction(env.ctx(), squeezeMemory, "squeezeMemory", 0));
+    runtime.setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(env.ctx()), squeezeMemory, "squeezeMemory", 0));
     // The globals exist before the squeeze: assigning them allocates nothing.
     CHECK(run(runtime, "var n = 0, caught = 0; squeezeMemory(); try { new ArrayBuffer(1024) } catch (e) { caught++ }"
                        " for (let i = 0; i < 100000; i++) { try { for (;;) {} } catch (e) { n++ } }") == Outcome::Aborted);
@@ -520,8 +521,8 @@ WR_TEST(testDisposalEndsAtTheStop) {
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
         wr::Runtime& runtime = env.runtime();
-        runtime.setGlobal("tick", JS_NewCFunction(env.ctx(), tick, "tick", 0));
-        runtime.setGlobal("stopAfter", JS_NewCFunction(env.ctx(), stopAfterNative, "stopAfter", 1));
+        runtime.setGlobal("tick", JS_NewCFunction(wr::qjs::raw(env.ctx()), tick, "tick", 0));
+        runtime.setGlobal("stopAfter", JS_NewCFunction(wr::qjs::raw(env.ctx()), stopAfterNative, "stopAfter", 1));
         CHECK(run(runtime, c.setup) == Outcome::Completed);
         g_ticks = Ticks{};
         CHECK(run(runtime, c.dispose) == Outcome::Aborted);
@@ -543,7 +544,7 @@ WR_TEST(testACpuStopIsNotCaught) {
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
         wr::Runtime& runtime = env.runtime();
-        runtime.setGlobal("squeezeMemory", JS_NewCFunction(env.ctx(), squeezeMemory, "squeezeMemory", 0));
+        runtime.setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(env.ctx()), squeezeMemory, "squeezeMemory", 0));
         wr_test::stopAfter(runtime);
         std::string script = std::string("var n = 0; ") + (squeeze ? "squeezeMemory(); " : "") +
                              "for (let i = 0; i < 100000; i++) { try { for (;;) {} } catch (e) { n++ } }";
@@ -559,7 +560,7 @@ WR_TEST(testAScriptsOwnThrowNullIsCatchable) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     CHECK(run(env.runtime(), "try { throw null } catch (e) { globalThis.caught = e === null }") == Outcome::Completed);
-    CHECK(JS_ToBool(env.ctx(), global(env.ctx(), "caught").get()) == 1);
+    CHECK(JS_ToBool(wr::qjs::raw(env.ctx()), global(env.ctx(), "caught").get()) == 1);
     CHECK(run(env.runtime(), "throw null") == Outcome::Reported);
     CHECK(host.hasLog(wr::LogLevel::Error, "Uncaught null"));
     CHECK(env.runtime().stopReason() == wr::StopReason::None);
@@ -568,7 +569,7 @@ WR_TEST(testAScriptsOwnThrowNullIsCatchable) {
 WR_TEST(testNativeOutOfMemoryCannotBeCaught) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    env.runtime().setGlobal("throwBadAlloc", JS_NewCFunction(env.ctx(), throwBadAlloc, "throwBadAlloc", 0));
+    env.runtime().setGlobal("throwBadAlloc", JS_NewCFunction(wr::qjs::raw(env.ctx()), throwBadAlloc, "throwBadAlloc", 0));
     CHECK(aborts(env.runtime(), "try { throwBadAlloc() } catch (e) { globalThis.caught = true }"));
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
     CHECK(JS_IsUndefined(global(env.ctx(), "caught").get()));
@@ -581,7 +582,7 @@ WR_TEST(testAnUncatchableErrorWithoutALatchIsInternal) {
         // An exception a script's evaluation ends with (runScript).
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(env.ctx(), throwUncatchable, "throwUncatchable", 0));
+        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(wr::qjs::raw(env.ctx()), throwUncatchable, "throwUncatchable", 0));
         CHECK(aborts(env.runtime(), "try { throwUncatchable() } catch (e) { globalThis.caught = true }"));
         CHECK(env.runtime().stopReason() == wr::StopReason::Internal);
         CHECK(JS_IsUndefined(global(env.ctx(), "caught").get()));
@@ -591,8 +592,8 @@ WR_TEST(testAnUncatchableErrorWithoutALatchIsInternal) {
         // A call's result (callFunction, leaveScript).
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        JSContext* ctx = env.ctx();
-        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(ctx, throwUncatchable, "throwUncatchable", 0));
+        wr::Cx* ctx = env.ctx();
+        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(wr::qjs::raw(ctx), throwUncatchable, "throwUncatchable", 0));
         wr::Value f = evalValue(ctx, "(() => throwUncatchable())");
         bool aborted = false;
         try {
@@ -608,7 +609,7 @@ WR_TEST(testAnUncatchableErrorWithoutALatchIsInternal) {
         // The default report's ToString (logUncaughtException): the thrown object's toString hits it.
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(env.ctx(), throwUncatchable, "throwUncatchable", 0));
+        env.runtime().setGlobal("throwUncatchable", JS_NewCFunction(wr::qjs::raw(env.ctx()), throwUncatchable, "throwUncatchable", 0));
         CHECK(aborts(env.runtime(), "throw { toString() { throwUncatchable() } }"));
         CHECK(env.runtime().stopReason() == wr::StopReason::Internal);
         CHECK(host.logs.empty());
@@ -650,7 +651,7 @@ WR_TEST(testAStopThatAPromiseSwallowedStillAborts) {
     {
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        JSContext* ctx = env.ctx();
+        wr::Cx* ctx = env.ctx();
         wr::Value viaExecutor = evalValue(ctx, (std::string("(() => { ") + executor + " })").c_str());
         limitWork(env);
         CHECK(call(ctx, viaExecutor.get()) == Outcome::Aborted);
@@ -660,7 +661,7 @@ WR_TEST(testAStopThatAPromiseSwallowedStillAborts) {
     {
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        JSContext* ctx = env.ctx();
+        wr::Cx* ctx = env.ctx();
         wr::Value viaTry = evalValue(ctx, (std::string("(() => { ") + tried + " })").c_str());
         limitWork(env);
         CHECK(call(ctx, viaTry.get()) == Outcome::Aborted);
@@ -733,7 +734,7 @@ WR_TEST(testAHostFailureAtTheScriptBoundaryStops) {
 WR_TEST(testAStoppedRuntimeCallsNothing) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Value f = evalValue(ctx, "(() => { globalThis.called = true })");
     env.runtime().stop(wr::StopReason::Internal);
     env.runtime().stop(wr::StopReason::Cpu);
@@ -751,7 +752,7 @@ WR_TEST(testAStoppedRuntimeCallsNothing) {
 namespace {
 
 /// Whether wr::throwIfFatal(ctx, exception) threw Aborted.
-bool fatal(JSContext* ctx, JSValueConst exception) {
+bool fatal(wr::Cx* ctx, JSValueConst exception) {
     try {
         wr::throwIfFatal(ctx, exception);
     } catch (const wr::Aborted&) {
@@ -775,8 +776,8 @@ WR_TEST(testThrowIfFatalLatchesOnlyWhatCannotBeCaught) {
         // QuickJS's out-of-memory error.
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        JS_ThrowOutOfMemory(env.ctx());
-        wr::Value oom = wr::Value::adopt(env.ctx(), JS_GetException(env.ctx()));
+        JS_ThrowOutOfMemory(wr::qjs::raw(env.ctx()));
+        wr::Value oom = wr::Value::adopt(env.ctx(), JS_GetException(wr::qjs::raw(env.ctx())));
         CHECK(fatal(env.ctx(), oom.get()));
         CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
     }
@@ -784,9 +785,9 @@ WR_TEST(testThrowIfFatalLatchesOnlyWhatCannotBeCaught) {
         // An uncatchable error with work left is an internal failure.
         wr_test::TestHost host;
         wr_test::DOMEnv env(host);
-        JS_ThrowInternalError(env.ctx(), "x");
-        wr::Value error = wr::Value::adopt(env.ctx(), JS_GetException(env.ctx()));
-        JS_SetUncatchableError(env.ctx(), error.get());
+        JS_ThrowInternalError(wr::qjs::raw(env.ctx()), "x");
+        wr::Value error = wr::Value::adopt(env.ctx(), JS_GetException(wr::qjs::raw(env.ctx())));
+        JS_SetUncatchableError(wr::qjs::raw(env.ctx()), error.get());
         CHECK(fatal(env.ctx(), error.get()));
         CHECK(env.runtime().stopReason() == wr::StopReason::Internal);
     }

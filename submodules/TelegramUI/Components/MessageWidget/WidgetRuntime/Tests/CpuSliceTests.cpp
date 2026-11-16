@@ -107,7 +107,7 @@ WR_TEST(testTheWallBackstopStops) {
     CHECK_EQ(env.runtime().stopDetail(), std::string("CPU limit exceeded: more than 500 ms of continuous execution (timer)"));
 }
 
-WR_TEST(testTheThreadClockSkipsSleep) {
+WR_TEST_IN(timing, testTheThreadClockSkipsSleep) {
     const wr::CpuClock thread = wr::CpuClock::thread();
     const double before = thread.cpuMs();
     const double wallBefore = thread.wallMs();

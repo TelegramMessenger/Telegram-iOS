@@ -1,4 +1,5 @@
 // Animation frames and page visibility (M1b plan, Task 11).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <string>
 
@@ -21,9 +22,9 @@ struct AnimationFramesTestAccess {
 namespace {
 
 /// globalThis.setNextFrameHandle(h): the handle the next requestAnimationFrame tries first, from inside a callback.
-JSValue setNextFrameHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue setNextFrameHandle(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     uint32_t handle = 0;
-    if (JS_ToUint32(ctx, &handle, argv[0]) < 0) {
+    if (JS_ToUint32(wr::qjs::raw(ctx), &handle, argv[0]) < 0) {
         return JS_EXCEPTION;
     }
     wr::AnimationFramesTestAccess::setNextHandle(wr::EventLoop::of(ctx).animationFrames(), handle);
@@ -181,8 +182,8 @@ WR_TEST(testHandlesWrapPastUint32MaxAndSkipThoseInUse) {
 // frame. The frame runs the callbacks present when it started, so the new callback still waits for the next frame.
 WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
-    env.runtime().setGlobal("setNextFrameHandle", JS_NewCFunction(ctx, setNextFrameHandle, "setNextFrameHandle", 1));
+    wr::Cx* ctx = env.ctx();
+    env.runtime().setGlobal("setNextFrameHandle", JS_NewCFunction(wr::qjs::raw(ctx), setNextFrameHandle, "setNextFrameHandle", 1));
     env.eval("var log = [], b, c; setNextFrameHandle(10);"
              "var a = requestAnimationFrame(() => { log.push('a'); cancelAnimationFrame(b); setNextFrameHandle(b); c = requestAnimationFrame(() => log.push('c')); });"
              "b = requestAnimationFrame(() => log.push('b'));");
@@ -196,7 +197,7 @@ WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
 /// A host call on a stopped runtime (here setVisible, which queues a task) neither throws to the host nor runs anything.
 WR_TEST(testSetVisibleNeverThrowsToTheHost) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr_test::stopAfter(env.runtime());
     CHECK_EQ(env.eval("for (;;) {}"), std::string("ABORTED"));
     bool threw = false;
@@ -208,7 +209,7 @@ WR_TEST(testSetVisibleNeverThrowsToTheHost) {
         threw = true;
     }
     CHECK(!threw);
-    CHECK(!JS_HasException(ctx));
+    CHECK(!JS_HasException(wr::qjs::raw(ctx)));
     CHECK(env.step() == wr::StepResult::Stopped);
     CHECK(!wr::DOMState::of(ctx).document().isHidden());
 }

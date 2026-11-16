@@ -3,6 +3,7 @@
 // no script, as Document's listeners must. It also holds the handler names the IDL binds, as atoms.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Document.h"
 #include "Sources/Support/Allocator.h"
 
@@ -13,7 +14,7 @@ class DOMState;
 class EventHandlerAttributes : public MutationListener {
 public:
     /// Registers with the DOM state's attribute listeners; HostState makes it before the document is parsed.
-    explicit EventHandlerAttributes(JSContext* ctx);
+    explicit EventHandlerAttributes(Cx* ctx);
     ~EventHandlerAttributes() override;
     EventHandlerAttributes(const EventHandlerAttributes&) = delete;
     EventHandlerAttributes& operator=(const EventHandlerAttributes&) = delete;
@@ -23,7 +24,7 @@ public:
     /// observed.
     void attributeChanged(Element& element, JSAtom localName, Namespace ns) override;
     /// Whether `type` is in the window-reflecting body element event handler set.
-    bool isWindowReflecting(JSContext* ctx, JSAtom type) const;
+    bool isWindowReflecting(Cx* ctx, JSAtom type) const;
     JSAtom errorType() const { return m_error; }
 
 private:
@@ -38,7 +39,7 @@ private:
     const HandlerName* lookup(JSAtom attribute) const;
     void releaseAtoms();
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     /// Outlives the host state, and so this listener (Runtime destroys the host slot first).
     DOMState& m_dom;
     /// Sorted by attribute atom.
@@ -51,6 +52,6 @@ private:
 /// Whether `type` is the event type of a handler in HTML's window-reflecting body element event handler set (the
 /// WindowEventHandlers members and six GlobalEventHandlers ones). The host state's table answers; a runtime without
 /// one (DOM-only) compares the type's name with the table's names.
-bool isWindowReflectingEventHandler(JSContext* ctx, JSAtom type);
+bool isWindowReflectingEventHandler(Cx* ctx, JSAtom type);
 
 } // namespace wr

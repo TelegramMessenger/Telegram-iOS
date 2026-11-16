@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <pthread.h>
 
 #include <algorithm>
@@ -49,7 +50,7 @@ WR_TEST(testFragmentsInsertTheirChildren) {
 // not scanned: every rule of pre-insertion and replacement validity that names them, over a document with comments.
 WR_TEST(testDocumentChildRules) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     // No script API makes a doctype in M1a (DOMImplementation is not in the profile).
     wr::Ref<wr::DocumentType> doctype = wr::create<wr::DocumentType>(ctx, wr::idl::kDocumentType, ctx, wr::globalDocument(ctx), wr::String::fromUTF8(ctx, "html"), wr::String(), wr::String());
     env.runtime().setGlobal("dt", doctype.release());
@@ -274,7 +275,7 @@ double cpuToRemoveAll(int children, const char* how) {
 
 } // namespace
 
-WR_TEST(testRemovingAllChildrenIsLinear) {
+WR_TEST_IN(timing, testRemovingAllChildrenIsLinear) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     for (const char* how : {"p.textContent = ''", "p.replaceChildren()", "q.appendChild(f)"}) {
@@ -292,7 +293,7 @@ namespace {
 /// Logs removals and insertions of Text nodes by their data.
 class TextRecorder : public wr::MutationListener {
 public:
-    explicit TextRecorder(JSContext* ctx) : m_ctx(ctx) {}
+    explicit TextRecorder(wr::Cx* ctx) : m_ctx(ctx) {}
     std::string log;
     void childrenChanged(wr::Node&) override { log += "C "; }
     void nodeInserted(wr::Node& node) override { log += "I:" + this->data(node) + " "; }
@@ -302,7 +303,7 @@ public:
 
 private:
     std::string data(wr::Node& node) { return node.isCharacterData() ? static_cast<wr::CharacterData&>(node).dataString(m_ctx).utf8() : "?"; }
-    JSContext* m_ctx;
+    wr::Cx* m_ctx;
 };
 
 } // namespace

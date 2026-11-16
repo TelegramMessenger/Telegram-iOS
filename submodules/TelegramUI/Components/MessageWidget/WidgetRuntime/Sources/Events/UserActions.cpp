@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/UserActions.h"
 
 #include <algorithm>
@@ -21,22 +22,22 @@ namespace wr {
 
 namespace {
 
-bool named(JSContext* ctx, const Element& element, std::string_view name) {
+bool named(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
     return element.hasHTMLName(atom.get());
 }
 
-std::optional<String> attribute(JSContext* ctx, const Element& element, std::string_view name) {
+std::optional<String> attribute(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
     return element.attributeValue(ctx, atom.get());
 }
 
-bool hasAttribute(JSContext* ctx, const Element& element, std::string_view name) {
+bool hasAttribute(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
     return element.hasAttributeAtom(ctx, atom.get());
 }
 
-void setBooleanAttribute(JSContext* ctx, Element& element, std::string_view name, bool on) {
+void setBooleanAttribute(Cx* ctx, Element& element, std::string_view name, bool on) {
     Atom atom = Atom::fromUTF8(ctx, name);
     if (on) {
         if (!element.hasAttributeAtom(ctx, atom.get())) {
@@ -48,7 +49,7 @@ void setBooleanAttribute(JSContext* ctx, Element& element, std::string_view name
 }
 
 // An attribute's value, ASCII-lowercased and trimmed of ASCII whitespace; "" when absent.
-std::string keyword(JSContext* ctx, const Element& element, std::string_view name) {
+std::string keyword(Cx* ctx, const Element& element, std::string_view name) {
     std::optional<String> value = attribute(ctx, element, name);
     if (!value) {
         return std::string();
@@ -78,7 +79,7 @@ bool isInclusiveAncestor(const Node& ancestor, const Node* node) {
 }
 
 // `anchor` and its inclusive ancestors may have changed state (RenderTree::userActionStateChanged).
-void noteRender(JSContext* ctx, Element* anchor) {
+void noteRender(Cx* ctx, Element* anchor) {
     if (HostState* host = HostState::find(ctx)) {
         if (RenderTree* render = host->render()) {
             render->userActionStateChanged(anchor);
@@ -87,12 +88,12 @@ void noteRender(JSContext* ctx, Element* anchor) {
 }
 
 // An `input` element's type keyword ("text" when absent).
-std::string inputType(JSContext* ctx, const Element& element) {
+std::string inputType(Cx* ctx, const Element& element) {
     std::string type = keyword(ctx, element, "type");
     return type.empty() ? std::string("text") : type;
 }
 
-bool isLabelable(JSContext* ctx, Element& element) {
+bool isLabelable(Cx* ctx, Element& element) {
     if (named(ctx, element, "input")) {
         return inputType(ctx, element) != "hidden";
     }
@@ -101,7 +102,7 @@ bool isLabelable(JSContext* ctx, Element& element) {
 
 // The radios in `radio`'s group: the same non-empty name, in the same tree (no form owners until M2).
 template <class F>
-void forEachInGroup(JSContext* ctx, Element& radio, F visit) {
+void forEachInGroup(Cx* ctx, Element& radio, F visit) {
     std::optional<String> name = attribute(ctx, radio, "name");
     if (!name || name->empty()) {
         return;
@@ -126,7 +127,7 @@ void forEachInGroup(JSContext* ctx, Element& radio, F visit) {
 
 enum class Kind : uint8_t { None, Checkbox, Radio, Submit, Link, Label, Summary, Button };
 
-Kind kindOf(JSContext* ctx, Element& element) {
+Kind kindOf(Cx* ctx, Element& element) {
     if (!element.isHTMLElement()) {
         return Kind::None;
     }
@@ -161,7 +162,7 @@ Kind kindOf(JSContext* ctx, Element& element) {
     return Kind::None;
 }
 
-void fireSimple(JSContext* ctx, std::string_view type, EventTarget& target, bool bubbles, bool cancelable,
+void fireSimple(Cx* ctx, std::string_view type, EventTarget& target, bool bubbles, bool cancelable,
                 bool cancelAfter = false) {
     Ref<Event> event = create<Event>(ctx, idl::kEvent, ctx);
     Atom atom = Atom::fromUTF8(ctx, type);
@@ -175,7 +176,7 @@ void fireSimple(JSContext* ctx, std::string_view type, EventTarget& target, bool
     }
 }
 
-void clickControl(JSContext* ctx, Element& control, bool trusted) {
+void clickControl(Cx* ctx, Element& control, bool trusted) {
     Ref<MouseEvent> event = create<MouseEvent>(ctx, idl::kMouseEvent, ctx);
     Atom atom = Atom::fromUTF8(ctx, "click");
     event->initialize(ctx, atom.get(), true, true);
@@ -191,16 +192,16 @@ void clickControl(JSContext* ctx, Element& control, bool trusted) {
 
 // UserActions
 
-bool UserActions::hovered(JSContext*, Element& element) {
+bool UserActions::hovered(Cx*, Element& element) {
     return m_hover && isInclusiveAncestor(element, m_hover.get());
 }
 
-bool UserActions::active(JSContext*, Element& element) {
+bool UserActions::active(Cx*, Element& element) {
     return std::any_of(m_active.begin(), m_active.end(),
                        [&](const Active& active) { return isInclusiveAncestor(element, active.element.get()); });
 }
 
-void UserActions::setHover(JSContext* ctx, Element* hover) {
+void UserActions::setHover(Cx* ctx, Element* hover) {
     if (m_hover.get() == hover) {
         return;
     }
@@ -210,7 +211,7 @@ void UserActions::setHover(JSContext* ctx, Element* hover) {
     noteRender(ctx, hover);
 }
 
-void UserActions::addActive(JSContext* ctx, Element* element, uint64_t press) {
+void UserActions::addActive(Cx* ctx, Element* element, uint64_t press) {
     if (!element) {
         return;
     }
@@ -218,7 +219,7 @@ void UserActions::addActive(JSContext* ctx, Element* element, uint64_t press) {
     noteRender(ctx, element);
 }
 
-void UserActions::removeActive(JSContext* ctx, uint64_t press) {
+void UserActions::removeActive(Cx* ctx, uint64_t press) {
     const auto it = std::find_if(m_active.begin(), m_active.end(), [&](const Active& active) { return active.press == press; });
     if (it == m_active.end()) {
         return;
@@ -228,7 +229,7 @@ void UserActions::removeActive(JSContext* ctx, uint64_t press) {
     noteRender(ctx, element.get());
 }
 
-void UserActions::nodeRemoved(JSContext* ctx, Node& node, Node& oldParent) {
+void UserActions::nodeRemoved(Cx* ctx, Node& node, Node& oldParent) {
     bool changed = false;
     if (m_hover && isInclusiveAncestor(node, m_hover.get())) {
         m_hover = Ref<Element>();
@@ -251,7 +252,7 @@ void UserActions::clear() {
 
 // Focus
 
-bool isDisabledControl(JSContext* ctx, Element& element) {
+bool isDisabledControl(Cx* ctx, Element& element) {
     if (!element.isHTMLElement()) {
         return false;
     }
@@ -264,7 +265,7 @@ bool isDisabledControl(JSContext* ctx, Element& element) {
 
 namespace {
 
-std::optional<int32_t> parsedTabIndex(JSContext* ctx, const Element& element) {
+std::optional<int32_t> parsedTabIndex(Cx* ctx, const Element& element) {
     std::string text = keyword(ctx, element, "tabindex");
     if (text.empty()) {
         return std::nullopt;
@@ -277,7 +278,7 @@ std::optional<int32_t> parsedTabIndex(JSContext* ctx, const Element& element) {
     return int32_t(value);
 }
 
-bool focusableKind(JSContext* ctx, Element& element) {
+bool focusableKind(Cx* ctx, Element& element) {
     if (named(ctx, element, "a")) {
         return hasAttribute(ctx, element, "href");
     }
@@ -292,7 +293,7 @@ bool focusableKind(JSContext* ctx, Element& element) {
 
 } // namespace
 
-int32_t tabIndexOf(JSContext* ctx, Element& element) {
+int32_t tabIndexOf(Cx* ctx, Element& element) {
     if (std::optional<int32_t> parsed = parsedTabIndex(ctx, element)) {
         return *parsed;
     }
@@ -301,11 +302,11 @@ int32_t tabIndexOf(JSContext* ctx, Element& element) {
 
 // Activation
 
-bool hasActivationBehavior(JSContext* ctx, HTMLElement& element) {
+bool hasActivationBehavior(Cx* ctx, HTMLElement& element) {
     return kindOf(ctx, element) != Kind::None;
 }
 
-void legacyPreActivation(JSContext* ctx, HTMLElement& element) {
+void legacyPreActivation(Cx* ctx, HTMLElement& element) {
     const Kind kind = kindOf(ctx, element);
     if (kind != Kind::Checkbox && kind != Kind::Radio) {
         return;
@@ -327,7 +328,7 @@ void legacyPreActivation(JSContext* ctx, HTMLElement& element) {
     setBooleanAttribute(ctx, element, "checked", true);
 }
 
-void runActivation(JSContext* ctx, HTMLElement& element, Event& event) {
+void runActivation(Cx* ctx, HTMLElement& element, Event& event) {
     switch (kindOf(ctx, element)) {
     case Kind::Checkbox:
     case Kind::Radio: {
@@ -392,7 +393,7 @@ void runActivation(JSContext* ctx, HTMLElement& element, Event& event) {
         auto* details = static_cast<Element*>(element.parentNode(ctx));
         setBooleanAttribute(ctx, *details, "open", !hasAttribute(ctx, *details, "open"));
         Ref<Element> held = Ref<Element>::retain(ctx, details);
-        HostState::of(ctx).loop().queueTask(TaskSource::DOMManipulation, makeTask(ctx, [held](JSContext* ctx) {
+        HostState::of(ctx).loop().queueTask(TaskSource::DOMManipulation, makeTask(ctx, [held](Cx* ctx) {
             fireSimple(ctx, "toggle", *held, false, false);
         }));
         return;
@@ -403,7 +404,7 @@ void runActivation(JSContext* ctx, HTMLElement& element, Event& event) {
     }
 }
 
-void legacyCanceledActivation(JSContext* ctx, HTMLElement& element) {
+void legacyCanceledActivation(Cx* ctx, HTMLElement& element) {
     const Kind kind = kindOf(ctx, element);
     if (kind != Kind::Checkbox && kind != Kind::Radio) {
         return;

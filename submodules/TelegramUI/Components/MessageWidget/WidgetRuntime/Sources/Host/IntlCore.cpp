@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Intl.h"
 
 #include <algorithm>
@@ -16,7 +17,7 @@
 
 namespace wr::intl {
 
-IntlState& intlState(JSContext* ctx) {
+IntlState& intlState(Cx* ctx) {
     return HostState::of(ctx).intl();
 }
 
@@ -136,18 +137,18 @@ std::optional<std::string> canonicalTag(std::string_view tag) {
     return out;
 }
 
-JSValue arrayOf(JSContext* ctx, const std::vector<std::string>& list) {
-    Value array = Value::adopt(ctx, checked(ctx, JS_NewArray(ctx)));
+JSValue arrayOf(Cx* ctx, const std::vector<std::string>& list) {
+    Value array = Value::adopt(ctx, checked(ctx, JS_NewArray(wr::qjs::raw(ctx))));
     for (uint32_t i = 0; i < list.size(); i++) {
-        check(ctx, JS_DefinePropertyValueUint32(ctx, array.get(), i, JS_NewStringLen(ctx, list[i].data(), list[i].size()),
+        check(ctx, JS_DefinePropertyValueUint32(wr::qjs::raw(ctx), array.get(), i, JS_NewStringLen(wr::qjs::raw(ctx), list[i].data(), list[i].size()),
                                                 JS_PROP_C_W_E));
     }
-    return JS_DupValue(ctx, array.get());
+    return JS_DupValue(wr::qjs::raw(ctx), array.get());
 }
 
 } // namespace
 
-std::vector<std::string> canonicalizeLocaleList(JSContext* ctx, JSValueConst locales) {
+std::vector<std::string> canonicalizeLocaleList(Cx* ctx, JSValueConst locales) {
     std::vector<std::string> seen;
     std::unordered_set<std::string> distinct;
     if (JS_IsUndefined(locales)) {
@@ -175,23 +176,23 @@ std::vector<std::string> canonicalizeLocaleList(JSContext* ctx, JSValueConst loc
         add(locales);
         return seen;
     }
-    Value object = Value::adopt(ctx, checked(ctx, JS_ToObject(ctx, locales)));
+    Value object = Value::adopt(ctx, checked(ctx, JS_ToObject(wr::qjs::raw(ctx), locales)));
     int64_t length = 0;
-    if (JS_GetLength(ctx, object.get(), &length) < 0) {
+    if (JS_GetLength(wr::qjs::raw(ctx), object.get(), &length) < 0) {
         throw Thrown{};
     }
     for (int64_t k = 0; k < length; k++) {
         if (k > int64_t(UINT32_MAX)) {
             throw RangeError{"Intl: the locale list is too long."};
         }
-        JSAtom atom = JS_NewAtomUInt32(ctx, uint32_t(k));
+        JSAtom atom = JS_NewAtomUInt32(wr::qjs::raw(ctx), uint32_t(k));
         Atom owned = Atom::adopt(ctx, atom);
-        const int present = JS_HasProperty(ctx, object.get(), atom);
+        const int present = JS_HasProperty(wr::qjs::raw(ctx), object.get(), atom);
         check(ctx, present);
         if (!present) {
             continue;
         }
-        Value value = Value::adopt(ctx, checked(ctx, JS_GetProperty(ctx, object.get(), atom)));
+        Value value = Value::adopt(ctx, checked(ctx, JS_GetProperty(wr::qjs::raw(ctx), object.get(), atom)));
         add(value.get());
     }
     return seen;
@@ -304,7 +305,7 @@ std::string withRelevantKeywords(std::string_view tag, RelevantKeys keys) {
 
 } // namespace
 
-std::string resolveLocale(JSContext* ctx, const std::vector<std::string>& requested, RelevantKeys keys) {
+std::string resolveLocale(Cx* ctx, const std::vector<std::string>& requested, RelevantKeys keys) {
     if (!requested.empty()) {
         return withRelevantKeywords(requested.front(), keys);
     }
@@ -314,7 +315,7 @@ std::string resolveLocale(JSContext* ctx, const std::vector<std::string>& reques
     return "en-US";
 }
 
-JSValue supportedLocales(JSContext* ctx, JSValueConst locales, JSValueConst options) {
+JSValue supportedLocales(Cx* ctx, JSValueConst locales, JSValueConst options) {
     const std::vector<std::string> requested = canonicalizeLocaleList(ctx, locales);
     Value object = coerceOptionsToObject(ctx, options);
     getStringOption(ctx, object.get(), "localeMatcher", {"lookup", "best fit"});
@@ -330,13 +331,13 @@ void GivenOptions::addString(const char* name, std::string_view utf8) {
     appendJSONString(m_members, utf8);
 }
 
-void GivenOptions::addNumber(JSContext* ctx, const char* name, double value) {
+void GivenOptions::addNumber(Cx* ctx, const char* name, double value) {
     m_members += m_members.empty() ? "" : ",";
     appendJSONString(m_members, name);
     m_members += ":";
     // A number option is finite after its range check; JS's own rendering of it, as JSON.stringify writes it.
-    Value text = Value::adopt(ctx, checked(ctx, JS_ToString(ctx, JS_NewFloat64(ctx, value))));
-    m_members += String::adopt(ctx, JS_DupValue(ctx, text.get())).utf8();
+    Value text = Value::adopt(ctx, checked(ctx, JS_ToString(wr::qjs::raw(ctx), JS_NewFloat64(wr::qjs::raw(ctx), value))));
+    m_members += String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), text.get())).utf8();
 }
 
 void GivenOptions::addBool(const char* name, bool value) {
@@ -354,17 +355,17 @@ JSText GivenOptions::json() const {
     return out;
 }
 
-Value coerceOptionsToObject(JSContext* ctx, JSValueConst options) {
+Value coerceOptionsToObject(Cx* ctx, JSValueConst options) {
     if (JS_IsUndefined(options)) {
-        return Value::adopt(ctx, checked(ctx, JS_NewObjectProto(ctx, JS_NULL)));
+        return Value::adopt(ctx, checked(ctx, JS_NewObjectProto(wr::qjs::raw(ctx), JS_NULL)));
     }
-    return Value::adopt(ctx, checked(ctx, JS_ToObject(ctx, options)));
+    return Value::adopt(ctx, checked(ctx, JS_ToObject(wr::qjs::raw(ctx), options)));
 }
 
-std::optional<std::string> getStringOption(JSContext* ctx, JSValueConst options, const char* name,
+std::optional<std::string> getStringOption(Cx* ctx, JSValueConst options, const char* name,
                                            std::initializer_list<const char*> allowed, GivenOptions* given,
                                            size_t maxLength) {
-    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, options, name)));
+    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options, name)));
     if (JS_IsUndefined(value.get())) {
         return std::nullopt;
     }
@@ -389,26 +390,26 @@ std::optional<std::string> getStringOption(JSContext* ctx, JSValueConst options,
     return utf8;
 }
 
-std::optional<bool> getBooleanOption(JSContext* ctx, JSValueConst options, const char* name, GivenOptions* given) {
-    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, options, name)));
+std::optional<bool> getBooleanOption(Cx* ctx, JSValueConst options, const char* name, GivenOptions* given) {
+    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options, name)));
     if (JS_IsUndefined(value.get())) {
         return std::nullopt;
     }
-    const bool b = JS_ToBool(ctx, value.get()) != 0;
+    const bool b = JS_ToBool(wr::qjs::raw(ctx), value.get()) != 0;
     if (given) {
         given->addBool(name, b);
     }
     return b;
 }
 
-std::optional<int> getNumberOption(JSContext* ctx, JSValueConst options, const char* name, int min, int max,
+std::optional<int> getNumberOption(Cx* ctx, JSValueConst options, const char* name, int min, int max,
                                    GivenOptions* given) {
-    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, options, name)));
+    Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options, name)));
     if (JS_IsUndefined(value.get())) {
         return std::nullopt;
     }
     double number = 0;
-    if (JS_ToFloat64(ctx, &number, value.get()) < 0) {
+    if (JS_ToFloat64(wr::qjs::raw(ctx), &number, value.get()) < 0) {
         throw Thrown{};
     }
     if (number != number || number < min || number > max) {
@@ -441,7 +442,7 @@ void appendJSONString(JSText& out, std::string_view utf8) {
     out += '"';
 }
 
-IntlRequest::IntlRequest(JSContext* ctx, const char* kind) : m_ctx(ctx), m_json(JSAllocator<char>(JS_GetRuntime(ctx))) {
+IntlRequest::IntlRequest(Cx* ctx, const char* kind) : m_ctx(ctx), m_json(JSAllocator<char>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
     m_json += "{\"kind\":";
     appendJSONString(m_json, kind);
 }
@@ -471,8 +472,8 @@ IntlRequest& IntlRequest::number(const char* name, double value) {
         m_json += "null";
         return *this;
     }
-    Value text = Value::adopt(m_ctx, checked(m_ctx, JS_ToString(m_ctx, JS_NewFloat64(m_ctx, value))));
-    m_json += String::adopt(m_ctx, JS_DupValue(m_ctx, text.get())).utf8();
+    Value text = Value::adopt(m_ctx, checked(m_ctx, JS_ToString(wr::qjs::raw(m_ctx), JS_NewFloat64(wr::qjs::raw(m_ctx), value))));
+    m_json += String::adopt(m_ctx, JS_DupValue(wr::qjs::raw(m_ctx), text.get())).utf8();
     return *this;
 }
 
@@ -491,56 +492,56 @@ std::string IntlRequest::send() {
     return answer;
 }
 
-JSValue answerString(JSContext* ctx, std::string_view answer) {
+JSValue answerString(Cx* ctx, std::string_view answer) {
     return String::fromUTF8(ctx, answer).toJS(ctx);
 }
 
-Value answerJSON(JSContext* ctx, const std::string& answer, bool array) {
+Value answerJSON(Cx* ctx, const std::string& answer, bool array) {
     if (!answer.empty()) {
-        Value parsed = Value::adopt(ctx, JS_ParseJSON(ctx, answer.c_str(), answer.size(), "<intl>"));
+        Value parsed = Value::adopt(ctx, JS_ParseJSON(wr::qjs::raw(ctx), answer.c_str(), answer.size(), "<intl>"));
         if (JS_IsException(parsed.get())) {
             // Not the widget's error: dropped, unless the widget is stopping.
             if (Runtime::from(ctx).stopReason() != StopReason::None) {
                 throw Thrown{};
             }
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
         } else if (array ? JS_IsArray(parsed.get()) : JS_IsObject(parsed.get()) && !JS_IsArray(parsed.get())) {
             return parsed;
         }
     }
-    return Value::adopt(ctx, checked(ctx, array ? JS_NewArray(ctx) : JS_NewObject(ctx)));
+    return Value::adopt(ctx, checked(ctx, array ? JS_NewArray(wr::qjs::raw(ctx)) : JS_NewObject(wr::qjs::raw(ctx))));
 }
 
 namespace {
 
 /// `object`'s own data property `name`, or nullopt.
-std::optional<Value> ownValue(JSContext* ctx, JSValueConst object, const char* name) {
+std::optional<Value> ownValue(Cx* ctx, JSValueConst object, const char* name) {
     if (!JS_IsObject(object)) {
         return std::nullopt;
     }
     const Atom atom = Atom::fromUTF8(ctx, name);
     JSPropertyDescriptor desc{};
-    const int found = JS_GetOwnProperty(ctx, &desc, object, atom.get());
+    const int found = JS_GetOwnProperty(wr::qjs::raw(ctx), &desc, object, atom.get());
     check(ctx, found);
     if (!found) {
         return std::nullopt;
     }
-    JS_FreeValue(ctx, desc.getter);
-    JS_FreeValue(ctx, desc.setter);
+    JS_FreeValue(wr::qjs::raw(ctx), desc.getter);
+    JS_FreeValue(wr::qjs::raw(ctx), desc.setter);
     return Value::adopt(ctx, desc.value);
 }
 
 } // namespace
 
-JSValue mergedOptions(JSContext* ctx, JSValueConst answer, JSValueConst ours, std::initializer_list<const char*> keys) {
-    Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+JSValue mergedOptions(Cx* ctx, JSValueConst answer, JSValueConst ours, std::initializer_list<const char*> keys) {
+    Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
     for (const char* key : keys) {
         std::optional<Value> value = ownValue(ctx, answer, key);
         if (!value) {
             value = ownValue(ctx, ours, key);
         }
         if (value) {
-            check(ctx, JS_DefinePropertyValueStr(ctx, o.get(), key, value->release(), JS_PROP_C_W_E));
+            check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), o.get(), key, value->release(), JS_PROP_C_W_E));
         }
     }
     return o.release();
@@ -566,16 +567,16 @@ const char* optionAt(std::initializer_list<const char*> allowed, size_t index) {
     return *(allowed.begin() + std::ptrdiff_t(index));
 }
 
-void defineString(JSContext* ctx, JSValueConst object, const char* name, std::string_view value) {
-    check(ctx, JS_DefinePropertyValueStr(ctx, object, name, JS_NewStringLen(ctx, value.data(), value.size()), JS_PROP_C_W_E));
+void defineString(Cx* ctx, JSValueConst object, const char* name, std::string_view value) {
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object, name, JS_NewStringLen(wr::qjs::raw(ctx), value.data(), value.size()), JS_PROP_C_W_E));
 }
 
-void defineInt(JSContext* ctx, JSValueConst object, const char* name, int value) {
-    check(ctx, JS_DefinePropertyValueStr(ctx, object, name, JS_NewInt32(ctx, value), JS_PROP_C_W_E));
+void defineInt(Cx* ctx, JSValueConst object, const char* name, int value) {
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object, name, JS_NewInt32(wr::qjs::raw(ctx), value), JS_PROP_C_W_E));
 }
 
-void defineBool(JSContext* ctx, JSValueConst object, const char* name, bool value) {
-    check(ctx, JS_DefinePropertyValueStr(ctx, object, name, JS_NewBool(ctx, value), JS_PROP_C_W_E));
+void defineBool(Cx* ctx, JSValueConst object, const char* name, bool value) {
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object, name, JS_NewBool(wr::qjs::raw(ctx), value), JS_PROP_C_W_E));
 }
 
 bool isUnicodeType(std::string_view type) {
@@ -595,7 +596,7 @@ bool isUnicodeType(std::string_view type) {
     return true;
 }
 
-JSClassID registerIntlClass(JSContext* ctx, IntlClass which, const char* name, JSClassFinalizer* finalizer,
+JSClassID registerIntlClass(Cx* ctx, IntlClass which, const char* name, JSClassFinalizer* finalizer,
                             JSClassGCMark* mark) {
     IntlState& state = intlState(ctx);
     JSClassID& id = state.classIds[size_t(which)];
@@ -616,7 +617,7 @@ JSClassID registerIntlClass(JSContext* ctx, IntlClass which, const char* name, J
 
 namespace {
 
-JSValue supportedLocalesOf(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue supportedLocalesOf(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         return supportedLocales(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, argc > 1 ? argv[1] : JS_UNDEFINED);
     });
@@ -628,38 +629,38 @@ const JSCFunctionListEntry kConstructorStatics[] = {
 
 } // namespace
 
-void defineIntlConstructor(JSContext* ctx, JSValueConst intl, JSClassID id, const char* name, JSCFunction* constructor,
+void defineIntlConstructor(Cx* ctx, JSValueConst intl, JSClassID id, const char* name, JSCFunction* constructor,
                            int length, const JSCFunctionListEntry* prototypeMembers, int memberCount) {
-    Value proto = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
-    check(ctx, JS_SetPropertyFunctionList(ctx, proto.get(), prototypeMembers, memberCount));
-    Value ctor = Value::adopt(ctx, checked(ctx, JS_NewCFunction2(ctx, constructor, name, length, JS_CFUNC_constructor_or_func, 0)));
-    check(ctx, JS_SetPropertyFunctionList(ctx, ctor.get(), kConstructorStatics, int(std::size(kConstructorStatics))));
-    check(ctx, JS_SetConstructor(ctx, ctor.get(), proto.get()));
-    JS_SetClassProto(ctx, id, JS_DupValue(ctx, proto.get()));
-    check(ctx, JS_DefinePropertyValueStr(ctx, intl, name, JS_DupValue(ctx, ctor.get()), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+    Value proto = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
+    check(ctx, JS_SetPropertyFunctionList(wr::qjs::raw(ctx), proto.get(), prototypeMembers, memberCount));
+    Value ctor = Value::adopt(ctx, checked(ctx, JS_NewCFunction2(wr::qjs::raw(ctx), constructor, name, length, JS_CFUNC_constructor_or_func, 0)));
+    check(ctx, JS_SetPropertyFunctionList(wr::qjs::raw(ctx), ctor.get(), kConstructorStatics, int(std::size(kConstructorStatics))));
+    check(ctx, JS_SetConstructor(wr::qjs::raw(ctx), ctor.get(), proto.get()));
+    JS_SetClassProto(wr::qjs::raw(ctx), id, JS_DupValue(wr::qjs::raw(ctx), proto.get()));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), intl, name, JS_DupValue(wr::qjs::raw(ctx), ctor.get()), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
 }
 
-Value prototypeFromConstructor(JSContext* ctx, JSValueConst newTarget, JSClassID id) {
+Value prototypeFromConstructor(Cx* ctx, JSValueConst newTarget, JSClassID id) {
     if (JS_IsObject(newTarget)) {
-        Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, newTarget, "prototype")));
+        Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), newTarget, "prototype")));
         if (JS_IsObject(proto.get())) {
             return proto;
         }
     }
-    return Value::adopt(ctx, checked(ctx, JS_GetClassProto(ctx, id)));
+    return Value::adopt(ctx, checked(ctx, JS_GetClassProto(wr::qjs::raw(ctx), id)));
 }
 
-JSValue boundIntlFunction(JSContext* ctx, JSCFunctionData* function, int length, JSValueConst target) {
+JSValue boundIntlFunction(Cx* ctx, JSCFunctionData* function, int length, JSValueConst target) {
     JSValueConst data[] = {target};
-    return checked(ctx, JS_NewCFunctionData2(ctx, function, "", length, 0, 1, data));
+    return checked(ctx, JS_NewCFunctionData2(wr::qjs::raw(ctx), function, "", length, 0, 1, data));
 }
 
-Text16 utf16Of(JSContext* ctx, const String& string) {
+Text16 utf16Of(Cx* ctx, const String& string) {
     const uint32_t length = string.length();
     if (length > kMaxIntlString) {
         throw RangeError{"Intl: the string is too long."};
     }
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     const JSStringView view = string.view();
     if (view.utf16) {
         out.assign(view.utf16, view.utf16 + length);
@@ -673,7 +674,7 @@ Text16 utf16Of(JSContext* ctx, const String& string) {
 
 namespace {
 
-JSValue getCanonicalLocales(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue getCanonicalLocales(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         return arrayOf(ctx, canonicalizeLocaleList(ctx, argc > 0 ? argv[0] : JS_UNDEFINED));
     });
@@ -686,24 +687,24 @@ const JSCFunctionListEntry kIntlFunctions[] = {
 
 } // namespace
 
-JSValue intlObject(JSContext* ctx) {
+JSValue intlObject(Cx* ctx) {
     IntlState& state = intlState(ctx);
     if (state.intl.isUndefined()) {
-        Value intl = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
-        check(ctx, JS_SetPropertyFunctionList(ctx, intl.get(), kIntlFunctions, int(std::size(kIntlFunctions))));
+        Value intl = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
+        check(ctx, JS_SetPropertyFunctionList(wr::qjs::raw(ctx), intl.get(), kIntlFunctions, int(std::size(kIntlFunctions))));
         defineNumberFormat(ctx, intl.get());
         defineDateTimeFormat(ctx, intl.get());
         defineTextFormats(ctx, intl.get());
-        state.intl.set(state.rt, JS_DupValue(ctx, intl.get()));
+        state.intl.set(qjs::heapOf(state.rt), JS_DupValue(wr::qjs::raw(ctx), intl.get()));
     }
-    return JS_DupValue(ctx, state.intl.value);
+    return JS_DupValue(wr::qjs::raw(ctx), state.intl.value);
 }
 
-void installIntl(JSContext* ctx) {
+void installIntl(Cx* ctx) {
     installNumberOverrides(ctx);
     installDateOverrides(ctx);
     installStringOverrides(ctx);
-    Runtime::from(ctx).defineLazyGlobal("Intl", [](JSContext* ctx) -> JSValue {
+    Runtime::from(ctx).defineLazyGlobal("Intl", [](Cx* ctx) -> JSValue {
         try {
             return intlObject(ctx);
         } catch (...) {

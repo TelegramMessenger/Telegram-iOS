@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/MediaQueries.h"
 
 #include <algorithm>
@@ -35,18 +36,18 @@ std::string normalizedQuery(const std::string& query) {
     return out;
 }
 
-RenderTree* renderOf(JSContext* ctx) {
+RenderTree* renderOf(Cx* ctx) {
     HostState* host = HostState::find(ctx);
     return host ? host->render() : nullptr;
 }
 
 /// False with no render tree: a document that is not laid out has no media features.
-bool evaluate(JSContext* ctx, const std::string& query, bool atLastReport) {
+bool evaluate(Cx* ctx, const std::string& query, bool atLastReport) {
     RenderTree* render = renderOf(ctx);
     return render ? render->matchesMedia(ctx, query, atLastReport) : false;
 }
 
-uint64_t reportsOf(JSContext* ctx) {
+uint64_t reportsOf(Cx* ctx) {
     RenderTree* render = renderOf(ctx);
     return render ? render->mediaReports() : 0;
 }
@@ -55,15 +56,15 @@ uint64_t reportsOf(JSContext* ctx) {
 
 // MARK: MediaQueryList
 
-String MediaQueryList::media(JSContext* ctx) {
+String MediaQueryList::media(Cx* ctx) {
     return String::fromUTF8(ctx, this->query());
 }
 
-bool MediaQueryList::matches(JSContext* ctx) {
+bool MediaQueryList::matches(Cx* ctx) {
     return !m_overlong && evaluate(ctx, this->query(), false);
 }
 
-void MediaQueryList::addListener(JSContext* ctx, std::optional<CallbackInterface> callback) {
+void MediaQueryList::addListener(Cx* ctx, std::optional<CallbackInterface> callback) {
     if (!callback) {
         return;
     }
@@ -71,7 +72,7 @@ void MediaQueryList::addListener(JSContext* ctx, std::optional<CallbackInterface
     EventTarget::addListener(ctx, type.get(), callback->get(), false, std::nullopt, false);
 }
 
-void MediaQueryList::removeListener(JSContext* ctx, std::optional<CallbackInterface> callback) {
+void MediaQueryList::removeListener(Cx* ctx, std::optional<CallbackInterface> callback) {
     if (!callback) {
         return;
     }
@@ -79,7 +80,7 @@ void MediaQueryList::removeListener(JSContext* ctx, std::optional<CallbackInterf
     EventTarget::removeListener(ctx, type.get(), callback->get(), false);
 }
 
-void MediaQueryList::listenersChanged(JSContext* ctx) {
+void MediaQueryList::listenersChanged(Cx* ctx) {
     Atom type = Atom::fromUTF8(ctx, "change");
     const bool wanted = this->hasListenersFor(ctx, type.get());
     if (wanted == m_held) {
@@ -106,31 +107,32 @@ void MediaQueryList::listenersChanged(JSContext* ctx) {
 
 // MARK: MediaQueryListEvent
 
-Ref<MediaQueryListEvent> MediaQueryListEvent::construct(JSContext* ctx, String type, idl::MediaQueryListEventInit init) {
+Ref<MediaQueryListEvent> MediaQueryListEvent::construct(Cx* ctx, String type, idl::MediaQueryListEventInit init) {
     Ref<MediaQueryListEvent> event = create<MediaQueryListEvent>(ctx, idl::kMediaQueryListEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
-    event->m_media.set(JS_GetRuntime(ctx), init.media.toJS(ctx));
+    event->m_media.set(*event, init.media.toJS(ctx));
     event->m_matches = init.matches;
     return event;
 }
 
-String MediaQueryListEvent::media(JSContext* ctx) {
-    return m_media.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(ctx, m_media.value));
+String MediaQueryListEvent::media(Cx* ctx) {
+    return m_media.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_media.value));
 }
 
-void MediaQueryListEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_media.mark(rt, mark);
-    Event::trace(rt, mark);
+void MediaQueryListEvent::trace(Tracer& t) const {
+    m_media.mark(t);
+    Event::trace(t);
 }
 
-void MediaQueryListEvent::dispose(JSRuntime* rt) {
-    m_media.clear(rt);
-    Event::dispose(rt);
+void MediaQueryListEvent::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_media.clear(*this);
+    Event::dispose();
 }
 
 // MARK: Window
 
-Ref<MediaQueryList> Window::matchMedia(JSContext* ctx, String query) {
+Ref<MediaQueryList> Window::matchMedia(Cx* ctx, String query) {
     // Only a prefix is converted: a query past the cap is refused before it is copied (it can never match).
     bool cut = false;
     std::string media = query.utf8Prefix(kMaxMediaQueryBytes, &cut);
@@ -144,18 +146,18 @@ Ref<MediaQueryList> Window::matchMedia(JSContext* ctx, String query) {
                                   overlong);
 }
 
-void Window::holdMediaQueryList(JSContext* ctx, MediaQueryList& list) {
+void Window::holdMediaQueryList(Cx* ctx, MediaQueryList& list) {
     if (!m_heldMediaQueryLists) {
-        void* memory = js_malloc(ctx, sizeof(Vector<Held>));
+        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<Held>));
         if (!memory) {
             throw Thrown{};
         }
-        m_heldMediaQueryLists = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(ctx)));
+        m_heldMediaQueryLists = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx))));
     }
     m_heldMediaQueryLists->push_back(Held{list.newRef(ctx)});
 }
 
-void Window::releaseMediaQueryList(JSContext* ctx, MediaQueryList& list) {
+void Window::releaseMediaQueryList(Cx* ctx, MediaQueryList& list) {
     if (!m_heldMediaQueryLists) {
         return;
     }
@@ -163,13 +165,13 @@ void Window::releaseMediaQueryList(JSContext* ctx, MediaQueryList& list) {
         if (payloadOfKnown((*m_heldMediaQueryLists)[i].value) == &list) {
             Held held = (*m_heldMediaQueryLists)[i];
             m_heldMediaQueryLists->erase(m_heldMediaQueryLists->begin() + ptrdiff_t(i));
-            held.clear(JS_GetRuntime(ctx));
+            held.clear(*this);
             return;
         }
     }
 }
 
-void Window::reportMediaChanges(JSContext* ctx) {
+void Window::reportMediaChanges(Cx* ctx) {
     RenderTree* render = renderOf(ctx);
     if (!render || !m_mediaQueryListsMade) {
         return;

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/KeyframeEffect.h"
 
 #include <algorithm>
@@ -153,7 +154,7 @@ double iterationStartFrom(double v) {
     return v;
 }
 
-std::shared_ptr<const Easing> easingFrom(JSContext* ctx, const String& text) {
+std::shared_ptr<const Easing> easingFrom(Cx* ctx, const String& text) {
     if (text.length() <= kMaxEasingText) {
         if (std::shared_ptr<const Easing> easing = parseEasing(ctx, text.utf8())) {
             return easing;
@@ -200,8 +201,8 @@ const char* compositeName(Composite c) {
     return "replace";
 }
 
-Value newObject(JSContext* ctx) {
-    Value out = Value::adopt(ctx, JS_NewObject(ctx));
+Value newObject(Cx* ctx) {
+    Value out = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
     if (JS_IsException(out.get())) {
         throw Thrown{};
     }
@@ -209,16 +210,16 @@ Value newObject(JSContext* ctx) {
 }
 
 /// An own data property (never a setter on Object.prototype).
-void define(JSContext* ctx, JSValueConst object, const char* name, JSValue value) {
-    if (JS_IsException(value) || JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0) {
+void define(Cx* ctx, JSValueConst object, const char* name, JSValue value) {
+    if (JS_IsException(value) || JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object, name, value, JS_PROP_C_W_E) < 0) {
         throw Thrown{};
     }
 }
 
-JSValue newText(JSContext* ctx, std::string_view text) { return JS_NewStringLen(ctx, text.data(), text.size()); }
-JSValue nullable(JSContext* ctx, std::optional<double> v) { return v ? JS_NewFloat64(ctx, *v) : JS_NULL; }
+JSValue newText(Cx* ctx, std::string_view text) { return JS_NewStringLen(wr::qjs::raw(ctx), text.data(), text.size()); }
+JSValue nullable(Cx* ctx, std::optional<double> v) { return v ? JS_NewFloat64(wr::qjs::raw(ctx), *v) : JS_NULL; }
 
-EffectTiming timingFrom(JSContext* ctx, const std::variant<Unrestricted, idl::KeyframeEffectOptions>& options) {
+EffectTiming timingFrom(Cx* ctx, const std::variant<Unrestricted, idl::KeyframeEffectOptions>& options) {
     EffectTiming timing;
     if (const Unrestricted* duration = std::get_if<Unrestricted>(&options)) {
         timing.duration = durationFrom(*duration);
@@ -253,8 +254,8 @@ struct RawFrame {
     Vector<std::pair<SharedText, SharedText>> values;
 };
 
-Value getProperty(JSContext* ctx, JSValueConst object, const char* name) {
-    Value v = Value::adopt(ctx, JS_GetPropertyStr(ctx, object, name));
+Value getProperty(Cx* ctx, JSValueConst object, const char* name) {
+    Value v = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), object, name));
     if (JS_IsException(v.get())) {
         throw Thrown{};
     }
@@ -262,16 +263,16 @@ Value getProperty(JSContext* ctx, JSValueConst object, const char* name) {
 }
 
 /// A property value as text (ToString), at most kMaxKeyframeValueLength UTF-16 units.
-SharedText valueText(JSContext* ctx, JSValueConst v) {
+SharedText valueText(Cx* ctx, JSValueConst v) {
     const String s = String::fromJS(ctx, v);
     if (s.length() > kMaxKeyframeValueLength) {
         throw TypeError{"keyframe value is too long"};
     }
-    return makeSharedText(JS_GetRuntime(ctx), s.utf8());
+    return makeSharedText(JS_GetRuntime(wr::qjs::raw(ctx)), s.utf8());
 }
 
 /// An easing or composite member as text; an easing longer than any valid one is invalid at once.
-SharedText memberText(JSContext* ctx, JSValueConst v, bool easing) {
+SharedText memberText(Cx* ctx, JSValueConst v, bool easing) {
     const String s = String::fromJS(ctx, v);
     if (easing && s.length() > kMaxEasingText) {
         throw TypeError{"'" + s.utf8Prefix(100, nullptr) + "' is not a valid value for easing"};
@@ -279,15 +280,15 @@ SharedText memberText(JSContext* ctx, JSValueConst v, bool easing) {
     if (!easing && s.length() > 16) {
         throw TypeError{"'" + s.utf8Prefix(100, nullptr) + "' is not a valid composite operation"};
     }
-    return makeSharedText(JS_GetRuntime(ctx), s.utf8());
+    return makeSharedText(JS_GetRuntime(wr::qjs::raw(ctx)), s.utf8());
 }
 
-std::optional<double> offsetFrom(JSContext* ctx, JSValueConst v) {
+std::optional<double> offsetFrom(Cx* ctx, JSValueConst v) {
     if (JS_IsUndefined(v) || JS_IsNull(v)) {
         return std::nullopt;
     }
     double d;
-    if (JS_ToFloat64(ctx, &d, v) < 0) {
+    if (JS_ToFloat64(wr::qjs::raw(ctx), &d, v) < 0) {
         throw Thrown{};
     }
     if (!std::isfinite(d)) {
@@ -298,21 +299,21 @@ std::optional<double> offsetFrom(JSContext* ctx, JSValueConst v) {
 
 /// The object's own enumerable string keys that name an animatable property, sorted, as (key, CSS name); at most
 /// kMaxKeyframeProperties.
-std::vector<std::pair<std::string, std::string>> animatableKeys(JSContext* ctx, JSValueConst object) {
+std::vector<std::pair<std::string, std::string>> animatableKeys(Cx* ctx, JSValueConst object) {
     JSPropertyEnum* names = nullptr;
     uint32_t count = 0;
-    if (JS_GetOwnPropertyNames(ctx, &names, &count, object, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+    if (JS_GetOwnPropertyNames(wr::qjs::raw(ctx), &names, &count, object, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
         throw Thrown{};
     }
     struct Free {
-        JSContext* ctx;
+        Cx* ctx;
         JSPropertyEnum* names;
         uint32_t count;
-        ~Free() { JS_FreePropertyEnum(ctx, names, count); }
+        ~Free() { JS_FreePropertyEnum(wr::qjs::raw(ctx), names, count); }
     } release{ctx, names, count};
     std::vector<std::pair<std::string, std::string>> keys;
     for (uint32_t i = 0; i < count; i++) {
-        JSValue text = JS_AtomToString(ctx, names[i].atom);
+        JSValue text = JS_AtomToString(wr::qjs::raw(ctx), names[i].atom);
         if (JS_IsException(text)) {
             throw Thrown{};
         }
@@ -333,7 +334,7 @@ std::vector<std::pair<std::string, std::string>> animatableKeys(JSContext* ctx, 
 }
 
 /// A member of the property-indexed form that may be a list: its items, or one item.
-std::vector<Value> listOrItem(JSContext* ctx, JSValueConst v, const char* what) {
+std::vector<Value> listOrItem(Cx* ctx, JSValueConst v, const char* what) {
     if (JS_IsUndefined(v)) {
         return {};
     }
@@ -348,8 +349,8 @@ std::vector<Value> listOrItem(JSContext* ctx, JSValueConst v, const char* what) 
     return {Value::dup(ctx, v)};
 }
 
-Vector<RawFrame> readListForm(JSContext* ctx, std::vector<Value> items) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<RawFrame> readListForm(Cx* ctx, std::vector<Value> items) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (items.size() > kMaxKeyframes) {
         throw RangeError{"too many keyframes"};
     }
@@ -386,8 +387,8 @@ Vector<RawFrame> readListForm(JSContext* ctx, std::vector<Value> items) {
     return frames;
 }
 
-Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<RawFrame> readIndexedForm(Cx* ctx, JSValueConst object) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // BasePropertyIndexedKeyframe's members, in WebIDL's order.
     std::vector<SharedText> composites;
     for (const Value& v : listOrItem(ctx, getProperty(ctx, object, "composite").get(), "composite")) {
@@ -459,8 +460,8 @@ Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
 
 /// The keyframes `input` describes (null or undefined: none), validated: offsets in [0, 1] and loosely sorted, easings
 /// and composites valid, computed offsets filled in.
-Vector<Keyframe> processKeyframes(JSContext* ctx, JSValueConst input) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<Keyframe> processKeyframes(Cx* ctx, JSValueConst input) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Vector<RawFrame> raw{JSAllocator<RawFrame>(rt)};
     if (!JS_IsUndefined(input) && !JS_IsNull(input)) {
         if (!JS_IsObject(input)) {
@@ -536,17 +537,18 @@ const char* const kPseudoElements[] = {"::before", "::after", "::marker", "::fir
 
 // ── AnimationEffect ──
 
-void AnimationEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const { m_animationObject.mark(rt, mark); }
+void AnimationEffect::trace(Tracer& t) const { m_animationObject.mark(t); }
 
-void AnimationEffect::dispose(JSRuntime* rt) {
+void AnimationEffect::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_timing.easing.reset();
     // The animation may be gone already (a garbage cycle): only the reference is released.
     m_animation = nullptr;
-    m_animationObject.clear(rt);
+    m_animationObject.clear(*this);
 }
 
-void AnimationEffect::setAnimation(JSContext* ctx, Animation* animation) {
-    m_animationObject.set(JS_GetRuntime(ctx), animation ? animation->newRef(ctx) : JS_UNDEFINED);
+void AnimationEffect::setAnimation(Cx* ctx, Animation* animation) {
+    m_animationObject.set(*this, animation ? animation->newRef(ctx) : JS_UNDEFINED);
     m_animation = animation;
 }
 
@@ -554,39 +556,39 @@ std::optional<double> AnimationEffect::localTime() const { return m_animation ? 
 
 bool AnimationEffect::playingForwards() const { return !m_animation || m_animation->playbackRate(nullptr) >= 0; }
 
-Value AnimationEffect::getTiming(JSContext* ctx) {
+Value AnimationEffect::getTiming(Cx* ctx) {
     Value out = newObject(ctx);
-    define(ctx, out.get(), "delay", JS_NewFloat64(ctx, m_timing.delay));
-    define(ctx, out.get(), "direction", JS_NewString(ctx, directionName(m_timing.direction)));
-    define(ctx, out.get(), "duration", m_timing.duration ? JS_NewFloat64(ctx, *m_timing.duration) : JS_NewString(ctx, "auto"));
+    define(ctx, out.get(), "delay", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.delay));
+    define(ctx, out.get(), "direction", JS_NewString(wr::qjs::raw(ctx), directionName(m_timing.direction)));
+    define(ctx, out.get(), "duration", m_timing.duration ? JS_NewFloat64(wr::qjs::raw(ctx), *m_timing.duration) : JS_NewString(wr::qjs::raw(ctx), "auto"));
     define(ctx, out.get(), "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
-    define(ctx, out.get(), "endDelay", JS_NewFloat64(ctx, m_timing.endDelay));
-    define(ctx, out.get(), "fill", JS_NewString(ctx, fillName(m_timing.fill)));
-    define(ctx, out.get(), "iterationStart", JS_NewFloat64(ctx, m_timing.iterationStart));
-    define(ctx, out.get(), "iterations", JS_NewFloat64(ctx, m_timing.iterations));
+    define(ctx, out.get(), "endDelay", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.endDelay));
+    define(ctx, out.get(), "fill", JS_NewString(wr::qjs::raw(ctx), fillName(m_timing.fill)));
+    define(ctx, out.get(), "iterationStart", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.iterationStart));
+    define(ctx, out.get(), "iterations", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.iterations));
     return out;
 }
 
-Value AnimationEffect::getComputedTiming(JSContext* ctx) {
+Value AnimationEffect::getComputedTiming(Cx* ctx) {
     const ComputedTiming computed = computeTiming(m_timing, localTime(), playingForwards());
     Value out = newObject(ctx);
-    define(ctx, out.get(), "delay", JS_NewFloat64(ctx, m_timing.delay));
-    define(ctx, out.get(), "direction", JS_NewString(ctx, directionName(m_timing.direction)));
-    define(ctx, out.get(), "duration", JS_NewFloat64(ctx, iterationDuration(m_timing)));
+    define(ctx, out.get(), "delay", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.delay));
+    define(ctx, out.get(), "direction", JS_NewString(wr::qjs::raw(ctx), directionName(m_timing.direction)));
+    define(ctx, out.get(), "duration", JS_NewFloat64(wr::qjs::raw(ctx), iterationDuration(m_timing)));
     define(ctx, out.get(), "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
-    define(ctx, out.get(), "endDelay", JS_NewFloat64(ctx, m_timing.endDelay));
-    define(ctx, out.get(), "fill", JS_NewString(ctx, fillName(m_timing.fill == Fill::Auto ? Fill::None : m_timing.fill)));
-    define(ctx, out.get(), "iterationStart", JS_NewFloat64(ctx, m_timing.iterationStart));
-    define(ctx, out.get(), "iterations", JS_NewFloat64(ctx, m_timing.iterations));
-    define(ctx, out.get(), "activeDuration", JS_NewFloat64(ctx, computed.activeDuration));
+    define(ctx, out.get(), "endDelay", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.endDelay));
+    define(ctx, out.get(), "fill", JS_NewString(wr::qjs::raw(ctx), fillName(m_timing.fill == Fill::Auto ? Fill::None : m_timing.fill)));
+    define(ctx, out.get(), "iterationStart", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.iterationStart));
+    define(ctx, out.get(), "iterations", JS_NewFloat64(wr::qjs::raw(ctx), m_timing.iterations));
+    define(ctx, out.get(), "activeDuration", JS_NewFloat64(wr::qjs::raw(ctx), computed.activeDuration));
     define(ctx, out.get(), "currentIteration", nullable(ctx, computed.currentIteration));
-    define(ctx, out.get(), "endTime", JS_NewFloat64(ctx, computed.endTime));
+    define(ctx, out.get(), "endTime", JS_NewFloat64(wr::qjs::raw(ctx), computed.endTime));
     define(ctx, out.get(), "localTime", nullable(ctx, computed.localTime));
     define(ctx, out.get(), "progress", nullable(ctx, computed.progress));
     return out;
 }
 
-void AnimationEffect::updateTiming(JSContext* ctx, const idl::OptionalEffectTiming& input) {
+void AnimationEffect::updateTiming(Cx* ctx, const idl::OptionalEffectTiming& input) {
     EffectTiming timing = m_timing;
     if (input.delay) timing.delay = *input.delay;
     if (input.endDelay) timing.endDelay = *input.endDelay;
@@ -604,9 +606,9 @@ void AnimationEffect::updateTiming(JSContext* ctx, const idl::OptionalEffectTimi
 
 // ── KeyframeEffect ──
 
-Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std::optional<Value> keyframes,
+Ref<KeyframeEffect> KeyframeEffect::construct(Cx* ctx, Value target, std::optional<Value> keyframes,
                                               std::variant<Unrestricted, idl::KeyframeEffectOptions> options) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (!keyframes) {
         if (KeyframeEffect* source = unwrap<KeyframeEffect>(ctx, target.get(), idl::kKeyframeEffect)) {
             Ref<KeyframeEffect> copy = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, source->m_timing);
@@ -615,7 +617,7 @@ Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std:
             copy->m_accumulate = source->m_accumulate;
             copy->m_pseudoElement = source->m_pseudoElement;
             if (Element* element = source->targetElement()) {
-                copy->m_target.set(rt, element->newRef(ctx));
+                copy->m_target.set(*copy, element->newRef(ctx));
             }
             return copy;
         }
@@ -643,7 +645,7 @@ Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std:
     effect->m_composite = composite.value_or(Composite::Replace);
     effect->m_accumulate = accumulate;
     if (element.ptr) {
-        effect->m_target.set(rt, element.ptr->newRef(ctx));
+        effect->m_target.set(*effect, element.ptr->newRef(ctx));
     }
     if (pseudoElement) {
         effect->setPseudoElement(ctx, std::move(pseudoElement));
@@ -651,64 +653,65 @@ Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std:
     return effect;
 }
 
-Ref<KeyframeEffect> KeyframeEffect::makeForCSS(JSContext* ctx, Element& target, Vector<Keyframe> frames, EffectTiming timing) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Ref<KeyframeEffect> KeyframeEffect::makeForCSS(Cx* ctx, Element& target, Vector<Keyframe> frames, EffectTiming timing) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, std::move(timing));
     effect->m_keyframes = std::move(frames);
-    effect->m_target.set(rt, target.newRef(ctx));
+    effect->m_target.set(*effect, target.newRef(ctx));
     return effect;
 }
 
-void KeyframeEffect::setForCSS(JSContext* ctx, Vector<Keyframe> frames, EffectTiming timing) {
+void KeyframeEffect::setForCSS(Cx* ctx, Vector<Keyframe> frames, EffectTiming timing) {
     m_keyframes = std::move(frames);
     m_timing = std::move(timing);
     this->changed(ctx);
 }
 
-void KeyframeEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
-    AnimationEffect::trace(rt, mark);
+void KeyframeEffect::trace(Tracer& t) const {
+    m_target.mark(t);
+    AnimationEffect::trace(t);
 }
 
-void KeyframeEffect::dispose(JSRuntime* rt) {
-    m_target.clear(rt);
+void KeyframeEffect::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_target.clear(*this);
     m_keyframes.clear();
     m_keyframes.shrink_to_fit();
     m_pseudoElement.reset();
-    AnimationEffect::dispose(rt);
+    AnimationEffect::dispose();
 }
 
 Element* KeyframeEffect::targetElement() const {
     return JS_IsUndefined(m_target.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_target.value));
 }
 
-Element* KeyframeEffect::target(JSContext*) const { return targetElement(); }
+Element* KeyframeEffect::target(Cx*) const { return targetElement(); }
 
-void KeyframeEffect::setTarget(JSContext* ctx, OrNull<Element> target) {
+void KeyframeEffect::setTarget(Cx* ctx, OrNull<Element> target) {
     if (target.ptr == this->targetElement()) {
         return;
     }
     // The old target loses these values at the next flush.
     AnimationState::of(ctx).noteTarget(this->targetElement());
-    m_target.set(JS_GetRuntime(ctx), target.ptr ? target.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_target.set(*this, target.ptr ? target.ptr->newRef(ctx) : JS_UNDEFINED);
     this->changed(ctx);
 }
 
-void KeyframeEffect::changed(JSContext* ctx) {
+void KeyframeEffect::changed(Cx* ctx) {
     AnimationState::of(ctx).noteTarget(this->targetElement());
     if (m_animation) {
         m_animation->effectChanged(ctx);
     }
 }
 
-std::optional<String> KeyframeEffect::pseudoElement(JSContext* ctx) const {
+std::optional<String> KeyframeEffect::pseudoElement(Cx* ctx) const {
     if (!m_pseudoElement) {
         return std::nullopt;
     }
     return String::fromUTF8(ctx, *m_pseudoElement);
 }
 
-void KeyframeEffect::setPseudoElement(JSContext* ctx, std::optional<String> value) {
+void KeyframeEffect::setPseudoElement(Cx* ctx, std::optional<String> value) {
     if (!value) {
         m_pseudoElement.reset();
         this->changed(ctx);
@@ -727,34 +730,34 @@ void KeyframeEffect::setPseudoElement(JSContext* ctx, std::optional<String> valu
     if (!valid) {
         throw DOMError{"SyntaxError", "'" + value->utf8Prefix(100, nullptr) + "' is not a valid pseudo-element selector"};
     }
-    m_pseudoElement = makeSharedText(JS_GetRuntime(ctx), text);
+    m_pseudoElement = makeSharedText(JS_GetRuntime(wr::qjs::raw(ctx)), text);
     AnimationState::of(ctx).noteUnsupportedPseudoElement();
     this->changed(ctx);
 }
 
-String KeyframeEffect::composite(JSContext* ctx) const { return String::fromUTF8(ctx, compositeName(m_composite)); }
+String KeyframeEffect::composite(Cx* ctx) const { return String::fromUTF8(ctx, compositeName(m_composite)); }
 
-void KeyframeEffect::setComposite(JSContext* ctx, String composite) {
+void KeyframeEffect::setComposite(Cx* ctx, String composite) {
     m_composite = compositeFrom(composite.utf8Prefix(16, nullptr), false).value_or(Composite::Replace);
     this->changed(ctx);
 }
 
-String KeyframeEffect::iterationComposite(JSContext* ctx) const {
+String KeyframeEffect::iterationComposite(Cx* ctx) const {
     return String::fromUTF8(ctx, m_accumulate ? "accumulate" : "replace");
 }
 
-void KeyframeEffect::setIterationComposite(JSContext* ctx, String iterationComposite) {
+void KeyframeEffect::setIterationComposite(Cx* ctx, String iterationComposite) {
     m_accumulate = iterationComposite.equalsASCII("accumulate");
     this->changed(ctx);
 }
 
-std::vector<Object> KeyframeEffect::getKeyframes(JSContext* ctx) {
+std::vector<Object> KeyframeEffect::getKeyframes(Cx* ctx) {
     std::vector<Object> out;
     out.reserve(m_keyframes.size());
     for (const Keyframe& frame : m_keyframes) {
         Value object = newObject(ctx);
-        define(ctx, object.get(), "composite", JS_NewString(ctx, frame.composite ? compositeName(*frame.composite) : "auto"));
-        define(ctx, object.get(), "computedOffset", JS_NewFloat64(ctx, frame.computedOffset));
+        define(ctx, object.get(), "composite", JS_NewString(wr::qjs::raw(ctx), frame.composite ? compositeName(*frame.composite) : "auto"));
+        define(ctx, object.get(), "computedOffset", JS_NewFloat64(wr::qjs::raw(ctx), frame.computedOffset));
         define(ctx, object.get(), "easing", newText(ctx, frame.easing ? std::string_view(frame.easing->canonical) : "linear"));
         define(ctx, object.get(), "offset", nullable(ctx, frame.offset));
         for (const auto& [css, value] : frame.values) {
@@ -766,7 +769,7 @@ std::vector<Object> KeyframeEffect::getKeyframes(JSContext* ctx) {
     return out;
 }
 
-void KeyframeEffect::setKeyframes(JSContext* ctx, std::optional<Object> keyframes) {
+void KeyframeEffect::setKeyframes(Cx* ctx, std::optional<Object> keyframes) {
     m_keyframes = processKeyframes(ctx, keyframes ? keyframes->get() : JS_NULL);
     if (m_animation) {
         m_animation->effectChanged(ctx);

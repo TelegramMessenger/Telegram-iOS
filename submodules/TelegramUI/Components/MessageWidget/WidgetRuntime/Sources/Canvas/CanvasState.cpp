@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Canvas/CanvasState.h"
 
 #include <algorithm>
@@ -12,7 +13,7 @@
 
 namespace wr::canvas {
 
-CanvasState::CanvasState(JSContext* ctx) : m_ctx(ctx), m_dom(DOMState::of(ctx)) {
+CanvasState::CanvasState(Cx* ctx) : m_ctx(ctx), m_dom(DOMState::of(ctx)) {
     m_dom.attributeListeners().push_back(this);
 }
 
@@ -21,7 +22,7 @@ CanvasState::~CanvasState() {
     listeners.erase(std::remove(listeners.begin(), listeners.end(), this), listeners.end());
 }
 
-CanvasState& CanvasState::of(JSContext* ctx) {
+CanvasState& CanvasState::of(Cx* ctx) {
     std::unique_ptr<CanvasState>& slot = HostState::of(ctx).canvasSlot();
     if (!slot) {
         slot = std::make_unique<CanvasState>(ctx);

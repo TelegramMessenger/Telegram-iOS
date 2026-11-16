@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/TelegramWidget.h"
 
 #include "Sources/Host/Inert.h"
@@ -17,37 +18,37 @@
 
 namespace wr {
 
-void postBridgeCall(JSContext* ctx, std::string_view method, std::initializer_list<const String*> args) {
+void postBridgeCall(Cx* ctx, std::string_view method, std::initializer_list<const String*> args) {
     // Every caller reports a preview's refusal itself (refusedInPreview); this is the floor under them.
     if (HostState::of(ctx).isPreview() && !twidget::sdk::allowedInPreview(method)) {
         return;
     }
-    Value array = Value::adopt(ctx, JS_NewArray(ctx));
+    Value array = Value::adopt(ctx, JS_NewArray(wr::qjs::raw(ctx)));
     if (JS_IsException(array.get())) {
         throw Thrown{};
     }
     uint32_t index = 0;
     for (const String* arg : args) {
-        if (JS_SetPropertyUint32(ctx, array.get(), index++, JS_DupValue(ctx, arg->value())) < 0) {
+        if (JS_SetPropertyUint32(wr::qjs::raw(ctx), array.get(), index++, JS_DupValue(wr::qjs::raw(ctx), arg->value())) < 0) {
             throw Thrown{};
         }
     }
-    Value json = Value::adopt(ctx, JS_JSONStringify(ctx, array.get(), JS_UNDEFINED, JS_UNDEFINED));
+    Value json = Value::adopt(ctx, JS_JSONStringify(wr::qjs::raw(ctx), array.get(), JS_UNDEFINED, JS_UNDEFINED));
     if (JS_IsException(json.get())) {
         throw Thrown{};
     }
-    String text = String::adopt(ctx, JS_DupValue(ctx, json.get()));
+    String text = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), json.get()));
     HostState::of(ctx).bridgeCall(ctx, method, text.utf8());
 }
 
-void postBridgeCallJson(JSContext* ctx, std::string_view method, const twidget::Json& args) {
+void postBridgeCallJson(Cx* ctx, std::string_view method, const twidget::Json& args) {
     if (HostState::of(ctx).isPreview() && !twidget::sdk::allowedInPreview(method)) {
         return;
     }
     HostState::of(ctx).bridgeCall(ctx, method, args.dump());
 }
 
-bool refusedInPreview(JSContext* ctx, std::string_view method) {
+bool refusedInPreview(Cx* ctx, std::string_view method) {
     HostState& host = HostState::of(ctx);
     if (!host.isPreview() || twidget::sdk::allowedInPreview(method)) {
         return false;
@@ -58,21 +59,21 @@ bool refusedInPreview(JSContext* ctx, std::string_view method) {
 
 // TelegramWidget
 
-TelegramWidget::TelegramWidget(JSContext* ctx)
-    : m_requests(JSAllocator<PendingRequest>(JS_GetRuntime(ctx))), m_themeChanged(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))),
-      m_activated(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))),
-      m_deactivated(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))),
-      m_chatDataChanged(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))),
-      m_publicDataChanged(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))),
-      m_contentSafeAreaChanged(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))), m_onTheme(JSAllocator<HeldCallback>(JS_GetRuntime(ctx))) {}
+TelegramWidget::TelegramWidget(Cx* ctx)
+    : m_requests(JSAllocator<PendingRequest>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_themeChanged(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_activated(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_deactivated(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_chatDataChanged(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_publicDataChanged(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_contentSafeAreaChanged(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_onTheme(JSAllocator<HeldCallback>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
 
 namespace {
 
-std::optional<TelegramWidget::Event> eventNamed(JSContext* ctx, const std::optional<Value>& type) {
+std::optional<TelegramWidget::Event> eventNamed(Cx* ctx, const std::optional<Value>& type) {
     if (!type || !JS_IsString(type->get())) {
         return std::nullopt;
     }
-    const String name = String::adopt(ctx, JS_DupValue(ctx, type->get()));
+    const String name = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), type->get()));
     if (name.equalsASCII("themeChanged")) {
         return TelegramWidget::Event::ThemeChanged;
     }
@@ -94,7 +95,7 @@ std::optional<TelegramWidget::Event> eventNamed(JSContext* ctx, const std::optio
     return std::nullopt;
 }
 
-std::optional<String> optionalString(JSContext* ctx, const std::optional<std::string>& text) {
+std::optional<String> optionalString(Cx* ctx, const std::optional<std::string>& text) {
     if (!text) {
         return std::nullopt;
     }
@@ -103,7 +104,7 @@ std::optional<String> optionalString(JSContext* ctx, const std::optional<std::st
 
 } // namespace
 
-bool TelegramWidget::isProfileAtLeast(JSContext*, std::optional<Value> n) {
+bool TelegramWidget::isProfileAtLeast(Cx*, std::optional<Value> n) {
     if (!n || !JS_IsNumber(n->get())) {
         return false;
     }
@@ -112,59 +113,59 @@ bool TelegramWidget::isProfileAtLeast(JSContext*, std::optional<Value> n) {
     return double(profile::kVersion) >= value;
 }
 
-String TelegramWidget::colorScheme(JSContext* ctx) {
+String TelegramWidget::colorScheme(Cx* ctx) {
     return String::fromUTF8(ctx, HostState::of(ctx).theme() == Theme::Dark ? "dark" : "light");
 }
 
-Value TelegramWidget::themeParams(JSContext* ctx) {
+Value TelegramWidget::themeParams(Cx* ctx) {
     const HostState& state = HostState::of(ctx);
     if (m_themeParams.isUndefined() || m_themeParamsGeneration != state.themeGeneration()) {
-        Value object = Value::adopt(ctx, JS_NewObject(ctx));
+        Value object = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
         if (JS_IsException(object.get())) {
             throw Thrown{};
         }
         const ThemeParams& params = state.themeParams();
         for (size_t i = 0; i < kThemeKeyCount; i++) {
             const std::string key(kThemeKeys[i]);
-            JSValue value = JS_NewStringLen(ctx, params[i].data(), params[i].size());
-            if (JS_IsException(value) || JS_SetPropertyStr(ctx, object.get(), key.c_str(), value) < 0) {
+            JSValue value = JS_NewStringLen(wr::qjs::raw(ctx), params[i].data(), params[i].size());
+            if (JS_IsException(value) || JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), key.c_str(), value) < 0) {
                 throw Thrown{};
             }
         }
-        if (JS_FreezeObject(ctx, object.get()) < 0) {
+        if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_themeParams.set(JS_GetRuntime(ctx), JS_DupValue(ctx, object.get()));
+        m_themeParams.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_themeParamsGeneration = state.themeGeneration();
     }
     return Value::dup(ctx, m_themeParams.value);
 }
 
-bool TelegramWidget::isActive(JSContext* ctx) {
+bool TelegramWidget::isActive(Cx* ctx) {
     return !DOMState::of(ctx).document().isHidden();
 }
 
-std::optional<String> TelegramWidget::chatData(JSContext* ctx) {
+std::optional<String> TelegramWidget::chatData(Cx* ctx) {
     return optionalString(ctx, HostState::of(ctx).chatData());
 }
 
-std::optional<String> TelegramWidget::publicData(JSContext* ctx) {
+std::optional<String> TelegramWidget::publicData(Cx* ctx) {
     return optionalString(ctx, HostState::of(ctx).publicData());
 }
 
-bool TelegramWidget::isForward(JSContext* ctx) {
+bool TelegramWidget::isForward(Cx* ctx) {
     return HostState::of(ctx).widgetContext().isForward;
 }
 
-std::optional<String> TelegramWidget::chatType(JSContext* ctx) {
+std::optional<String> TelegramWidget::chatType(Cx* ctx) {
     return optionalString(ctx, HostState::of(ctx).widgetContext().chatType);
 }
 
-bool TelegramWidget::isPreview(JSContext* ctx) {
+bool TelegramWidget::isPreview(Cx* ctx) {
     return HostState::of(ctx).isPreview();
 }
 
-Value TelegramWidget::viewer(JSContext* ctx) {
+Value TelegramWidget::viewer(Cx* ctx) {
     const HostState& state = HostState::of(ctx);
     const std::optional<twidget::WidgetViewer>& viewer = state.widgetContext().viewer;
     if (!viewer) {
@@ -173,8 +174,8 @@ Value TelegramWidget::viewer(JSContext* ctx) {
     if (m_viewer.isUndefined() || m_viewerGeneration != state.contextGeneration()) {
         // The SDK policy's viewerJson in the widget's field names: id, then the names and username present, is_premium
         // only when true.
-        Value object = Value::adopt(ctx, JS_NewObject(ctx));
-        if (JS_IsException(object.get()) || JS_SetPropertyStr(ctx, object.get(), "id", JS_NewFloat64(ctx, double(viewer->id))) < 0) {
+        Value object = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
+        if (JS_IsException(object.get()) || JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), "id", JS_NewFloat64(wr::qjs::raw(ctx), double(viewer->id))) < 0) {
             throw Thrown{};
         }
         const std::pair<const char*, const std::optional<std::string>*> fields[] = {
@@ -184,17 +185,17 @@ Value TelegramWidget::viewer(JSContext* ctx) {
                 continue;
             }
             JSValue text = String::fromUTF8(ctx, **value).toJS(ctx);
-            if (JS_IsException(text) || JS_SetPropertyStr(ctx, object.get(), key, text) < 0) {
+            if (JS_IsException(text) || JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), key, text) < 0) {
                 throw Thrown{};
             }
         }
-        if (viewer->isPremium && JS_SetPropertyStr(ctx, object.get(), "is_premium", JS_TRUE) < 0) {
+        if (viewer->isPremium && JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), "is_premium", JS_TRUE) < 0) {
             throw Thrown{};
         }
-        if (JS_FreezeObject(ctx, object.get()) < 0) {
+        if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_viewer.set(JS_GetRuntime(ctx), JS_DupValue(ctx, object.get()));
+        m_viewer.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_viewerGeneration = state.contextGeneration();
     }
     return Value::dup(ctx, m_viewer.value);
@@ -206,33 +207,33 @@ namespace {
 /// whose `code` says why; made in the job, as queueRejectWithDOMException makes its exception, since making it can run
 /// the widget's Error.prepareStackTrace. The shim's `new Error(message)`, then `name` and `code` set: the message is
 /// the error's own, not enumerable, the other two are.
-JSValue rejectWithRequestErrorJob(JSContext* ctx, int, JSValueConst* argv) {
-    JSValue error = JS_NewError(ctx);
+JSValue rejectWithRequestErrorJob(JSContext* jsctx, int, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
+    JSValue error = JS_NewError(wr::qjs::raw(ctx));
     if (JS_IsException(error)) {
         return JS_EXCEPTION;
     }
-    if (JS_DefinePropertyValueStr(ctx, error, "message", JS_DupValue(ctx, argv[2]), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
-        JS_SetPropertyStr(ctx, error, "name", JS_NewString(ctx, "WidgetRequestError")) < 0 ||
-        JS_SetPropertyStr(ctx, error, "code", JS_DupValue(ctx, argv[1])) < 0) {
-        JS_FreeValue(ctx, error);
+    if (JS_DefinePropertyValueStr(wr::qjs::raw(ctx), error, "message", JS_DupValue(wr::qjs::raw(ctx), argv[2]), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+        JS_SetPropertyStr(wr::qjs::raw(ctx), error, "name", JS_NewString(wr::qjs::raw(ctx), "WidgetRequestError")) < 0 ||
+        JS_SetPropertyStr(wr::qjs::raw(ctx), error, "code", JS_DupValue(wr::qjs::raw(ctx), argv[1])) < 0) {
+        JS_FreeValue(wr::qjs::raw(ctx), error);
         return JS_EXCEPTION;
     }
-    JSValue result = JS_Call(ctx, argv[0], JS_UNDEFINED, 1, &error);
-    JS_FreeValue(ctx, error);
+    JSValue result = JS_Call(wr::qjs::raw(ctx), argv[0], JS_UNDEFINED, 1, &error);
+    JS_FreeValue(wr::qjs::raw(ctx), error);
     return result;
 }
 
-void queueRejectWithRequestError(JSContext* ctx, PromiseSlot& slot, std::string_view code, const std::string& message) {
+void queueRejectWithRequestError(Cx* ctx, PromiseSlot& slot, std::string_view code, const std::string& message) {
     if (slot.settled) {
         return;
     }
-    Value codeValue = Value::adopt(ctx, JS_NewStringLen(ctx, code.data(), code.size()));
-    Value messageValue = Value::adopt(ctx, JS_NewStringLen(ctx, message.data(), message.size()));
+    Value codeValue = Value::adopt(ctx, JS_NewStringLen(wr::qjs::raw(ctx), code.data(), code.size()));
+    Value messageValue = Value::adopt(ctx, JS_NewStringLen(wr::qjs::raw(ctx), message.data(), message.size()));
     if (JS_IsException(codeValue.get()) || JS_IsException(messageValue.get())) {
         throw Thrown{};
     }
     JSValueConst argv[3] = {slot.reject.value, codeValue.get(), messageValue.get()};
-    if (JS_EnqueueJob(ctx, rejectWithRequestErrorJob, 3, argv) < 0) {
+    if (JS_EnqueueJob(wr::qjs::raw(ctx), rejectWithRequestErrorJob, 3, argv) < 0) {
         throw Thrown{};
     }
     slot.settled = true;
@@ -341,7 +342,7 @@ std::string walletRefusalDetail(twidget::sdk::RequestVerdict verdict) {
 }
 
 /// The wallet object's methods (magic 0: sendTransaction, 1: signData).
-JSValue walletMethod(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic) {
+JSValue walletMethod(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const char* name = magic == 1 ? "signData" : "sendTransaction";
         auto argument = [&](int i) {
@@ -354,12 +355,12 @@ JSValue walletMethod(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv,
 
 /// A string argument converted only up to `maxBytes + 1` UTF-8 bytes (a lone surrogate as WTF-8, which the SDK policy
 /// refuses); nullopt for a non-string or anything longer.
-std::optional<std::string> boundedUTF8(JSContext* ctx, const std::optional<Value>& value, size_t maxBytes) {
+std::optional<std::string> boundedUTF8(Cx* ctx, const std::optional<Value>& value, size_t maxBytes) {
     if (!value || !JS_IsString(value->get())) {
         return std::nullopt;
     }
     bool cut = false;
-    std::string text = String::adopt(ctx, JS_DupValue(ctx, value->get())).utf8Prefix(maxBytes + 1, &cut);
+    std::string text = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), value->get())).utf8Prefix(maxBytes + 1, &cut);
     if (cut || text.size() > maxBytes) {
         return std::nullopt;
     }
@@ -380,14 +381,14 @@ TelegramWidget::PendingRequest* TelegramWidget::pendingRequest(int64_t id) {
 void TelegramWidget::removeRequest(JSRuntime* rt, int64_t id) {
     for (size_t i = 0; i < m_requests.size(); i++) {
         if (m_requests[i].id == id) {
-            m_requests[i].slot.clear(rt);
+            m_requests[i].slot.clear(*this);
             m_requests.erase(m_requests.begin() + ptrdiff_t(i));
             return;
         }
     }
 }
 
-Value TelegramWidget::request(JSContext* ctx, std::optional<Value> data, std::optional<Value> options) {
+Value TelegramWidget::request(Cx* ctx, std::optional<Value> data, std::optional<Value> options) {
     std::optional<std::string> checked = boundedUTF8(ctx, data, size_t(twidget::sdk::MAX_REQUEST_DATA_BYTES));
     if (checked) {
         checked = twidget::sdk::checkRequestData(*checked);
@@ -408,7 +409,7 @@ Value TelegramWidget::request(JSContext* ctx, std::optional<Value> data, std::op
     HostState& host = HostState::of(ctx);
     PendingRequest pending;
     pending.id = host.nextRequestId();
-    makePending(ctx, pending.slot, false);
+    makePending(ctx, *this, pending.slot, false);
     Value promise = Value::dup(ctx, pending.slot.promise.value);
     const int64_t id = pending.id;
     m_requests.push_back(std::move(pending));
@@ -452,25 +453,25 @@ Value TelegramWidget::request(JSContext* ctx, std::optional<Value> data, std::op
     return promise;
 }
 
-Value TelegramWidget::wallet(JSContext* ctx) {
+Value TelegramWidget::wallet(Cx* ctx) {
     if (!HostState::of(ctx).widgetContext().wallet) {
         return Value::adopt(ctx, JS_NULL);
     }
     if (m_wallet.isUndefined()) {
         // The shim's Object.freeze({ sendTransaction, signData }): two own enumerable methods, frozen.
-        Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         const char* names[] = {"sendTransaction", "signData"};
         for (int i = 0; i < 2; i++) {
-            JSValue method = checked(ctx, JS_NewCFunctionMagic(ctx, walletMethod, names[i], 2, JS_CFUNC_generic_magic, i));
-            check(ctx, JS_DefinePropertyValueStr(ctx, object.get(), names[i], method, JS_PROP_C_W_E));
+            JSValue method = checked(ctx, JS_NewCFunctionMagic(wr::qjs::raw(ctx), walletMethod, names[i], 2, JS_CFUNC_generic_magic, i));
+            check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), names[i], method, JS_PROP_C_W_E));
         }
-        check(ctx, JS_FreezeObject(ctx, object.get()));
-        m_wallet.set(JS_GetRuntime(ctx), JS_DupValue(ctx, object.get()));
+        check(ctx, JS_FreezeObject(wr::qjs::raw(ctx), object.get()));
+        m_wallet.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
     }
     return Value::dup(ctx, m_wallet.value);
 }
 
-Value TelegramWidget::walletCall(JSContext* ctx, bool signData, std::optional<Value> argument, std::optional<Value> data) {
+Value TelegramWidget::walletCall(Cx* ctx, bool signData, std::optional<Value> argument, std::optional<Value> data) {
     const std::string method = signData ? "signData" : "sendTransaction";
     const std::optional<twidget::Json> json = argument ? walletArgumentJson(ctx, argument->get()) : std::nullopt;
     twidget::Json checkedArgument;
@@ -501,7 +502,7 @@ Value TelegramWidget::walletCall(JSContext* ctx, bool signData, std::optional<Va
     PendingRequest pending;
     pending.id = host.nextRequestId();
     pending.label = signData ? "wallet.signData" : "wallet.sendTransaction";
-    makePending(ctx, pending.slot, false);
+    makePending(ctx, *this, pending.slot, false);
     Value promise = Value::dup(ctx, pending.slot.promise.value);
     const int64_t id = pending.id;
     m_requests.push_back(std::move(pending));
@@ -531,7 +532,7 @@ Value TelegramWidget::walletCall(JSContext* ctx, bool signData, std::optional<Va
     return promise;
 }
 
-void TelegramWidget::sendHeldRequest(JSContext* ctx) {
+void TelegramWidget::sendHeldRequest(Cx* ctx) {
     for (PendingRequest& request : m_requests) {
         if (!request.held) {
             continue;
@@ -545,7 +546,7 @@ void TelegramWidget::sendHeldRequest(JSContext* ctx) {
     }
 }
 
-void TelegramWidget::settleRequest(JSContext* ctx, int64_t id, const twidget::WidgetRequestOutcome& outcome) {
+void TelegramWidget::settleRequest(Cx* ctx, int64_t id, const twidget::WidgetRequestOutcome& outcome) {
     PendingRequest* request = this->pendingRequest(id);
     if (!request || !request->outgoing || request->slot.settled) {
         return;
@@ -557,7 +558,7 @@ void TelegramWidget::settleRequest(JSContext* ctx, int64_t id, const twidget::Wi
         // A wallet call keeps the wallet's codes (REJECTED, BAD_REQUEST); a request's are FAILED.
         const std::string_view code = request->isWallet() ? twidget::sdk::walletFailureCode(outcome.failure) : twidget::sdk::requestFailureCode(outcome.failure);
         queueRejectWithRequestError(ctx, request->slot, code, requestErrorMessage(request->label, code, {}));
-        this->removeRequest(JS_GetRuntime(ctx), id);
+        this->removeRequest(JS_GetRuntime(wr::qjs::raw(ctx)), id);
         return;
     }
     const std::optional<twidget::sdk::CheckedAnswer> answer = twidget::sdk::checkRequestAnswer(outcome.answer);
@@ -567,35 +568,35 @@ void TelegramWidget::settleRequest(JSContext* ctx, int64_t id, const twidget::Wi
         Runtime::from(ctx).host().diagnostic("answer-rejected", "the answer's result is not text of at most " + std::to_string(twidget::sdk::MAX_REQUEST_RESULT_BYTES) +
                                                                     " bytes (UTF-8, no NUL); the widget gets INVALID_ANSWER");
         queueRejectWithRequestError(ctx, request->slot, "INVALID_ANSWER", requestErrorMessage(request->label, "INVALID_ANSWER", {}));
-        this->removeRequest(JS_GetRuntime(ctx), id);
+        this->removeRequest(JS_GetRuntime(wr::qjs::raw(ctx)), id);
         return;
     }
-    Value object = Value::adopt(ctx, JS_NewObject(ctx));
+    Value object = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
     if (JS_IsException(object.get())) {
         throw Thrown{};
     }
     JSValue result = answer->result ? String::fromUTF8(ctx, *answer->result).toJS(ctx) : JS_NULL;
-    if (JS_IsException(result) || JS_SetPropertyStr(ctx, object.get(), "result", result) < 0 || JS_FreezeObject(ctx, object.get()) < 0) {
+    if (JS_IsException(result) || JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), "result", result) < 0 || JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
         throw Thrown{};
     }
     // Resolving reads the value's `then` (script): the slot leaves the list first.
     PromiseSlot slot = std::move(request->slot);
     request->slot = PromiseSlot{};
-    this->removeRequest(JS_GetRuntime(ctx), id);
+    this->removeRequest(JS_GetRuntime(wr::qjs::raw(ctx)), id);
     resolveNow(ctx, slot, object.get());
-    slot.clear(JS_GetRuntime(ctx));
+    slot.clear(*this);
 }
 
-void TelegramWidget::refuseRequest(JSContext* ctx, int64_t id, const std::string& code, const std::string& reason) {
+void TelegramWidget::refuseRequest(Cx* ctx, int64_t id, const std::string& code, const std::string& reason) {
     PendingRequest* request = this->pendingRequest(id);
     if (!request || request->outgoing) {
         return;
     }
     queueRejectWithRequestError(ctx, request->slot, code, requestErrorMessage(request->label, code, reason));
-    this->removeRequest(JS_GetRuntime(ctx), id);
+    this->removeRequest(JS_GetRuntime(wr::qjs::raw(ctx)), id);
 }
 
-void TelegramWidget::copyText(JSContext* ctx, std::optional<Value> text) {
+void TelegramWidget::copyText(Cx* ctx, std::optional<Value> text) {
     std::optional<std::string> checked = boundedUTF8(ctx, text, size_t(twidget::sdk::MAX_COPY_TEXT_LENGTH) * 3);
     if (checked) {
         checked = twidget::sdk::checkCopyText(*checked);
@@ -616,7 +617,7 @@ void TelegramWidget::copyText(JSContext* ctx, std::optional<Value> text) {
     postBridgeCall(ctx, "copyText", {&value});
 }
 
-void TelegramWidget::setWatching(JSContext* ctx, bool on) {
+void TelegramWidget::setWatching(Cx* ctx, bool on) {
     if (refusedInPreview(ctx, "watchPublicData")) {
         return;
     }
@@ -629,7 +630,7 @@ void TelegramWidget::setWatching(JSContext* ctx, bool on) {
     postBridgeCall(ctx, "watchPublicData", {&flag});
 }
 
-Value TelegramWidget::contentSafeAreaInset(JSContext* ctx) {
+Value TelegramWidget::contentSafeAreaInset(Cx* ctx) {
     const HostState& state = HostState::of(ctx);
     if (m_contentSafeAreaInset.isUndefined() || m_contentSafeAreaGeneration != state.contentSafeAreaGeneration()) {
         // Upstream's ContentSafeArea, its fields in its order.
@@ -637,29 +638,29 @@ Value TelegramWidget::contentSafeAreaInset(JSContext* ctx) {
         const std::pair<const char*, double> fields[] = {{"top", area.top},       {"right", area.right},
                                                          {"bottom", area.bottom}, {"left", area.left},
                                                          {"cornerLeft", area.cornerLeft}, {"cornerRight", area.cornerRight}};
-        Value object = Value::adopt(ctx, JS_NewObject(ctx));
+        Value object = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
         if (JS_IsException(object.get())) {
             throw Thrown{};
         }
         for (const auto& [key, value] : fields) {
-            if (JS_SetPropertyStr(ctx, object.get(), key, JS_NewFloat64(ctx, value)) < 0) {
+            if (JS_SetPropertyStr(wr::qjs::raw(ctx), object.get(), key, JS_NewFloat64(wr::qjs::raw(ctx), value)) < 0) {
                 throw Thrown{};
             }
         }
-        if (JS_FreezeObject(ctx, object.get()) < 0) {
+        if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_contentSafeAreaInset.set(JS_GetRuntime(ctx), JS_DupValue(ctx, object.get()));
+        m_contentSafeAreaInset.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_contentSafeAreaGeneration = state.contentSafeAreaGeneration();
     }
     return Value::dup(ctx, m_contentSafeAreaInset.value);
 }
 
-void TelegramWidget::watchPublicData(JSContext* ctx) {
+void TelegramWidget::watchPublicData(Cx* ctx) {
     this->setWatching(ctx, true);
 }
 
-void TelegramWidget::unwatchPublicData(JSContext* ctx) {
+void TelegramWidget::unwatchPublicData(Cx* ctx) {
     this->setWatching(ctx, false);
 }
 
@@ -683,17 +684,17 @@ Vector<HeldCallback>& TelegramWidget::handlersOf(Event event) {
 
 namespace {
 
-void append(JSContext* ctx, Vector<HeldCallback>& list, JSValueConst callback) {
+void append(Cx* ctx, PlatformObject& owner, Vector<HeldCallback>& list, JSValueConst callback) {
     HeldCallback held;
-    held.set(JS_GetRuntime(ctx), JS_DupValue(ctx, callback));
+    held.set(owner, JS_DupValue(wr::qjs::raw(ctx), callback));
     list.push_back(std::move(held));
 }
 
 } // namespace
 
-void TelegramWidget::onEvent(JSContext* ctx, std::optional<Value> type, std::optional<Value> handler) {
+void TelegramWidget::onEvent(Cx* ctx, std::optional<Value> type, std::optional<Value> handler) {
     const std::optional<Event> event = eventNamed(ctx, type);
-    if (!event || !handler || !JS_IsFunction(ctx, handler->get())) {
+    if (!event || !handler || !JS_IsFunction(wr::qjs::raw(ctx), handler->get())) {
         return;
     }
     Vector<HeldCallback>& handlers = this->handlersOf(*event);
@@ -701,42 +702,42 @@ void TelegramWidget::onEvent(JSContext* ctx, std::optional<Value> type, std::opt
         return;
     }
     for (const HeldCallback& held : handlers) {
-        if (JS_IsStrictEqual(ctx, held.get(), handler->get())) {
+        if (JS_IsStrictEqual(wr::qjs::raw(ctx), held.get(), handler->get())) {
             return;
         }
     }
-    append(ctx, handlers, handler->get());
+    append(ctx, *this, handlers, handler->get());
 }
 
-void TelegramWidget::offEvent(JSContext* ctx, std::optional<Value> type, std::optional<Value> handler) {
+void TelegramWidget::offEvent(Cx* ctx, std::optional<Value> type, std::optional<Value> handler) {
     const std::optional<Event> event = eventNamed(ctx, type);
     if (!event || !handler) {
         return;
     }
     Vector<HeldCallback>& handlers = this->handlersOf(*event);
     for (size_t i = 0; i < handlers.size(); i++) {
-        if (JS_IsStrictEqual(ctx, handlers[i].get(), handler->get())) {
-            handlers[i].clear(JS_GetRuntime(ctx));
+        if (JS_IsStrictEqual(wr::qjs::raw(ctx), handlers[i].get(), handler->get())) {
+            handlers[i].clear(*this);
             handlers.erase(handlers.begin() + ptrdiff_t(i));
             return;
         }
     }
 }
 
-void TelegramWidget::openLink(JSContext* ctx, std::optional<Value> url) {
+void TelegramWidget::openLink(Cx* ctx, std::optional<Value> url) {
     openLinkFromWidget(ctx, LinkMethod::OpenLink, url);
 }
 
-void TelegramWidget::openTelegramLink(JSContext* ctx, std::optional<Value> url) {
+void TelegramWidget::openTelegramLink(Cx* ctx, std::optional<Value> url) {
     openLinkFromWidget(ctx, LinkMethod::OpenTelegramLink, url);
 }
 
-void TelegramWidget::setResizeAnchor(JSContext* ctx, std::optional<Value> edge) {
+void TelegramWidget::setResizeAnchor(Cx* ctx, std::optional<Value> edge) {
     std::optional<std::string> checked;
     if (edge && JS_IsString(edge->get())) {
         // Longer than either edge is neither: only a short prefix is converted.
         bool cut = false;
-        const std::string text = String::adopt(ctx, JS_DupValue(ctx, edge->get())).utf8Prefix(16, &cut);
+        const std::string text = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), edge->get())).utf8Prefix(16, &cut);
         if (!cut) {
             checked = twidget::sdk::checkResizeAnchor(text);
         }
@@ -747,30 +748,30 @@ void TelegramWidget::setResizeAnchor(JSContext* ctx, std::optional<Value> edge) 
     HostState::of(ctx).setResizeAnchor(*checked == "bottom" ? ResizeAnchor::Bottom : ResizeAnchor::Top);
 }
 
-void TelegramWidget::ready(JSContext* ctx) {
+void TelegramWidget::ready(Cx* ctx) {
     postBridgeCall(ctx, "ready", {});
 }
 
-void TelegramWidget::onTheme(JSContext* ctx, Callback callback) {
+void TelegramWidget::onTheme(Cx* ctx, Callback callback) {
     if (m_onTheme.size() >= kMaxHandlersPerEvent) {
         return;
     }
-    append(ctx, m_onTheme, callback.get());
+    append(ctx, *this, m_onTheme, callback.get());
     // At once (SDK v1 §2.1), with the current colour scheme.
     Value scheme = Value::adopt(ctx, this->colorScheme(ctx).toJS(ctx));
     JSValueConst argv[] = {scheme.get()};
     invokeWithReport(ctx, callback.get(), JS_UNDEFINED, 1, argv);
 }
 
-void TelegramWidget::runEvent(JSContext* ctx, Event event) {
+void TelegramWidget::runEvent(Cx* ctx, Event event) {
     // A handler may add or remove others: call through copies, made first.
     const Vector<HeldCallback>& handlers = this->handlersOf(event);
     const bool withTheme = event == Event::ThemeChanged;
-    Vector<Value> calls{JSAllocator<Value>(JS_GetRuntime(ctx))};
+    Vector<Value> calls{JSAllocator<Value>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     for (const HeldCallback& held : handlers) {
         calls.push_back(Value::dup(ctx, held.get()));
     }
-    Vector<Value> themeCalls{JSAllocator<Value>(JS_GetRuntime(ctx))};
+    Vector<Value> themeCalls{JSAllocator<Value>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     if (withTheme) {
         for (const HeldCallback& held : m_onTheme) {
             themeCalls.push_back(Value::dup(ctx, held.get()));
@@ -786,9 +787,9 @@ void TelegramWidget::runEvent(JSContext* ctx, Event event) {
     }
 }
 
-wr::HapticFeedback* TelegramWidget::HapticFeedback(JSContext* ctx) {
+wr::HapticFeedback* TelegramWidget::HapticFeedback(Cx* ctx) {
     if (m_hapticFeedback.isUndefined()) {
-        m_hapticFeedback.set(JS_GetRuntime(ctx), create<wr::HapticFeedback>(ctx, idl::kHapticFeedback).release());
+        m_hapticFeedback.set(*this, create<wr::HapticFeedback>(ctx, idl::kHapticFeedback).release());
     }
     return static_cast<wr::HapticFeedback*>(payloadOfKnown(m_hapticFeedback.value));
 }
@@ -800,11 +801,11 @@ constexpr std::string_view kNotificationTypes[] = {"error", "success", "warning"
 
 /// `value` when it is a string of `list` (HAPTIC_IMPACT_STYLES, HAPTIC_NOTIFICATION_TYPES), else nullopt.
 template <size_t N>
-std::optional<String> listed(JSContext* ctx, const std::optional<Value>& value, const std::string_view (&list)[N]) {
+std::optional<String> listed(Cx* ctx, const std::optional<Value>& value, const std::string_view (&list)[N]) {
     if (!value || !JS_IsString(value->get())) {
         return std::nullopt;
     }
-    String text = String::adopt(ctx, JS_DupValue(ctx, value->get()));
+    String text = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), value->get()));
     for (std::string_view name : list) {
         if (text.equalsASCII(name)) {
             return text;
@@ -813,7 +814,7 @@ std::optional<String> listed(JSContext* ctx, const std::optional<Value>& value, 
     return std::nullopt;
 }
 
-void postHaptic(JSContext* ctx, std::string_view kind, const String* value) {
+void postHaptic(Cx* ctx, std::string_view kind, const String* value) {
     // The glue's order: a preview's refusal comes before the haptic gate.
     if (refusedInPreview(ctx, "haptic") || !HostState::of(ctx).admitHaptic(ctx)) {
         return;
@@ -828,7 +829,7 @@ void postHaptic(JSContext* ctx, std::string_view kind, const String* value) {
 
 } // namespace
 
-HapticFeedback* HapticFeedback::impactOccurred(JSContext* ctx, std::optional<Value> style) {
+HapticFeedback* HapticFeedback::impactOccurred(Cx* ctx, std::optional<Value> style) {
     const std::optional<String> checked = listed(ctx, style, kImpactStyles);
     if (!checked) {
         throw TypeError{"HapticFeedback.impactOccurred: style must be one of light, medium, heavy, rigid, soft"};
@@ -837,7 +838,7 @@ HapticFeedback* HapticFeedback::impactOccurred(JSContext* ctx, std::optional<Val
     return this;
 }
 
-HapticFeedback* HapticFeedback::notificationOccurred(JSContext* ctx, std::optional<Value> type) {
+HapticFeedback* HapticFeedback::notificationOccurred(Cx* ctx, std::optional<Value> type) {
     const std::optional<String> checked = listed(ctx, type, kNotificationTypes);
     if (!checked) {
         throw TypeError{"HapticFeedback.notificationOccurred: type must be one of error, success, warning"};
@@ -846,96 +847,98 @@ HapticFeedback* HapticFeedback::notificationOccurred(JSContext* ctx, std::option
     return this;
 }
 
-HapticFeedback* HapticFeedback::selectionChanged(JSContext* ctx) {
+HapticFeedback* HapticFeedback::selectionChanged(Cx* ctx) {
     postHaptic(ctx, "selection", nullptr);
     return this;
 }
 
-void TelegramWidget::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void TelegramWidget::trace(Tracer& t) const {
     for (const Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
         for (const HeldCallback& held : *handlers) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
-    m_themeParams.mark(rt, mark);
-    m_viewer.mark(rt, mark);
-    m_contentSafeAreaInset.mark(rt, mark);
-    m_wallet.mark(rt, mark);
-    m_hapticFeedback.mark(rt, mark);
+    m_themeParams.mark(t);
+    m_viewer.mark(t);
+    m_contentSafeAreaInset.mark(t);
+    m_wallet.mark(t);
+    m_hapticFeedback.mark(t);
     for (const PendingRequest& request : m_requests) {
-        request.slot.mark(rt, mark);
+        request.slot.mark(t);
     }
 }
 
-void TelegramWidget::dispose(JSRuntime* rt) {
+void TelegramWidget::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
         for (HeldCallback& held : *handlers) {
-            held.clear(rt);
+            held.clear(*this);
         }
         handlers->clear();
     }
-    m_themeParams.clear(rt);
-    m_viewer.clear(rt);
-    m_contentSafeAreaInset.clear(rt);
-    m_wallet.clear(rt);
-    m_hapticFeedback.clear(rt);
+    m_themeParams.clear(*this);
+    m_viewer.clear(*this);
+    m_contentSafeAreaInset.clear(*this);
+    m_wallet.clear(*this);
+    m_hapticFeedback.clear(*this);
     for (PendingRequest& request : m_requests) {
-        request.slot.clear(rt);
+        request.slot.clear(*this);
     }
     m_requests.clear();
 }
 
-Value Clipboard::writeText(JSContext* ctx, std::vector<Value>) {
+Value Clipboard::writeText(Cx* ctx, std::vector<Value>) {
     return rejectedWithDOMException(ctx, "NotAllowedError", "Widgets have no clipboard.");
 }
 
-Value Clipboard::readText(JSContext* ctx) {
+Value Clipboard::readText(Cx* ctx) {
     return rejectedWithDOMException(ctx, "NotAllowedError", "Widgets have no clipboard.");
 }
 
-Value Clipboard::write(JSContext* ctx, std::vector<Value>) {
+Value Clipboard::write(Cx* ctx, std::vector<Value>) {
     return rejectedWithDOMException(ctx, "NotAllowedError", "Widgets have no clipboard.");
 }
 
-Value Clipboard::read(JSContext* ctx) {
+Value Clipboard::read(Cx* ctx) {
     return rejectedWithDOMException(ctx, "NotAllowedError", "Widgets have no clipboard.");
 }
 
-String Navigator::language(JSContext* ctx) {
+String Navigator::language(Cx* ctx) {
     return String::fromUTF8(ctx, HostState::of(ctx).locale());
 }
 
-Value Navigator::languages(JSContext* ctx) {
+Value Navigator::languages(Cx* ctx) {
     // A fresh frozen [language] on every read, as the reference's (its FrozenArray is not cached either).
-    Value array = Value::adopt(ctx, JS_NewArray(ctx));
-    if (JS_IsException(array.get()) || JS_SetPropertyUint32(ctx, array.get(), 0, this->language(ctx).toJS(ctx)) < 0 ||
-        JS_FreezeObject(ctx, array.get()) < 0) {
+    Value array = Value::adopt(ctx, JS_NewArray(wr::qjs::raw(ctx)));
+    if (JS_IsException(array.get()) || JS_SetPropertyUint32(wr::qjs::raw(ctx), array.get(), 0, this->language(ctx).toJS(ctx)) < 0 ||
+        JS_FreezeObject(wr::qjs::raw(ctx), array.get()) < 0) {
         throw Thrown{};
     }
     return array;
 }
 
-bool Navigator::sendBeacon(JSContext*, std::vector<Value>) {
+bool Navigator::sendBeacon(Cx*, std::vector<Value>) {
     throwNetworkDisabled();
 }
 
-Value Navigator::share(JSContext* ctx, std::vector<Value>) {
+Value Navigator::share(Cx* ctx, std::vector<Value>) {
     return rejectedWithDOMException(ctx, "NotAllowedError", "Widgets cannot share.");
 }
 
-Clipboard* Navigator::clipboard(JSContext* ctx) {
+Clipboard* Navigator::clipboard(Cx* ctx) {
     if (m_clipboard.isUndefined()) {
-        m_clipboard.set(JS_GetRuntime(ctx), create<Clipboard>(ctx, idl::kClipboard).release());
+        m_clipboard.set(*this, create<Clipboard>(ctx, idl::kClipboard).release());
     }
     return static_cast<Clipboard*>(payloadOfKnown(m_clipboard.value));
 }
 
-void Navigator::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_clipboard.mark(rt, mark);
+void Navigator::trace(Tracer& t) const {
+    m_clipboard.mark(t);
 }
 
-void Navigator::dispose(JSRuntime* rt) {
-    m_clipboard.clear(rt);
+void Navigator::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_clipboard.clear(*this);
 }
 
 } // namespace wr

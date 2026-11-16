@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/Taps.h"
 
 #include <algorithm>
@@ -30,7 +31,7 @@ namespace wr {
 namespace {
 
 // The node the layout hits at (x, y), as an event target; nullptr with no layout.
-EventTarget* hitTarget(JSContext* ctx, double x, double y) {
+EventTarget* hitTarget(Cx* ctx, double x, double y) {
     RenderTree* render = HostState::of(ctx).render();
     return render ? render->nodeAt(x, y) : nullptr;
 }
@@ -47,7 +48,7 @@ bool isInclusiveDescendant(Node* node, EventTarget& target) {
 
 // HTML: a disabled form control (or one inside a disabled fieldset's contents is left to M2's forms) does not get the
 // click. The target or an ancestor that is a button, input, select or textarea with a `disabled` attribute.
-bool insideDisabledControl(JSContext* ctx, EventTarget& target) {
+bool insideDisabledControl(Cx* ctx, EventTarget& target) {
     Node* node = dynamic_cast<Node*>(&target);
     static constexpr std::string_view kControls[] = {"button", "input", "select", "textarea"};
     Atom disabled = Atom::fromUTF8(ctx, "disabled");
@@ -71,7 +72,7 @@ bool insideDisabledControl(JSContext* ctx, EventTarget& target) {
 
 // The computed touch-action of `target` and each element ancestor up to the widget's <html>, target first, on the
 // layout the press was hit-tested on: what the gesture policy's claimOf reads.
-std::vector<std::string> touchActions(JSContext* ctx, EventTarget& target) {
+std::vector<std::string> touchActions(Cx* ctx, EventTarget& target) {
     std::vector<std::string> values;
     RenderTree* render = HostState::of(ctx).render();
     if (!render) {
@@ -91,7 +92,7 @@ GestureClaim gestureClaim(const twidget::WidgetGestureClaim& claim) {
 
 // Whether a press at `target` lands on something the widget handles (TapState::takesTaps), before its events
 // dispatch.
-bool handlesPress(JSContext* ctx, EventTarget& target) {
+bool handlesPress(Cx* ctx, EventTarget& target) {
     static constexpr std::string_view kTypes[] = {"click", "pointerdown", "pointerup", "touchstart", "touchend",
                                                   "mousedown", "mouseup"};
     Atom atoms[std::size(kTypes)] = {Atom::fromUTF8(ctx, kTypes[0]), Atom::fromUTF8(ctx, kTypes[1]),
@@ -117,7 +118,7 @@ bool handlesPress(JSContext* ctx, EventTarget& target) {
 
 // A trusted UI event of `type` at `target`, bubbling and cancelable as each type is; returns false when canceled.
 template <class E>
-bool fire(JSContext* ctx, uint16_t iface, std::string_view type, EventTarget& target, bool cancelable,
+bool fire(Cx* ctx, uint16_t iface, std::string_view type, EventTarget& target, bool cancelable,
           const std::function<void(E&)>& fill) {
     Ref<E> event = create<E>(ctx, iface, ctx);
     Atom atom = Atom::fromUTF8(ctx, type);
@@ -130,7 +131,7 @@ bool fire(JSContext* ctx, uint16_t iface, std::string_view type, EventTarget& ta
     return dispatch(ctx, *event, target);
 }
 
-bool firePointer(JSContext* ctx, std::string_view type, EventTarget& target, double x, double y, int32_t pointerId,
+bool firePointer(Cx* ctx, std::string_view type, EventTarget& target, double x, double y, int32_t pointerId,
                  twidget::PointerKind kind, bool primary, bool cancelable, int16_t button, uint16_t buttons, double pressure,
                  double movementX = 0, double movementY = 0) {
     return fire<PointerEvent>(ctx, idl::kPointerEvent, type, target, cancelable, [&](PointerEvent& event) {
@@ -146,7 +147,7 @@ uint16_t buttonsOf(int16_t button) {
     return button == 2 ? 2 : button == 1 ? 4 : 1;
 }
 
-bool fireTouch(JSContext* ctx, std::string_view type, EventTarget& target, double x, double y, int32_t pointerId,
+bool fireTouch(Cx* ctx, std::string_view type, EventTarget& target, double x, double y, int32_t pointerId,
                bool down, bool cancelable) {
     Ref<Touch> touch = Touch::make(ctx, pointerId, target, x, y);
     Ref<TouchList> touches = TouchList::make(ctx, down ? touch.get() : nullptr);
@@ -156,7 +157,7 @@ bool fireTouch(JSContext* ctx, std::string_view type, EventTarget& target, doubl
                             [&](TouchEvent& event) { event.setLists(ctx, *touches, *targetTouches, *changed); });
 }
 
-bool fireMouse(JSContext* ctx, std::string_view type, EventTarget& target, double x, double y, uint16_t buttons,
+bool fireMouse(Cx* ctx, std::string_view type, EventTarget& target, double x, double y, uint16_t buttons,
                int32_t detail, int16_t button = 0) {
     return fire<MouseEvent>(ctx, idl::kMouseEvent, type, target, true, [&](MouseEvent& event) {
         event.setPoint(x, y);
@@ -167,7 +168,7 @@ bool fireMouse(JSContext* ctx, std::string_view type, EventTarget& target, doubl
 
 } // namespace
 
-void TapState::pointer(JSContext* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary,
+void TapState::pointer(Cx* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary,
                        twidget::PointerKind kind, int16_t button) {
     if (Runtime::from(ctx).stopReason() != StopReason::None || !std::isfinite(x) || !std::isfinite(y)) {
         return;
@@ -226,7 +227,7 @@ void TapState::pointer(JSContext* ctx, PointerPhase phase, double x, double y, i
     try {
         const uint64_t downSerial = phase == PointerPhase::Down ? m_downsQueued + 1 : 0;
         HostState::of(ctx).loop().queueTask(
-            TaskSource::UserInteraction, makeTask(ctx, [this, phase, x, y, pointerId, primary, moved, kind, button, deliver, downSerial](JSContext* ctx) {
+            TaskSource::UserInteraction, makeTask(ctx, [this, phase, x, y, pointerId, primary, moved, kind, button, deliver, downSerial](Cx* ctx) {
                 switch (phase) {
                 case PointerPhase::Down:
                     m_downsRun = std::max(m_downsRun, downSerial);
@@ -272,7 +273,7 @@ void TapState::endPress(const Press& press) {
                     m_presses.end());
 }
 
-void TapState::setCapture(JSContext* ctx, Element& element, int32_t pointerId) {
+void TapState::setCapture(Cx* ctx, Element& element, int32_t pointerId) {
     Press* press = this->press(pointerId);
     if (!press) {
         throw DOMError{"NotFoundError", "No active pointer has that id."};
@@ -283,7 +284,7 @@ void TapState::setCapture(JSContext* ctx, Element& element, int32_t pointerId) {
     press->pendingCapture = Ref<EventTarget>::retain(ctx, &element);
 }
 
-void TapState::releaseCapture(JSContext*, Element& element, int32_t pointerId) {
+void TapState::releaseCapture(Cx*, Element& element, int32_t pointerId) {
     Press* press = this->press(pointerId);
     if (!press) {
         throw DOMError{"NotFoundError", "No active pointer has that id."};
@@ -298,7 +299,7 @@ bool TapState::hasCapture(const Element& element, int32_t pointerId) const {
     return press && press->pendingCapture.get() == &element;
 }
 
-EventTarget& TapState::pointerTarget(JSContext* ctx, Press& press, double x, double y, bool primary) {
+EventTarget& TapState::pointerTarget(Cx* ctx, Press& press, double x, double y, bool primary) {
     if (press.capture.get() != press.pendingCapture.get()) {
         Ref<EventTarget> lost = std::move(press.capture);
         press.capture = press.pendingCapture;
@@ -322,7 +323,7 @@ EventTarget& TapState::pointerTarget(JSContext* ctx, Press& press, double x, dou
     return *press.target;
 }
 
-void TapState::runDown(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, twidget::PointerKind kind,
+void TapState::runDown(Cx* ctx, double x, double y, int32_t pointerId, bool primary, twidget::PointerKind kind,
                        int16_t button) {
     m_claim = GestureClaim();
     m_takesTaps = false;
@@ -395,12 +396,12 @@ void TapState::runDown(JSContext* ctx, double x, double y, int32_t pointerId, bo
         }
         if (std::optional<double> deadline = m_arbiter.holdDeadline()) {
             m_holdTask = EventLoop::of(ctx).queueTaskAt(*deadline, TaskSource::UserInteraction,
-                                                        makeTask(ctx, [this](JSContext* ctx) { this->runHold(ctx); }), TaskKind::Event);
+                                                        makeTask(ctx, [this](Cx* ctx) { this->runHold(ctx); }), TaskKind::Event);
         }
     }
 }
 
-void TapState::runHold(JSContext* ctx) {
+void TapState::runHold(Cx* ctx) {
     m_holdTask = 0;
     if (!m_arbiterOpen) {
         return;
@@ -410,14 +411,14 @@ void TapState::runHold(JSContext* ctx) {
     }
 }
 
-void TapState::cancelHold(JSContext* ctx) {
+void TapState::cancelHold(Cx* ctx) {
     if (m_holdTask) {
         EventLoop::of(ctx).cancelScheduled(m_holdTask);
         m_holdTask = 0;
     }
 }
 
-void TapState::deliver(JSContext* ctx, const std::optional<twidget::GestureVerdict>& verdict, Press& press) {
+void TapState::deliver(Cx* ctx, const std::optional<twidget::GestureVerdict>& verdict, Press& press) {
     if (!verdict) {
         return;
     }
@@ -436,7 +437,7 @@ void TapState::deliver(JSContext* ctx, const std::optional<twidget::GestureVerdi
     }
 }
 
-void TapState::runMove(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool deliver) {
+void TapState::runMove(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool deliver) {
     Press* press = this->press(pointerId);
     if (!press) {
         return;
@@ -468,7 +469,7 @@ void TapState::runMove(JSContext* ctx, double x, double y, int32_t pointerId, bo
     fireTouch(ctx, "touchmove", *target, x, y, pointerId, true, true);
 }
 
-void TapState::runUp(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool moved) {
+void TapState::runUp(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool moved) {
     Press* press = this->press(pointerId);
     if (!press) {
         return;
@@ -547,7 +548,7 @@ void TapState::runUp(JSContext* ctx, double x, double y, int32_t pointerId, bool
     }
 }
 
-void TapState::runCancel(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool retract) {
+void TapState::runCancel(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool retract) {
     Press* press = this->press(pointerId);
     if (!press) {
         return;
@@ -582,12 +583,12 @@ void TapState::runCancel(JSContext* ctx, double x, double y, int32_t pointerId, 
     }
 }
 
-void Element::setPointerCapture(JSContext* ctx, int32_t pointerId) {
+void Element::setPointerCapture(Cx* ctx, int32_t pointerId) {
     HostState::of(ctx).taps().setCapture(ctx, *this, pointerId);
     this->noteRendererCall(ctx);
 }
 
-void Element::releasePointerCapture(JSContext* ctx, int32_t pointerId) {
+void Element::releasePointerCapture(Cx* ctx, int32_t pointerId) {
     TapState& taps = HostState::of(ctx).taps();
     const bool released = taps.hasCapture(*this, pointerId);
     taps.releaseCapture(ctx, *this, pointerId);
@@ -596,7 +597,7 @@ void Element::releasePointerCapture(JSContext* ctx, int32_t pointerId) {
     }
 }
 
-bool Element::hasPointerCapture(JSContext* ctx, int32_t pointerId) {
+bool Element::hasPointerCapture(Cx* ctx, int32_t pointerId) {
     return HostState::of(ctx).taps().hasCapture(*this, pointerId);
 }
 

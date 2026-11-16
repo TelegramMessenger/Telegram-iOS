@@ -2,6 +2,7 @@
 // throw NetworkDisabledError, and the helpers the inert members share (Sources/Host/Inert.cpp).
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <vector>
 
 #include "Generated/Bindings.h"
@@ -10,14 +11,14 @@
 namespace wr {
 
 /// A promise rejected with a DOMException named `name`.
-Value rejectedWithDOMException(JSContext* ctx, const char* name, const char* message);
+Value rejectedWithDOMException(Cx* ctx, const char* name, const char* message);
 /// Throws NetworkDisabledError (a DOMError: the binding glue makes it a DOMException).
 [[noreturn]] void throwNetworkDisabled();
 
 #define WR_NETWORK_INTERFACE(Name)                                                                \
     class Name final : public PlatformObject {                                                    \
     public:                                                                                       \
-        static Ref<Name> construct(JSContext*, std::vector<Value>) { throwNetworkDisabled(); }    \
+        static Ref<Name> construct(Cx*, std::vector<Value>) { throwNetworkDisabled(); }    \
     };
 WR_NETWORK_INTERFACE(XMLHttpRequest)
 WR_NETWORK_INTERFACE(WebSocket)

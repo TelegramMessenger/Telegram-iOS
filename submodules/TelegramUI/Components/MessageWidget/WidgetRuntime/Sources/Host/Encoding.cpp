@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Encoding.h"
 
 #include <string_view>
@@ -48,18 +49,18 @@ bool namesUTF8(const String& label) {
 }
 
 /// ToBoolean(options[name]) for a dictionary member; an absent or undefined options object reads false.
-bool optionFlag(JSContext* ctx, const std::optional<Value>& options, const char* name) {
+bool optionFlag(Cx* ctx, const std::optional<Value>& options, const char* name) {
     if (!options || JS_IsUndefined(options->get()) || JS_IsNull(options->get())) {
         return false;
     }
     if (!JS_IsObject(options->get())) {
         throw TypeError{"The options are not an object."};
     }
-    Value value = Value::adopt(ctx, JS_GetPropertyStr(ctx, options->get(), name));
+    Value value = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options->get(), name));
     if (JS_IsException(value.get())) {
         throw Thrown{};
     }
-    const int truthy = JS_ToBool(ctx, value.get());
+    const int truthy = JS_ToBool(wr::qjs::raw(ctx), value.get());
     if (truthy < 0) {
         throw Thrown{};
     }
@@ -113,25 +114,25 @@ size_t utf8Length(uint32_t cp) {
     return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
 }
 
-void defineData(JSContext* ctx, JSValueConst object, const char* name, JSValue value) {
-    if (JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0) {
+void defineData(Cx* ctx, JSValueConst object, const char* name, JSValue value) {
+    if (JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object, name, value, JS_PROP_C_W_E) < 0) {
         throw Thrown{};
     }
 }
 
 } // namespace
 
-ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what) {
+ByteSpan bufferSourceBytes(Cx* ctx, JSValueConst value, const char* what) {
     ByteSpan span;
     if (JS_IsArrayBuffer(value)) {
-        span.data = JS_GetArrayBuffer(ctx, &span.size, value);
+        span.data = JS_GetArrayBuffer(wr::qjs::raw(ctx), &span.size, value);
         if (!span.data) {
             // Detached: WebIDL's copy of its bytes is empty. The engine threw on the way, and a pending exception would
             // be read later as some other call's (fix-wave review, m1); a stop's is left to stop the widget.
             if (Runtime::from(ctx).stopReason() != StopReason::None) {
                 throw Thrown{};
             }
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
             span.size = 0;
         }
         return span;
@@ -141,7 +142,7 @@ ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what)
     Value buffer;
     if (JS_GetTypedArrayType(value) >= 0) {
         size_t elementSize = 0;
-        buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(ctx, value, &offset, &length, &elementSize));
+        buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(wr::qjs::raw(ctx), value, &offset, &length, &elementSize));
         if (JS_IsException(buffer.get())) {
             throw Thrown{};
         }
@@ -151,13 +152,13 @@ ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what)
         // before the buffer; a fresh ArrayBuffer from `buffer` was freed before its bytes were read).
         const Runtime& runtime = Runtime::from(ctx);
         auto slot = [&](Runtime::Intrinsic getter) {
-            return Value::adopt(ctx, checked(ctx, JS_Call(ctx, runtime.intrinsic(getter), value, 0, nullptr)));
+            return Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), runtime.intrinsic(getter), value, 0, nullptr)));
         };
         buffer = slot(Runtime::Intrinsic::DataViewBuffer);
         Value byteOffset = slot(Runtime::Intrinsic::DataViewByteOffset);
         Value byteLength = slot(Runtime::Intrinsic::DataViewByteLength);
         int64_t o = 0, l = 0;
-        if (JS_ToInt64(ctx, &o, byteOffset.get()) < 0 || JS_ToInt64(ctx, &l, byteLength.get()) < 0) {
+        if (JS_ToInt64(wr::qjs::raw(ctx), &o, byteOffset.get()) < 0 || JS_ToInt64(wr::qjs::raw(ctx), &l, byteLength.get()) < 0) {
             throw Thrown{};
         }
         if (o < 0 || l < 0) {
@@ -169,7 +170,7 @@ ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what)
         throw TypeError{std::string(what) + ": expected an ArrayBuffer or an ArrayBuffer view."};
     }
     size_t size = 0;
-    const uint8_t* bytes = JS_GetArrayBuffer(ctx, &size, buffer.get());
+    const uint8_t* bytes = JS_GetArrayBuffer(wr::qjs::raw(ctx), &size, buffer.get());
     if (!bytes) {
         throw Thrown{};
     }
@@ -180,27 +181,27 @@ ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what)
     return span;
 }
 
-Ref<TextEncoder> TextEncoder::construct(JSContext* ctx) {
+Ref<TextEncoder> TextEncoder::construct(Cx* ctx) {
     return create<TextEncoder>(ctx, idl::kTextEncoder);
 }
 
-Value TextEncoder::encode(JSContext* ctx, USVString input) {
+Value TextEncoder::encode(Cx* ctx, USVString input) {
     const uint32_t n = input.length();
-    Vector<uint8_t> out{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+    Vector<uint8_t> out{JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     out.reserve(n);
     for (uint32_t i = 0; i < n;) {
         uint32_t units = 1;
         appendUTF8(out, codePointAt(input, i, units));
         i += units;
     }
-    Value array = Value::adopt(ctx, JS_NewUint8ArrayCopy(ctx, out.data(), out.size()));
+    Value array = Value::adopt(ctx, JS_NewUint8ArrayCopy(wr::qjs::raw(ctx), out.data(), out.size()));
     if (JS_IsException(array.get())) {
         throw Thrown{};
     }
     return array;
 }
 
-Value TextEncoder::encodeInto(JSContext* ctx, USVString source, Value destination) {
+Value TextEncoder::encodeInto(Cx* ctx, USVString source, Value destination) {
     if (JS_GetTypedArrayType(destination.get()) != JS_TYPED_ARRAY_UINT8) {
         throw TypeError{"encodeInto: the destination is not a Uint8Array."};
     }
@@ -219,16 +220,16 @@ Value TextEncoder::encodeInto(JSContext* ctx, USVString source, Value destinatio
         written += writeUTF8(bytes + written, cp);
         read += units;
     }
-    Value result = Value::adopt(ctx, JS_NewObject(ctx));
+    Value result = Value::adopt(ctx, JS_NewObject(wr::qjs::raw(ctx)));
     if (JS_IsException(result.get())) {
         throw Thrown{};
     }
-    defineData(ctx, result.get(), "read", JS_NewUint32(ctx, read));
-    defineData(ctx, result.get(), "written", JS_NewInt64(ctx, int64_t(written)));
+    defineData(ctx, result.get(), "read", JS_NewUint32(wr::qjs::raw(ctx), read));
+    defineData(ctx, result.get(), "written", JS_NewInt64(wr::qjs::raw(ctx), int64_t(written)));
     return result;
 }
 
-Ref<TextDecoder> TextDecoder::construct(JSContext* ctx, String label, std::optional<Value> options) {
+Ref<TextDecoder> TextDecoder::construct(Cx* ctx, String label, std::optional<Value> options) {
     if (!namesUTF8(label)) {
         throw RangeError{"TextDecoder: only UTF-8 is supported."};
     }
@@ -337,7 +338,7 @@ void encodeUTF8(const String& s, Vector<uint8_t>& out) {
     }
 }
 
-USVString TextDecoder::decode(JSContext* ctx, std::optional<Value> input, std::optional<Value> options) {
+USVString TextDecoder::decode(Cx* ctx, std::optional<Value> input, std::optional<Value> options) {
     // A call that is not a continuation starts a new decoder.
     if (!m_doNotFlush) {
         m_bomSeen = false;
@@ -352,7 +353,7 @@ USVString TextDecoder::decode(JSContext* ctx, std::optional<Value> input, std::o
         bytes = bufferSourceBytes(ctx, input->get(), "decode");
     }
     m_doNotFlush = stream;
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     out.reserve(bytes.size);
     if (!m_decoder.feed(bytes.data, bytes.size, !m_doNotFlush, m_fatal, out)) {
         m_doNotFlush = false;
