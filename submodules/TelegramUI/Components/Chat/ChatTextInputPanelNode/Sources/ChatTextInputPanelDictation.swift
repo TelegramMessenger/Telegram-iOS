@@ -34,7 +34,15 @@ import TelegramUIPreferences
 /// the send button there, and a tap on it rewrites the text with the chat's saved parameters (the plane takes off in
 /// the button with a light round its edge, the light goes through the glass and the letters, the new text is typed in
 /// word by word) and then sends it.
+///
+/// Dictation (the target, the dictation and Enhance after it) is off unless Debug Settings ▸ "Chat: voice dictation" is
+/// on (`isEnabled`; the user, 2026-11-18). The send-time rewrite is the AI Editor's and is not behind it.
 final class ChatTextInputPanelDictation {
+    /// Whether a voice recording can turn into dictation at all: Debug Settings ▸ "Chat: voice dictation".
+    static func isEnabled(settings: ExperimentalUISettings) -> Bool {
+        return settings.chatDictation
+    }
+
     private enum Phase {
         case starting
         case listening
@@ -357,7 +365,11 @@ final class ChatTextInputPanelDictation {
 
     /// Whether a recording here may turn into dictation.
     func canDictate(interfaceState: ChatPresentationInterfaceState) -> Bool {
-        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode else {
+        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode, let context = panel.context else {
+            return false
+        }
+        // Off unless the debug flag is on: no target, and the language model is not got ready either.
+        guard ChatTextInputPanelDictation.isEnabled(settings: context.sharedContext.immediateExperimentalUISettings) else {
             return false
         }
         guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.systemTranscribedLanguages) else {
