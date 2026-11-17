@@ -171,6 +171,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                                     codeHighlight: CachedMessageSyntaxHighlight?,
                                     // Without bubbles the page lays out on its own (`InstantPageV2ContainerStyle`).
                                     containerStyle: InstantPageV2ContainerStyle,
+                                    // The height a photo message may take, which also caps the page's media.
+                                    maxMediaHeight: CGFloat,
                                     layout: InstantPageV2Layout)?
     private var currentExpandedDetails: [Int: Bool] = [:]
     /// Quotes the reader expanded, keyed by structural block path. Lives on the content node, so
@@ -772,6 +774,10 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 // container sat at x = 1 and read as flush), and the second is the visible inset.
                 // Measure any change to this against the background, not against these bounds.
                 let pageContentInset: CGFloat = isBubblelessPage ? 0.0 : 2.0
+                // A photo, a video or a carousel in the page is never taller than a photo message here. A channel post
+                // spans the chat, so on a wide screen a carousel capped only by its width took the chat's whole height
+                // (issue #270); on a phone in portrait the width is the smaller cap, so nothing changes there.
+                let maxMediaHeight = layoutConstants.image.maxDimensions.height
                 let containerStyle: InstantPageV2ContainerStyle = isBubblelessPage ? .bubbleless(mainRadius: layoutConstants.image.defaultCornerRadius, blockCornerRadius: chatMessageBubblelessInlineBlockCornerRadius, codeBlockMinimumPadding: chatMessageBubblelessCodeBlockMinimumPadding, separateMediaSpacing: chatMessageBubblelessSeparateMediaSpacing) : .bubble
 
                 // The text inset INSIDE the page — what the layout is given, and the origin that
@@ -1035,6 +1041,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                        // cached before the job finished.
                        current.codeHighlight == layoutCodeHighlight,
                        current.containerStyle == containerStyle,
+                       current.maxMediaHeight == maxMediaHeight,
                        current.layout.formattedDateUpdatePeriod == nil {
                         // Reuse the cached layout only when it has no relative `textDate`. A relative
                         // date's formatted string ("N minutes ago") is baked into the laid-out text at
@@ -1061,7 +1068,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                             computeRevealCharacterRects: isRevealing,
                             edgeSpacingReduction: pageContentInset,
                             contentScale: instantPageChatMessageContentScale(baseFontSize: baseFontSize),
-                            containerStyle: containerStyle
+                            containerStyle: containerStyle,
+                            maxMediaHeight: maxMediaHeight
                         )
                     }
                 }
@@ -1562,6 +1570,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                                 showMoreExpanded,
                                 layoutCodeHighlight,
                                 containerStyle,
+                                maxMediaHeight,
                                 pageLayout
                             )
                             if case .original = resolvedContent.key, !resolvedContent.isTranslated, !resolvedContent.isTranslating, let quotablePage = resolvedContent.quotablePage {

@@ -625,7 +625,12 @@ public func layoutInstantPageV2(
     contentScale: CGFloat = 1.0,
     /// What surrounds the page. A chat message without a bubble has no rounded container to clip full-width media,
     /// code bands and quotes, so it passes `.bubbleless(…)`. Default `.bubble`: every other V2 surface is unchanged.
-    containerStyle: InstantPageV2ContainerStyle = .bubble
+    containerStyle: InstantPageV2ContainerStyle = .bubble,
+    /// The tallest a media block (a photo, a video, a carousel) may be drawn, beside its own cap at its width. A chat
+    /// bubble passes the height a photo message may take (`ChatMessageItemLayoutConstants.image.maxDimensions`): a
+    /// channel post spans the chat, and on a wide screen a carousel as tall as that width pushed its caption off screen
+    /// (issue #270). Default nil: every other V2 surface is unchanged.
+    maxMediaHeight: CGFloat? = nil
 ) -> InstantPageV2Layout {
     guard case let .Loaded(loadedContent) = webpage.content else {
         return InstantPageV2Layout(contentSize: .zero, items: [], detailsIndices: [])
@@ -680,7 +685,8 @@ public func layoutInstantPageV2(
         expandedDetails: expandedDetails,
         expandedQuotePaths: expandedQuotePaths,
         containerStyle: containerStyle,
-        noAnimatePaths: instantPage.noAnimatePaths
+        noAnimatePaths: instantPage.noAnimatePaths,
+        maxMediaHeight: maxMediaHeight
     )
 
     var result = layoutBlockSequence(
@@ -895,6 +901,8 @@ private struct LayoutContext {
     let containerStyle: InstantPageV2ContainerStyle
     /// `InstantPage.noAnimatePaths`: every item of a block at one of these paths reveals instantly.
     let noAnimatePaths: Set<[Int]>
+    /// See `layoutInstantPageV2(maxMediaHeight:)`.
+    let maxMediaHeight: CGFloat?
 
     /// The path of the block being laid out when the rich-quote spec lists it as a quote source
     /// (`InstantPageBlock.isRichQuoteSource`), else nil: its text then carries no quote stamps.
@@ -2568,6 +2576,28 @@ private func layoutCaptionAndCredit(
 // `contentSize.width = min(maxX, boundingWidth)` clamp keeps it from widening the bubble.
 let instantPageV2MediaEdgeBleed: CGFloat = 4.0
 
+/// The tallest a media block is drawn: never taller than its display width, up to 1000pt (the RichText editor's
+/// `MediaBlockBox` sizes), and never taller than the host allows (`layoutInstantPageV2(maxMediaHeight:)`).
+func instantPageV2MediaHeightCap(availableWidth: CGFloat, maxMediaHeight: CGFloat?) -> CGFloat {
+    var heightCap = min(1000.0, availableWidth)
+    if let maxMediaHeight {
+        heightCap = min(heightCap, maxMediaHeight)
+    }
+    return heightCap
+}
+
+/// A carousel's height: its tallest page fitted into the bounding width and the media height cap. Every page renders
+/// aspect-fit + blurred backdrop within this box (the slideshow's `makeMediaWrapper` passes `fit: true`), so a shorter
+/// page shows whole.
+func instantPageV2SlideshowHeight(mediaSizes: [CGSize], boundingWidth: CGFloat, maxMediaHeight: CGFloat?) -> CGFloat {
+    let heightCap = instantPageV2MediaHeightCap(availableWidth: boundingWidth, maxMediaHeight: maxMediaHeight)
+    var height: CGFloat = 0.0
+    for size in mediaSizes {
+        height = max(height, size.fitted(CGSize(width: boundingWidth, height: heightCap)).height)
+    }
+    return height
+}
+
 // Computes the laid-out frame for a block-media item.
 //
 // `flush == true` (every current caller): the media is edge-to-edge (x = 0, full
@@ -2586,14 +2616,15 @@ let instantPageV2MediaEdgeBleed: CGFloat = 4.0
 //
 // Returns the frame, the un-bled scaled content size (the caption is offset by
 // `scaledSize.height`), and the effective corner radius to stamp on the item.
-private func instantPageV2MediaFrame(
+func instantPageV2MediaFrame(
     naturalSize: CGSize,
     flush: Bool,
     cornerRadius: CGFloat,
     boundingWidth: CGFloat,
     horizontalInset: CGFloat,
     capHeight: Bool = false,
-    bleeds: Bool = true
+    bleeds: Bool = true,
+    maxMediaHeight: CGFloat? = nil
 ) -> (frame: CGRect, scaledSize: CGSize, cornerRadius: CGFloat) {
     let availableWidth = flush ? boundingWidth : (boundingWidth - horizontalInset * 2.0)
     var scaledSize: CGSize
@@ -2604,14 +2635,15 @@ private func instantPageV2MediaFrame(
         scaledSize = CGSize(width: availableWidth, height: naturalSize.height)
     }
 
-    // Cap the displayed height at `min(1000, availableWidth)` — "media is never taller than its display
-    // width, up to 1000pt" — matching the RichText editor (`MediaBlockBox.imageDisplaySize`). A capped
-    // (portrait) box no longer matches the image aspect; the media view renders it aspect-fit + blurred
-    // backdrop (the single `.image`/`.video` items pass `fit: true`). The returned `scaledSize.height`
-    // is the capped value, so the caption offsets below the capped box. `capHeight` is opt-in so cover
-    // images / embed placeholders keep their prior (uncapped) sizing.
+    // Cap the displayed height at `instantPageV2MediaHeightCap` — "media is never taller than its display
+    // width, up to 1000pt", matching the RichText editor (`MediaBlockBox.imageDisplaySize`), nor than the
+    // host's `maxMediaHeight`. A capped (portrait) box keeps its width and no longer matches the image
+    // aspect; the media view renders it aspect-fit + blurred backdrop (the single `.image`/`.video` items
+    // pass `fit: true`). The returned `scaledSize.height` is the capped value, so the caption offsets below
+    // the capped box. `capHeight` is opt-in so cover images / embed placeholders keep their prior
+    // (uncapped) sizing.
     if capHeight {
-        let heightCap = min(1000.0, availableWidth)
+        let heightCap = instantPageV2MediaHeightCap(availableWidth: availableWidth, maxMediaHeight: maxMediaHeight)
         if scaledSize.height > heightCap {
             scaledSize.height = heightCap
         }
@@ -2653,7 +2685,8 @@ private func layoutTypedMediaWithCaption(
         boundingWidth: boundingWidth,
         horizontalInset: horizontalInset,
         capHeight: capHeight,
-        bleeds: context.containerStyle.mediaBleeds
+        bleeds: context.containerStyle.mediaBleeds,
+        maxMediaHeight: context.maxMediaHeight
     )
     var result: [InstantPageV2LaidOutItem] = [produceItem(mediaFrame, instantPageV2MediaCornerRadius(effectiveCornerRadius, style: context.containerStyle))]
 
@@ -2784,19 +2817,16 @@ private func layoutSlideshow(
     context: inout LayoutContext
 ) -> [InstantPageV2LaidOutItem] {
     var medias: [InstantPageMedia] = []
-    var height: CGFloat = 0.0
-    // Cap the block height at `min(1000, boundingWidth)` — matching the RichText editor's
-    // `MediaBlockBox.slideshowSize` (was 1200). Each page renders aspect-fit + blurred backdrop within
-    // this box (the slideshow's `makeMediaWrapper` passes `fit: true`), so a shorter page shows whole.
-    let heightCap = min(1000.0, boundingWidth)
+    // The block height is capped by `instantPageV2MediaHeightCap`: at `min(1000, boundingWidth)`, matching the
+    // RichText editor's `MediaBlockBox.slideshowSize` (was 1200), and at the host's `maxMediaHeight`.
+    var mediaSizes: [CGSize] = []
     for block in innerBlocks {
         switch block {
         case let .image(id, blockCaption, url, webpageId, _):
             if case let .image(image) = context.media[id], let imageSize = largestImageRepresentation(image.representations)?.dimensions {
                 let mediaIndex = context.mediaIndexCounter
                 context.mediaIndexCounter += 1
-                let filledSize = imageSize.cgSize.fitted(CGSize(width: boundingWidth, height: heightCap))
-                height = max(height, filledSize.height)
+                mediaSizes.append(imageSize.cgSize)
                 let mediaUrl: InstantPageUrlItem? = url.flatMap { InstantPageUrlItem(url: $0, webpageId: webpageId) }
                 medias.append(InstantPageMedia(index: mediaIndex, media: .image(image), url: mediaUrl, caption: blockCaption.text, credit: blockCaption.credit))
             }
@@ -2808,8 +2838,7 @@ private func layoutSlideshow(
             if case let .file(file) = context.media[id], let dimensions = file.dimensions {
                 let mediaIndex = context.mediaIndexCounter
                 context.mediaIndexCounter += 1
-                let filledSize = dimensions.cgSize.fitted(CGSize(width: boundingWidth, height: heightCap))
-                height = max(height, filledSize.height)
+                mediaSizes.append(dimensions.cgSize)
                 medias.append(InstantPageMedia(index: mediaIndex, media: .file(file), url: nil, caption: blockCaption.text, credit: blockCaption.credit))
             }
         default:
@@ -2817,6 +2846,7 @@ private func layoutSlideshow(
         }
     }
 
+    let height = instantPageV2SlideshowHeight(mediaSizes: mediaSizes, boundingWidth: boundingWidth, maxMediaHeight: context.maxMediaHeight)
     var result: [InstantPageV2LaidOutItem] = []
     result.append(.slideshow(InstantPageV2SlideshowItem(
         frame: CGRect(x: 0.0, y: 0.0, width: boundingWidth, height: height),
