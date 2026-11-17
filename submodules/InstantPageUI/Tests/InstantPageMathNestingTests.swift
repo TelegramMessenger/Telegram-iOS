@@ -198,6 +198,9 @@ final class InstantPageMathTypesettingTests: XCTestCase {
         if let list = display as? MTMathListDisplay {
             return list.subDisplays.map(self.text(of:)).joined()
         }
+        if let accent = display as? MTAccentDisplay {
+            return accent.accentee.map(self.text(of:)) ?? ""
+        }
         return ""
     }
 
@@ -217,6 +220,20 @@ final class InstantPageMathTypesettingTests: XCTestCase {
         for (latex, expected) in cases {
             let display = MTTypesetter.createLineForMathList(MTMathListBuilder.build(fromString: latex), font: font, style: .display)
             XCTAssertEqual(display.map(self.text(of:)), expected, latex)
+        }
+    }
+
+    /// An accent over one character with scripts typesets its content a second time, after typesetting changed it
+    /// in place: like `\left( ab \right)`, the letters were fused twice.
+    func testAccentWithScriptsDrawsItsContentOnce() {
+        guard let font = self.loadMathFont(size: 20.0) else {
+            XCTFail("latinmodern-math is not in the test bundle")
+            return
+        }
+        for latex in ["\\hat{\\hat{ab}}^2", "\\hat{\\hat{\\hat{ab}}}_1^2"] {
+            let text = MTTypesetter.createLineForMathList(MTMathListBuilder.build(fromString: latex), font: font, style: .display).map(self.text(of:))
+            XCTAssertEqual(text?.hasPrefix("\u{1D44E}\u{1D44F}"), true, latex)
+            XCTAssertEqual(text?.contains("\u{1D44F}\u{1D44F}"), false, latex)
         }
     }
 

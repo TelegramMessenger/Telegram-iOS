@@ -69,4 +69,32 @@ final class InstantPageMathRenderingTests: XCTestCase {
         let rows = (0 ..< 10).map { _ in Array(repeating: "x^2", count: 10).joined(separator: " & ") }.joined(separator: " \\\\ ")
         XCTAssertNotNil(self.attachment("\\begin{pmatrix} " + rows + " \\end{pmatrix}"))
     }
+
+    /// A hang guard, not a benchmark: each case took from 4.8 s to minutes before its fix, and 1.5 s at most after it,
+    /// in a debug build.
+    private func assertRendersQuickly(_ latex: String, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let start = CFAbsoluteTimeGetCurrent()
+        _ = self.attachment(latex)
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertLessThan(elapsed, 4.0, name, file: file, line: line)
+    }
+
+    /// A delimiter's extenders were found by rebuilding the glyph list for every count: quadratic in its height.
+    func testTallDelimitersRenderQuickly() {
+        let rows = String(repeating: "\\\\", count: 8000)
+        self.assertRendersQuickly("\\begin{pmatrix}" + rows + "\\end{pmatrix}", "8000-row pmatrix")
+        self.assertRendersQuickly(String(repeating: "\\left(", count: 4) + "\\begin{pmatrix}" + String(repeating: "\\\\", count: 7900) + "\\end{pmatrix}" + String(repeating: "\\right)", count: 4), "nested parentheses around 7900 rows")
+        self.assertRendersQuickly("\\sqrt{\\begin{matrix}" + String(repeating: "\\\\", count: 8000) + "\\end{matrix}}", "radical around 8000 rows")
+    }
+
+    /// An accent over one character with scripts typesets its content again, and typesetting changes the list in place.
+    func testAccentChainRendersQuickly() {
+        let latex = String(repeating: "\\hat", count: 62) + "{" + String(repeating: "a", count: 15500) + "}^2"
+        self.assertRendersQuickly(latex, "62 hats around 15500 letters")
+    }
+
+    /// The longest `\text` measures every character on its own: linear, but the heaviest such formula.
+    func testLongestTextRendersQuickly() {
+        self.assertRendersQuickly("\\text{" + String(repeating: "m", count: 16000) + "}", "16000-character text")
+    }
 }

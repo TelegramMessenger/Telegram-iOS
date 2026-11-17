@@ -1038,69 +1038,113 @@ class MTTypesetter {
         return display;
     }
     
+    /// The most extenders a delimiter or radical is built of, should no count reach its height (Telegram change,
+    /// `VENDOR.md`). 182,000 pt of matrix rows take ~42,000 at 19 pt.
+    static let maxExtenders = 1 << 16
+
     func constructGlyphWithParts(_ parts:[GlyphPart], glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) {
-        // Loop forever until the glyph height is valid
-        for numExtenders in 0..<Int.max {
-            var glyphsRv = [NSNumber]()
-            var offsetsRv = [NSNumber]()
-            
-            var prev:GlyphPart? = nil;
-            let minDistance = styleFont.mathTable!.minConnectorOverlap;
-            var minOffset = CGFloat(0)
-            var maxDelta = CGFloat.greatestFiniteMagnitude  // the maximum amount we can increase the offsets by
-            
-            for part in parts {
-                var repeats = 1;
-                if part.isExtender {
-                    repeats = numExtenders;
-                }
-                // add the extender num extender times
-                for _ in 0 ..< repeats {
-                    glyphsRv.append(NSNumber(value: part.glyph)) // addObject:[NSNumber numberWithShort:part.glyph])
-                    if prev != nil {
-                        let maxOverlap = min(prev!.endConnectorLength, part.startConnectorLength);
-                        // the minimum amount we can add to the offset
-                        let minOffsetDelta = prev!.fullAdvance - maxOverlap;
-                        // The maximum amount we can add to the offset.
-                        let maxOffsetDelta = prev!.fullAdvance - minDistance;
-                        // we can increase the offsets by at most max - min.
-                        maxDelta = min(maxDelta, maxOffsetDelta - minOffsetDelta);
-                        minOffset = minOffset + minOffsetDelta;
-                    }
-                    offsetsRv.append(NSNumber(floatLiteral: minOffset))  // addObject:[NSNumber numberWithFloat:minOffset])
-                    prev = part
+        // The first extender count that reaches the height is searched for, not counted up to: each count builds the
+        // whole assembly, so counting up was quadratic in the height, and a tall matrix in parentheses took minutes.
+        // Whether a count fits only changes from no to yes, from 2 extenders on (below 2 the extender-extender joint,
+        // which can lower `maxDelta`, is not there yet), so the count found is the one counting up found
+        // (Telegram change, `VENDOR.md`).
+        func fits(_ numExtenders: Int) -> Bool {
+            var glyphs = [NSNumber](), offsets = [NSNumber]()
+            var height = CGFloat(0)
+            return self.assembleGlyphWithParts(parts, numExtenders: numExtenders, glyphHeight: glyphHeight, glyphs: &glyphs, offsets: &offsets, height: &height)
+        }
+        var numExtenders = 0
+        while numExtenders < 2 && !fits(numExtenders) {
+            numExtenders += 1
+        }
+        if numExtenders == 2 && !fits(2) {
+            // fits(low) is false, fits(high) is true (or high is the cap).
+            var low = 2, high = 4
+            while high < MTTypesetter.maxExtenders && !fits(high) {
+                low = high
+                high *= 2
+            }
+            high = min(high, MTTypesetter.maxExtenders)
+            while high - low > 1 {
+                let middle = low + (high - low) / 2
+                if fits(middle) {
+                    high = middle
+                } else {
+                    low = middle
                 }
             }
-            
-            assert(glyphsRv.count == offsetsRv.count, "Offsets should match the glyphs");
-            if prev == nil {
-                continue;   // maybe only extenders
+            numExtenders = high
+        }
+        _ = self.assembleGlyphWithParts(parts, numExtenders: numExtenders, glyphHeight: glyphHeight, glyphs: &glyphs, offsets: &offsets, height: &height)
+    }
+
+    /// The assembly with `numExtenders` of each extender; returns whether it reaches `glyphHeight`. Without an
+    /// assembly (only extenders, and none of them) it returns false and leaves the out parameters alone.
+    func assembleGlyphWithParts(_ parts:[GlyphPart], numExtenders:Int, glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) -> Bool {
+        var glyphsRv = [NSNumber]()
+        var offsetsRv = [NSNumber]()
+
+        var prev:GlyphPart? = nil;
+        let minDistance = styleFont.mathTable!.minConnectorOverlap;
+        var minOffset = CGFloat(0)
+        var maxDelta = CGFloat.greatestFiniteMagnitude  // the maximum amount we can increase the offsets by
+
+        for part in parts {
+            var repeats = 1;
+            if part.isExtender {
+                repeats = numExtenders;
             }
-            let minHeight = minOffset + prev!.fullAdvance
-            let maxHeight = minHeight + maxDelta * CGFloat(glyphsRv.count - 1)
-            if (minHeight >= glyphHeight) {
-                // we are done
-                glyphs = glyphsRv;
-                offsets = offsetsRv;
-                height = minHeight;
-                return;
-            } else if (glyphHeight <= maxHeight) {
-                // spread the delta equally between all the connectors
-                let delta = glyphHeight - minHeight;
-                let deltaIncrease = Float(delta) / Float(glyphsRv.count - 1)
-                var lastOffset = CGFloat(0)
-                for i in 0..<offsetsRv.count {
-                    let offset = offsetsRv[i].floatValue + Float(i)*deltaIncrease;
-                    offsetsRv[i] = NSNumber(value:offset)
-                    lastOffset = CGFloat(offset)
+            // add the extender num extender times
+            for _ in 0 ..< repeats {
+                glyphsRv.append(NSNumber(value: part.glyph)) // addObject:[NSNumber numberWithShort:part.glyph])
+                if prev != nil {
+                    let maxOverlap = min(prev!.endConnectorLength, part.startConnectorLength);
+                    // the minimum amount we can add to the offset
+                    let minOffsetDelta = prev!.fullAdvance - maxOverlap;
+                    // The maximum amount we can add to the offset.
+                    let maxOffsetDelta = prev!.fullAdvance - minDistance;
+                    // we can increase the offsets by at most max - min.
+                    maxDelta = min(maxDelta, maxOffsetDelta - minOffsetDelta);
+                    minOffset = minOffset + minOffsetDelta;
                 }
-                // we are done
-                glyphs = glyphsRv
-                offsets = offsetsRv
-                height = lastOffset + prev!.fullAdvance;
-                return;
+                offsetsRv.append(NSNumber(floatLiteral: minOffset))  // addObject:[NSNumber numberWithFloat:minOffset])
+                prev = part
             }
         }
+
+        assert(glyphsRv.count == offsetsRv.count, "Offsets should match the glyphs");
+        if prev == nil {
+            return false   // maybe only extenders
+        }
+        let minHeight = minOffset + prev!.fullAdvance
+        let maxHeight = minHeight + maxDelta * CGFloat(glyphsRv.count - 1)
+        if (minHeight >= glyphHeight) {
+            // we are done
+            glyphs = glyphsRv;
+            offsets = offsetsRv;
+            height = minHeight;
+            return true
+        } else if (glyphHeight <= maxHeight) {
+            // spread the delta equally between all the connectors
+            let delta = glyphHeight - minHeight;
+            let deltaIncrease = Float(delta) / Float(glyphsRv.count - 1)
+            var lastOffset = CGFloat(0)
+            for i in 0..<offsetsRv.count {
+                let offset = offsetsRv[i].floatValue + Float(i)*deltaIncrease;
+                offsetsRv[i] = NSNumber(value:offset)
+                lastOffset = CGFloat(offset)
+            }
+            // we are done
+            glyphs = glyphsRv
+            offsets = offsetsRv
+            height = lastOffset + prev!.fullAdvance;
+            return true
+        }
+        // Short of the height: only the assembly at `maxExtenders` is used so.
+        glyphs = glyphsRv
+        offsets = offsetsRv
+        height = minHeight
+        return false
     }
     
     func findGlyphForCharacterAtIndex(_ index:String.Index, inString str:String) -> CGGlyph {
@@ -1519,9 +1563,26 @@ class MTTypesetter {
         }
     }
 
+    /// The list a single-character accentee is typeset again from: the copy taken before its first pass, with the scripts
+    /// moved onto its atom as they were onto `innerAtom` (Telegram change, `VENDOR.md`).
+    func remadeAccenteeList(_ pristineInnerList: MTMathList?, innerAtom: MTMathAtom) -> MTMathList? {
+        guard let pristineInnerList = pristineInnerList, let atom = pristineInnerList.atoms.first else {
+            return nil
+        }
+        atom.superScript = innerAtom.superScript
+        atom.subScript = innerAtom.subScript
+        return pristineInnerList
+    }
+
     func makeAccent(_ accent:MTAccent?) -> MTDisplay? {
         guard let accent = accent else { return nil }
 
+        // A single-character accentee with scripts is typeset again below, with the scripts moved onto it. Typesetting
+        // changes a list in place (it restyles and fuses atoms), so that second pass typesets a copy taken now: typesetting
+        // the same list twice drew `\hat{\hat{ab}}^2` as abb, and made a chain of such accents quadratic. The first pass
+        // still typesets the list itself, whose restyled atom the accent's skew is read from (Telegram change,
+        // `VENDOR.md`).
+        let pristineInnerList = self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) ? MTMathList(accent.innerList) : nil
         let accentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:true)
         if accent.nucleus.isEmpty {
             // no accent!
@@ -1640,7 +1701,7 @@ class MTTypesetter {
                     innerAtom.subScript = accent.subScript
                     accent.superScript = nil
                     accent.subScript = nil
-                    if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
+                    if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
                         finalAccentee = remadeAccentee
                     }
                 }
@@ -1703,7 +1764,7 @@ class MTTypesetter {
                     innerAtom.subScript = accent.subScript
                     accent.superScript = nil
                     accent.subScript = nil
-                    if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
+                    if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
                         finalAccentee = remadeAccentee
                     }
                 }
@@ -1747,7 +1808,7 @@ class MTTypesetter {
             // Remake the accentee (now with sub/superscripts)
             // Note: Latex adjusts the heights in case the height of the char is different in non-cramped mode. However this shouldn't be the case since cramping
             // only affects fractions and superscripts. We skip adjusting the heights.
-            if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
+            if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
                 finalAccentee = remadeAccentee
             }
         }
