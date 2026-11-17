@@ -109,8 +109,8 @@ func requestPeerReadMetrics(
             return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
                 msgId: metric.messageId.id,
                 viewId: metric.id,
-                timeInViewMs: Int32(metric.timeInViewMs),
-                activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
+                timeInViewMs: Int32(clamping: metric.timeInViewMs),
+                activeTimeInViewMs: Int32(clamping: metric.activeTimeInViewMs),
                 heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
                 seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
                 flags: flags,
