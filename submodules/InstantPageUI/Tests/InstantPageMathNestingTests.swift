@@ -112,20 +112,7 @@ private final class StackProbeBody {
 /// crashed before the parser had a limit, and 64 nested `\sqrt` still do in a debug build.
 final class InstantPageMathTypesettingTests: XCTestCase {
     private func loadMathFont(size: CGFloat) -> MTFont? {
-        let bundle = Bundle(for: InstantPageMathTypesettingTests.self)
-        guard let fontPath = bundle.path(forResource: "latinmodern-math", ofType: "otf"),
-              let plistURL = bundle.url(forResource: "latinmodern-math", withExtension: "plist"),
-              let provider = CGDataProvider(filename: fontPath),
-              let cgFont = CGFont(provider),
-              let table = NSDictionary(contentsOf: plistURL) else {
-            return nil
-        }
-        let font = MTFont()
-        font.defaultCGFont = cgFont
-        font.ctFont = CTFontCreateWithGraphicsFont(cgFont, size, nil, nil)
-        font.rawMathTable = table
-        font.mathTable = MTFontMathTable(withFont: font, mathTable: table)
-        return font
+        return instantPageMathTestFont(size: size)
     }
 
     /// The deepest formula of each kind that parses.

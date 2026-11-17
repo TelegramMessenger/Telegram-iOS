@@ -1,9 +1,9 @@
 # SwiftMath (vendored, with local changes)
 
-[SwiftMath](https://github.com/mgriebling/SwiftMath), added in `d574182374` (2026-04-27) together with Telegram's own
-additions (`MTMathRenderer`, among others); there is no record of the upstream commit it was taken at. It renders
-formulas (`InstantPageBlock.formula`, `RichText.formula`) for `submodules/InstantPageUI` (`InstantPageMath.swift`), and
-the formula source is whatever a message's sender wrote.
+[SwiftMath](https://github.com/mgriebling/SwiftMath), added in `d574182374` (2026-04-27), apparently with local
+additions already (`MTMathRenderer`, which upstream's README does not mention); there is no record of the upstream
+commit it was taken at. It renders formulas (`InstantPageBlock.formula`, `RichText.formula`) for
+`submodules/InstantPageUI` (`InstantPageMath.swift`), and the formula source is whatever a message's sender wrote.
 
 The changes below are recorded since 2026-11-17; those made when it was added are not listed. Each names what changed,
 why, and the test that pins it. Keep each one small, marked `Telegram change, VENDOR.md` in a comment where it is made.
@@ -36,11 +36,24 @@ why, and the test that pins it. Keep each one small, marked `Telegram change, VE
    work: 18 levels took 39 s in a debug build. Typesetting also changes the list in place (`preprocessMathList` turns
    variables into ordinary atoms and fuses neighbours), so the second pass fused again and `\left( ab \right)` was
    drawn `(abb)`; it is now `(ab)`. Formulas without `\left` lay out as before.
+5. **A group that typesets to nil is laid out as an empty display** (`MTTypesetter.emptyDisplay()`, in
+   `makeRadical`, `makeLeftRight`, `makeUnderline`, `makeOverline`, the limits of `addLimitsToDisplay` and a radical's
+   degree in `MTAtomTokenizer.tokenizeRadical`). A list whose atoms all draw nothing (a style change such as
+   `\displaystyle`, or a colour, whose content the tokenizing typesetter does not draw) typesets to nil, which those
+   sites force-unwrapped (or, for limits, asserted against): `\sqrt{\color{red}{x}}` trapped. A whole formula that
+   typesets to nil still does, so `MTMathRenderer.render` returns nil for it as before.
+6. **A radical's degree is not finalized again** (`MTAtomTokenizer.tokenizeRadical`). The radical's own `finalized`
+   finalized it, and finalizing copies the whole subtree, so a chain of 64 degrees around 15,000 characters took 8.5 s
+   (debug) and as many copies of the content. Finalizing a finalized list changes nothing (display trees compared).
+7. **`MTMathRenderer.render(…, maxPixelCount:)`** (iOS) returns nil for a formula whose image would have more
+   pixels. Nothing else bounds its size: within 16 Ki characters, a `\text` or a matrix can be wide and tall enough
+   for an image of hundreds of MB.
 
 Tests: `//submodules/InstantPageUI:InstantPageUITests`. `InstantPageMathParsingTests`: how ordinary formulas parse,
 recorded before change 1; the reported source, 4,678 and 4,679 marks; `changeFont`. `InstantPageMathNestingTests`: 64
 and 65 levels of braces, `\sqrt`, `\left`, and of `\frac` and scripts at two levels each. `InstantPageMathTypesettingTests`
 typesets with the app's font (`//submodules/TelegramUI:MathFontResources`): the deepest accepted formulas render from a
 512 KiB thread through the render stack and use less than half of it, `\left` draws its content once and nests in
-linear time. `InstantPageMath.swift` also refuses, before SwiftMath sees it, a source over 16 Ki UTF-16 units or with a
+linear time. `InstantPageMathRenderingTests` renders through `instantPageMathAttachment` with that font installed in
+`MTFontManager` (change 5's inputs, the degree chain in linear time, the pixel limit). `InstantPageMath.swift` also refuses, before SwiftMath sees it, a source over 16 Ki UTF-16 units or with a
 cluster of more than 32 scalars (`InstantPageMathSourceGuardTests`).

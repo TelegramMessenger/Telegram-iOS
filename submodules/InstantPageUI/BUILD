@@ -92,7 +92,7 @@ ios_unit_test(
     # the dependency graph, which the -Werror config turns fatal.
     minimum_os_version = "15.0",
     runner = ":InstantPageUITestRunner",
-    # The formula font: InstantPageMathSmallStackTests typesets with it.
+    # The formula font, which the InstantPageMath*Tests typeset with.
     resources = ["//submodules/TelegramUI:MathFontResources"],
     deps = [
         ":InstantPageUITestsLib",

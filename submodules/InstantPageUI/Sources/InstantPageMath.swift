@@ -61,9 +61,13 @@ func instantPageMathSourceIsAcceptable(_ latex: String) -> Bool {
     return true
 }
 
+/// The most pixels a formula's image may have (32 MiB of bitmap); a larger formula is drawn as its source text. Within the
+/// length limit a matrix or a `\text` can still be wide and tall enough for hundreds of MB.
+let instantPageMathMaxPixelCount: CGFloat = 8 * 1024 * 1024
+
 /// The stack SwiftMath renders on. It recurses once per nesting level: a formula at the parser's limit
 /// (`MTMathListBuilder.maxNestingDepth`, 64 levels) takes up to ~730 KiB in a debug build, more than the 512 KiB of the
-/// GCD worker that lays a chat message out. `InstantPageMathSmallStackTests` keeps the deepest under half of it.
+/// GCD worker that lays a chat message out. `InstantPageMathTypesettingTests` keeps the deepest under half of it.
 let instantPageMathRenderStackSize = 4 * 1024 * 1024
 
 /// Written by the render thread before it signals, read by the waiting caller after.
@@ -116,7 +120,7 @@ private func instantPageRenderMath(latex: String, fontSize: CGFloat, textColor: 
     }
 
     guard let rendered = instantPageMathRunOnRenderStack({
-        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode)
+        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount)
     }) else {
         return nil
     }
