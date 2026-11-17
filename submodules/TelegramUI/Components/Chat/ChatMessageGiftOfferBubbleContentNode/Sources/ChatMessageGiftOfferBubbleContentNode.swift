@@ -41,6 +41,13 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     /// The shimmer over the button while the card's action is being prepared (an on-chain offer's withdrawal), the
     /// one inline keyboard buttons show while they load.
     private var buttonLoadingEffectView: TextLoadingEffectView?
+    
+    /// The outcome of an on-chain offer (accepted, declined, withdrawn, expired), a service line under the card, drawn
+    /// as the line above a gift's card is: the offer is one message that changes state, so no service message follows it.
+    private let outcomeLabelNode: TextNode
+    private var outcomeBackgroundNode: WallpaperBubbleBackgroundNode?
+    private let outcomeBackgroundMaskNode: ASImageNode
+    private var cachedOutcomeMaskImage: (CGPoint, UIImage, [CGRect])?
         
     private var absoluteRect: (CGRect, CGSize)?
     
@@ -98,6 +105,12 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         self.subtitleNode.textNode.isUserInteractionEnabled = false
         self.subtitleNode.textNode.displaysAsynchronously = false
         
+        self.outcomeLabelNode = TextNode()
+        self.outcomeLabelNode.isUserInteractionEnabled = false
+        self.outcomeLabelNode.displaysAsynchronously = false
+        
+        self.outcomeBackgroundMaskNode = ASImageNode()
+        
         self.buttonNode = HighlightTrackingButtonNode()
         self.buttonNode.clipsToBounds = true
         self.buttonNode.cornerRadius = 17.0
@@ -114,6 +127,7 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         
         self.addSubnode(self.titleNode)
         self.addSubnode(self.subtitleNode.textNode)
+        self.addSubnode(self.outcomeLabelNode)
         self.addSubnode(self.buttonNode)
         self.buttonNode.addSubnode(self.buttonStarsNode)
         self.buttonNode.addSubnode(self.buttonTitleNode)
@@ -197,6 +211,8 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeSubtitleLayout = TextNodeWithEntities.asyncLayout(self.subtitleNode)
         let makeButtonTitleLayout = TextNode.asyncLayout(self.buttonTitleNode)
+        let makeOutcomeLabelLayout = TextNode.asyncLayout(self.outcomeLabelNode)
+        let cachedOutcomeMaskImage = self.cachedOutcomeMaskImage
                             
         return { [weak self] item, layoutConstants, _, _, _, _ in
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 0.0, hidesBackground: .always, forceFullCorners: false, forceAlignment: .center)
@@ -221,6 +237,7 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 var buttonTitle: String?
                 var isSold = false
                 var isOnchainOffer = false
+                var outcomeText: String?
                 
                 var hasActionButtons = false
                 if let action = item.message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftPurchaseOffer(gift, amount, expireDate, isAccepted, isDeclined) = action.action {
@@ -297,21 +314,41 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         }
                     }
                     
+                    // The amount and the gift's name stay whole when the line under the card wraps.
+                    let outcomePriceString = priceString.replacingOccurrences(of: " ", with: "\u{00a0}")
+                    let outcomeGiftTitle = giftTitle.replacingOccurrences(of: " ", with: "\u{00a0}")
                     if offer.flags.contains(.accepted) {
                         if isBuyer {
                             additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(outcomePriceString, outcomeGiftTitle).string
                         } else {
                             isSold = true
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_Accepted(outcomePriceString, outcomeGiftTitle).string
                         }
                     } else if offer.flags.contains(.settled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Settling
                         isSold = !isBuyer
                     } else if offer.flags.contains(.declined) {
-                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Declined
+                        // Declined is told by the line under the card only.
+                        if isBuyer {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(outcomePriceString, outcomeGiftTitle).string
+                        } else {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_Declined(outcomePriceString, outcomeGiftTitle).string
+                        }
                     } else if offer.flags.contains(.cancelled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Withdrawn
+                        if isBuyer {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(outcomePriceString, outcomeGiftTitle).string
+                        } else {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(outcomePriceString, outcomeGiftTitle).string
+                        }
                     } else if offer.flags.contains(.expired) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
+                        if isBuyer {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(outcomePriceString, outcomeGiftTitle).string
+                        } else {
+                            outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_Expired(outcomePriceString, outcomeGiftTitle).string
+                        }
                     } else if offer.flags.contains(.cancelling) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
                     } else if offer.expiresAt > currentTimestamp {
@@ -364,7 +401,59 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     giftSize.height = titleLayout.size.height + subtitleLayout.size.height + 162.0
                 }
                 
-                let backgroundSize = CGSize(width: giftSize.width, height: giftSize.height + 4.0)
+                let outcomeAttributedText: NSAttributedString?
+                if let outcomeText {
+                    outcomeAttributedText = parseMarkdownIntoAttributedString(outcomeText, attributes: MarkdownAttributes(
+                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: textColor),
+                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
+                        linkAttribute: { _ in
+                            return nil
+                        }
+                    ), textAlignment: .center)
+                } else {
+                    outcomeAttributedText = nil
+                }
+                let (outcomeLayout, outcomeApply) = makeOutcomeLabelLayout(TextNodeLayoutArguments(attributedString: outcomeAttributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: min(270.0, constrainedSize.width - 32.0), height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+                
+                // The plate under the line: one rounded rect per line, as a service message's.
+                var outcomeRects = outcomeLayout.linesRects()
+                if outcomeRects.count > 1 {
+                    let sortedIndices = (0 ..< outcomeRects.count).sorted(by: { outcomeRects[$0].width > outcomeRects[$1].width })
+                    for i in 0 ..< sortedIndices.count {
+                        let index = sortedIndices[i]
+                        for j in -1 ... 1 {
+                            if j != 0 && index + j >= 0 && index + j < sortedIndices.count {
+                                if abs(outcomeRects[index + j].width - outcomeRects[index].width) < 40.0 {
+                                    outcomeRects[index + j].size.width = max(outcomeRects[index + j].width, outcomeRects[index].width)
+                                    outcomeRects[index].size.width = outcomeRects[index + j].size.width
+                                }
+                            }
+                        }
+                    }
+                }
+                for i in 0 ..< outcomeRects.count {
+                    outcomeRects[i] = outcomeRects[i].insetBy(dx: -7.0, dy: floor((outcomeRects[i].height - 22.0) / 2.0))
+                    outcomeRects[i].size.height = 22.0
+                    outcomeRects[i].origin.x = floor((outcomeLayout.size.width - outcomeRects[i].width) / 2.0)
+                }
+                let outcomeMaskImage: (CGPoint, UIImage)?
+                var outcomeMaskUpdated = false
+                if outcomeAttributedText != nil {
+                    if let (currentOffset, currentImage, currentRects) = cachedOutcomeMaskImage, currentRects == outcomeRects {
+                        outcomeMaskImage = (currentOffset, currentImage)
+                    } else {
+                        outcomeMaskImage = LinkHighlightingNode.generateImage(color: .black, inset: 0.0, innerRadius: 11.0, outerRadius: 11.0, rects: outcomeRects, useModernPathCalculation: false)
+                        outcomeMaskUpdated = true
+                    }
+                } else {
+                    outcomeMaskImage = nil
+                }
+                
+                var backgroundSize = CGSize(width: giftSize.width, height: giftSize.height + 4.0)
+                if outcomeMaskImage != nil {
+                    backgroundSize.height += 8.0 + outcomeLayout.size.height + 6.0
+                }
                 
                 return (backgroundSize.width, { [weak self] boundingWidth in
                     return (backgroundSize, { [weak self] animation, synchronousLoads, info in
@@ -385,6 +474,46 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                                 attemptSynchronous: synchronousLoads
                             ))
                             let _ = buttonTitleApply()
+                            let _ = outcomeApply()
+                            
+                            let outcomeLabelFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - outcomeLayout.size.width) / 2.0), y: mediaBackgroundFrame.maxY + 11.0), size: outcomeLayout.size)
+                            strongSelf.outcomeLabelNode.frame = outcomeLabelFrame
+                            strongSelf.outcomeLabelNode.isHidden = outcomeMaskImage == nil
+                            if let (offset, image) = outcomeMaskImage {
+                                let outcomeBackgroundNode: WallpaperBubbleBackgroundNode?
+                                if let current = strongSelf.outcomeBackgroundNode {
+                                    outcomeBackgroundNode = current
+                                } else if let backgroundNode = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
+                                    strongSelf.outcomeBackgroundNode = backgroundNode
+                                    strongSelf.insertSubnode(backgroundNode, at: 0)
+                                    outcomeBackgroundNode = backgroundNode
+                                    outcomeMaskUpdated = true
+                                } else {
+                                    outcomeBackgroundNode = nil
+                                }
+                                if let outcomeBackgroundNode {
+                                    if outcomeMaskUpdated {
+                                        if outcomeRects.count == 1 {
+                                            outcomeBackgroundNode.clipsToBounds = true
+                                            outcomeBackgroundNode.cornerRadius = outcomeRects[0].height / 2.0
+                                            outcomeBackgroundNode.view.mask = nil
+                                        } else {
+                                            outcomeBackgroundNode.clipsToBounds = false
+                                            outcomeBackgroundNode.cornerRadius = 0.0
+                                            outcomeBackgroundNode.view.mask = strongSelf.outcomeBackgroundMaskNode.view
+                                        }
+                                    }
+                                    let baseFrame = outcomeLabelFrame.offsetBy(dx: 0.0, dy: -11.0)
+                                    animation.animator.updateFrame(layer: outcomeBackgroundNode.layer, frame: CGRect(origin: CGPoint(x: baseFrame.minX + offset.x, y: baseFrame.minY + offset.y), size: image.size), completion: nil)
+                                }
+                                strongSelf.outcomeBackgroundMaskNode.image = image
+                                strongSelf.outcomeBackgroundMaskNode.frame = CGRect(origin: CGPoint(), size: image.size)
+                                strongSelf.cachedOutcomeMaskImage = (offset, image, outcomeRects)
+                            } else if let outcomeBackgroundNode = strongSelf.outcomeBackgroundNode {
+                                strongSelf.outcomeBackgroundNode = nil
+                                outcomeBackgroundNode.removeFromSupernode()
+                                strongSelf.cachedOutcomeMaskImage = nil
+                            }
                                                         
                             let textFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0), y: mediaBackgroundFrame.minY + 126.0), size: subtitleLayout.size)
                             strongSelf.subtitleNode.textNode.frame = textFrame

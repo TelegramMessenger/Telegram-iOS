@@ -376,12 +376,67 @@ func transactionsWithStreamingOverlay(
     peerByAddress: [String: EnginePeer],
     log: ((String) -> Void)? = nil
 ) -> [WalletContext.Transaction] {
-    return mergeTransactions(existing: [], new: authoritative + streaming, source: "presentation", log: log).map { transaction in
+    let merged = mergeTransactions(existing: [], new: authoritative + streaming, source: "presentation", log: log).map { transaction in
         transactionWithResolvedPeer(
             transaction,
             peerByAddress: peerByAddress
         )
     }
+    return walletTransactionsWithUniquePresentationIds(merged, log: log)
+}
+
+/// A presented list never holds two rows with one `presentationId`: a list keyed by it lays out a slot for each and
+/// shows a view for one, which leaves an empty row. The merge above joins the rows it can tell are one transfer;
+/// whatever still shares an identity is settled here.
+/// - A local row (a pending transfer) gives way to a settled one with its identity: it is the same transfer, confirmed.
+/// - Settled rows that are different transactions each stay, the later ones under their own `id`.
+/// - Anything else that repeats is dropped; the first row stays.
+@available(macOS 10.15, *)
+func walletTransactionsWithUniquePresentationIds(
+    _ transactions: [WalletContext.Transaction],
+    log: ((String) -> Void)? = nil
+) -> [WalletContext.Transaction] {
+    var indicesByPresentationId: [String: [Int]] = [:]
+    for (index, transaction) in transactions.enumerated() {
+        indicesByPresentationId[transaction.presentationId, default: []].append(index)
+    }
+    guard indicesByPresentationId.values.contains(where: { $0.count > 1 }) else {
+        return transactions
+    }
+    func isLocal(_ transaction: WalletContext.Transaction) -> Bool {
+        return transaction.status == .pending || transaction.id.hasPrefix("pending:")
+    }
+    var usedPresentationIds = Set(indicesByPresentationId.keys)
+    var replacements: [Int: WalletContext.Transaction?] = [:]
+    for (presentationId, indices) in indicesByPresentationId.sorted(by: { $0.value[0] < $1.value[0] }) where indices.count > 1 {
+        let settled = indices.filter { !isLocal(transactions[$0]) }
+        let kept = settled.first ?? indices[0]
+        var keptIds: Set<String> = [transactions[kept].id]
+        for index in indices where index != kept {
+            let transaction = transactions[index]
+            if !isLocal(transaction), !keptIds.contains(transaction.id), !usedPresentationIds.contains(transaction.id) {
+                keptIds.insert(transaction.id)
+                usedPresentationIds.insert(transaction.id)
+                replacements[index] = walletTransactionWithPresentationId(transaction, presentationId: transaction.id)
+                log?("event=wallet_transaction_presentation_id_conflict action=renamed presentation_id=\(presentationId) id=\(transaction.id)")
+            } else {
+                replacements[index] = .some(nil)
+                log?("event=wallet_transaction_presentation_id_conflict action=dropped presentation_id=\(presentationId) id=\(transaction.id) retained_id=\(transactions[kept].id)")
+            }
+        }
+    }
+    var result: [WalletContext.Transaction] = []
+    result.reserveCapacity(transactions.count)
+    for (index, transaction) in transactions.enumerated() {
+        if let replacement = replacements[index] {
+            if let replacement {
+                result.append(replacement)
+            }
+        } else {
+            result.append(transaction)
+        }
+    }
+    return result
 }
 
 @available(macOS 10.15, *)

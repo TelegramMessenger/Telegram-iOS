@@ -449,6 +449,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         var scheduledUpgradeCommit = false
         
         let levelsDisposable = MetaDisposable()
+        private var ownerAddressDisposable: Disposable?
         var nextGiftToUpgrade: ProfileGiftsContext.State.StarGift?
         
         var giftVariantsDisposable = MetaDisposable()
@@ -492,6 +493,15 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.getController = getController
             
             super.init()
+            
+            if case let .unique(gift) = subject.arguments?.gift {
+                // An owner given as a TON DNS name is compared with the wallet's address only once resolved.
+                self.ownerAddressDisposable = resolveUniqueGiftOwnerAddress(context: context, gift: gift).start(next: { [weak self] changed in
+                    if changed {
+                        self?.updated(transition: .immediate)
+                    }
+                })
+            }
             
             if let arguments = subject.arguments {
                 if let upgradeStars = arguments.upgradeStars, upgradeStars > 0, !arguments.nameHidden && !arguments.upgradeSeparate {
@@ -716,6 +726,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.buyFormDisposable?.dispose()
             self.buyDisposable?.dispose()
             self.levelsDisposable.dispose()
+            self.ownerAddressDisposable?.dispose()
             self.starsTopUpOptionsDisposable?.dispose()
             self.giftVariantsDisposable.dispose()
         }
@@ -1087,7 +1098,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return
             }
             
+            var isOnchain = false
             if case let .unique(gift) = arguments.gift, self.onchainProfileDisplayState(gift) != nil {
+                isOnchain = true
                 let profileGiftsContext = controller.profileGiftsContext
                 let _ = (self.context.engine.payments.displayStarGift(peerId: added ? self.context.account.peerId : nil, slug: gift.slug)
                 |> deliverOnMainQueue).startStandalone(completed: {
@@ -1143,7 +1156,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 loop: false,
                                 title: nil,
                                 text: text,
-                                undoText: presentationData.strings.Gift_Displayed_View,
+                                // A gift on the wallet is gone from the profile once hidden: there is nothing to view.
+                                undoText: isOnchain && !added ? nil : presentationData.strings.Gift_Displayed_View,
                                 customAction: nil
                             ),
                             elevatedLayout: !(lastController is ChatController) && !(lastController is PeerInfoScreen),
@@ -8022,10 +8036,59 @@ private extension StarGiftReference {
     }
 }
 
-/// Whether the unique gift's on-chain owner address is the user's own wallet address.
+/// TON DNS names (`name.ton`, `name.t.me`) of gift owners, resolved to wallet addresses by
+/// `resolveUniqueGiftOwnerAddress`. A name is resolved again every time it is asked for, so a re-pointed name is
+/// stale only until the gift is opened next.
+private let resolvedGiftOwnerAddresses = Atomic<[String: String]>(value: [:])
+
+/// The server may give a gift's on-chain owner as a TON DNS name instead of an address.
+private func giftOwnerDnsName(_ owner: String) -> String? {
+    let name = owner.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard name.hasSuffix(".ton") || name.hasSuffix(".t.me") else {
+        return nil
+    }
+    return name
+}
+
+/// Whether the unique gift's on-chain owner address is the user's own wallet address. An owner given as a TON DNS
+/// name counts only once `resolveUniqueGiftOwnerAddress` has resolved it.
 public func isUniqueGiftOwnedByMyWallet(context: AccountContext, gift: StarGift.UniqueGift) -> Bool {
     guard case let .address(address) = gift.owner, let walletAddress = context.walletContext?.stateValue.walletAddress else {
         return false
     }
+    if let name = giftOwnerDnsName(address) {
+        guard let resolvedAddress = resolvedGiftOwnerAddresses.with({ $0[name] }) else {
+            return false
+        }
+        return WalletContext.isSelfTransfer(recipient: resolvedAddress, walletAddress: walletAddress)
+    }
     return WalletContext.isSelfTransfer(recipient: address, walletAddress: walletAddress)
+}
+
+/// Resolves a gift owner given as a TON DNS name, so that `isUniqueGiftOwnedByMyWallet` can compare it with the
+/// wallet's address. Emits once, on the main queue: whether the resolved address changed (always false for an owner
+/// that is an address, a peer or a name that does not resolve).
+public func resolveUniqueGiftOwnerAddress(context: AccountContext, gift: StarGift.UniqueGift) -> Signal<Bool, NoError> {
+    guard case let .address(address) = gift.owner, let name = giftOwnerDnsName(address), let walletContext = context.walletContext else {
+        return .single(false)
+    }
+    return walletContext.resolveTransferRecipient(name)
+    |> `catch` { _ -> Signal<WalletContext.ResolvedTransferRecipient?, NoError> in
+        return .single(nil)
+    }
+    |> take(1)
+    |> map { recipient -> Bool in
+        guard let resolvedAddress = recipient?.address else {
+            return false
+        }
+        var changed = false
+        let _ = resolvedGiftOwnerAddresses.modify { addresses in
+            var addresses = addresses
+            changed = addresses[name] != resolvedAddress
+            addresses[name] = resolvedAddress
+            return addresses
+        }
+        return changed
+    }
+    |> deliverOnMainQueue
 }
