@@ -33,13 +33,13 @@ func removedMemberInputPeer(_ peer: Peer) -> Api.InputPeer? {
     return nil
 }
 
-enum RemoveChatUserFailureOutcome: Equatable {
+enum RemoveMemberFailureOutcome: Equatable {
     /// The server no longer has the user in the group: the local list is stale and drops them.
     case alreadyRemoved
     case failed
 }
 
-func removeChatUserFailureOutcome(_ error: MTRpcError) -> RemoveChatUserFailureOutcome {
+func removeMemberFailureOutcome(_ error: MTRpcError) -> RemoveMemberFailureOutcome {
     if error.errorDescription == "USER_NOT_PARTICIPANT" {
         return .alreadyRemoved
     }
@@ -55,7 +55,16 @@ func _internal_removePeerMember(account: Account, peerId: PeerId, memberId: Peer
         }
     }
 
-    return account.postbox.transaction { transaction -> Signal<Void, RemovePeerMemberError> in
+    return removeGroupMember(postbox: account.postbox, peerId: peerId, memberId: memberId, sendDeleteChatUser: { chatId, inputUser in
+        return account.network.request(Api.functions.messages.deleteChatUser(flags: 0, chatId: chatId, userId: inputUser))
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    })
+}
+
+/// A basic group's `messages.deleteChatUser` and the local list after it.
+func removeGroupMember(postbox: Postbox, peerId: PeerId, memberId: PeerId, sendDeleteChatUser: @escaping (Int64, Api.InputUser) -> Signal<Api.Updates, MTRpcError>, addUpdates: @escaping (Api.Updates) -> Void) -> Signal<Void, RemovePeerMemberError> {
+    return postbox.transaction { transaction -> Signal<Void, RemovePeerMemberError> in
         guard let group = transaction.getPeer(peerId) as? TelegramGroup, let memberPeer = transaction.getPeer(memberId), let inputUser = removedMemberInputUser(memberPeer) else {
             Logger.shared.log("RemovePeerMember", "no request: \(peerId) is not a known group or \(memberId) not a known user")
             return .fail(.generic)
@@ -63,11 +72,11 @@ func _internal_removePeerMember(account: Account, peerId: PeerId, memberId: Peer
         if apiInputUser(memberPeer) == nil {
             Logger.shared.log("RemovePeerMember", "\(memberId) has no access hash: deleteChatUser with hash 0")
         }
-        return account.network.request(Api.functions.messages.deleteChatUser(flags: 0, chatId: group.id.id._internalGetInt64Value(), userId: inputUser))
+        return sendDeleteChatUser(group.id.id._internalGetInt64Value(), inputUser)
         |> map(Optional.init)
         |> `catch` { error -> Signal<Api.Updates?, RemovePeerMemberError> in
             Logger.shared.log("RemovePeerMember", "deleteChatUser \(memberId) from \(peerId) failed: \(error.errorCode) \(error.errorDescription ?? "")")
-            switch removeChatUserFailureOutcome(error) {
+            switch removeMemberFailureOutcome(error) {
             case .alreadyRemoved:
                 return .single(nil)
             case .failed:
@@ -76,10 +85,10 @@ func _internal_removePeerMember(account: Account, peerId: PeerId, memberId: Peer
         }
         |> mapToSignal { result -> Signal<Void, RemovePeerMemberError> in
             if let result {
-                account.stateManager.addUpdates(result)
+                addUpdates(result)
             }
 
-            return account.postbox.transaction { transaction -> Void in
+            return postbox.transaction { transaction -> Void in
                 transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, cachedData -> CachedPeerData? in
                     if let cachedData = cachedData as? CachedGroupData, let participants = cachedData.participants {
                         var updatedData = cachedData

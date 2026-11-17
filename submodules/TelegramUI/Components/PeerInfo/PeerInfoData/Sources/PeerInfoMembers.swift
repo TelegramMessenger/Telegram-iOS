@@ -311,9 +311,8 @@ private final class PeerInfoMembersContextImpl {
         if self.removingMemberIds[memberId] == nil {
             let signal: Signal<Never, RemovePeerMemberError>
             if self.peerId.namespace == Namespaces.Peer.CloudChannel {
-                signal = context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: self.context.engine, peerId: self.peerId, memberId: memberId, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max))
+                signal = context.peerChannelMemberCategoriesContextsManager.removeMember(engine: self.context.engine, peerId: self.peerId, memberId: memberId)
                 |> ignoreValues
-                |> castError(RemovePeerMemberError.self)
             } else {
                 signal = self.context.engine.peers.removePeerMember(peerId: self.peerId, memberId: memberId)
                 |> ignoreValues
