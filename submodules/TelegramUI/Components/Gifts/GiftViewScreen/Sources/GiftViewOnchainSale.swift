@@ -1,4 +1,3 @@
-import GiftSetupScreen
 import Foundation
 import UIKit
 import Display
@@ -12,6 +11,7 @@ import WalletContext
 import WalletAuthorizationUI
 import StarsWithdrawalScreen
 import StatisticsUI
+import GiftSetupScreen
 
 /// A Fragment on-chain sale step failed either at the server (the RPC that returns the transaction) or in the wallet
 /// (preparing, signing or sending it).
@@ -488,8 +488,8 @@ private func buyStarGiftOnchainWithSigningAccess(
         }
         return
     }
-    // What the wallet pays: a fixed sale's royalty comes on top of the base price. It is what the buyer confirms and
-    // what the balance is checked against; the server's transaction may add only the gas allowance to it.
+    // What the wallet pays: a fixed sale's royalty comes on top of the base price. The balance is checked against it
+    // and the server's transaction may add only the gas allowance to it; the confirmation shows the base price.
     let payAmount = onchainSalePayAmount(gift: uniqueGift, price: price)
     let (maxTotal, maxTotalOverflow) = payAmount.addingReportingOverflow(onchainSaleBuyGasAllowance)
     if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
@@ -550,18 +550,19 @@ private func buyStarGiftOnchainWithSigningAccess(
                     let format: (Int64) -> String = { value in
                         return formatTonAmountText(value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
                     }
-                    // Both figures are what the wallet pays, royalty included, as in the confirmation.
+                    // The texts name the listed prices, as the confirmation and the Buy button do; whether anything
+                    // changed is decided by what the wallet pays, royalty included.
                     let newPayAmount = onchainSalePayAmount(gift: updatedGift, price: newPrice)
                     guard newPayAmount != payAmount else {
                         // Nothing to accept: the price is the same, so the transaction itself was refused.
                         presentGiftOnchainSaleError(context: context, error: .server(.generic), controller: controller)
                         return
                     }
-                    let tonValueString = formatTonAmountText(newPayAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
+                    let tonValueString = formatTonAmountText(newPrice, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
                     controller.present(textAlertController(
                         context: context,
                         title: strings.Gift_Buy_ErrorPriceChanged_Title,
-                        text: strings.Gift_Buy_ErrorPriceChanged_Text(format(payAmount), format(newPayAmount)).string,
+                        text: strings.Gift_Buy_ErrorPriceChanged_Text(format(price), format(newPrice)).string,
                         actions: [
                             TextAlertAction(type: .defaultAction, title: strings.Gift_Buy_Confirm_BuyForTon(tonValueString).string, action: {
                                 buyStarGiftOnchainImpl(

@@ -1361,39 +1361,33 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                         let context = self.context
                         
                         guard uniqueGift.hostPeerId == nil else {
-                            // The owner may be a TON DNS name: resolve it before comparing it with the wallet's address.
-                            let _ = resolveUniqueGiftOwnerAddress(context: context, gift: uniqueGift).start(next: { [weak self] _ in
-                                guard let self else {
-                                    return
-                                }
-                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
-                                    let alertController = textAlertController(
-                                        context: context,
-                                        title: presentationData.strings.Gift_UnavailableAction_Title,
-                                        text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
-                                        actions: [
-                                            TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-                                        ],
-                                        actionLayout: .vertical
-                                    )
-                                    self.parentController?.present(alertController, in: .window(.root))
-                                    return
-                                }
+                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
                                 let alertController = textAlertController(
                                     context: context,
                                     title: presentationData.strings.Gift_UnavailableAction_Title,
-                                    text: presentationData.strings.Gift_UnavailableAction_Text,
+                                    text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
                                     actions: [
-                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
-                                            context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(uniqueGift.slug)", forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                                        }),
-                                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
                                     ],
                                     actionLayout: .vertical
                                 )
                                 self.parentController?.present(alertController, in: .window(.root))
-                            })
+                                return
+                            }
+                            let alertController = textAlertController(
+                                context: context,
+                                title: presentationData.strings.Gift_UnavailableAction_Title,
+                                text: presentationData.strings.Gift_UnavailableAction_Text,
+                                actions: [
+                                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
+                                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(uniqueGift.slug)", forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
+                                    }),
+                                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                                ],
+                                actionLayout: .vertical
+                            )
+                            self.parentController?.present(alertController, in: .window(.root))
                             return
                         }
                         

@@ -450,7 +450,6 @@ private final class GiftViewSheetContent: CombinedComponent {
         var scheduledUpgradeCommit = false
         
         let levelsDisposable = MetaDisposable()
-        private var ownerAddressDisposable: Disposable?
         var nextGiftToUpgrade: ProfileGiftsContext.State.StarGift?
         
         var giftVariantsDisposable = MetaDisposable()
@@ -494,15 +493,6 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.getController = getController
             
             super.init()
-            
-            if case let .unique(gift) = subject.arguments?.gift {
-                // An owner given as a TON DNS name is compared with the wallet's address only once resolved.
-                self.ownerAddressDisposable = resolveUniqueGiftOwnerAddress(context: context, gift: gift).start(next: { [weak self] changed in
-                    if changed {
-                        self?.updated(transition: .immediate)
-                    }
-                })
-            }
             
             if let arguments = subject.arguments {
                 if let upgradeStars = arguments.upgradeStars, upgradeStars > 0, !arguments.nameHidden && !arguments.upgradeSeparate {
@@ -727,7 +717,6 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.buyFormDisposable?.dispose()
             self.buyDisposable?.dispose()
             self.levelsDisposable.dispose()
-            self.ownerAddressDisposable?.dispose()
             self.starsTopUpOptionsDisposable?.dispose()
             self.giftVariantsDisposable.dispose()
         }
@@ -8126,59 +8115,15 @@ private extension StarGiftReference {
     }
 }
 
-/// TON DNS names (`name.ton`, `name.t.me`) of gift owners, resolved to wallet addresses by
-/// `resolveUniqueGiftOwnerAddress`. A name is resolved again every time it is asked for, so a re-pointed name is
-/// stale only until the gift is opened next.
-private let resolvedGiftOwnerAddresses = Atomic<[String: String]>(value: [:])
-
-/// The server may give a gift's on-chain owner as a TON DNS name instead of an address.
-private func giftOwnerDnsName(_ owner: String) -> String? {
-    let name = owner.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard name.hasSuffix(".ton") || name.hasSuffix(".t.me") else {
-        return nil
-    }
-    return name
-}
-
-/// Whether the unique gift's on-chain owner address is the user's own wallet address. An owner given as a TON DNS
-/// name counts only once `resolveUniqueGiftOwnerAddress` has resolved it.
+/// Whether the unique gift is held in the user's own wallet: its on-chain owner address is the wallet's address, or it
+/// is an on-chain gift (`onchain_sale`) shown on the user's own profile. The flag covers an owner the server gives as
+/// a TON DNS name (`name.ton`), which cannot be compared with the wallet's address.
 public func isUniqueGiftOwnedByMyWallet(context: AccountContext, gift: StarGift.UniqueGift) -> Bool {
     guard case let .address(address) = gift.owner, let walletAddress = context.walletContext?.stateValue.walletAddress else {
         return false
     }
-    if let name = giftOwnerDnsName(address) {
-        guard let resolvedAddress = resolvedGiftOwnerAddresses.with({ $0[name] }) else {
-            return false
-        }
-        return WalletContext.isSelfTransfer(recipient: resolvedAddress, walletAddress: walletAddress)
+    if WalletContext.isSelfTransfer(recipient: address, walletAddress: walletAddress) {
+        return true
     }
-    return WalletContext.isSelfTransfer(recipient: address, walletAddress: walletAddress)
-}
-
-/// Resolves a gift owner given as a TON DNS name, so that `isUniqueGiftOwnedByMyWallet` can compare it with the
-/// wallet's address. Emits once, on the main queue: whether the resolved address changed (always false for an owner
-/// that is an address, a peer or a name that does not resolve).
-public func resolveUniqueGiftOwnerAddress(context: AccountContext, gift: StarGift.UniqueGift) -> Signal<Bool, NoError> {
-    guard case let .address(address) = gift.owner, let name = giftOwnerDnsName(address), let walletContext = context.walletContext else {
-        return .single(false)
-    }
-    return walletContext.resolveTransferRecipient(name)
-    |> `catch` { _ -> Signal<WalletContext.ResolvedTransferRecipient?, NoError> in
-        return .single(nil)
-    }
-    |> take(1)
-    |> map { recipient -> Bool in
-        guard let resolvedAddress = recipient?.address else {
-            return false
-        }
-        var changed = false
-        let _ = resolvedGiftOwnerAddresses.modify { addresses in
-            var addresses = addresses
-            changed = addresses[name] != resolvedAddress
-            addresses[name] = resolvedAddress
-            return addresses
-        }
-        return changed
-    }
-    |> deliverOnMainQueue
+    return gift.flags.contains(.isOnchainSale) && gift.hostPeerId == context.account.peerId
 }
