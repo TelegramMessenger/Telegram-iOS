@@ -2623,7 +2623,7 @@ func instantPageV2CollageMosaic(itemSizes: [CGSize], boundingWidth: CGFloat, max
     }
     let width = floor(mosaicSize.width * scale)
     let (scaledMosaic, scaledSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: width, height: width), itemSizes: itemSizes)
-    return (scaledMosaic, scaledSize, floor((boundingWidth - scaledSize.width) / 2.0))
+    return (scaledMosaic, scaledSize, max(0.0, floor((boundingWidth - scaledSize.width) / 2.0)))
 }
 
 // Computes the laid-out frame for a block-media item.
