@@ -685,6 +685,7 @@ private enum DebugLogAction {
 private enum DebugControllerSection: Int32 {
     case appInfo
     case logs
+    case simBinding
     case accounts
     case resetApp
     case sticker
@@ -699,6 +700,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case testStickerImport(PresentationTheme)
     case logsHeader(PresentationTheme)
     case logsInfo(PresentationTheme)
+    case simBindingHeader
+    case simPlanStatusCheck
+    case simPlanStatusInfo
     case resetAppHeader(PresentationTheme)
     case experimentsHeader(PresentationTheme)
     case sendLogs(PresentationTheme)
@@ -799,6 +803,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.sticker.rawValue
         case .logsHeader, .logsInfo, .sendLogs:
             return DebugControllerSection.logs.rawValue
+        case .simBindingHeader, .simPlanStatusCheck, .simPlanStatusInfo:
+            return DebugControllerSection.simBinding.rawValue
         case .accounts:
             return DebugControllerSection.accounts.rawValue
         case .crashReports:
@@ -1028,6 +1034,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .exportSyncRecording:
             // Right after `useLeanSyncCore`, in the same section.
             return 117
+        case .simBindingHeader:
+            return 118
+        case .simPlanStatusCheck:
+            return 119
+        case .simPlanStatusInfo:
+            return 120
         case .hostInfo:
             return 109
         case .versionInfo:
@@ -1089,6 +1101,19 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "LOGS", sectionId: self.section)
         case .logsInfo:
             return ItemListTextItem(presentationData: presentationData, text: .plain("When enabled, your message text and other sensitive information are excluded from logs."), sectionId: self.section)
+        case .simBindingHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "SIM BINDING", sectionId: self.section)
+        case .simPlanStatusCheck:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "SIM Plan Check", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                presentSimPlanStatusCheck(context: context, present: { controller in
+                    arguments.presentController(controller, nil)
+                })
+            })
+        case .simPlanStatusInfo:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Asks iOS whether this iPhone has an active mobile plan for your number, as India's SIM binding requires. iOS 27 or later."), sectionId: self.section)
         case .resetAppHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "RESET APP", sectionId: self.section)
         case .experimentsHeader:
@@ -2284,6 +2309,12 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     entries.append(.logToConsole(presentationData.theme, loggingSettings.logToConsole))
     entries.append(.redactSensitiveData(presentationData.theme, loggingSettings.redactSensitiveData))
     entries.append(.logsInfo(presentationData.theme))
+
+    if isMainApp, context != nil {
+        entries.append(.simBindingHeader)
+        entries.append(.simPlanStatusCheck)
+        entries.append(.simPlanStatusInfo)
+    }
 
     if isMainApp {
         entries.append(.accounts(presentationData.theme))
