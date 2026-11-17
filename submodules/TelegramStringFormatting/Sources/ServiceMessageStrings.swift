@@ -2030,7 +2030,26 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 var attributes: [Int: MarkdownAttributeSet] = [:]
                 attributes[0] = boldAttributes
                 attributes[1] = boldAttributes
-                if offer.flags.contains(.buyer) {
+                // A finished offer reads as its outcome, the line the chat shows with its card (the offer is one
+                // message that changes state); an open one as the offer itself.
+                let isBuyer = offer.flags.contains(.buyer)
+                let outcomeString: String?
+                if offer.flags.contains(.accepted) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Accepted(priceString, giftTitle).string
+                } else if offer.flags.contains(.settled) {
+                    outcomeString = nil
+                } else if offer.flags.contains(.declined) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Declined(priceString, giftTitle).string
+                } else if offer.flags.contains(.cancelled) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(priceString, giftTitle).string
+                } else if offer.flags.contains(.expired) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Expired(priceString, giftTitle).string
+                } else {
+                    outcomeString = nil
+                }
+                if let outcomeString {
+                    attributedString = parseMarkdownIntoAttributedString(outcomeString, attributes: MarkdownAttributes(body: bodyAttributes, bold: boldAttributes, link: bodyAttributes, linkAttribute: { _ in return nil }))
+                } else if isBuyer {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOfferYou(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
                 } else {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOffer(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
