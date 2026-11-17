@@ -148,7 +148,7 @@ final class ProfileCollapseTests: XCTestCase {
     }
 
     func test_collapse_collapsedScroll_balancePill() {
-        XCTAssertEqual(profileCollapse(input(scroll: 0.0, balance: true)).collapsedScroll, 198.0, accuracy: 0.001)
+        XCTAssertEqual(profileCollapse(input(scroll: 0.0, balance: true)).collapsedScroll, 206.0, accuracy: 0.001)
     }
 
     // The release's hidden stop is below the buttons too (the user's request, 2026-11-11): where the card's place (99
@@ -161,7 +161,7 @@ final class ProfileCollapseTests: XCTestCase {
 
     func test_collapse_hiddenScroll_twoLinesAndBalancePill() {
         XCTAssertEqual(profileCollapse(input(scroll: 0.0, lines: 2)).hiddenScroll, 299.0, accuracy: 0.001)
-        XCTAssertEqual(profileCollapse(input(scroll: 0.0, balance: true)).hiddenScroll, 297.0, accuracy: 0.001)
+        XCTAssertEqual(profileCollapse(input(scroll: 0.0, balance: true)).hiddenScroll, 305.0, accuracy: 0.001)
     }
 
     func test_collapse_hiddenScroll_withoutButtons_isTheCollapsedScroll() {

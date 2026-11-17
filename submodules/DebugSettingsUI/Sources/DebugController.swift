@@ -757,6 +757,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case widgetsInExtension(Bool)
     case widgetEngine(Int32)
     case openWidgetProfilePage
+    case profileV2(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -817,7 +818,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -1012,6 +1013,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .openWidgetProfilePage:
             // Appended right after `widgetEngine`, before 104 in the same section.
             return 90
+        case .profileV2:
+            // Appended right after `openWidgetProfilePage`; see the ordering note above.
+            return 91
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1628,6 +1632,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.chatSideListLegacy = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .profileV2(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Profile v2", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.profileV2 = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2444,6 +2458,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         #if DEBUG
         entries.append(.openWidgetProfilePage)
         #endif
+        entries.append(.profileV2(experimentalSettings.profileV2))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

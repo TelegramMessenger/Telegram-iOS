@@ -10,6 +10,12 @@ public enum MessageWidgetProfilePageDebug {
         MessageWidgetProfilePageDebug.nextOpenHTML = html
     }
 
+    /// Whether the next bot profile opened shows the debug page, without taking it (the profile factory opens that
+    /// profile on Profile v2, where the page lives).
+    public static var hasNextOpen: Bool {
+        return MessageWidgetProfilePageDebug.nextOpenHTML != nil
+    }
+
     /// The HTML for the bot profile opened now, once.
     public static func takeNextOpen() -> String? {
         let html = MessageWidgetProfilePageDebug.nextOpenHTML

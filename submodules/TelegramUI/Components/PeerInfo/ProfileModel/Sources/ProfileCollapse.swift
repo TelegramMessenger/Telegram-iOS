@@ -235,7 +235,8 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
     let statusCenter = CGPoint(x: bandMidX + levelShift * levelFraction + pillShift * pillsAlpha, y: nameCenter.y + statusGap)
 
     // The content's top (the buttons') reaches the collapsed header's bottom.
-    let pillInset = header.balancePillFrame != nil ? ProfileHeaderMetrics.balancePillInset : 0.0
+    // The Balance pill's row (shared with the music island) pushes the content down 40.
+    let pillInset = header.balancePillFrame != nil ? ProfileMusicIslandMetrics.push : 0.0
     let contentTop = header.statusCenterY + ProfileHeaderMetrics.buttonsBelowStatus + pillInset
     let collapsedScroll = max(collapse, contentTop - (rowCenterY + M.headerBottomOffset))
     let hiddenScroll = header.buttonFrames.isEmpty ? collapsedScroll : max(collapsedScroll, contentTop + ProfileHeaderMetrics.cardBelowButtonsTop - (rowCenterY + M.headerBottomOffset))

@@ -4,6 +4,15 @@ import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
 
+/// Whether TelegramCore talks the bot profile widget API (`userFull`'s `bot_profile_widget`, `botProfileWidget`, the
+/// `updateBotProfileWidget*` updates and the `bots.*ProfileWidget*` calls), which is parked while the server's layer
+/// drops it (`submodules/TelegramApi/CLAUDE.md`, "Parking an API"). The app's one gate for the bot's widget page.
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
+public let botProfileWidgetApiIsAvailable = true
+#else
+public let botProfileWidgetApiIsAvailable = false
+#endif
+
 public struct BotProfileWidget: Codable, Equatable, Sendable {
     public let canQuery: Bool
     public let backgroundQuery: Bool
@@ -21,6 +30,7 @@ public struct BotProfileWidget: Codable, Equatable, Sendable {
         self.chatData = chatData
     }
 
+    #if TELEGRAM_BOT_PROFILE_WIDGET_API
     init(apiWidget: Api.BotProfileWidget) {
         switch apiWidget {
         case let .botProfileWidget(botProfileWidgetData):
@@ -34,6 +44,7 @@ public struct BotProfileWidget: Codable, Equatable, Sendable {
             )
         }
     }
+    #endif
 
     /// The page's HTML: the payload inflated as a message widget's is (nil unless zlib or gzip, whole, and UTF-8).
     public func html() -> String? {
@@ -59,6 +70,7 @@ public enum BotProfileWidgetError: Error, Equatable {
 }
 
 func _internal_requestBotProfileWidgetQueryAnswer(account: Account, botId: PeerId, data: Data, queryType: BotWidgetQueryType, timeout guardTimeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
     let network = account.network
     return account.postbox.transaction { transaction -> Api.InputUser? in
         return transaction.getPeer(botId).flatMap(apiInputUser)
@@ -78,9 +90,14 @@ func _internal_requestBotProfileWidgetQueryAnswer(account: Account, botId: PeerI
         }
     }
     |> timeout(guardTimeout, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
+#else
+    // Parked: nothing is sent.
+    return .fail(.failed)
+#endif
 }
 
 func _internal_requestBotProfileWidgetPublicData(account: Account, botId: PeerId, hash: Int64?) -> Signal<BotProfileWidgetPublicData, BotProfileWidgetError> {
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
     let postbox = account.postbox
     let network = account.network
     return postbox.transaction { transaction -> Api.InputUser? in
@@ -115,9 +132,14 @@ func _internal_requestBotProfileWidgetPublicData(account: Account, botId: PeerId
             }
         }
     }
+#else
+    // Parked: nothing is sent.
+    return .fail(.generic)
+#endif
 }
 
 func _internal_editBotProfileWidgetData(account: Account, publicData: String, cacheTime: Int32?) -> Signal<Never, BotProfileWidgetError> {
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
     var flags: Int32 = 0
     if cacheTime != nil {
         flags |= (1 << 0)
@@ -132,9 +154,14 @@ func _internal_editBotProfileWidgetData(account: Account, publicData: String, ca
         }
         return .complete()
     }
+#else
+    // Parked: nothing is sent.
+    return .fail(.generic)
+#endif
 }
 
 func _internal_editBotProfileWidgetChatData(account: Account, userId: PeerId, chatData: String) -> Signal<Never, BotProfileWidgetError> {
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
     let network = account.network
     return account.postbox.transaction { transaction -> Api.InputUser? in
         return transaction.getPeer(userId).flatMap(apiInputUser)
@@ -155,8 +182,13 @@ func _internal_editBotProfileWidgetChatData(account: Account, userId: PeerId, ch
             return .complete()
         }
     }
+#else
+    // Parked: nothing is sent.
+    return .fail(.generic)
+#endif
 }
 
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
 extension UpdateInterpreter {
     mutating func applyBotProfileWidget(_ updateBotProfileWidgetData: Api.Update.Cons_updateBotProfileWidget) {
         let botPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(updateBotProfileWidgetData.botId))
@@ -183,3 +215,4 @@ extension UpdateInterpreter {
         })
     }
 }
+#endif

@@ -845,8 +845,8 @@ handed: on the push path the snapshot with the sequencing's chats, users and sta
 path with the difference's state, chats, users and messages added. Its channel states are still the snapshot's, which is
 all `updateChannelTooLong` reads from it. `UpdateInterpreter.init` requests a hint-less poll for every
 `channelsToPollExplicitely`. `apply(_:)` has 117 case labels (one covers two
-constructors; `updateAgentSettings` and `updateReadFeed` sit behind the agent and feed API conditions,
-`submodules/TelegramApi/CLAUDE.md`, "Parking an API") and `default: break`; each
+constructors; `updateAgentSettings` and `updateReadFeed` sit behind the agent and feed API conditions, `updateBotProfileWidget` and
+`updateBotProfileWidgetData` behind the bot profile widget's, `submodules/TelegramApi/CLAUDE.md`, "Parking an API") and `default: break`; each
 calls one method in a family: Bots 5, Calls 7, Channels 8, ChatList 9, Messages 23, Payments 12, Peers 18, ReadStates
 13, Settings 14, Stories 4, Typing 4 (`grep -c 'mutating func apply' Sources/State/Sync/UpdateInterpreter+*`). Typing is kept only when `updatesDate != nil` and
 `updatesDate + 60 > serverTime`; a difference passes nil. `updateEditForumTopic` (no pts) edits a stored topic's info

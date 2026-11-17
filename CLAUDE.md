@@ -257,8 +257,9 @@ subsystem from elsewhere.
   `RichTextInputDecObjC/` (edit them here; their own tests are in `RichTextEditor/Host/Engine/`). Guides there and in
   `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
 - **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
-  `import TelegramApi`; elsewhere it would still compile. The news feed and agent APIs sit behind `#if` conditions there,
-  both on ("Parking an API"); News and an agent bot's provider rows follow them.
+  `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
+  APIs sit behind `#if` conditions there, all four parked since 2026-11-18 ("Parking an API"); News, an agent bot's
+  provider rows and a bot's widget page follow them.
 - **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
   the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
   [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
@@ -314,7 +315,8 @@ subsystem from elsewhere.
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
-  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`.
+  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
+  Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
 - **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):

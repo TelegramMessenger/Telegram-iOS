@@ -641,7 +641,7 @@ final class ProfileScreenComponent: Component {
         private var cardResample = ProfileCardResampleCache(edgeY: ProfileGradient.edgeY)
 
         /// The chat's expansion has the header's views: the page's layout is held until they come back.
-        private var isLentToExpansion = false
+        private(set) var isLentToExpansion = false
         /// The loan stopped a release's motion (a settle, a stretch's or an end overscroll's return) where it was.
         private var loanStoppedHeldMotion = false
         /// The page's offset when its header views were lent: the header cannot follow the page while they are away, so
@@ -1018,6 +1018,13 @@ final class ProfileScreenComponent: Component {
             }
             if self.avatarUpload?.mode == .custom {
                 self.snapshot?.editPhoto.isUploadingCustom = true
+            }
+            // The pattern behind the avatar: only on a coloured page (a profile colour or a collectible), as today's cover.
+            if let peer = component.data?.peer, case .colorful = self.snapshot?.look ?? .standard, self.snapshot?.isMediaOnly != true {
+                let isSuspiciousPeer = (component.data?.cachedData as? CachedUserData)?.isSuspiciousPeer ?? false
+                self.headerPatternSpec = ProfileHeaderPatternView.pattern(peer: peer, hidesEmojiStatus: isSuspiciousPeer)
+            } else {
+                self.headerPatternSpec = nil
             }
             // A forum root's topic exceptions (the controller subscribes; Mute's menu lists them, slice 5b).
             if let count = self.controller?.actionEnvironment.forumTopicNotificationExceptions.count, count > 0 {
@@ -1399,10 +1406,10 @@ final class ProfileScreenComponent: Component {
                 if let gradient, case let .colorful(backdrop) = look {
                     let status = profileStatusColor(backdrop)
                     let levelY = layout.levelFrame?.midY ?? layout.statusCenterY
-                    colors = ProfileHeaderView.Colors(name: .white, status: UIColor(status.color, alpha: status.alpha), premiumBadge: .white, levelBackground: .white, levelForeground: UIColor(gradient.color(atY: levelY)), pillFill: UIColor(white: 1.0, alpha: 0.2), pillText: .white, pillIcon: UIColor(white: 1.0, alpha: 0.3))
+                    colors = ProfileHeaderView.Colors(name: .white, status: UIColor(status.color, alpha: status.alpha), premiumBadge: .white, levelBackground: .white, levelForeground: UIColor(gradient.color(atY: levelY)), pillFill: UIColor(white: 1.0, alpha: 0.2), pillText: .white, pillIcon: UIColor(white: 1.0, alpha: 0.3), pillGlass: .glass(tint: UIColor(gradient.color(atY: layout.statusBadgeFrame?.midY ?? layout.statusCenterY)).withAlphaComponent(0.55), isDark: theme.overallDarkAppearance))
                     ink = .white
                 } else {
-                    colors = ProfileHeaderView.Colors(name: theme.list.itemPrimaryTextColor, status: theme.list.itemSecondaryTextColor, premiumBadge: theme.list.itemAccentColor, levelBackground: theme.list.itemCheckColors.fillColor, levelForeground: theme.list.itemCheckColors.foregroundColor, pillFill: theme.list.itemBlocksBackgroundColor, pillText: theme.list.itemPrimaryTextColor, pillIcon: theme.list.itemAccentColor)
+                    colors = ProfileHeaderView.Colors(name: theme.list.itemPrimaryTextColor, status: theme.list.itemSecondaryTextColor, premiumBadge: theme.list.itemAccentColor, levelBackground: theme.list.itemCheckColors.fillColor, levelForeground: theme.list.itemCheckColors.foregroundColor, pillFill: theme.list.itemBlocksBackgroundColor, pillText: theme.list.itemPrimaryTextColor, pillIcon: theme.list.itemAccentColor, pillGlass: .glass(tint: nil, isDark: theme.overallDarkAppearance))
                     ink = theme.list.itemPrimaryTextColor
                 }
                 if self.isOverPhoto {
@@ -1414,7 +1421,7 @@ final class ProfileScreenComponent: Component {
                 if let statusBadgeTitle {
                     pills.statusBadge = (ProfileHeaderView.statusBadgeText(statusBadgeTitle, color: colors.pillText), statusBadgeTitle)
                 }
-                // The balance pill is the page's, under the music island (`updateBalancePill`).
+                // The balance pill is the page's, in the music island's row (`updateBalancePill`).
                 let balance = balanceAmount.map { amount in
                     (content: ProfileHeaderView.balanceContent(title: balanceTitle, amount: amount, decimalSeparator: dateTimeFormat.decimalSeparator, color: colors.pillText, iconColor: colors.pillIcon), accessibilityLabel: environment.strings.Wallet_Send_Balance(amount).string)
                 }
@@ -1454,7 +1461,8 @@ final class ProfileScreenComponent: Component {
                 self.photoCanExpand = hasPhoto && profilePhotoExpansionFits(containerSize: availableSize, bandWidth: bandWidth)
                 self.photoView.accessibilityLabel = environment.strings.Privacy_ProfilePhoto
                 self.photoView.updateStories(self.photoStoryParams(peer: component.data?.peer))
-                self.photoView.update(context: component.context, peer: component.data?.peer, width: bandWidth, statusBarHeight: environment.statusBarHeight, isExpanded: self.isPhotoExpanded)
+                let reachesScreenTop = !(environment.controller()?._presentedInModal ?? false)
+                self.photoView.update(context: component.context, peer: component.data?.peer, width: bandWidth, statusBarHeight: environment.statusBarHeight, cutoutBottom: reachesScreenTop ? environment.deviceMetrics.cutoutFrame?.maxY : nil, isExpanded: self.isPhotoExpanded)
                 self.updateAvatarHasMenu()
                 self.photoView.listContainer?.view.isUserInteractionEnabled = self.isPhotoExpanded
                 let restCollapse = profileCollapse(restGeometry)
@@ -2006,12 +2014,12 @@ final class ProfileScreenComponent: Component {
             // Edit mode shows only the avatar of the header (the fields take the name's place). A mode, not a crossing: set
             // in every mode, so a bake records the header as it is (search opened mid-flight, plan 3's review I4).
             self.headerView.hidesTitleForSearch = isSearching || self.isEditing
+            // The photo closing on a page that scrolls on (one pan) becomes the avatar being drawn into the island: the
+            // suction fades in as it does. Inputs of the recorded suction, so set at every step, a bake's included.
+            self.headerView.suctionVisibility = profileSuctionVisibility(photoGrowth: pose.photoGrowth, isPhotoShown: pose.isShown)
+            self.headerView.suctionCircle = pose.isShown && input.scroll > 0.0 ? pose.photoRect : nil
             writer.event {
                 self.headerView.hidesAvatarForPhoto = pose.isShown
-                // The photo closing on a page that scrolls on (one pan) becomes the avatar being drawn into the island:
-                // the suction fades in as it does.
-                self.headerView.suctionVisibility = profileSuctionVisibility(photoGrowth: pose.photoGrowth, isPhotoShown: pose.isShown)
-                self.headerView.suctionCircle = pose.isShown && input.scroll > 0.0 ? pose.photoRect : nil
                 self.headerView.avatarTakesTaps = self.avatarTap(scroll: input.scroll) != nil
             }
             // The expanded photo (slice 2b): the titles and everything below them move down with it.
@@ -2020,6 +2028,7 @@ final class ProfileScreenComponent: Component {
             let titles = pose.contentShift == 0.0 ? collapse : profileCollapse(titleInput)
             self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, photoShift: pose.contentShift, hidesAvatarForPhoto: pose.isShown, panePinnedFraction: self.panePinnedFraction(offset: pageScroll), writer: writer)
             self.photoView.apply(pose, expand: expand, scroll: input.scroll, writer: writer)
+            self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, isSearching: isSearching, writer: writer)
             self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
             self.applyContentShift(pose.contentShift, writer: writer)
             writer.frame(self.topDimmingView, CGRect(x: 0.0, y: input.scroll, width: self.pageScroller.bounds.width, height: ProfileTopDimmingView.height))
@@ -2050,7 +2059,7 @@ final class ProfileScreenComponent: Component {
         }
 
         private var musicIslandView: ProfileMusicIslandView?
-        /// The wallet's balance under the music island, the page's (`updateBalancePill`).
+        /// The wallet's balance in the music island's row, the page's (`updateBalancePill`).
         private var balancePillView: ProfileHeaderPillView?
         /// The island fading out after its music left (0.2 s), until it is removed or comes back.
         private var departingMusicIslandView: ProfileMusicIslandView?
@@ -2293,7 +2302,7 @@ final class ProfileScreenComponent: Component {
             return ProfileMusicIslandView.Content(title: title ?? strings.MediaPlayer_UnknownTrack, artist: artist)
         }
 
-        /// The balance pill (a wallet's): the page's, under the music island and on its glass, tinted by the header's colour
+        /// The balance pill (a wallet's): the page's, beside the music island in its row and on its glass, tinted by the header's colour
         /// at its height on a coloured profile. It rides the page as the island does, not the status (the user,
         /// 2026-11-16: they are independent).
         private func updateBalancePill(frame: CGRect?, balance: (content: ProfileHeaderPillView.Content, accessibilityLabel: String)?, gradient: ProfileGradient?, isDark: Bool, transition: ComponentTransition) {
@@ -2381,11 +2390,12 @@ final class ProfileScreenComponent: Component {
                 island.onSeek = { [weak handler] seconds in
                     handler?.seek(to: seconds)
                 }
-                island.onMenu = { [weak self, weak handler] view in
+                island.onMenu = { [weak self, weak handler, weak island] view in
                     guard let self, let component = self.component else {
                         return
                     }
-                    handler?.openMenu(sourceView: view, presentationData: component.presentationData)
+                    // The island's glass: the menu morphs out of it.
+                    handler?.openMenu(sourceView: island?.menuSourceView ?? view, presentationData: component.presentationData)
                 }
                 island.onShowPlaylist = { [weak handler] in
                     handler?.openPlaylist()
@@ -2430,6 +2440,56 @@ final class ProfileScreenComponent: Component {
         }
 
         private var giftOrbits: ProfileGiftOrbitsView?
+
+        /// The pattern behind the avatar (`ProfileHeaderPatternView`) and what it shows; nil on a standard page.
+        private var headerPattern: ProfileHeaderPatternView?
+        private var headerPatternSpec: ProfileHeaderPatternView.Pattern?
+
+        /// Screen-fixed in the content host as the gifts' containers, below the back one (the drops refract it) and the
+        /// page. As theirs, its placement rides the page's motion (one baked key) and its rings move per tick: thirty icon
+        /// layers at every vertex would about double a bake's cost (the designer's patch wrote them in the pass directly,
+        /// before the header was baked).
+        private func applyHeaderPattern(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, isSearching: Bool, writer: ProfileMotionWriter) {
+            guard let component = self.component else {
+                return
+            }
+            guard let spec = self.headerPatternSpec else {
+                if let view = self.headerPattern, !writer.isRecording {
+                    view.setPattern(nil)
+                    view.isHidden = true
+                }
+                return
+            }
+            if self.headerPattern == nil, writer.isRecording {
+                return
+            }
+            let view: ProfileHeaderPatternView
+            if let current = self.headerPattern {
+                view = current
+            } else {
+                view = ProfileHeaderPatternView(context: component.context)
+                self.headerPattern = view
+                let anchor: UIView = self.giftOrbits?.backContainer ?? self.pageContentView
+                self.pageScroller.contentView.insertSubview(view, belowSubview: anchor)
+            }
+            writer.frame(view, CGRect(x: 0.0, y: pageScroll, width: self.pageScroller.bounds.width, height: self.pageScroller.bounds.height))
+            guard !writer.isRecording else {
+                return
+            }
+            view.isHidden = false
+            view.setPattern(spec)
+            let restAvatar = input.header.avatarFrame
+            view.update(inputs: ProfileHeaderPatternView.Inputs(
+                restRadius: restAvatar.width * 0.5,
+                center: collapse.avatarCenter,
+                radius: collapse.avatarRadius,
+                suction: collapse.suction,
+                stretch: max(0.0, -pageScroll),
+                expand: expand,
+                isHidden: self.isEditing || isSearching || (self.controller?.selection.isSelectingItems ?? false),
+                hasButtons: !input.header.buttonFrames.isEmpty
+            ))
+        }
         private var giftOrbitsVisible = true
 
         @objc private func giftOrbitsGesture(_ recognizer: ProfileGiftOrbitsGestureRecognizer) {
@@ -2475,7 +2535,9 @@ final class ProfileScreenComponent: Component {
             if let current = self.giftOrbits {
                 orbits = current
             } else {
-                if gifts.isEmpty {
+                // A kind that shows orbits gets its (empty) containers now, so a chat-title expansion lends them and
+                // gifts that arrive while the page is lent spring in inside them.
+                if gifts.isEmpty && !controller.showsOrbitGifts {
                     return
                 }
                 orbits = ProfileGiftOrbitsView(context: component.context, motion: self.motion)
@@ -2511,7 +2573,7 @@ final class ProfileScreenComponent: Component {
             // The header above the action buttons (the status line's bottom without them).
             let spinBottom = input.header.buttonFrames.first?.minY ?? (input.header.statusCenterY + 24.0)
             orbits.spinArea = CGRect(x: 0.0, y: 0.0, width: self.pageScroller.bounds.width, height: spinBottom)
-            orbits.update(gifts: gifts, inputs: ProfileGiftOrbitsView.Inputs(
+            orbits.update(gifts: gifts, intro: controller.orbitIntro, inputs: ProfileGiftOrbitsView.Inputs(
                 center: CGPoint(x: restAvatar.midX, y: restAvatar.midY),
                 avatarRadius: restAvatar.width * 0.5,
                 suckCenter: collapse.avatarCenter,
@@ -5614,6 +5676,10 @@ final class ProfileScreenComponent: Component {
             guard !self.isLentToExpansion, self.snapshot != nil, !self.headerView.isHidden, let restColors = self.restColors else {
                 return nil
             }
+            // The gifts spring in with the expansion, timed on its own open spring (over the push's intro, started in this
+            // same turn): from the pattern's fade, the live orbit as it looks open.
+            let openSpring = profileExpansionOpenSpring(isPhotoPath: self.expansionPath == .photo)
+            self.controller?.startOrbitIntro(open: .expansion(dampingRatio: openSpring.dampingRatio, response: openSpring.response, height: screenView.bounds.height))
             // A release's motion still holding the page stops where it is, so the page does not move under the loan; it goes
             // on if the loan comes back with the page still the profile's (`resumeMotionAfterLoan`).
             self.loanStoppedHeldMotion = self.pull == nil && self.pageScroller.isMoving
@@ -5724,6 +5790,13 @@ final class ProfileScreenComponent: Component {
 
             listViews.append(contentsOf: photoListViews)
 
+            // The drops in front of the avatar stay in front of it: the renderer lifts the avatar above the page, and
+            // the front container with it, over the labels too (the user's report, 2026-11-17: they lay under the photo
+            // and popped in front at the return).
+            if let orbits = self.giftOrbits {
+                self.rememberHome(orbits.frontContainer)
+            }
+
             return NavigationExpansionDestinationLoan(
                 avatar: roundAvatarFrame,
                 photo: photoFrame,
@@ -5736,6 +5809,7 @@ final class ProfileScreenComponent: Component {
                 carriedEdge: statusFrame.midY + ProfileScreenComponent.carriedEdgeBelowStatus,
                 appearingViews: buttons,
                 appearingCompanions: buttonLabels.map { [$0] },
+                frontViews: self.giftOrbits.map { [$0.frontContainer] } ?? [],
                 // The chat tabs' wallpaper too, under the backdrop: inside the card it would show at full strength over
                 // the chat (the final review's I2).
                 backgroundViews: [background, self.backdropView] + (self.chatWallpaper.map { [$0.view as UIView] } ?? []),
@@ -5743,8 +5817,8 @@ final class ProfileScreenComponent: Component {
                 pageViews: pageViews,
                 // The gifts on orbits (slice 8a, P §3.1): held still while the page comes in and landing with it, fading
                 // with the pattern, as today's cover.
-                landingViews: self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? [],
-                patternViews: self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? [],
+                landingViews: (self.headerPattern.map { [$0 as UIView] } ?? []) + (self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? []),
+                patternViews: (self.headerPattern.map { [$0 as UIView] } ?? []) + (self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? []),
                 glassTint: isPhotoPath ? UIColor(white: 0.0, alpha: 0.1) : restColors.glassTint,
                 screenCornerRadii: screenCornerRadii,
                 backButtonFrame: backButtonFrame,
@@ -5754,6 +5828,17 @@ final class ProfileScreenComponent: Component {
                 photoShapeLayers: photoTail?.shapeLayers ?? [],
                 photoTailExtent: (photoTail?.extent ?? 0.0) * (photoFrame.map { $0.width / max(self.photoView.width, 1.0) } ?? 1.0)
             )
+        }
+
+        /// The gifts or their intro changed (gifts arriving, the open's start, the hand-off): only the orbits view takes
+        /// them, on the inputs of the page's last pass. A full layout for it held K2's main thread up to ~100 ms (debug)
+        /// at each delivery and at the hand-off; while the page is lent its layout waits for the return anyway. False: no
+        /// orbits view or no pass yet, the page must lay out.
+        func updateGiftOrbits() -> Bool {
+            guard let orbits = self.giftOrbits, let controller = self.controller else {
+                return false
+            }
+            return orbits.update(gifts: controller.orbitGifts, intro: controller.orbitIntro)
         }
 
         func returnExpansionDestination() {
@@ -5779,6 +5864,8 @@ final class ProfileScreenComponent: Component {
             }
             self.isLentToExpansion = false
             self.contentOffsetWhenLent = nil
+            // The expansion has landed: the gifts spring in with this layout.
+            self.controller?.landOrbitIntro(relayout: false)
             self.state?.updated(transition: .immediate)
             self.resumeMotionAfterLoan()
         }

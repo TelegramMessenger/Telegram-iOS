@@ -1,5 +1,13 @@
 # ProfileScreen (Profile v2)
 
+**Off by default** (the user, 2026-11-17): profiles open on today's `PeerInfoScreenImpl` unless Debug Settings ▸
+"Profile v2" (`ExperimentalUISettings.profileV2`) is on, except a bot whose profile is its widget page, which lives here
+(the user, 2026-11-18: its cached full user has a widget while widgets render and the widget API is not parked, or
+the debug page is armed; a bot not cached yet opens on today's screen). The widget API is parked since 2026-11-18, so
+for now only the debug page routes a bot here. The server's killswitch (`ios_killswitch_disable_profile_v2`) still switches it
+all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
+on before checking anything here on a simulator or device.
+
 ## The page scrolls on CoreList's engine
 
 The page is not a `UIScrollView`. `ProfilePageScroller` (`Sources/ProfilePageScroller.swift`) owns a `PhysicsScrollEngine`
@@ -22,7 +30,7 @@ counter-terms, the photo, the dimming, the pocket, the content shift, the orbit 
 colours) from a `ProfileMotionState` (offset, `expand`) and writes it through a `ProfileMotionWriter`:
 - `.apply` writes the views at once (a drag, a layout, a step of `TG_PROFILE_STEPPED`);
 - `.record` stores layer values at one vertex of a bake (`MotionRecording`) and writes nothing;
-- `.events` runs only the pass's events (flags, latches, interaction and accessibility, the deferred Metal items) at a
+- `.events` runs only the pass's events (flags, latches, interaction and accessibility, the deferred per-tick items) at a
   tick of a baked motion.
 
 **Every key the pass writes must be written at every vertex**: a key recorded at some vertices only is dropped, so no
@@ -61,7 +69,7 @@ Plan 3's final review (fix pass, 2026-11-16):
   hand-off to a pinned tab runs on a flight's natural end (not a catch or a halt) and is skipped for a tab on the
   scroll chain (below), whose motion is the chain's, and when the flight carried on into a linked tab (the tab's engine
   moving).
-- **Deferred to a later project (the user's goal of 2026-11-16)**: the island suction (Metal), the gift drops, rim,
+- **Deferred to a later project (the user's goal of 2026-11-16)**: the gift drops, rim,
   glints and orbits, the club light, the beat: they run per tick, fed the tick's state.
 - **The stall proof** (DEBUG only): `SIMCTL_CHILD_TG_PROFILE_STALL_MS=60 xcrun simctl launch …` blocks the main thread
   60 ms every 4th tick while the page moves on its own; `SIMCTL_CHILD_TG_PROFILE_STEPPED=1` runs the page on main-thread
@@ -115,6 +123,119 @@ Plan 3's final review (fix pass, 2026-11-16):
   a jump in it with the page below the pin pins the page first (`expandIfNeeded`); its top is final only once the
   newest messages are loaded (`chainTopIsFinal`). No velocity hand-off (`transferVelocity` is a no-op): the chain
   carries the motion.
+
+## The suck-in into the island, on layers (2026-11-17)
+
+The avatar drawn into the Dynamic Island is recorded with the header, so it never lags the avatar (the stall proof on
+K2: the neck stays on the avatar in every frame). It replaced a Metal layer redrawn per tick (`ProfileSuction.metal`:
+a smooth minimum of the island's capsule and the avatar, the darkening over the photo).
+- **The shapes** (`profileSuctionPaths`, ProfileModel): the island's capsule and a neck as one black path, the avatar's
+  shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
+  edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`
+  keyframes do not interpolate (`ProfileSuctionShapeTests`).
+- **The neck** is one curve per side (`ProfileSuctionNeck.table`, four values over `suction`): from a foot on the
+  capsule's outline (its distance along it, sliding onto the island's rounded end when the shader's blend climbs
+  there) to the avatar's edge (an angle from its top), with a handle length at each end. It leaves the island along
+  its outline and reaches the avatar along its circle, as the shader's blend does. The user's reports of 2026-11-17:
+  - **A corner at either end reads as a third part.** A first version put the curves' handles on the centre line, so
+    the neck met both shapes at an angle; a later one entered the photo at an angle (a "crisp tip") and left a notch
+    on each side. Both were wrong: keep both ends tangent.
+  - **The tapering sides read as ~1 pt lines** while the black was masked 0.5 pt inside the photo's edge: that laid a
+    0.5 pt black ring on the photo under the neck, ending abruptly where the neck ends. Masked at the photo's exact
+    edge, the sides taper to nothing as the shader's did (where black meets the photo the shared edge pixels only
+    darken, so no light seam shows).
+  - **Fitted to the shader** on an iPhone 18 Pro's header (K2: the 120 pt avatar at `rowCenterY` 86 + 50, the
+    94.67 × 36.67 island at y 14 of `DeviceMetrics`; a first table was measured on a 16 Pro's 126 × 37 island by
+    mistake): each entry's right edge, row by row from the island's middle to the avatar, within 0.14–0.35 pt RMS of the
+    shader's (0.8 at the join), the foot smoothed over suction so it does not wobble between entries. The fit was a
+    throwaway macOS Swift tool over the shader's formula. The shader's neck
+    follows the gap in points, so other cutouts see it slightly early or late (a 16 Pro's island joins at about 0.32).
+  - **Nothing before the shapes join** (suction 0.299 on K2): one contour cannot part in two, and a neck drawn earlier
+    pinched into a hairline on K2.
+  - **The feet never pass the island's ends' outermost points**: the photo's circle while it closes is up to twice the
+    avatar's, and the neck's spread, in radii, once reached past the ends as a flat band. On that larger circle the
+    shape still differs from the shader's blend (small dents where the neck leaves the island's ends; the table was
+    fitted on the avatar's circle).
+  - **Its ends on the avatar never rise above the line 1 pt over the island's bottom**, and the handles shrink to nothing
+    over the last 2 pt: with the avatar inside the island the neck ran the other way round from the capsule and, filled
+    non-zero, cut a light wedge in it (7 × 6 pt on the stand-in pill).
+  - **A forum's square** uses the circle's table and meets the circle inside the square, so its neck is narrower than
+    the shader's around the join and can show a slight angle where it leaves the square.
+- **The layers** (`ProfileSuctionView`): the black shape masked by the hole, and over the photo, clipped to its shape grown by half a display pixel (at the shape exactly the photo's anti-aliased edge showed a light rim under the shade: the user, 2026-11-17),
+  the darkening and the island's 36 pt shade (stacked: a little darker than the shader's larger-of-the-two).
+- **Written at every step** while the screen has an island: hidden, frame, alpha, three paths, two opacities. The
+  photo's circle while it closes (`suctionCircle`) and the suction's visibility are inputs set at every step, a
+  bake's included. Its share of a bake: about 3 µs a vertex at `-Onone`.
+
+## Gifts on open, and the glass-morph menus (2026-11-17)
+
+**The gifts spring in with the open.**
+- **The phases** (`ProfileOrbitIntro`):
+  - *held:* no open runs; the drops are made ready, hidden, with no lens.
+  - *baked:* an open runs. In the next main-thread turn after its start, never the start's own, each drop is drawn once
+    at full size with the time frozen. Its scale then springs from 0 as a `CAKeyframeAnimation` of today's presence
+    spring (`ProfileOrbitPresenceSpring`, the closed form of `ProfileOrbit`'s stiffness 160 and damping 9.5). No
+    ticker, no lens, no rim or glints.
+  - *Each drop's origin* (`profileGiftBakeOrigin`): the open's, for a drop baked within 0.12 s of it (or before it,
+    as the expansion's bake is); otherwise its own bake, after its first draw, so it springs from nothing. A gift known
+    mid-open from the network otherwise appeared at 80–126% in one frame (the final review).
+  - *live:* the open looks landed. `ProfileOrbit.handOff` gives each baked drop the spring's exact value and velocity at
+    its own time into it, a frame ahead (`profileGiftHandOffSpringTime`: live frames reach the screen a frame after
+    they are computed, the keyframes did not), and returns that frame's moments (the bake's full-size ones drew the
+    hand-off's frame a size step off); a drop the bake never reached (its gift known after the open) springs in live
+    from nothing. The keyframes go, and the lens and lights fade in over 0.2 s.
+  - The bake settles the orbit's crowd scale first (`settleCrowd`): its frozen step left it at 1.0, so six drops sprang
+    in a quarter larger than they sit and shrank for a second after the hand-off.
+- **Starting and landing** (`ProfileOrbitIntro.start`, `landOnTimer`): only the chat-title expansion's loan replaces a
+  push's intro (it comes in the same turn, after `viewWillAppear`); nothing restarts a running intro or starts one while
+  the profile is disappearing (`viewWillDisappear` until the next appearance: a swipe back that catches the push, an
+  expansion's close). The hand-off's timer waits while the profile disappears; `viewDidAppear` lands it if it stays.
+- **The timing** (`ProfileGiftIntroTiming`).
+  - *A push:* from `viewWillAppear(animated:)`. The spring from its start; the hand-off when the page is within a point
+    of its place (`profileSpringLandingTime`, about 0.39 s: UIKit's tap push completes only at rest, about 0.56 s).
+  - *The chat-title expansion:* the loan starts it on the expansion's open spring, which the profile declares
+    (`profileExpansionOpenSpring`). The spring from the pattern's fade (progress 0.6), which the orbit containers ride
+    as pattern and landing views; the hand-off at about 0.7 s, before the card's corners settle and the page is
+    returned.
+  - The loan's intro replaces the push's started in the same turn (`orbitIntroOpen`).
+  - Shown without animation, the gifts are live at once.
+- **The gifts and the intro reach the orbits view alone** (`updateGiftOrbits`, on the inputs of the page's last pass,
+  about 1 ms): a full page layout for them held K2's main thread up to ~100 ms (debug) at each delivery and at the
+  hand-off. While the page is lent its other relayouts go there too. A kind that shows orbits makes its empty containers
+  before any gift is known, so that a loan lends them; empty, they skip the drops' pass, make no glint layers and never
+  post VoiceOver's layout change (`profileGiftOrbitsPostsLayoutChange`).
+- **In front of the avatar during the expansion**: the renderer lifts the avatar above the whole profile, so the front
+  container is lent as a `frontViews` view (`NavigationExpansionDestinationLoan`): above the flying photo and the
+  labels, cut by the card, landing and fading as before. Left in the page, the drops on the near side lay under the
+  photo and popped in front of it, and of the name, when the page was returned (the user's report, 2026-11-17).
+- **The data and the Metal.**
+  - The gifts' subscription starts from the first data.
+  - The drops' five pipeline states are built off the main thread as soon as the gifts are known
+    (`profileGiftDropWarmUp`; cached by fragment).
+  - A new drop starts hidden, so its lens is made only when it shows.
+- **Measured on K2:**
+  - gifts known 26–73 ms into the open;
+  - the bake's first draws (10–33 ms) fall during the open, which runs on the render server;
+  - the hand-off's frame costs about what a live frame does (making the lenses: under 0.1 ms each; the cost is the
+    commit, the drops' Metal passes at their handed size).
+- `TG_PROFILE_GIFTS_LOG=1` (DEBUG) logs the gifts' arrival, the landing, the warm-up and the first live ticks.
+  `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on K2 at
+  250 ms (mid-open: the drops spring from nothing through the hand-off) and 600 ms (after it: they spring in live, no
+  frame over 30 ms; with the full page layouts each delivery held the main thread 100–200 ms).
+
+**The glass-morph menus** (`docs/context-menu-liquid-morph.md`).
+- **Morphing:**
+  - The action buttons (More, Mute, Voice Chat, Live Stream) hand out their glass, flagged `morphsIntoContextMenu`,
+    as the menus' reference view, with the column's press scale off.
+  - The music pill hands out its glass (`menuSourceView`).
+  - The bar's menus morph through the navigation bar's pills (`navigationButtonContextContainer`).
+- **Not morphing:**
+  - the tab strip (one glass shared by every tab);
+  - the avatar's preview (a controller source);
+  - list rows (extracted).
+- **Checked on K2:** More and Mute on a channel, the music pill, a pinned Media tab's bar More, each opening and
+  closing.
+- **Not checked:** More with the header half-collapsed.
 
 ## The chat tabs' wallpaper (2026-11-17)
 

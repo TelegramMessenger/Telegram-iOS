@@ -51,10 +51,12 @@ final class ProfileHeaderPillView: UIView {
         var minHeight: CGFloat
     }
 
-    /// "when?" (today's `PeerInfoSubtitleBadgeView`: 11 pt, 7 × 4 padding).
-    static let statusBadgeStyle = Style(padding: CGSize(width: 7.0, height: 4.0), minHeight: 0.0)
-    /// Balance (today's: 12 pt, 8 × 1 padding, at least 20 tall).
-    static let balanceStyle = Style(padding: CGSize(width: 8.0, height: 1.0), minHeight: 20.0)
+    /// "when?" (today's `PeerInfoSubtitleBadgeView`: 11 pt), on glass (the user, 2026-11-16: "when? тоже стеклянная
+    /// кнопка"): 8 × 4 padding.
+    static let statusBadgeStyle = Style(padding: CGSize(width: 8.0, height: 4.0), minHeight: 0.0)
+    /// Balance: 12 pt, in the music island's row (the user, 2026-11-16: "в один ряд с ней"), as tall as the island with
+    /// its side inset.
+    static let balanceStyle = Style(padding: CGSize(width: 12.0, height: 1.0), minHeight: 24.0)
 
     private let backgroundLayer = SimpleLayer()
     private var glassContainer: GlassBackgroundContainerView?
@@ -214,19 +216,33 @@ final class ProfileHeaderPillView: UIView {
         }
     }
 
+    /// The press: on glass, the interactive glass's own from iOS 26; a fill, and glass before iOS 26, dims.
+    private var dimsOnPress: Bool {
+        if self.glassStyle != nil, #available(iOS 26.0, *) {
+            return false
+        }
+        return true
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        self.alpha = 0.7
+        if self.dimsOnPress {
+            self.alpha = 0.7
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        self.alpha = 1.0
+        if self.dimsOnPress {
+            self.alpha = 1.0
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        self.alpha = 1.0
+        if self.dimsOnPress {
+            self.alpha = 1.0
+        }
     }
 
     @objc private func tapped() {

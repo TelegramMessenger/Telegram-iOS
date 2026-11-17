@@ -20,7 +20,52 @@ struct ProfileGiftDropShaderParams: Equatable {
     var extra: SIMD4<Float>
 }
 
+/// The drops' pipeline states, built once per process by fragment (on whichever thread asks first; the warm-up's, during
+/// the profile's open, so the drops' first frame on the main thread finds them made).
+private var profileGiftDropPipelines: [String: MTLRenderPipelineState] = [:]
+private let profileGiftDropPipelinesLock = NSLock()
+
+private let profileGiftDropFragments = ["profileGiftDropBodyFragment", "profileGiftDropFrontFragment", "profileGiftLensMapFragment", "profileGiftLensMaskFragment", "profileGiftLightFragment"]
+private var profileGiftDropWarmUpStarted = false
+
+/// Builds the drops' five pipeline states off the main thread, once per process. The profile calls it as soon as it
+/// knows its orbit gifts, while the open animation runs: compiled on the main thread instead, they would land on the
+/// frame the gifts spring in (ProfileScreen/CLAUDE.md, "Gifts on open"). Main thread only.
+func profileGiftDropWarmUp() {
+    if profileGiftDropWarmUpStarted {
+        return
+    }
+    profileGiftDropWarmUpStarted = true
+    let device = MetalEngine.shared.device
+    DispatchQueue.global(qos: .utility).async {
+        let start = CACurrentMediaTime()
+        for fragment in profileGiftDropFragments {
+            _ = profileGiftDropPipeline(device: device, fragment: fragment)
+        }
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS warmUp=%.1f", (CACurrentMediaTime() - start) * 1000.0)
+        }
+        #endif
+    }
+}
+
 private func profileGiftDropPipeline(device: MTLDevice, fragment: String) -> MTLRenderPipelineState? {
+    profileGiftDropPipelinesLock.lock()
+    defer {
+        profileGiftDropPipelinesLock.unlock()
+    }
+    if let pipelineState = profileGiftDropPipelines[fragment] {
+        return pipelineState
+    }
+    #if DEBUG
+    let start = CACurrentMediaTime()
+    defer {
+        if Thread.isMainThread, profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS mainPipeline %@ %.1f", fragment, (CACurrentMediaTime() - start) * 1000.0)
+        }
+    }
+    #endif
     guard let library = profileMetalLibrary(device: device) else {
         return nil
     }
@@ -38,7 +83,9 @@ private func profileGiftDropPipeline(device: MTLDevice, fragment: String) -> MTL
     descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
     descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
     descriptor.colorAttachments[0].alphaBlendOperation = .add
-    return MetalEngine.shared.pipelineCache.makeRenderPipelineState(descriptor: descriptor)
+    let pipelineState = MetalEngine.shared.pipelineCache.makeRenderPipelineState(descriptor: descriptor)
+    profileGiftDropPipelines[fragment] = pipelineState
+    return pipelineState
 }
 
 /// A texture of nothing, for a drop whose symbol has not loaded (the shaders read the atlas only with the flag on, but a

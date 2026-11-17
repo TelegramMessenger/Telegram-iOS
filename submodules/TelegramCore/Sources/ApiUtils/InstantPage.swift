@@ -211,7 +211,16 @@ extension InstantPageRelatedArticle {
     }
 }
 
+/// Whether TelegramCore parses `pageBlockGroup`, which is parked while the server's layer drops it
+/// (`submodules/TelegramApi/CLAUDE.md`, "Parking an API"). Nothing sends one.
+#if TELEGRAM_PAGE_BLOCK_GROUP_API
+let pageBlockGroupApiIsAvailable = true
+#else
+let pageBlockGroupApiIsAvailable = false
+#endif
+
 extension InstantPageBlock {
+    #if TELEGRAM_PAGE_BLOCK_GROUP_API
     /// A sequence of API blocks, with every `pageBlockGroup` replaced by its children: a group has no look of its own.
     /// `path` is the sequence's path in the page, in the scheme `InstantPage.noAnimatePaths` and the V2 layout's
     /// `pathPrefix` use (a block's path is the sequence's plus its index after splicing). The path of each block
@@ -240,6 +249,17 @@ extension InstantPageBlock {
             }
         }
     }
+    #else
+    /// A sequence of API blocks (groups are parked: there are none to splice). `path` is the sequence's path in the
+    /// page, in the scheme `InstantPage.noAnimatePaths` and the V2 layout's `pathPrefix` use.
+    static func blocks(apiBlocks: [Api.PageBlock], path: [Int], noAnimatePaths: inout Set<[Int]>) -> [InstantPageBlock] {
+        var result: [InstantPageBlock] = []
+        for apiBlock in apiBlocks {
+            result.append(InstantPageBlock(apiBlock: apiBlock, path: path + [result.count], noAnimatePaths: &noAnimatePaths))
+        }
+        return result
+    }
+    #endif
 
     /// One block outside any page: paths and `no_animate` marks are dropped.
     init(apiBlock: Api.PageBlock) {
@@ -389,12 +409,14 @@ extension InstantPageBlock {
                 self = .thinking(RichText(apiText: pageBlockThinking.text))
             case .inputPageBlockMap:
                 self = .unsupported
+            #if TELEGRAM_PAGE_BLOCK_GROUP_API
             case let .pageBlockGroup(group):
                 // Every sequence splices a group's children into itself (`blocks(apiBlocks:path:noAnimatePaths:)`),
                 // so this is only reached where one block must stand, a cover: a lone child takes its place.
                 var ignoredPaths = Set<[Int]>()
                 let children = InstantPageBlock.blocks(apiBlocks: group.blocks, path: path, noAnimatePaths: &ignoredPaths)
                 self = children.count == 1 ? children[0] : .unsupported
+            #endif
         }
     }
     

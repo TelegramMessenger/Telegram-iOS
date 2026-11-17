@@ -628,6 +628,9 @@ final class GiftsListView: UIView {
                             mode: self.canSelect && !isAdded ? .select : .profile,
                             tintsColors: self.tintsColors,
                             baseTheme: self.tintsColors ? self.baseTheme?() : nil,
+                            // v2 (its look switch is on only there): glass tiles, as iOS 27's coloured glass buttons (the user,
+                            // 2026-11-16).
+                            glassBackground: self.tintsColors,
                             action: { [weak self] in
                                 guard let self, !isAdded, let presentationData = self.currentParams?.presentationData else {
                                     return

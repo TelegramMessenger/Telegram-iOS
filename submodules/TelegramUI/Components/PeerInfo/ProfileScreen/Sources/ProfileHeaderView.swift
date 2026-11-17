@@ -28,6 +28,9 @@ final class ProfileHeaderView: UIView {
         var pillFill: UIColor
         var pillText: UIColor
         var pillIcon: UIColor
+        /// "when?"'s glass, as the music island's and the balance's (the user, 2026-11-16: "when? тоже стеклянная
+        /// кнопка"): tinted with the header's colour at its row on a coloured page, untinted on a standard one.
+        var pillGlass: ProfileHeaderPillView.Background
     }
 
     /// The pills' content, measured by the screen for the layout.
@@ -828,10 +831,11 @@ final class ProfileHeaderView: UIView {
                 self.statusBadgeView = view
                 return view
             }()
-            view.update(text: statusBadge.text, style: ProfileHeaderPillView.statusBadgeStyle, fill: colors.pillFill, accessibilityLabel: statusBadge.accessibilityLabel, transition: colorTransition)
             view.transform = .identity
             view.alpha = 1.0
+            // The frame first: the glass takes its size.
             transition.setFrame(view: view, frame: frame)
+            view.update(content: ProfileHeaderPillView.Content(text: statusBadge.text), style: ProfileHeaderPillView.statusBadgeStyle, background: colors.pillGlass, accessibilityLabel: statusBadge.accessibilityLabel, transition: colorTransition)
             self.rest.pillCenters[ObjectIdentifier(view)] = CGPoint(x: frame.midX, y: frame.midY)
         } else if let view = self.statusBadgeView {
             self.statusBadgeView = nil
@@ -923,34 +927,33 @@ final class ProfileHeaderView: UIView {
         writer.center(self.softCopyView, CGPoint(x: radius, y: radius))
         writer.transform(self.softCopyView, contentTransform)
         writer.alpha(self.softCopyView, softCopyAlpha)
-        // The island suction is drawn by Metal on the main thread (deferred to a later project, the user's goal of
-        // 2026-11-16): its view, frame and parameters follow the page per tick, as one.
+        // The island suction (ProfileScreen/CLAUDE.md, "The suck-in into the island"): layers whose frame, paths and
+        // opacities are written at every step, so a baked flight carries them with the avatar. Its area is one fixed,
+        // pixel-aligned frame per layout that rides the scroll; the paths are in its coordinates.
+        if let island = self.restGeometry?.island {
+            let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
+            let suctionAlpha = collapse.suctionAlpha * self.suctionVisibility
+            writer.hidden(self.suctionView, suctionAlpha <= 0.0 || self.isTopic || self.hidesTitleForSearch)
+            writer.frame(self.suctionView, area.offsetBy(dx: 0.0, dy: scroll))
+            writer.alpha(self.suctionView, suctionAlpha)
+            let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
+            let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
+            let localIsland = island.offsetBy(dx: -area.minX, dy: -area.minY)
+            let paths = profileSuctionPaths(
+                size: area.size,
+                island: localIsland,
+                avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
+                avatarRadius: suctionRadius,
+                // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
+                avatarCornerRadius: suctionRadius * 2.0 * self.avatarCornerFraction,
+                neck: profileSuctionNeck(suction: collapse.suction),
+                screenScale: UIScreenScale
+            )
+            self.suctionView.apply(size: area.size, paths: paths, darkening: collapse.darkening, islandShade: collapse.islandShade, islandBottom: localIsland.maxY, writer: writer)
+        } else {
+            writer.hidden(self.suctionView, true)
+        }
         writer.event {
-            if let island = self.restGeometry?.island, collapse.suctionAlpha > 0.0, !self.isTopic, !self.hidesTitleForSearch {
-                // One fixed, pixel-aligned frame per layout (the layer keeps its size and allocation); only the
-                // parameters follow the scroll.
-                let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
-                self.suctionView.isHidden = false
-                let frame = area.offsetBy(dx: 0.0, dy: scroll)
-                if self.suctionView.frame != frame {
-                    self.suctionView.frame = frame
-                }
-                self.suctionView.alpha = collapse.suctionAlpha * self.suctionVisibility
-                let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
-                let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
-                self.suctionView.update(
-                    island: island.offsetBy(dx: -area.minX, dy: -area.minY),
-                    avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
-                    avatarRadius: suctionRadius,
-                    // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
-                    avatarCornerRadius: suctionRadius * 2.0 * self.avatarCornerFraction,
-                    softness: collapse.bridgeSoftness,
-                    darkening: collapse.darkening,
-                    islandShade: collapse.islandShade
-                )
-            } else {
-                self.suctionView.isHidden = true
-            }
             // The level badge stops taking taps once the page has scrolled 30 pt (ProfileApp.swift:587).
             self.level.view?.isUserInteractionEnabled = titles.isLevelTappable
         }

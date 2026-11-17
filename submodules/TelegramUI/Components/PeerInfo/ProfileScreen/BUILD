@@ -148,6 +148,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerInfo/ProfileMusicAnalysis",
         "//submodules/AudioFeatureExtraction",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
+        "//submodules/Utils/LokiRng",
         "//submodules/TelegramUI/Components/MediaManager/PeerMessagesMediaPlaylist",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
         "//submodules/TelegramUI/Components/TextProcessingScreen",

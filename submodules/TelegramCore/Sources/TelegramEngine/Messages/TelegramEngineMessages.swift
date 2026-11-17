@@ -100,6 +100,7 @@ func requestPeerReadMetrics(
     return request(Api.functions.messages.reportReadMetrics(
         peer: peer,
         metrics: metrics.map { metric in
+            #if TELEGRAM_NEWS_FEED_API
             let recommendation = metric.attribution?.recommendation
             var flags: Int32 = 0
             if recommendation?.id != nil { flags |= 1 << 0 }
@@ -120,6 +121,17 @@ func requestPeerReadMetrics(
                 surface: metric.surface?.rawValue,
                 eventTime: metric.eventTime
             ))
+            #else
+            // The feed is parked: no recommendation, surface or event time (the schema has none).
+            return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
+                msgId: metric.messageId.id,
+                viewId: metric.id,
+                timeInViewMs: Int32(metric.timeInViewMs),
+                activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
+                heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
+            ))
+            #endif
         }
     ))
     |> `catch` { error -> Signal<Api.Bool, NoError> in

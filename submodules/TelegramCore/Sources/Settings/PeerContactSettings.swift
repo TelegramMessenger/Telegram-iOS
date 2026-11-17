@@ -21,19 +21,6 @@ extension PeerStatusSettings {
                 botInviterId: data.botInviterId,
                 botOwnerId: data.botOwnerId
             )
-        case let .peerSettingsLegacy(data):
-            self.init(
-                flags: data.flags,
-                requestChatTitle: data.requestChatTitle,
-                requestChatDate: data.requestChatDate,
-                businessBotId: data.businessBotId,
-                businessBotManageUrl: data.businessBotManageUrl,
-                chargePaidMessageStars: data.chargePaidMessageStars,
-                registrationMonth: data.registrationMonth,
-                phoneCountry: data.phoneCountry,
-                nameChangeDate: data.nameChangeDate,
-                photoChangeDate: data.photoChangeDate
-            )
         }
     }
 

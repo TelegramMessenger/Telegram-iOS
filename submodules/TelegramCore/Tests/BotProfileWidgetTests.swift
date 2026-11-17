@@ -3,6 +3,8 @@ import Postbox
 import TelegramApi
 @testable import TelegramCore
 
+// The widget's Api cases, parked with the API (`TELEGRAM_BOT_PROFILE_WIDGET_API`).
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
 final class BotProfileWidgetTests: XCTestCase {
     private func apiWidget(flags: Int32 = 3, publicData: String? = "pub", chatData: String? = "chat") -> Api.BotProfileWidget {
         var presence: Int32 = flags
@@ -78,3 +80,4 @@ final class BotProfileWidgetTests: XCTestCase {
         XCTAssertEqual(queryPayload.makeData().prefix(4), Data([0x74, 0x80, 0x74, 0x85]))
     }
 }
+#endif

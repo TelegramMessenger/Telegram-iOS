@@ -29,7 +29,7 @@ final class BotInviteWireTests: XCTestCase {
         XCTAssertNil(Api.parse(Buffer(data: Data(raw.dropLast()))))
     }
 
-    func testPeerSettingsFlagsAndLegacyWire() throws {
+    func testPeerSettingsFlagsWire() throws {
         let fields: [(String, Int64?, Int64?)] = [
             ("00 00 00 00", nil, nil),
             ("01 00 08 00 0b 00 00 00 00 00 00 00", 11, nil),
@@ -46,8 +46,5 @@ final class BotInviteWireTests: XCTestCase {
             settings.serialize(encoded, true)
             XCTAssertEqual(encoded.makeData(), raw)
         }
-        let legacy = try XCTUnwrap(Api.parse(Buffer(data: bytes("f7 41 77 f4 05 00 00 00"))) as? Api.PeerSettings)
-        guard case let .peerSettingsLegacy(data) = legacy else { return XCTFail("Unexpected legacy settings") }
-        XCTAssertEqual(data.flags, 5)
     }
 }
