@@ -439,6 +439,7 @@ private final class PeerInfoPendingPane {
         openAddStory: @escaping () -> Void,
         paneDidScroll: @escaping () -> Void,
         expandIfNeeded: @escaping () -> Void,
+        chatExternalWallpaper: ChatExternalWallpaper?,
         ensureRectVisible: @escaping (UIView, CGRect) -> Void,
         externalDataUpdated: @escaping (ContainedViewLayoutTransition) -> Void,
         openShareLink: @escaping (String) -> Void
@@ -574,14 +575,14 @@ private final class PeerInfoPendingPane {
         case .savedMessagesChats:
             paneNode = PeerInfoChatListPaneNode(context: context, navigationController: chatControllerInteraction.navigationController)
         case .savedMessages:
-            let chatPaneNode = PeerInfoChatPaneNode(context: context, chatLocation: .replyThread(message: ChatReplyThreadMessage(peerId: context.account.peerId, threadId: peerId.toInt64(), channelMessageId: nil, isChannelPost: false, isForumPost: false, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)), tag: nil, hideTopPanels: true, navigationController: chatControllerInteraction.navigationController)
+            let chatPaneNode = PeerInfoChatPaneNode(context: context, chatLocation: .replyThread(message: ChatReplyThreadMessage(peerId: context.account.peerId, threadId: peerId.toInt64(), channelMessageId: nil, isChannelPost: false, isForumPost: false, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)), tag: nil, hideTopPanels: true, externalWallpaper: chatExternalWallpaper, navigationController: chatControllerInteraction.navigationController)
             // A jump in the history with the page below the pin pins the page first.
             chatPaneNode.expandIfNeeded = {
                 expandIfNeeded()
             }
             paneNode = chatPaneNode
         case .polls:
-            let chatPaneNode = PeerInfoChatPaneNode(context: context, chatLocation: .peer(id: peerId), tag: .polls, navigationController: chatControllerInteraction.navigationController)
+            let chatPaneNode = PeerInfoChatPaneNode(context: context, chatLocation: .peer(id: peerId), tag: .polls, externalWallpaper: chatExternalWallpaper, navigationController: chatControllerInteraction.navigationController)
             chatPaneNode.expandIfNeeded = {
                 expandIfNeeded()
             }
@@ -656,7 +657,21 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
     
     private var isDraggingTabs: Bool = false
     private var transitionFraction: CGFloat = 0.0
-    
+
+    /// The wallpaper the chat tabs (Saved, Polls) show instead of their own, asked when a chat pane is made: Profile v2
+    /// owns it (`ProfileChatWallpaper`); nil in today's screen, whose chats draw their own.
+    public var chatExternalWallpaper: (() -> ChatExternalWallpaper?)?
+
+    /// The interactive swipe between tabs under way (`peerInfoTabSwipe`); nil at rest.
+    public var tabSwipe: PeerInfoTabSwipe? {
+        return peerInfoTabSwipe(availablePanes: self.currentParams?.data?.availablePanes ?? [], currentKey: self.currentPaneKey, transitionFraction: self.transitionFraction)
+    }
+
+    /// The tabs whose panes exist now, ready or loading.
+    public var loadedPaneKeys: Set<PeerInfoPaneKey> {
+        return Set(self.currentPanes.keys).union(self.pendingPanes.keys)
+    }
+
     public var selectionPanelNode: PeerInfoSelectionPanelNode?
     
     public var chatControllerInteraction: ChatControllerInteraction?
@@ -1213,6 +1228,7 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
                     expandIfNeeded: { [weak self] in
                         let _ = self?.requestExpandTabs?()
                     },
+                    chatExternalWallpaper: key.isChat ? self.chatExternalWallpaper?() : nil,
                     ensureRectVisible: { [weak self] sourceView, rect in
                         guard let self else {
                             return

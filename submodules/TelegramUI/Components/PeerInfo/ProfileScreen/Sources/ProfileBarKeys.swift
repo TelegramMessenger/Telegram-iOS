@@ -56,14 +56,18 @@ final class ProfileBarKeys {
         let showsPaneSet = self.latch.update(fraction: pinnedFraction)
         let sets = peerInfoNavigationButtonSets(profileNavigationFlags(paneKey: paneKey, isSelecting: isSelecting, hasSavedMessageTags: hasSavedMessageTags, canEdit: canEdit, isEditing: isEditing, isReordering: isReordering, canEditBotPreviews: canEditBotPreviews, canPostStories: canPostStories, isOwnStories: isOwnStories))
         let presentationData = controller.actionEnvironment.presentationData
-        self.items.apply(showsPaneSet ? sets.expanded : sets.normal, resources: self.resources(presentationData: presentationData), to: controller.navigationItem, animated: self.didApply && animated)
-        self.didApply = true
-        if let slotKey = self.items.appliedSlotKey {
+        let set = showsPaneSet ? sets.expanded : sets.normal
+        // The slot takes its key and the bar's colour before the set is shown: one coming back (a posts tab, which has
+        // none, to a chat tab's Search) kept the colour it left with (`updateButtonColor` leaves a hidden slot alone), and
+        // showed it for its first frames before this pass's colour (the user, 2026-11-17).
+        if let slotKey = set.slotKey {
             self.iconButton.update(key: slotKey, strings: presentationData.strings)
             if let buttonColor {
                 self.updateIconColor(buttonColor)
             }
         }
+        self.items.apply(set, resources: self.resources(presentationData: presentationData), to: controller.navigationItem, animated: self.didApply && animated)
+        self.didApply = true
     }
 
     /// The bar's glyph colour changed (the page's glass): the slot follows while it is shown. A slot leaving with the

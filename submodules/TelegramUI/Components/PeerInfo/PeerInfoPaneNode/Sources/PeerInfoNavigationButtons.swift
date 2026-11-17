@@ -53,6 +53,11 @@ public struct PeerInfoNavigationButtonSet: Equatable {
         self.left = left
         self.right = right
     }
+
+    /// The key the slot (one button for More, Search and Sort) shows: the first right key that uses it.
+    public var slotKey: PeerInfoHeaderNavigationButtonKey? {
+        return self.right.first(where: peerInfoNavigationKeyUsesSlot)
+    }
 }
 
 /// What the button sets depend on.

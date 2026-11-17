@@ -1213,22 +1213,45 @@ public enum StorySearchControllerScope {
     case location(coordinates: MediaArea.Coordinates, venue: MediaArea.Venue)
 }
 
+/// A wallpaper a chat shows without drawing it (Profile v2's chat tabs, Saved and Polls):
+/// its host owns, lays out and updates it; the chat takes its look from `look` and makes its bubble and service
+/// backgrounds from `backgroundNode`, and never inserts, lays out, retints or animates it.
+public final class ChatExternalWallpaper {
+    /// A `WallpaperBackgroundNode` (which depends on this module, so it cannot be named here).
+    public let backgroundNode: ASDisplayNode
+    /// The look the chat shows (its theme, the wallpaper's, its bubbles' corners); the chat waits for the first one.
+    public let look: Signal<ChatLook, NoError>
+    /// A portal of the whole wallpaper, drawn at the portal's own position (a profile's chat tab shows it in its area
+    /// below the tab strip, as the chat's own wallpaper was).
+    public let makeContentPortal: () -> PortalView?
+
+    public init(backgroundNode: ASDisplayNode, look: Signal<ChatLook, NoError>, makeContentPortal: @escaping () -> PortalView?) {
+        self.backgroundNode = backgroundNode
+        self.look = look
+        self.makeContentPortal = makeContentPortal
+    }
+}
+
 public struct ChatControllerParams {
     public let forcedTheme: PresentationTheme?
     public let forcedNavigationBarTheme: PresentationTheme?
     public let forcedWallpaper: TelegramWallpaper?
     public let hideTopPanels: Bool
-    
+    /// An embedded chat's wallpaper, owned by its host (`ChatExternalWallpaper`).
+    public let externalWallpaper: ChatExternalWallpaper?
+
     public init(
         forcedTheme: PresentationTheme? = nil,
         forcedNavigationBarTheme: PresentationTheme? = nil,
         forcedWallpaper: TelegramWallpaper? = nil,
-        hideTopPanels: Bool = false
+        hideTopPanels: Bool = false,
+        externalWallpaper: ChatExternalWallpaper? = nil
     ) {
         self.forcedTheme = forcedTheme
         self.forcedNavigationBarTheme = forcedNavigationBarTheme
         self.forcedWallpaper = forcedWallpaper
         self.hideTopPanels = hideTopPanels
+        self.externalWallpaper = externalWallpaper
     }
 }
 
