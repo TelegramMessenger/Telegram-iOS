@@ -3996,15 +3996,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let giftController = navigationController.viewControllers.last as? ViewController else {
                     return
                 }
-                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commit: { [weak giftController, weak navigationController] in
+                // The alert stays up with a progress on its button until the deposit is submitted, then closes with the gift screen.
+                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak giftController, weak navigationController] done in
                     guard let completion else {
+                        done()
                         return
                     }
                     let _ = (completion([context.account.peerId])
                     |> deliverOnMainQueue).startStandalone(error: { [weak giftController] _ in
+                        done()
                         let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
                         giftController?.present(alertController, in: .window(.root))
                     }, completed: { [weak giftController, weak navigationController] in
+                        done()
                         guard let navigationController else {
                             return
                         }

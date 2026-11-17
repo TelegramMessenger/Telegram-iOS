@@ -42,7 +42,9 @@ private func prepareStarGiftOnchainOfferTransfer(context: AccountContext, transa
     guard let walletContext = context.walletContext, let walletAddress = walletContext.stateValue.walletAddress else {
         return .fail(.walletUnavailable)
     }
-    return walletContext.prepareStarGiftOnchainOfferTransfer(transaction, walletAddress: walletAddress)
+    return walletContext.whenIdle {
+        return walletContext.prepareStarGiftOnchainOfferTransfer(transaction, walletAddress: walletAddress)
+    }
     |> mapError { GiftOnchainOfferFlowError.wallet($0) }
 }
 

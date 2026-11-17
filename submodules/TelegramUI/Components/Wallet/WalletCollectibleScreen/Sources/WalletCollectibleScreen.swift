@@ -2190,6 +2190,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private let loadMoreDisposable = MetaDisposable()
     private var screenUpdatesDisposable: Disposable?
     private let signingAccessDisposable = MetaDisposable()
+    private let resumeTransferDisposable = MetaDisposable()
     private var restorationSession: PasscodeSession?
     private var restorationGeneration = 0
     private var pendingSigningTransfer: (collectible: WalletContext.Collectible, wallet: WalletContext.WalletInfo)?
@@ -2309,6 +2310,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
 
     deinit {
         self.signingAccessDisposable.dispose()
+        self.resumeTransferDisposable.dispose()
         self.restorationSession?.invalidate()
         self.screenUpdatesDisposable?.dispose()
         self.stateDisposable.dispose()
@@ -2503,15 +2505,20 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private func resumeTransferAfterSigningAccess() {
         guard self.signingAccessRestored, self.pendingSigningTransfer != nil else { return }
         let generation = self.restorationGeneration
-        Queue.mainQueue().justDispatch { [weak self] in
+        // The restore that granted signing access may not have released the wallet yet: wait for it rather than drop
+        // the transfer.
+        self.resumeTransferDisposable.set((self.walletContext.whenIdle { () -> Signal<Void, NoError> in
+            return .single(Void())
+        }
+        |> deliverOnMainQueue).start(next: { [weak self] _ in
             guard let self, self.restorationGeneration == generation, self.isScreenVisible,
                   let pending = self.pendingSigningTransfer,
                   self.signingWalletMatches(pending.wallet),
                   case let .wallet(info) = self.walletContext.stateValue.phase,
-                  info.canSign, self.walletContext.stateValue.activeOperation == nil else { return }
+                  info.canSign else { return }
             self.abandonRestoration()
             self.routeToTransfer(pending.collectible)
-        }
+        }))
     }
 
     private func abandonRestoration() {
@@ -2519,6 +2526,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.pendingSigningTransfer = nil
         self.signingAccessRestored = false
         self.signingAccessDisposable.set(nil)
+        self.resumeTransferDisposable.set(nil)
         self.restorationSession?.invalidate()
         self.restorationSession = nil
     }

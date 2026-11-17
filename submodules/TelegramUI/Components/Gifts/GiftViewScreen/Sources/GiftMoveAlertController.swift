@@ -547,7 +547,10 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
             kind: .gift,
             giftSlug: gift.slug
         )
-        return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount)
+        // The alert's network fee estimate may still be running when Move is tapped.
+        return walletContext.whenIdle {
+            return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount)
+        }
         |> mapToSignal { prepared in
             return walletContext.submitTransfer(prepared, stageUpdated: { stage in
                 if stage == .submitted {

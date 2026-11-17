@@ -381,7 +381,10 @@ public final class WalletTransactionItemComponent: Component {
         private let subtitle = ComponentView<Empty>()
         private let date = ComponentView<Empty>()
         private let amount = ComponentView<Empty>()
-        private let amountIcon = ComponentView<Empty>()
+        // Hosts one of two component types; a ComponentView keeps the view of the first component it was given,
+        // so it is replaced whenever the type changes (a pending Gram transfer resolving into a collectible one).
+        private var amountIcon = ComponentView<Empty>()
+        private var amountIconIsGram: Bool?
         private let secondaryAmount = ComponentView<Empty>()
         private let secondaryAmountIcon = ComponentView<Empty>()
         private let secondaryCollectibleIcon = ComponentView<Empty>()
@@ -1145,7 +1148,13 @@ public final class WalletTransactionItemComponent: Component {
                 decimalSeparator: component.dateTimeFormat.decimalSeparator
             )
             let amountIconComponent: AnyComponent<Empty>
-            if !primaryIsCollectible && transaction.currency == .ton {
+            let amountIconIsGram = !primaryIsCollectible && transaction.currency == .ton
+            if let previousAmountIconIsGram = self.amountIconIsGram, previousAmountIconIsGram != amountIconIsGram {
+                self.amountIcon.view?.removeFromSuperview()
+                self.amountIcon = ComponentView<Empty>()
+            }
+            self.amountIconIsGram = amountIconIsGram
+            if amountIconIsGram {
                 amountIconComponent = AnyComponent(WalletTransactionGramIconComponent(
                     isPending: isPending && !component.animatesPendingTransfer,
                     pendingColor: component.theme.list.itemSecondaryTextColor,

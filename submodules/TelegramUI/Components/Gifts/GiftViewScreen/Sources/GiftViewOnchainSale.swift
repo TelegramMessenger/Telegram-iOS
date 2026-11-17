@@ -196,24 +196,25 @@ private func performStarGiftOnchainSaleStep(
         // Every step is resolved by its message hash rather than by an outgoing collectible in the history. A Fragment
         // step never moves the NFT out of the wallet (its lot lives in the NFT itself); a fixed-sale listing does, to
         // the sale contract, but the lot only becomes active once the contract confirms the escrow.
-        let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError>
-        switch payload {
-        case let .telemint(payload):
-            let allowsGasless: Bool
-            if case .buy = step {
-                allowsGasless = payload.gaslessAvailable
-            } else {
-                allowsGasless = false
+        let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError> = walletContext.whenIdle {
+            switch payload {
+            case let .telemint(payload):
+                let allowsGasless: Bool
+                if case .buy = step {
+                    allowsGasless = payload.gaslessAvailable
+                } else {
+                    allowsGasless = false
+                }
+                return walletContext.prepareGiftOnchainSaleTransfer(
+                    collectible: nil,
+                    address: payload.nftAddress,
+                    payload: payload.payload,
+                    amount: payload.amount,
+                    allowsGasless: allowsGasless
+                )
+            case let .fixedSale(sale):
+                return walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
             }
-            prepare = walletContext.prepareGiftOnchainSaleTransfer(
-                collectible: nil,
-                address: payload.nftAddress,
-                payload: payload.payload,
-                amount: payload.amount,
-                allowsGasless: allowsGasless
-            )
-        case let .fixedSale(sale):
-            prepare = walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
         }
         return prepare
         |> mapToSignal { prepared in

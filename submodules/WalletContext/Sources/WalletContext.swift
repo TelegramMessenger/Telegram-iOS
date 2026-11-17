@@ -145,6 +145,19 @@ public final class WalletContext {
         self.output.currentState()
     }
 
+    /// Starts `operation` once no wallet operation is running. The wallet runs one at a time and rejects another with
+    /// `operationInProgress`, and the one running may be none the user started: a screen's fee estimate (which keeps
+    /// the wallet busy until its request returns, also after the screen has closed) or a page of history.
+    public func whenIdle<T, E>(_ operation: @escaping () -> Signal<T, E>) -> Signal<T, E> {
+        return self.state
+        |> filter { $0.activeOperation == nil }
+        |> take(1)
+        |> castError(E.self)
+        |> mapToSignal { _ -> Signal<T, E> in
+            return operation()
+        }
+    }
+
     /// Preparation and submission work, excluding blockchain confirmation.
     public var hasTransferBackgroundTasks: Signal<Bool, NoError> {
         self.output.transferBackgroundTasks.hasTasks

@@ -242,7 +242,9 @@ enum MessageWidgetWalletWindow {
         }
         switch request.call {
         case let .sendTransaction(json, _):
-            let _ = (walletContext.prepareWidgetTransaction(json: json, requester: requester)
+            let _ = (walletContext.whenIdle {
+                return walletContext.prepareWidgetTransaction(json: json, requester: requester)
+            }
             |> deliverOnMainQueue).start(next: { prepared in
                 let screen = MessageWidgetWalletWindowLifetime.attach(end: {
                     walletContext.discardWidgetTransaction(prepared)
@@ -274,7 +276,9 @@ enum MessageWidgetWalletWindow {
                 fail(failure)
             })
         case let .signData(json, _):
-            let _ = (walletContext.prepareWidgetSignData(json: json, requester: requester)
+            let _ = (walletContext.whenIdle {
+                return walletContext.prepareWidgetSignData(json: json, requester: requester)
+            }
             |> deliverOnMainQueue).start(next: { prepared in
                 let screen = MessageWidgetWalletWindowLifetime.attach(end: {
                     finish(.failure(.rejected))

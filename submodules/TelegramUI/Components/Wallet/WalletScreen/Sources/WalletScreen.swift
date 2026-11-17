@@ -2945,6 +2945,12 @@ private final class WalletScreenComponent: Component {
                     self.suppressedCollectibleAddresses.removeAll()
                 }
                 self.suppressedCollectiblesWalletAddress = info.address
+                // A confirmed transfer leaves the pending list before the server's collectibles drop the item: keep it hidden.
+                for pending in state.pendingTransfers where pending.status == .confirmed {
+                    if let address = pending.collectibleAddress {
+                        self.suppressedCollectibleAddresses.insert(address)
+                    }
+                }
                 let collectibles = state.collectibles
                 if let previous = self.walletState?.collectibles,
                    previous.generation == collectibles.generation,
@@ -3467,8 +3473,10 @@ private final class WalletScreenComponent: Component {
                 }
                 serverCollectibles.insert(collectible, at: min(updated.index, serverCollectibles.count))
             }
+            // A collectible on its way out (sent, or moved to the profile's gifts) leaves the list as soon as its transfer is pending.
+            let outgoingCollectibleAddresses = Set((self.walletState?.pendingTransfers ?? []).compactMap(\.collectibleAddress))
             let collectibles = serverCollectibles.filter {
-                !self.suppressedCollectibleAddresses.contains($0.address)
+                !self.suppressedCollectibleAddresses.contains($0.address) && !outgoingCollectibleAddresses.contains($0.address)
             }.map { collectible -> WalletContext.Collectible in
                 let collectible = self.applyingUpdatedGift(collectible)
                 // The user's own lots on sale come first in the first page; they show their price.
