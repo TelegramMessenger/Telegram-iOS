@@ -665,7 +665,7 @@ public final class TelegramMediaFile: Media, Equatable, Codable {
         
         public init(_ wrapped: TelegramCore_TelegramMediaFile, _ _wrappedData: Data) {
             self._wrapped = wrapped
-            self._wrappedData = _wrappedData
+            self._wrappedData = wrapped.__buffer.ownedDataView(count: _wrappedData.count) ?? _wrappedData
             self._wrappedFile = nil
         }
         

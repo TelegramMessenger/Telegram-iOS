@@ -26,8 +26,44 @@ public struct ByteBuffer {
   /// deallocating the memory that was held by (memory: UnsafeMutableRawPointer)
   @usableFromInline
   final class Storage {
+    final class DataOwner: NSData {
+      let memory: UnsafeMutableRawPointer
+      let count: Int
+
+      init(memory: UnsafeMutableRawPointer, count: Int) {
+        self.memory = memory
+        self.count = count
+        super.init()
+      }
+
+      required init?(coder: NSCoder) {
+        return nil
+      }
+
+      override var bytes: UnsafeRawPointer {
+        return UnsafeRawPointer(memory)
+      }
+
+      override var length: Int {
+        return count
+      }
+
+      override func copy(with zone: NSZone? = nil) -> Any {
+        return self
+      }
+
+      deinit {
+        memory.deallocate()
+      }
+    }
+
+    private static let dataViewLock = NSLock()
+
+    var dataOwner: NSData?
+    private var sharedData: Data?
+
     // This storage doesn't own the memory, therefore, we won't deallocate on deinit.
-    private let unowned: Bool
+    private var unowned: Bool
     /// pointer to the start of the buffer object in memory
     var memory: UnsafeMutableRawPointer
     /// Capacity of UInt8 the buffer can hold
@@ -50,8 +86,48 @@ public struct ByteBuffer {
     }
 
     deinit {
-      if !unowned {
+      if !unowned && dataOwner == nil {
         memory.deallocate()
+      }
+    }
+
+    func retain(owner: NSData, originalData: Data) {
+      dataOwner = owner
+      let sharesOriginal = originalData.withUnsafeBytes { $0.baseAddress == UnsafeRawPointer(memory) }
+      sharedData = sharesOriginal ? originalData : Data(referencing: owner)
+    }
+
+    func ownedDataView(offset: Int, count: Int) -> Data? {
+      if unowned {
+        guard let sharedData = sharedData else {
+          return nil
+        }
+        return offset == 0 && count == capacity ? sharedData : sharedData[sharedData.startIndex + offset ..< sharedData.startIndex + offset + count]
+      }
+      Self.dataViewLock.lock()
+      defer { Self.dataViewLock.unlock() }
+      if sharedData == nil {
+        let owner = DataOwner(memory: memory, count: capacity)
+        dataOwner = owner
+        sharedData = Data(referencing: owner)
+      }
+      let sharedData = self.sharedData!
+      if offset == 0 && count == capacity {
+        return sharedData
+      }
+      return sharedData[sharedData.startIndex + offset ..< sharedData.startIndex + offset + count]
+    }
+
+    @usableFromInline
+    @inline(__always)
+    func prepareForMutation(alignment: Int) {
+      if dataOwner != nil {
+        let newMemory = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: max(alignment, MemoryLayout<UInt64>.alignment))
+        newMemory.copyMemory(from: memory, byteCount: capacity)
+        memory = newMemory
+        sharedData = nil
+        dataOwner = nil
+        unowned = false
       }
     }
 
@@ -65,6 +141,7 @@ public struct ByteBuffer {
 
     @usableFromInline
     func initialize(for size: Int) {
+      prepareForMutation(alignment: MemoryLayout<UInt64>.alignment)
       assert(
         !unowned,
         "initalize should NOT be called on a buffer that is built by assumingMemoryBound")
@@ -91,8 +168,13 @@ public struct ByteBuffer {
         newData.advanced(by: capacity &- writerSize),
         memory.advanced(by: currentWritingIndex),
         writerSize)
-      memory.deallocate()
+      if !unowned && dataOwner == nil {
+        memory.deallocate()
+      }
       memory = newData
+      sharedData = nil
+      dataOwner = nil
+      unowned = false
     }
   }
 
@@ -142,15 +224,35 @@ public struct ByteBuffer {
     data: Data,
     allowReadingUnalignedBuffers allowUnalignedBuffers: Bool = false)
   {
-    var b = data
-    _storage = Storage(count: data.count, alignment: alignment)
+    _storage = Storage(count: data.count, alignment: MemoryLayout<UInt64>.alignment)
     _writerSize = _storage.capacity
     allowReadingUnalignedBuffers = allowUnalignedBuffers
-    b.withUnsafeMutableBytes { bufferPointer in
-      _storage.copy(from: bufferPointer.baseAddress!, count: data.count)
+    data.withUnsafeBytes { bufferPointer in
+      if let baseAddress = bufferPointer.baseAddress {
+        _storage.copy(from: baseAddress, count: data.count)
+      }
     }
   }
   #endif
+
+  public init(referencing data: Data) {
+    let owner = data as NSData
+    let memory = owner.bytes
+    guard Int(bitPattern: memory) % MemoryLayout<UInt64>.alignment == 0 else {
+      self.init(data: data)
+      return
+    }
+    self.init(assumingMemoryBound: UnsafeMutableRawPointer(mutating: memory), capacity: data.count)
+    _storage.retain(owner: owner, originalData: data)
+  }
+
+  public func ownedDataView(count: Int? = nil) -> Data? {
+    let count = count ?? Int(size)
+    guard count >= 0 && count <= capacity else {
+      return nil
+    }
+    return _storage.ownedDataView(offset: capacity - count, count: count)
+  }
 
   /// Constructor that creates a Flatbuffer instance with a size
   /// - Parameter:
@@ -352,6 +454,7 @@ public struct ByteBuffer {
     bytes: UnsafeBufferPointer<String.UTF8View.Element>,
     len: Int) -> Bool
   {
+    _storage.prepareForMutation(alignment: alignment)
     memcpy(
       _storage.memory.advanced(by: writerIndex &- len),
       bytes.baseAddress!,
@@ -370,6 +473,7 @@ public struct ByteBuffer {
   ///   - direct: Should take into consideration the capacity of the buffer
   @inline(__always)
   func write<T>(value: T, index: Int, direct: Bool = false) {
+    _storage.prepareForMutation(alignment: alignment)
     var index = index
     if !direct {
       index = _storage.capacity &- index
@@ -392,6 +496,8 @@ public struct ByteBuffer {
   mutating func ensureSpace(size: Int) -> Int {
     if size &+ _writerSize > _storage.capacity {
       _storage.reallocate(size, writerSize: _writerSize, alignment: alignment)
+    } else {
+      _storage.prepareForMutation(alignment: alignment)
     }
     assert(size < FlatBufferMaxSize, "Buffer can't grow beyond 2 Gigabytes")
     return size
@@ -402,6 +508,7 @@ public struct ByteBuffer {
   @usableFromInline
   @inline(__always)
   mutating func pop(_ size: Int) {
+    _storage.prepareForMutation(alignment: alignment)
     assert(
       (_writerSize &- size) > 0,
       "New size should NOT be a negative number")
