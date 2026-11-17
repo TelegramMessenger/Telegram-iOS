@@ -249,7 +249,7 @@ final class ProfileInfoCardView: UIView {
     /// Re-samples the card's colour only (slice 2a: the card moves over the screen-fixed gradient as the page scrolls).
     /// `background(y)` is the card's colour at `y` in this card's coordinates. `transition` animates a change of colours
     /// (the look switch); a scroll's re-sample (immediate) re-aims a running one (`ProfileCardFill`).
-    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate) {
+    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate, writer: ProfileMotionWriter? = nil) {
         let height = self.fill.layer.bounds.height
         let sampleCount = 8
         var sampledColors: [UIColor] = []
@@ -259,7 +259,7 @@ final class ProfileInfoCardView: UIView {
             sampledColors.append(background(fraction * height))
             locations.append(NSNumber(value: Double(fraction)))
         }
-        self.fill.update(colors: sampledColors, locations: locations, transition: transition)
+        self.fill.update(colors: sampledColors, locations: locations, transition: transition, writer: writer)
     }
 
     func rowView(id: String) -> UIView? {

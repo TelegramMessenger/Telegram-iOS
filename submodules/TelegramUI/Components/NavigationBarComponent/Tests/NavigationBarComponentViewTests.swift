@@ -867,6 +867,48 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
     }
 
+    // A pill leaving alone (Edit as a profile's tabs pin) fades in a glass container of its own: UIKit's animated change of
+    // a glass's visibility re-renders the other shapes of its container from light, which lit the back button for the
+    // fade over a coloured profile (K2 2026-11-17). The back capsule's glass stays in the bar's container.
+    func test_inPlaceRemoval_ofALonePill_fadesInAContainerOfItsOwn() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("edit")], transition: .immediate)
+        before.glassMergesShapes = { true }
+        guard let edit = before.rightPillBackgroundContainer(at: 0), let back = before.leftButtonsBackgroundContainer else {
+            XCTFail("no pills")
+            return
+        }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill leaves in place")
+        XCTAssertTrue(edit.isGlassLent, "the leaving pill's glass is in a container of its own")
+        XCTAssertFalse(back.isGlassLent, "the back capsule's glass stays in the bar's")
+        self.settle(view)
+        XCTAssertNil(edit.superview)
+        XCTAssertFalse(back.isGlassLent)
+    }
+
+    // Two pills leaving alone at once (Chats entering Edit mode: the circle and the capsule, 12 pt apart) fade in a
+    // container at the bar's own glass spacing (`GlassBackgroundContainerView()`, 7 pt), as they did in the bar's
+    // container, not at the merge's platter smoothness (12 pt), which would fuse them from the first frame.
+    func test_inPlaceRemoval_ofLonePills_keepsTheBarsGlassSpacing() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: nil, right: self.chatsButtons(), transition: .immediate)
+        before.glassMergesShapes = { true }
+        guard let circle = before.rightPillBackgroundContainer(at: 0), let capsule = before.rightPillBackgroundContainer(at: 1) else {
+            XCTFail("no right platters")
+            return
+        }
+        let view = self.updateBar(bar, back: nil, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertTrue(circle.isGlassLent, "non-vacuity: the circle fades in a container of its own")
+        XCTAssertTrue(capsule.isGlassLent, "non-vacuity: the capsule fades in a container of its own")
+        for slot in [NavigationBarCapsuleSlot.right(0), .right(1)] {
+            XCTAssertEqual(view.inPlaceLentGlassSpacingForTesting(slot: slot) ?? -1.0, GlassBackgroundContainerView().spacing, accuracy: 0.001)
+        }
+        self.settle(view)
+        XCTAssertNil(circle.superview)
+        XCTAssertNil(capsule.superview)
+    }
+
     // A capsule the change removes (the back button entering edit mode) dematerializes, then leaves.
     func test_inPlaceCapsuleRemoval_dematerializes() {
         let bar = ComponentView<Empty>()
@@ -878,7 +920,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         let view = self.updateBar(bar, back: nil, right: [self.fixedButton("edit")], transition: .easeInOut(duration: 0.3))
         XCTAssertTrue(backCapsule.superview === view)
         view.inPlaceTickForTesting(dt: 0.1)
-        XCTAssertGreaterThan(backCapsule.layer.transform.m11, 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .left, container: backCapsule), 1.0)
         for _ in 0 ..< 240 {
             view.inPlaceTickForTesting(dt: 1.0 / 120.0)
         }
@@ -928,8 +970,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)))
         XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(1)))
         view.inPlaceTickForTesting(dt: 0.1)
-        XCTAssertGreaterThan(circle.layer.transform.m11, 1.0)
-        XCTAssertGreaterThan(capsule.layer.transform.m11, 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .right(0), container: circle), 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .right(1), container: capsule), 1.0)
         for _ in 0 ..< 240 {
             view.inPlaceTickForTesting(dt: 1.0 / 120.0)
         }
@@ -1170,6 +1212,16 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(view.detachedRightPressScales.count > 2 ? view.detachedRightPressScales[2] : 1.0, 55.0 / 44.0, accuracy: 0.001)
     }
 
+    /// How much a dematerializing shape has grown: its glass's frame against the capsule's while the glass is lent (laid
+    /// out by frame, untransformed: a pill leaving alone fades in a container of its own), the capsule's transform
+    /// otherwise.
+    private func dematerializeGrowth(_ view: NavigationBarComponent.View, slot: NavigationBarCapsuleSlot, container: UIView) -> CGFloat {
+        if let state = view.inPlaceStateForTesting(slot: slot), let glassFrame = state.glassFrame, state.frame.width > 0.0 {
+            return glassFrame.width / state.frame.width
+        }
+        return container.layer.transform.m11
+    }
+
     private func doneOnly() -> [NavigationBarComponent.Button] {
         return [self.fixedButton("done", tint: .accent)]
     }
@@ -1318,7 +1370,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         let before = self.updateBar(bar, back: .back, right: self.editAndSearch(), transition: .immediate)
         before.glassMergesShapes = { true }
         before.inPlaceReduceMotion = { true }
-        guard let search = before.rightPillBackgroundContainer(at: 1) else {
+        guard let search = before.rightPillBackgroundContainer(at: 1), let edit = before.rightPillBackgroundContainer(at: 0) else {
             XCTFail("no pill")
             return
         }
@@ -1327,7 +1379,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(view.inPlaceStateForTesting(slot: .right(1))?.isMatched, false)
         view.inPlaceTickForTesting(dt: 0.2)
         XCTAssertEqual(view.inPlaceStateForTesting(slot: .right(1))?.frame ?? .zero, frame)
-        XCTAssertFalse(search.isGlassLent)
+        // No merge: Done's glass stays its own (the leaving pill fades alone, in a container of its own).
+        XCTAssertFalse(edit.isGlassLent)
     }
 
     // Review focus 5: the arriving search pill takes a tap at once, while its glass is lent.

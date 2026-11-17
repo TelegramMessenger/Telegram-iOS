@@ -2,6 +2,7 @@ import UIKit
 import AsyncDisplayKit
 import SwiftSignalKit
 import Display
+import CoreList
 import ChatMessageItemImpl
 
 public struct ChatHistoryListViewInsertItem {
@@ -122,6 +123,10 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     //   (`Display/Source/ListViewScroller.swift:22`, and its port in `PhysicsScrollEngine`), so a
     //   recognizer parked on an ancestor is invisible to that scan while still receiving touches.
     var scrollGestureHostView: UIView { get }
+
+    /// The history's scroll engine when it is CoreList's (a profile tab links a top-down history under the page:
+    /// `ScrollFlightLink`); nil for `ListViewImpl`.
+    var scrollEngine: PhysicsScrollEngine? { get }
 
     // MARK: - Members shared with the `ListView` protocol (signatures copied from ListViewProtocol.swift).
     var scrollEnabled: Bool { get set }
@@ -320,6 +325,10 @@ extension ListViewImpl: ChatHistoryListViewBackend {
     }
 
     public var holdsOverscrollActionDuringDrag: Bool { return false }
+
+    public var scrollEngine: PhysicsScrollEngine? {
+        return nil
+    }
 
     public var edgeBumped: ((CGFloat) -> Void)? {
         get { return nil }

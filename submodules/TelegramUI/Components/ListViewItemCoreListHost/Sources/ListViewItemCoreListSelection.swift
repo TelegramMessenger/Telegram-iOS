@@ -30,6 +30,11 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         self.delaysTouchesEnded = false
     }
 
+    /// A lift that selects a row: its item's identity, after the row's node heard `selected()`.
+    /// `ListViewItem.selected(listView:)` is not called (there is no `ListView`), so a host whose items act there (an
+    /// `ItemListPeerItem`'s action) runs the action from here.
+    public var onSelected: ((AnyHashable) -> Void)?
+
     /// Ends a touch's selection without selecting: the list began to drag.
     public func cancel() {
         guard self.touchLocation != nil else {
@@ -92,7 +97,19 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         self.highlightTouchedRow()
         self.endTouch()
         self.state = .ended
+        self.select(row, node: node)
+    }
+
+    private func select(_ row: ListViewItemCoreListView, node: ListViewItemNode) {
         node.selected()
+        self.onSelected?(row.identity)
+    }
+
+    /// A lift's selection of `row` (tests: a `UITouch` cannot be made).
+    func _testSelect(_ row: ListViewItemCoreListView) {
+        if let node = row.itemNode {
+            self.select(row, node: node)
+        }
     }
 
     override public func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {

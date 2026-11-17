@@ -42,10 +42,26 @@ public struct ScrollFlight {
         return (sample.t, sample.velocity * 1000.0)
     }
 
+    /// Where a flight that a stopping edge (`ScrollEdgeBehavior.stop`) stops dead arrives at it: seconds after
+    /// `beginTime` (the exact crossing, not a sample of the 120 Hz grid) and the on-screen velocity there in points
+    /// per second (offset coordinate, repeated-flick multiplier included). Nil for a flight that never reaches one.
+    public var stopArrival: (time: TimeInterval, velocity: CGFloat)? {
+        guard let arrival = self.trajectory.stopArrival else { return nil }
+        return (arrival.t, arrival.velocity * 1000.0)
+    }
+
     /// A trajectory sample's offset in CURRENT list coordinates.
     func offset(atSampleIndex index: Int) -> CGFloat {
         trajectory.samples[index].offset + coordinateShift
     }
+}
+
+/// What a deceleration does at a finite edge it reaches. `.bounce` is `UIScrollView`'s spring past the edge and back
+/// (every list's). `.stop` ends the deceleration dead on the edge, as a `UIScrollView` with `bounces = false` does; a
+/// release that is already past a stopping edge still springs back to it.
+public enum ScrollEdgeBehavior: Equatable {
+    case bounce
+    case stop
 }
 
 /// The seam between `CoreVirtualListView` and its scroll engine (see the file header).

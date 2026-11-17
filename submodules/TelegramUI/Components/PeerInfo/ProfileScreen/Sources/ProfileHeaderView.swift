@@ -24,7 +24,7 @@ final class ProfileHeaderView: UIView {
         var premiumBadge: UIColor
         var levelBackground: UIColor
         var levelForeground: UIColor
-        /// The header's pills ("when?", Balance): their fill, text and the wallet icon's tint.
+        /// The pills ("when?" here, Balance on the page): their fill, text and the wallet icon's tint.
         var pillFill: UIColor
         var pillText: UIColor
         var pillIcon: UIColor
@@ -33,7 +33,6 @@ final class ProfileHeaderView: UIView {
     /// The pills' content, measured by the screen for the layout.
     struct Pills {
         var statusBadge: (text: NSAttributedString, accessibilityLabel: String)?
-        var balance: (content: ProfileHeaderPillView.Content, accessibilityLabel: String)?
     }
 
     /// The overflow's dissolve (F §2.4, Name.swift:55-56).
@@ -185,9 +184,7 @@ final class ProfileHeaderView: UIView {
     /// A forum topic's header: its icon follows the avatar's circle, and the island's suction and soft copy are off
     /// (today's turns the island effect off for a thread, `PeerInfoHeaderNode.swift:2064`).
     private var isTopic = false
-    var onBalanceTap: ((UIView) -> Void)?
     private var statusBadgeView: ProfileHeaderPillView?
-    private var balanceView: ProfileHeaderPillView?
 
     var avatarView: UIView? {
         return self.avatar.view
@@ -233,9 +230,11 @@ final class ProfileHeaderView: UIView {
         return []
     }
 
-    /// The pills, which also fade with the list in the chat's expansion (today's `expansionDecorationViews`).
+    /// The status's pill ("when?"), which also fades with the list in the chat's expansion (today's
+    /// `expansionDecorationViews`). The balance is the page's (`ProfileScreenComponent.balancePillView`): it is not the
+    /// status's, and rides the page as the music island does (the user, 2026-11-16).
     var pillViews: [UIView] {
-        return [self.statusBadgeView as UIView?, self.balanceView as UIView?].compactMap { $0 }
+        return [self.statusBadgeView as UIView?].compactMap { $0 }
     }
 
     override init(frame: CGRect) {
@@ -818,7 +817,7 @@ final class ProfileHeaderView: UIView {
             self.level.view?.isHidden = true
         }
 
-        // The pills: "when?" after the status, Balance under it.
+        // The status's pill: "when?" after the status (the balance under it is the page's).
         if let statusBadge = pills.statusBadge, let frame = layout.statusBadgeFrame {
             let view = self.statusBadgeView ?? {
                 let view = ProfileHeaderPillView()
@@ -836,28 +835,6 @@ final class ProfileHeaderView: UIView {
             self.rest.pillCenters[ObjectIdentifier(view)] = CGPoint(x: frame.midX, y: frame.midY)
         } else if let view = self.statusBadgeView {
             self.statusBadgeView = nil
-            view.removeFromSuperview()
-        }
-        if let balance = pills.balance, let frame = layout.balancePillFrame {
-            let view = self.balanceView ?? {
-                let view = ProfileHeaderPillView()
-                view.action = { [weak self, weak view] in
-                    guard let self, let view else {
-                        return
-                    }
-                    self.onBalanceTap?(view)
-                }
-                self.addSubview(view)
-                self.balanceView = view
-                return view
-            }()
-            view.update(content: balance.content, style: ProfileHeaderPillView.balanceStyle, fill: colors.pillFill, accessibilityLabel: balance.accessibilityLabel, transition: colorTransition)
-            view.transform = .identity
-            view.alpha = 1.0
-            transition.setFrame(view: view, frame: frame)
-            self.rest.pillCenters[ObjectIdentifier(view)] = CGPoint(x: frame.midX, y: frame.midY)
-        } else if let view = self.balanceView {
-            self.balanceView = nil
             view.removeFromSuperview()
         }
     }
@@ -896,8 +873,13 @@ final class ProfileHeaderView: UIView {
     /// `scroll`. Writes only centres, transforms, alphas and the three lent containers' bounds; the caller disables
     /// implicit animations.
     /// `titles`: the name's, the status's and their followers' pose, at `profileTitleScroll` (the photo's shift included).
-    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, photoShift: CGFloat = 0.0) {
-        self.isAtRest = profileHeaderIsAtRest(scroll: scroll, photoShift: photoShift)
+    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, photoShift: CGFloat = 0.0, hidesAvatarForPhoto: Bool? = nil, panePinnedFraction: CGFloat? = nil, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
+        // The state's own values while a bake records this pass at a vertex (plan 3); the stored ones otherwise.
+        let hidesAvatarForPhoto = hidesAvatarForPhoto ?? self.hidesAvatarForPhoto
+        let panePinnedFraction = panePinnedFraction ?? self.panePinnedFraction
+        writer.event {
+            self.isAtRest = profileHeaderIsAtRest(scroll: scroll, photoShift: photoShift)
+        }
         let rest = self.rest
 
         // The avatar, drawn into the island (F §3.7): the circle on screen, the 120 pt avatar scaled into it, its soft
@@ -906,95 +888,99 @@ final class ProfileHeaderView: UIView {
         let radius = max(0.0, collapse.avatarRadius)
         let avatarScale = restRadius > 0.0 ? radius / restRadius : 1.0
         let avatarTransform = CGAffineTransform(scaleX: avatarScale, y: avatarScale)
-        self.avatarContainer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: radius * 2.0, height: radius * 2.0))
-        self.avatarContainer.center = CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + scroll)
-        self.avatarContainer.isHidden = radius < 0.01 || self.hidesAvatarForPhoto || self.hidesAvatarForStories
-        // The long press only where the tap would be taken: unscrolled, the round avatar shown.
-        self.avatarContainer.isGestureEnabled = self.avatarHasMenu && self.avatarTakesTaps && !self.hidesAvatarForPhoto && !self.hidesAvatarForStories
+        writer.bounds(self.avatarContainer, CGRect(origin: CGPoint(), size: CGSize(width: radius * 2.0, height: radius * 2.0)))
+        writer.center(self.avatarContainer, CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + scroll))
+        writer.hidden(self.avatarContainer, radius < 0.01 || hidesAvatarForPhoto || self.hidesAvatarForStories)
+        writer.event {
+            // The long press only where the tap would be taken: unscrolled, the round avatar shown.
+            self.avatarContainer.isGestureEnabled = self.avatarHasMenu && self.avatarTakesTaps && !hidesAvatarForPhoto && !self.hidesAvatarForStories
+        }
         // With a story ring the photo sits inside it, smaller.
         let contentTransform = avatarTransform.scaledBy(x: self.storyRingScale, y: self.storyRingScale)
         if let avatarView = self.avatar.view {
-            avatarView.center = CGPoint(x: radius, y: radius)
-            avatarView.transform = contentTransform
+            writer.center(avatarView, CGPoint(x: radius, y: radius))
+            writer.transform(avatarView, contentTransform)
         }
         if let uploadView = self.avatarUploadView {
-            uploadView.center = CGPoint(x: radius, y: radius)
-            uploadView.transform = contentTransform
+            writer.center(uploadView, CGPoint(x: radius, y: radius))
+            writer.transform(uploadView, contentTransform)
         }
         if let ringView = self.storyRingView?.view {
-            ringView.center = CGPoint(x: radius, y: radius)
-            ringView.transform = avatarTransform
+            writer.center(ringView, CGPoint(x: radius, y: radius))
+            writer.transform(ringView, avatarTransform)
         }
         // A topic's icon rides the circle as the avatar does (review I2).
         if let iconView = self.topicIcon?.view {
-            iconView.bounds = CGRect(origin: CGPoint(), size: rest.avatarFrame.size)
-            iconView.center = CGPoint(x: radius, y: radius)
-            iconView.transform = avatarTransform
+            writer.bounds(iconView, CGRect(origin: CGPoint(), size: rest.avatarFrame.size))
+            writer.center(iconView, CGPoint(x: radius, y: radius))
+            writer.transform(iconView, avatarTransform)
         }
         let softCopyAlpha = self.isTopic ? 0.0 : collapse.softCopyAlpha
         if softCopyAlpha > 0.0 && !self.softCopyIsValid {
+            // Preparation, not a pose: a bake that reaches the soft copy renders it once, before it shows.
             self.renderSoftCopy()
         }
-        self.softCopyView.center = CGPoint(x: radius, y: radius)
-        self.softCopyView.transform = contentTransform
-        self.softCopyView.alpha = softCopyAlpha
-        if let island = self.restGeometry?.island, collapse.suctionAlpha > 0.0, !self.isTopic {
-            // One fixed, pixel-aligned frame per layout (the layer keeps its size and allocation); only the parameters
-            // follow the scroll.
-            let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
-            self.suctionView.isHidden = false
-            let frame = area.offsetBy(dx: 0.0, dy: scroll)
-            if self.suctionView.frame != frame {
-                self.suctionView.frame = frame
+        writer.center(self.softCopyView, CGPoint(x: radius, y: radius))
+        writer.transform(self.softCopyView, contentTransform)
+        writer.alpha(self.softCopyView, softCopyAlpha)
+        // The island suction is drawn by Metal on the main thread (deferred to a later project, the user's goal of
+        // 2026-11-16): its view, frame and parameters follow the page per tick, as one.
+        writer.event {
+            if let island = self.restGeometry?.island, collapse.suctionAlpha > 0.0, !self.isTopic, !self.hidesTitleForSearch {
+                // One fixed, pixel-aligned frame per layout (the layer keeps its size and allocation); only the
+                // parameters follow the scroll.
+                let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
+                self.suctionView.isHidden = false
+                let frame = area.offsetBy(dx: 0.0, dy: scroll)
+                if self.suctionView.frame != frame {
+                    self.suctionView.frame = frame
+                }
+                self.suctionView.alpha = collapse.suctionAlpha * self.suctionVisibility
+                let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
+                let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
+                self.suctionView.update(
+                    island: island.offsetBy(dx: -area.minX, dy: -area.minY),
+                    avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
+                    avatarRadius: suctionRadius,
+                    // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
+                    avatarCornerRadius: suctionRadius * 2.0 * self.avatarCornerFraction,
+                    softness: collapse.bridgeSoftness,
+                    darkening: collapse.darkening,
+                    islandShade: collapse.islandShade
+                )
+            } else {
+                self.suctionView.isHidden = true
             }
-            self.suctionView.alpha = collapse.suctionAlpha * self.suctionVisibility
-            let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
-            let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
-            self.suctionView.update(
-                island: island.offsetBy(dx: -area.minX, dy: -area.minY),
-                avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
-                avatarRadius: suctionRadius,
-                // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
-                avatarCornerRadius: suctionRadius * 2.0 * self.avatarCornerFraction,
-                softness: collapse.bridgeSoftness,
-                darkening: collapse.darkening,
-                islandShade: collapse.islandShade
-            )
-        } else {
-            self.suctionView.isHidden = true
+            // The level badge stops taking taps once the page has scrolled 30 pt (ProfileApp.swift:587).
+            self.level.view?.isUserInteractionEnabled = titles.isLevelTappable
         }
-        // The level badge stops taking taps once the page has scrolled 30 pt (ProfileApp.swift:587).
-        self.level.view?.isUserInteractionEnabled = titles.isLevelTappable
 
         // The name becomes the bar's title (F §3.7): it rides the page until it reaches the chat pill's name line, and
         // shrinks over the last 36 pt; its marks ride it. A block that cannot scale into the title crossfades into the
         // one-line title.
         let searchAlpha: CGFloat = self.hidesTitleForSearch ? 0.0 : 1.0
-        if self.hidesTitleForSearch {
-            self.suctionView.isHidden = true
-        }
         let nameRest = rest.nameFrame
         let nameRestCenter = CGPoint(x: nameRest.midX, y: nameRest.midY)
         let nameScale = titles.nameScale
         let nameSize = CGSize(width: nameRest.width * nameScale, height: nameRest.height * nameScale)
-        self.nameContainer.bounds = CGRect(origin: CGPoint(), size: nameSize)
+        writer.bounds(self.nameContainer, CGRect(origin: CGPoint(), size: nameSize))
         // The expanded photo moves the titles down with the content (`ProfilePhotoPose.contentShift`).
-        self.nameContainer.center = CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + scroll)
-        self.nameContainer.alpha = searchAlpha
-        self.nameContent.center = CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0)
-        self.nameContent.transform = CGAffineTransform(scaleX: nameScale, y: nameScale)
-        self.nameContent.alpha = titles.nameBlockAlpha
-        self.titleLineLabel.center = CGPoint(x: rest.bandMidX - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0)
-        self.titleLineLabel.transform = CGAffineTransform(scaleX: titles.titleLineScale, y: titles.titleLineScale)
-        self.titleLineLabel.alpha = titles.titleLineAlpha
+        writer.center(self.nameContainer, CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + scroll))
+        writer.alpha(self.nameContainer, searchAlpha)
+        writer.center(self.nameContent, CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0))
+        writer.transform(self.nameContent, CGAffineTransform(scaleX: nameScale, y: nameScale))
+        writer.alpha(self.nameContent, titles.nameBlockAlpha)
+        writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
+        writer.transform(self.titleLineLabel, CGAffineTransform(scaleX: titles.titleLineScale, y: titles.titleLineScale))
+        writer.alpha(self.titleLineLabel, titles.titleLineAlpha)
         for view in [self.verificationMark.view, self.statusMark.view, self.badge.view] {
             guard let view, let markRest = rest.markCenters[ObjectIdentifier(view)] else {
                 continue
             }
             let center = profileFollowerCenter(rest: markRest, anchorRest: nameRestCenter, anchor: titles.nameCenter, scale: nameScale)
-            view.center = CGPoint(x: center.x, y: center.y + scroll)
-            view.transform = CGAffineTransform(scaleX: nameScale, y: nameScale)
-            view.alpha = titles.nameBlockAlpha * searchAlpha
+            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.transform(view, CGAffineTransform(scaleX: nameScale, y: nameScale))
+            writer.alpha(view, titles.nameBlockAlpha * searchAlpha)
         }
 
         // The status follows with the title's gap and shrinks to the chat pill's 11 pt; the level and the pills ride it
@@ -1003,49 +989,62 @@ final class ProfileHeaderView: UIView {
         let statusRestCenter = CGPoint(x: statusRest.midX, y: statusRest.midY)
         let statusScale = titles.statusScale
         let statusSize = CGSize(width: statusRest.width * statusScale, height: statusRest.height * statusScale)
-        self.statusContainer.bounds = CGRect(origin: CGPoint(), size: statusSize)
+        writer.bounds(self.statusContainer, CGRect(origin: CGPoint(), size: statusSize))
         // A topic's text sits 6 pt left of its centred pill, at rest (today's `:1843`, review I2).
         let topicShift: CGFloat = self.statusPill != nil ? -6.0 * max(0.0, 1.0 - titles.titleFraction) : 0.0
-        self.statusContainer.center = CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + scroll)
-        self.statusContainer.alpha = searchAlpha
-        self.statusLabel.center = CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0)
-        self.statusLabel.transform = CGAffineTransform(scaleX: statusScale, y: statusScale)
+        writer.center(self.statusContainer, CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + scroll))
+        writer.alpha(self.statusContainer, searchAlpha)
+        writer.center(self.statusLabel, CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0))
+        writer.transform(self.statusLabel, CGAffineTransform(scaleX: statusScale, y: statusScale))
         // Once the tabs pin, the open tab's status replaces the status (today's: a different text crossfades rising 5 pt,
         // the same text swaps when pinned).
-        let fade = profilePaneStatusFade(statusText: self.statusTextForFade, paneStatusText: self.paneStatusText, pinnedFraction: self.panePinnedFraction, isSearching: self.hidesTitleForSearch)
-        self.statusLabel.alpha = fade.statusAlpha
-        // A topic's pill reads the title itself: the label is not a second element (review M1).
-        self.statusLabel.accessibilityElementsHidden = fade.statusAlpha < 0.5 || self.statusPill != nil
+        let fade = profilePaneStatusFade(statusText: self.statusTextForFade, paneStatusText: self.paneStatusText, pinnedFraction: panePinnedFraction, isSearching: self.hidesTitleForSearch)
+        writer.event {
+            // A topic's pill reads the title itself: the label is not a second element (review M1).
+            self.statusLabel.accessibilityElementsHidden = fade.statusAlpha < 0.5 || self.statusPill != nil
+        }
         if let pill = self.statusPill {
             // The pill rides the status: its scale, its fade, the text 6 pt left of its centre.
-            pill.center = CGPoint(x: statusSize.width / 2.0 + 6.0 * statusScale, y: statusSize.height / 2.0)
-            pill.transform = CGAffineTransform(scaleX: statusScale, y: statusScale)
-            self.lastStatusFadeAlpha = fade.statusAlpha
-            self.lastTitleFraction = titles.titleFraction
-            self.applyStatusPillAlpha()
+            writer.center(pill, CGPoint(x: statusSize.width / 2.0 + 6.0 * statusScale, y: statusSize.height / 2.0))
+            writer.transform(pill, CGAffineTransform(scaleX: statusScale, y: statusScale))
+            writer.event {
+                // Kept for the pill's press, which re-applies the fades (`applyStatusPillAlpha`).
+                self.lastStatusFadeAlpha = fade.statusAlpha
+                self.lastTitleFraction = titles.titleFraction
+            }
+            writer.alpha(pill, fade.statusAlpha * max(0.0, 1.0 - titles.titleFraction) * self.statusPressAlpha)
+            writer.alpha(self.statusLabel, fade.statusAlpha * self.statusPressAlpha)
+        } else {
+            writer.alpha(self.statusLabel, fade.statusAlpha)
         }
-        self.paneStatusLabel.center = CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0 + fade.paneStatusOffset)
-        self.paneStatusLabel.transform = CGAffineTransform(scaleX: statusScale, y: statusScale)
-        self.paneStatusLabel.alpha = fade.paneStatusAlpha
-        self.paneStatusLabel.accessibilityElementsHidden = fade.paneStatusAlpha < 0.5
+        writer.center(self.paneStatusLabel, CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0 + fade.paneStatusOffset))
+        writer.transform(self.paneStatusLabel, CGAffineTransform(scaleX: statusScale, y: statusScale))
+        writer.alpha(self.paneStatusLabel, fade.paneStatusAlpha)
+        writer.event {
+            self.paneStatusLabel.accessibilityElementsHidden = fade.paneStatusAlpha < 0.5
+        }
         if let levelView = self.level.view, let levelRest = rest.levelCenter {
             let center = profileFollowerCenter(rest: levelRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            levelView.center = CGPoint(x: center.x, y: center.y + scroll)
+            writer.center(levelView, CGPoint(x: center.x, y: center.y + scroll))
             let levelScale = rest.levelBaseScale * statusScale * ProfileCurve.mix(0.5, 1.0, titles.levelFraction)
-            levelView.transform = CGAffineTransform(scaleX: levelScale, y: levelScale)
-            levelView.alpha = titles.levelFraction * searchAlpha
-            levelView.accessibilityElementsHidden = titles.levelFraction < 0.5
+            writer.transform(levelView, CGAffineTransform(scaleX: levelScale, y: levelScale))
+            writer.alpha(levelView, titles.levelFraction * searchAlpha)
+            writer.event {
+                levelView.accessibilityElementsHidden = titles.levelFraction < 0.5
+            }
         }
         for view in self.pillViews {
             guard let pillRest = rest.pillCenters[ObjectIdentifier(view)] else {
                 continue
             }
             let center = profileFollowerCenter(rest: pillRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            view.center = CGPoint(x: center.x, y: center.y + scroll)
-            view.transform = CGAffineTransform(scaleX: statusScale, y: statusScale)
-            view.alpha = titles.pillsAlpha * searchAlpha
-            view.accessibilityElementsHidden = titles.pillsAlpha < 0.5
-            view.isUserInteractionEnabled = titles.pillsAlpha >= 0.5
+            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.transform(view, CGAffineTransform(scaleX: statusScale, y: statusScale))
+            writer.alpha(view, titles.pillsAlpha * searchAlpha)
+            writer.event {
+                view.accessibilityElementsHidden = titles.pillsAlpha < 0.5
+                view.isUserInteractionEnabled = titles.pillsAlpha >= 0.5
+            }
         }
     }
 
@@ -1127,7 +1126,9 @@ final class ProfileHeaderView: UIView {
         let previousKey = self.paneStatusKey
         self.paneStatusKey = status?.key
         self.paneStatusText = status?.text
-        if let previousKey, let currentKey = status?.key, previousKey != currentKey, self.paneStatusLabel.alpha > 0.0 {
+        // As shown, not the model: a bake parks it at its motion's destination.
+        let shownAlpha = self.paneStatusLabel.layer.presentation()?.opacity ?? Float(self.paneStatusLabel.alpha)
+        if let previousKey, let currentKey = status?.key, previousKey != currentKey, shownAlpha > 0.0 {
             let direction: CGFloat
             if let previousIndex, let currentIndex {
                 direction = previousIndex > currentIndex ? 1.0 : -1.0

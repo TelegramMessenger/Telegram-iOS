@@ -341,10 +341,13 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    /// The page's scroll waits for the seek to fail (it fails at once on a vertical drag): otherwise the scroll view's own
-    /// pan takes a sideways drag too.
+    /// The page's pan (`ProfilePageScroller.panGestureRecognizer`), set by the page.
+    weak var pagePanGestureRecognizer: UIGestureRecognizer?
+
+    /// The page's scroll waits for the seek to fail (it fails at once on a vertical drag): otherwise the page's own pan
+    /// takes a sideways drag too. (CoreList's engine allows this: its pan is the one made to wait.)
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer is UIPanGestureRecognizer, otherGestureRecognizer is UIPanGestureRecognizer, otherGestureRecognizer.view is UIScrollView {
+        if gestureRecognizer is UIPanGestureRecognizer, let pagePan = self.pagePanGestureRecognizer, otherGestureRecognizer === pagePan {
             return true
         }
         return false

@@ -11,6 +11,7 @@ import TelegramUIPreferences
 import AppBundle
 import PeerInfoPaneNode
 import ContextUI
+import CoreList
 
 private final class SearchNavigationContentNode: ASDisplayNode, PeerInfoPanelNodeNavigationContentNode {
     private struct Params: Equatable {
@@ -150,6 +151,18 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
     }
     public var externalDataUpdated: ((ContainedViewLayoutTransition) -> Void)?
 
+    /// The page pins its tabs (a jump in the history while the page is below the pin).
+    public var expandIfNeeded: (() -> Void)?
+
+    /// The history's engine, which the profile links under its page (the history on CoreList's backend); nil while the
+    /// chat holds the history's scrolling (a poll's add-option field is focused), so the page unlinks it and scrolls alone.
+    public var scrollEngine: PhysicsScrollEngine? {
+        if self.chatController.historyScrollIsHeld {
+            return nil
+        }
+        return self.chatController.historyScrollEngine
+    }
+
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
         
@@ -208,6 +221,16 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
         self.addSubnode(self.chatController.displayNode)
         self.chatController.displayNode.clipsToBounds = true
         
+        self.chatController.embeddedHistoryWillJump = { [weak self] in
+            self?.expandIfNeeded?()
+        }
+        self.chatController.historyScrollIsHeldUpdated = { [weak self] in
+            // After the chat's state update: the page re-links (or unlinks) the history on its next update.
+            DispatchQueue.main.async {
+                self?.externalDataUpdated?(.immediate)
+            }
+        }
+
         self.chatController.stateUpdated = { [weak self] transition in
             guard let self else {
                 return
@@ -258,10 +281,8 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
     public func updateHiddenMedia() {
     }
     
+    /// No velocity hand-off: the history is on the page's scroll chain, whose motion carries over by itself.
     public func transferVelocity(_ velocity: CGFloat) {
-        if velocity > 0.0 {
-            self.chatController.transferScrollingVelocity(velocity)
-        }
     }
     
     public func cancelPreviewGestures() {

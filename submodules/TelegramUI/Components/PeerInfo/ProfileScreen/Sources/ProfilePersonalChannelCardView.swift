@@ -181,7 +181,7 @@ final class ProfilePersonalChannelCardView: UIView, UIGestureRecognizerDelegate 
 
     /// Re-samples the card's colour only (slice 2a: the card moves over the screen-fixed gradient as the page scrolls); a
     /// scroll's re-sample (immediate) re-aims a running switch (`ProfileCardFill`).
-    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate) {
+    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate, writer: ProfileMotionWriter? = nil) {
         let cardSize = self.fill.layer.bounds.size
         let sampleCount = 4
         var colors: [UIColor] = []
@@ -191,7 +191,7 @@ final class ProfilePersonalChannelCardView: UIView, UIGestureRecognizerDelegate 
             colors.append(background(self.titleHeight + fraction * cardSize.height))
             locations.append(NSNumber(value: Double(fraction)))
         }
-        self.fill.update(colors: colors, locations: locations, transition: transition)
+        self.fill.update(colors: colors, locations: locations, transition: transition, writer: writer)
     }
 
     /// VoiceOver's activation opens the channel, as a tap on the card does.
