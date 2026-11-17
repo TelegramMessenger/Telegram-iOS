@@ -1226,6 +1226,7 @@ extension WalletContext.ActiveOperation {
     }
 }
 
+@available(macOS 10.15, *)
 public extension WalletOnchainGiftAction {
     /// Which way the gift itself moved; nil when it stayed put (an offer being placed or refunded).
     /// A lot bought from this wallet's sale: the server reports the purchase (`buy`) to both sides, and the seller's
