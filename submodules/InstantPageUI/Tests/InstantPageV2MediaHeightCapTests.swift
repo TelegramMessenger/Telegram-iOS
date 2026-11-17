@@ -1,13 +1,14 @@
 import XCTest
 import UIKit
 import Display
+import MosaicLayout
 @testable import InstantPageUI
 
 /// How tall a rich message's media may be (issue #270). A carousel or a single photo is as wide as the page, and its
 /// height was capped only by that width: in a channel on an iPad, where the bubble spans the chat, a portrait carousel
 /// filled the whole chat height and pushed its caption off screen. A chat host now also passes the height a photo
 /// message may take (`ChatMessageItemLayoutConstants.image.maxDimensions.height`), and the media keeps the page's width,
-/// its picture aspect-fit inside, or for a collage its rows squeezed. `layoutInstantPageV2` itself needs
+/// its picture aspect-fit inside; a collage too tall for it shrinks and is centred. `layoutInstantPageV2` itself needs
 /// `PresentationStrings`, which a test process cannot build, so these pin the helpers the layout sizes media with.
 final class InstantPageV2MediaHeightCapTests: XCTestCase {
     private let portrait = CGSize(width: 1080.0, height: 1350.0)
@@ -74,48 +75,49 @@ final class InstantPageV2MediaHeightCapTests: XCTestCase {
         XCTAssertEqual(frame.height, floor(self.portrait.height * 728.0 / self.portrait.width))
     }
 
-    // A collage of a tall portrait on the left and two photos stacked on the right, as the mosaic lays it out in a wide
-    // channel bubble: squeezed to the limit, it keeps its width, its columns and its 1pt gaps.
-    func testCollageIsSqueezedToTheLimitKeepingWidthAndGaps() {
-        let frames = [
-            CGRect(x: 0.0, y: 0.0, width: 400.0, height: 700.0),
-            CGRect(x: 401.0, y: 0.0, width: 327.0, height: 349.0),
-            CGRect(x: 401.0, y: 350.0, width: 327.0, height: 350.0)
-        ]
-        let (capped, size) = instantPageV2HeightCappedMosaic(frames: frames, size: CGSize(width: 728.0, height: 700.0), heightCap: 440.0, spacing: 1.0)
-        XCTAssertEqual(size, CGSize(width: 728.0, height: 440.0))
-        XCTAssertEqual(capped.map(\.minX), frames.map(\.minX))
-        XCTAssertEqual(capped.map(\.width), frames.map(\.width))
-        XCTAssertEqual(capped[0].minY, 0.0)
-        XCTAssertEqual(capped[0].maxY, 440.0)
-        XCTAssertEqual(capped[1].minY, 0.0)
-        XCTAssertEqual(capped[2].minY - capped[1].maxY, 1.0)
-        XCTAssertEqual(capped[2].maxY, 440.0)
-        // The rows keep their proportions.
-        XCTAssertEqual(capped[1].height / capped[2].height, frames[1].height / frames[2].height, accuracy: 0.02)
+    // Seven portraits: past four items the mosaic engine sizes rows from the width alone, so on a phone the collage is
+    // taller than wide. A page no wider than the limit is never touched.
+    func testTallPhoneCollageIsUnchanged() {
+        let sizes = Array(repeating: CGSize(width: 1080.0, height: 1350.0), count: 7)
+        let (_, naturalSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: 349.0, height: 349.0), itemSizes: sizes)
+        XCTAssertGreaterThan(naturalSize.height, 380.0)
+
+        let collage = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 349.0, maxMediaHeight: 380.0)
+        let unlimited = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 349.0, maxMediaHeight: nil)
+        XCTAssertEqual(collage.size, unlimited.size)
+        XCTAssertEqual(collage.cells.map({ $0.0 }), unlimited.cells.map({ $0.0 }))
+        XCTAssertEqual(collage.offsetX, 0.0)
     }
 
-    func testStackedCollageKeepsItsGap() {
-        let frames = [
-            CGRect(x: 0.0, y: 0.0, width: 728.0, height: 409.0),
-            CGRect(x: 0.0, y: 410.0, width: 728.0, height: 409.0)
-        ]
-        let (capped, size) = instantPageV2HeightCappedMosaic(frames: frames, size: CGSize(width: 728.0, height: 819.0), heightCap: 440.0, spacing: 1.0)
-        XCTAssertEqual(size.height, 440.0)
-        XCTAssertEqual(capped[0].minY, 0.0)
-        XCTAssertEqual(capped[1].minY - capped[0].maxY, 1.0)
-        XCTAssertEqual(capped[1].maxY, 440.0)
+    // A portrait beside two stacked photos in a wide channel bubble: the album is laid out again a photo's height tall
+    // and centred.
+    func testWideCollageShrinksToTheLimitAndIsCentred() {
+        let sizes = [self.portrait, self.landscape, self.landscape]
+        let unlimited = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 728.0, maxMediaHeight: nil)
+        XCTAssertGreaterThan(unlimited.size.height, 440.0)
+
+        let collage = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 728.0, maxMediaHeight: 440.0)
+        XCTAssertLessThanOrEqual(collage.size.height, 440.0)
+        XCTAssertLessThan(collage.size.width, 728.0)
+        XCTAssertEqual(collage.offsetX, floor((728.0 - collage.size.width) / 2.0))
+        // Same arrangement, only smaller.
+        XCTAssertEqual(collage.cells.map({ $0.1 }), unlimited.cells.map({ $0.1 }))
     }
 
-    // On a phone the mosaic is never taller than its width, which is below the limit there.
-    func testCollageUnderTheLimitIsUnchanged() {
-        let frames = [
-            CGRect(x: 0.0, y: 0.0, width: 170.0, height: 340.0),
-            CGRect(x: 171.0, y: 0.0, width: 169.0, height: 340.0)
-        ]
-        let size = CGSize(width: 340.0, height: 340.0)
-        let (capped, cappedSize) = instantPageV2HeightCappedMosaic(frames: frames, size: size, heightCap: instantPageV2MediaHeightCap(availableWidth: 340.0, maxMediaHeight: 380.0), spacing: 1.0)
-        XCTAssertEqual(capped, frames)
-        XCTAssertEqual(cappedSize, size)
+    // A mosaic that already fits, however wide the page, keeps the page's width: two squares side by side.
+    func testShortWideCollageIsUnchanged() {
+        let sizes = [CGSize(width: 1080.0, height: 1080.0), CGSize(width: 1080.0, height: 1080.0)]
+        let collage = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 728.0, maxMediaHeight: 440.0)
+        let unlimited = instantPageV2CollageMosaic(itemSizes: sizes, boundingWidth: 728.0, maxMediaHeight: nil)
+        XCTAssertLessThanOrEqual(unlimited.size.height, 440.0)
+        XCTAssertEqual(collage.size, unlimited.size)
+        XCTAssertEqual(collage.offsetX, 0.0)
+    }
+
+    // Never below an album as wide as a photo may be: seven portraits on an iPad shrink to 440pt wide, not 440pt tall.
+    func testManyItemCollageStopsAtAPhotoWideAlbum() {
+        XCTAssertEqual(instantPageV2CollageScale(mosaicSize: CGSize(width: 728.0, height: 1212.0), maxMediaHeight: 440.0), 440.0 / 728.0)
+        XCTAssertEqual(instantPageV2CollageScale(mosaicSize: CGSize(width: 349.0, height: 583.0), maxMediaHeight: 380.0), 1.0)
+        XCTAssertEqual(instantPageV2CollageScale(mosaicSize: CGSize(width: 728.0, height: 300.0), maxMediaHeight: 440.0), 1.0)
     }
 }

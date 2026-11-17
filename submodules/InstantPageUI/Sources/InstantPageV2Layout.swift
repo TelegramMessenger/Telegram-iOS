@@ -2598,21 +2598,32 @@ func instantPageV2SlideshowHeight(mediaSizes: [CGSize], boundingWidth: CGFloat, 
     return height
 }
 
-/// A collage's mosaic squeezed to `heightCap`. Every row edge moves in proportion while the gaps between cells keep
-/// `spacing`, so the mosaic keeps its width and its (aspect-fill) cells crop a little more. Unchanged when it fits.
-func instantPageV2HeightCappedMosaic(frames: [CGRect], size: CGSize, heightCap: CGFloat, spacing: CGFloat) -> (frames: [CGRect], size: CGSize) {
-    guard size.height > heightCap, heightCap > 0.0 else {
-        return (frames, size)
+/// The scale a collage's mosaic is drawn at under a host's media height limit. It shrinks just enough to keep within
+/// the limit, but never below an album as wide as a photo may be (`maxMediaHeight` wide, as the chat's own albums are
+/// bounded), and never grows. A mosaic no wider than the limit (a phone in portrait) is never scaled, however tall: for
+/// five items or more the mosaic engine sizes rows from the width alone.
+func instantPageV2CollageScale(mosaicSize: CGSize, maxMediaHeight: CGFloat) -> CGFloat {
+    guard mosaicSize.width > 0.0, mosaicSize.height > 0.0 else {
+        return 1.0
     }
-    // A cell's slot runs from its top to the top of the cell under it, its gap included. Cells in different columns
-    // share those edges, and a shared edge maps to one point, so every gap stays `spacing` wide.
-    let scale = (heightCap + spacing) / (size.height + spacing)
-    let cappedFrames = frames.map { frame -> CGRect in
-        let top = floorToScreenPixels(frame.minY * scale)
-        let bottom = frame.maxY >= size.height - 0.5 ? heightCap : floorToScreenPixels((frame.maxY + spacing) * scale) - spacing
-        return CGRect(x: frame.minX, y: top, width: frame.width, height: max(0.0, bottom - top))
+    return min(1.0, max(maxMediaHeight / mosaicSize.height, maxMediaHeight / mosaicSize.width))
+}
+
+/// A collage's cells in a page `boundingWidth` wide: the album mosaic over the page's width (V1's), or, when a host's
+/// media height limit makes it smaller (`instantPageV2CollageScale`), the mosaic laid out again at that width and
+/// centred, so its cells keep their crop and its gaps their 1pt, as the RichText editor's `MosaicCellFrames` fits one.
+func instantPageV2CollageMosaic(itemSizes: [CGSize], boundingWidth: CGFloat, maxMediaHeight: CGFloat?) -> (cells: [(CGRect, MosaicItemPosition)], size: CGSize, offsetX: CGFloat) {
+    let (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes)
+    guard let maxMediaHeight else {
+        return (mosaic, mosaicSize, 0.0)
     }
-    return (cappedFrames, CGSize(width: size.width, height: heightCap))
+    let scale = instantPageV2CollageScale(mosaicSize: mosaicSize, maxMediaHeight: maxMediaHeight)
+    if scale >= 1.0 {
+        return (mosaic, mosaicSize, 0.0)
+    }
+    let width = floor(mosaicSize.width * scale)
+    let (scaledMosaic, scaledSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: width, height: width), itemSizes: itemSizes)
+    return (scaledMosaic, scaledSize, floor((boundingWidth - scaledSize.width) / 2.0))
 }
 
 // Computes the laid-out frame for a block-media item.
@@ -2768,16 +2779,8 @@ private func layoutCollage(
         }
     }
 
-    // 2. Mosaic geometry — the same engine V1 uses. A host's media height limit squeezes it vertically rather than
-    // laying it out at a lower height, which can leave the mosaic narrower than the page.
-    let mosaicSpacing: CGFloat = 1.0
-    var (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes, spacing: mosaicSpacing)
-    if let maxMediaHeight = context.maxMediaHeight {
-        let heightCap = instantPageV2MediaHeightCap(availableWidth: boundingWidth, maxMediaHeight: maxMediaHeight)
-        let capped = instantPageV2HeightCappedMosaic(frames: mosaic.map({ $0.0 }), size: mosaicSize, heightCap: heightCap, spacing: mosaicSpacing)
-        mosaic = zip(capped.frames, mosaic).map { ($0, $1.1) }
-        mosaicSize = capped.size
-    }
+    // 2. Mosaic geometry — the same engine V1 uses, made smaller and centred under a host's media height limit.
+    let (mosaic, mosaicSize, mosaicOffsetX) = instantPageV2CollageMosaic(itemSizes: itemSizes, boundingWidth: boundingWidth, maxMediaHeight: context.maxMediaHeight)
 
     // 3. One typed media item per resolvable cell, at its mosaic frame.
     var result: [InstantPageV2LaidOutItem] = []
@@ -2788,9 +2791,9 @@ private func layoutCollage(
         // With no rounded container around the page, the collage is rounded like an album in the chat: its outline as
         // much as any other media block, the corners between its cells square, nothing bleeding past the right edge.
         let cellRoundedCorners = instantPageV2CollageCellRoundedCorners(top: position.contains(.top), bottom: position.contains(.bottom), left: position.contains(.left), right: position.contains(.right))
-        // Right-edge cells bleed 4pt so the bubble's rounded clip leaves no trailing sliver.
-        var frame = cellFrame
-        if position.contains(.right) && context.containerStyle.mediaBleeds {
+        // Right-edge cells bleed 4pt so the bubble's rounded clip leaves no trailing sliver; a centred mosaic is clear of it.
+        var frame = cellFrame.offsetBy(dx: mosaicOffsetX, dy: 0.0)
+        if position.contains(.right) && context.containerStyle.mediaBleeds && mosaicOffsetX == 0.0 {
             frame.size.width += instantPageV2MediaEdgeBleed
         }
         switch block {
