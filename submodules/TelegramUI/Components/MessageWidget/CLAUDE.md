@@ -179,12 +179,19 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   makes it again; state reaches the running widget (`update(state:publicDataHash:)`). Its renderer ceiling is
   `WidgetTreeRenderer.pageMaximumHeight` (4000), and it draws all of its tiles as a bubble does, up to ~60 MB for a full
   page at 3x. Storage is keyed by (account, bot) (`MessageWidgetStorageStore.Key.Owner.botProfile`), one preference entry
-  per bot (`messageWidgetBotProfileStorage(botId:)`) with an index for Clear Cache. Polling of the bot's shared state
-  (`requestBotProfileWidgetPublicData`) runs in the page while the widget wants it. A widget that fails to start or stops
-  leaves the normal profile for that payload. Touches: a sideways drag the press claims fails the back swipe and the
-  page's scroll (`ProfileWidgetPageScrollView`); the rest is the bubble's policy without a message menu. The wallet is
-  the bubble's (`MessageWidgetWalletCalls`, `MessageWidgetWallet.perform`, public in ChatMessageWidgetBubbleContentNode),
-  its window pushed over the profile. The page's edges are a full-screen Mini App's (`navigationBarStatusBarHeight`,
+  per bot (`messageWidgetBotProfileStorage(botId:)`) with an index for Clear Cache; the store keeps a page's area from
+  its first preload, so a page made again after a Clear Cache starts empty though its screen read the area once.
+  Polling of the bot's shared state (`requestBotProfileWidgetPublicData`) runs in the page while the widget wants it;
+  shown again, the page polls when the last answer's poll is due (on a clock that counts sleep), not at once. A widget
+  that fails (no decode, a failed start, a stop) leaves the normal profile for that (account, bot, payload, flags) on
+  every screen until the app restarts or the payload, the flags, the placement or the engine change
+  (`ProfileWidgetFailureMemory`, ProfileModel); a placement or engine switch remakes an open page in place, as the
+  registry boots its widgets again (`ProfileWidgetPageHost`). Touches: a sideways drag the press claims fails the back
+  swipe and the page's scroll (`ProfileWidgetPageScrollView`); while a page is shown the screen's view carries the
+  chat's lock (`MessageWidgetChatLockRecognizer`), so a held control leaves the header, the button and the rest of the
+  page inert but the page's scroll; the rest is the bubble's policy without a message menu. The wallet is the bubble's
+  (`MessageWidgetWalletCalls`, `MessageWidgetWallet.perform`, public in ChatMessageWidgetBubbleContentNode), its window
+  pushed over the profile. The page's edges are a full-screen Mini App's (`navigationBarStatusBarHeight`,
   the safe sides, the home indicator); its button spans `bottomEdgeSideInsets()`. **Debug path** (DEBUG builds): Debug
   Settings ▸ "Open widget profile page" picks `auto/46`–`48` (`widgetProfilePageDebugCases`), and the next bot profile
   opened shows it before Start in place of the server's widget, its button inert, its storage in memory

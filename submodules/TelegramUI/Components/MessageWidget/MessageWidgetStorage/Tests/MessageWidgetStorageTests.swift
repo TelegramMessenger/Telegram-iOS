@@ -216,6 +216,25 @@ final class MessageWidgetStorageTests: XCTestCase {
         XCTAssertTrue(writer.writes.isEmpty)
     }
 
+    /// A page made before a Clear Cache and made again after it (a new payload, a live switch) starts empty, although its
+    /// screen still holds the area it read when it opened and its widget committed nothing: from its first preload the
+    /// store answers for that page. A message's preload is not kept: its attributes are read again each time.
+    func testAPageMadeAgainAfterAClearStartsEmpty() {
+        let clock = ManualClock()
+        let store = MessageWidgetStorageStore(schedule: clock.schedule)
+        let writer = FakeWriter()
+        let bot = self.botKey(100)
+        let read = self.entries([("k", "stored")])
+        XCTAssertEqual(store.preload(bot, stored: read).local, read)
+        let messageArea = MessageWidgetStoredArea(keysAndValues: ["m", "stored"])
+        XCTAssertEqual(store.preload(self.key(1), storedAttributes: self.attributes(messageArea)).local, self.entries([("m", "stored")]))
+        let _ = store.clearAll(accountPeerId: self.account, writer: writer).startStandalone()
+        XCTAssertEqual(store.preload(bot, stored: read).local, [])
+        // The message's attributes after the clear are what it starts with.
+        let after = MessageWidgetStoredArea(keysAndValues: ["m", "after"])
+        XCTAssertEqual(store.preload(self.key(1), storedAttributes: self.attributes(after)).local, self.entries([("m", "after")]))
+    }
+
     func testTheBotProfileIndexRoundTrips() {
         let index = MessageWidgetBotProfileStorageIndex(botIds: [1, 1 << 40])
         XCTAssertEqual(EnginePreferencesEntry(index)?.get(MessageWidgetBotProfileStorageIndex.self), index)

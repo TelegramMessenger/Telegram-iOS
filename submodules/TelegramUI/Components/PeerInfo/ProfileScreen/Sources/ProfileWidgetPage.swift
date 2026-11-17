@@ -96,6 +96,9 @@ final class ProfileWidgetPage: UIView {
     private var publicDataHash: Int64?
     private var isPolling = false
     private var pollTimer: SwiftSignalKit.Timer?
+    /// When the poll the last answer scheduled is due (`pollClock`); nil while a poll is unanswered. Kept while the page
+    /// is hidden, so showing it again keeps the answer's period.
+    private var pollDue: Double?
     private let pollDisposable = MetaDisposable()
     /// A link the widget opens: `concealed`, a widget's openLink, always asks first; otherwise a t.me link, opened as a
     /// link in a message is.
@@ -297,7 +300,9 @@ final class ProfileWidgetPage: UIView {
     // MARK: - Polling the bot's shared state
 
     /// widget-sandbox W2 on a page (design §6.4): while the widget wants it (it watches, and is on screen with the app
-    /// active), a poll at once with the cached hash, then after each answer's period, 30 s after a failure.
+    /// active), a poll at once with the cached hash, then after each answer's period, 30 s after a failure. Hidden and
+    /// shown again, the page polls when the last answer's poll is due, not at once
+    /// (`profileWidgetPublicDataPollStartDelay`).
     private func setPolling(_ isPolling: Bool) {
         let isPolling = isPolling && self.pollsPublicData
         guard self.isPolling != isPolling else {
@@ -307,7 +312,12 @@ final class ProfileWidgetPage: UIView {
         self.pollTimer?.invalidate()
         self.pollTimer = nil
         if isPolling {
-            self.pollNow()
+            let delay = profileWidgetPublicDataPollStartDelay(now: ProfileWidgetPage.pollClock(), due: self.pollDue)
+            if delay > 0.0 {
+                self.startPollTimer(after: delay)
+            } else {
+                self.pollNow()
+            }
         } else {
             self.pollDisposable.set(nil)
         }
@@ -317,6 +327,7 @@ final class ProfileWidgetPage: UIView {
         guard self.isPolling else {
             return
         }
+        self.pollDue = nil
         self.pollDisposable.set((ProfileWidgetPage.requestPublicData(self.context, self.botId, self.publicDataHash)
         |> deliverOnMainQueue).startStrict(next: { [weak self] result in
             switch result {
@@ -332,6 +343,17 @@ final class ProfileWidgetPage: UIView {
         guard self.isPolling else {
             return
         }
+        self.pollDue = ProfileWidgetPage.pollClock() + delay
+        self.startPollTimer(after: delay)
+    }
+
+    /// Seconds on a clock that goes on while the device sleeps (Darwin's `CLOCK_MONOTONIC`) and never jumps with the
+    /// wall clock: a page hidden before a night's sleep polls at once when shown again.
+    private static func pollClock() -> Double {
+        return Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000.0
+    }
+
+    private func startPollTimer(after delay: Double) {
         self.pollTimer?.invalidate()
         let timer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
             self?.pollTimer = nil
@@ -546,6 +568,18 @@ final class ProfileWidgetPage: UIView {
 
 /// The widget's theme on a profile page: the bubble's keys, in the page's colours (design §6.2), so `bg_color` is the
 /// page behind the header and the button.
+/// Where a page's widget runs: the placement (`MessageWidgetIsolation`) and the engine there (`MessageWidgetEngine`). A
+/// change of either remakes the page (the availability notice reports both), as the bubbles' registry keys by both.
+struct ProfileWidgetPageHost: Hashable {
+    let placement: MessageWidgetIsolation.Placement
+    let engine: MessageWidgetEngineKind
+
+    static var current: ProfileWidgetPageHost {
+        let placement = MessageWidgetIsolation.placement
+        return ProfileWidgetPageHost(placement: placement, engine: MessageWidgetEngine.engine(for: placement))
+    }
+}
+
 func profileWidgetTheme(_ theme: PresentationTheme) -> MessageWidgetInstance.Theme {
     func hex(_ color: UIColor) -> String {
         var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0

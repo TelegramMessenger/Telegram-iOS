@@ -69,16 +69,19 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private var widgetPageStorage: [MessageWidgetStorage.Entry]?
     private let widgetPageStorageLoaded = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var widgetPageStorageDisposable: Disposable?
-    /// A payload whose widget could not run on this screen: the normal profile stays (design §6.6).
-    private var failedWidgetPayload: Data?
     /// Whether the bot's chat holds no message (`TopMessage`), for the button's phase (design §6.4).
     private var widgetPageChatIsEmpty = true
     private var widgetPageChatDisposable: Disposable?
     /// The debug path's widget (`MessageWidgetProfilePageDebug`, design §6.8): this open shows it in place of the
     /// server's, before Start, its button inert and its storage in memory only.
     private var debugWidgetHTML: String?
-    /// Where the page's widget runs (`MessageWidgetIsolation.placement` when it was made): a change remakes it there.
-    private var widgetPagePlacement: MessageWidgetIsolation.Placement?
+    /// Where the page's widget runs (the placement and the engine when it was made): a change of either remakes it there,
+    /// as the bubbles' registry boots its widgets again.
+    private var widgetPageHost: ProfileWidgetPageHost?
+    /// The bot's profile page's touch lock (design §6.6, as in a chat), on the screen's view while a page is shown: while
+    /// one of its widget's controls is held, a finger anywhere else on the screen (the header, the button, the page past
+    /// the widget) starts nothing, but the page's vertical scroll, which lets go of the control.
+    private var widgetPageTouchLock: MessageWidgetChatLockRecognizer?
     /// The widgets' availability notice (the kill switch, the isolation switch): the page is a live state (design §6.1).
     private var widgetAvailabilityObserver: NSObjectProtocol?
     private var lastLayout: ContainerViewLayout?
@@ -998,7 +1001,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         }
         let title = EnginePeer.user(user).compactDisplayTitle
         let status = data.status?.text ?? ""
-        if let page = self.widgetPage, page.widget.payload == widget.payload, page.widget.canQuery == widget.canQuery, page.widget.backgroundQuery == widget.backgroundQuery, self.widgetPagePlacement == MessageWidgetIsolation.placement {
+        let host = ProfileWidgetPageHost.current
+        if let page = self.widgetPage, page.widget.payload == widget.payload, page.widget.canQuery == widget.canQuery, page.widget.backgroundQuery == widget.backgroundQuery, self.widgetPageHost == host {
             page.update(presentationData: self.presentationData)
             page.update(title: title, status: status)
             page.update(phase: phase)
@@ -1006,12 +1010,18 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return
         }
         self.removeWidgetPage()
-        // Made once its stored area is read (the read calls back here); never again for a payload that failed. A screen
-        // whose first data had no peer starts the read now.
-        if self.widgetPageStorage == nil {
-            self.readWidgetPageStorage(botId: user.id)
+        // Never again for a widget that failed, on any screen, until a new payload or new flags (design §6.6). The debug
+        // path's cases are told apart by their HTML.
+        let failureMemoryAccountId = self.context.account.peerId.id._internalGetInt64Value()
+        let failureMemoryBotId = user.id.id._internalGetInt64Value()
+        let failureMemoryWidget = ProfileWidgetFailureMemory.Widget(payload: self.debugWidgetHTML.map { Data($0.utf8) } ?? widget.payload, canQuery: widget.canQuery, backgroundQuery: widget.backgroundQuery, host: host)
+        guard ProfileWidgetFailureMemory.shared.admits(accountId: failureMemoryAccountId, botId: failureMemoryBotId, widget: failureMemoryWidget) else {
+            return
         }
-        guard let stored = self.widgetPageStorage, self.failedWidgetPayload != widget.payload else {
+        // Made once its stored area is read: the read calls back here when it lands (inside this call, had it been
+        // delivered at once, and that call made the page). A screen whose first data had no peer starts the read now.
+        guard let stored = self.widgetPageStorage else {
+            self.readWidgetPageStorage(botId: user.id)
             return
         }
         let viewer = MessageWidgetViewer(id: self.context.account.peerId.id._internalGetInt64Value())
@@ -1031,6 +1041,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         let storageSink = MessageWidgetStorageSink(owner: AnyHashable(user.id), key: storageKey, writer: storageWriter)
         let storage = MessageWidgetStorageStore.shared.preload(storageKey, stored: self.debugWidgetHTML == nil ? stored : [])
         guard let page = ProfileWidgetPage(context: self.context, bot: .user(user), botId: user.id, title: title, status: status, widget: widget, viewer: viewer, phase: phase, storage: storage, storageSink: storageSink, debugHTML: self.debugWidgetHTML, presentationData: self.presentationData) else {
+            // No decode: as a failed start, remembered.
+            ProfileWidgetFailureMemory.shared.recordFailure(accountId: failureMemoryAccountId, botId: failureMemoryBotId, widget: failureMemoryWidget)
             return
         }
         let botId = user.id
@@ -1060,7 +1072,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             guard let self else {
                 return
             }
-            self.failedWidgetPayload = widget.payload
+            ProfileWidgetFailureMemory.shared.recordFailure(accountId: failureMemoryAccountId, botId: failureMemoryBotId, widget: failureMemoryWidget)
             self.removeWidgetPage()
         }
         page.present = { [weak self] controller in
@@ -1078,7 +1090,10 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             self?.messageHandler.openUrl(url: url, concealed: concealed, forceConcealed: concealed, external: false)
         }
         self.widgetPage = page
-        self.widgetPagePlacement = MessageWidgetIsolation.placement
+        self.widgetPageHost = host
+        let touchLock = MessageWidgetChatLockRecognizer()
+        self.view.addGestureRecognizer(touchLock)
+        self.widgetPageTouchLock = touchLock
         if let navigationBar = self.navigationBar, navigationBar.view.superview === self.view {
             self.view.insertSubview(page, belowSubview: navigationBar.view)
         } else {
@@ -1140,6 +1155,10 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         }
         self.widgetPage = nil
         page.removeFromSuperview()
+        if let touchLock = self.widgetPageTouchLock {
+            self.widgetPageTouchLock = nil
+            self.view.removeGestureRecognizer(touchLock)
+        }
         self.barKeys.setWidgetPage(false)
         if self.isNodeLoaded {
             self.node.hostView.isHidden = false

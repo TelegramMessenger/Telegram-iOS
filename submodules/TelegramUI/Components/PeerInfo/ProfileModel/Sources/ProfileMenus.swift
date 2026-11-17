@@ -489,6 +489,16 @@ public func profileWidgetPublicDataPollDelay(period: Int32?) -> Double {
     return min(max(Double(period), 5.0), 3600.0)
 }
 
+/// How long after its polling starts again (the page hidden and shown) the page polls: when the poll its last answer
+/// scheduled is due (`due`, on the clock of `now`), so a page shown again within an answer's period keeps it; at once
+/// with nothing scheduled (its first start, or a poll still unanswered when the page was hidden) or past due.
+public func profileWidgetPublicDataPollStartDelay(now: Double, due: Double?) -> Double {
+    guard let due else {
+        return 0.0
+    }
+    return max(0.0, due - now)
+}
+
 /// What the bot's profile page's bottom button does (the bot-profile widget design, §4 and §6.4).
 public enum ProfileWidgetPagePhase: Equatable {
     case start

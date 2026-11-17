@@ -48,7 +48,7 @@ public final class MessageWidgetStorageStore {
     }
 
     private struct Areas {
-        /// nil until a commit (or a clear) sets it: the stored attribute is the area then.
+        /// nil until a commit, a clear or a bot's page's preload sets it: the stored attribute is the area then.
         var local: [MessageWidgetStorage.Entry]?
         var session: [MessageWidgetStorage.Entry] = []
     }
@@ -98,13 +98,20 @@ public final class MessageWidgetStorageStore {
     /// What a widget made now for `key` starts with: the last `local` commit, else the area the message's attributes
     /// hold; the last `session` commit, else nothing.
     public func preload(_ key: Key, storedAttributes: [EngineMessage.Attribute]) -> MessageWidgetStorage {
-        return self.preload(key, stored: MessageWidgetStoredArea.decode(from: storedAttributes))
+        let areas = self.areas[key]
+        return MessageWidgetStorage(local: areas?.local ?? MessageWidgetStoredArea.decode(from: storedAttributes), session: areas?.session ?? [])
     }
 
-    /// The same, from an area read elsewhere (a bot's profile page's, `MessageWidgetEngineStorageWriter.botProfileArea`).
+    /// The same, from an area read elsewhere (a bot's profile page's, `MessageWidgetEngineStorageWriter.botProfileArea`),
+    /// which the store keeps from then on: its screen reads it once, and a page made again later (a new payload, a live
+    /// switch) must get the store's, which a Clear Cache has emptied, not that read. A message's attributes are read
+    /// again each time, so its preload is not kept.
     public func preload(_ key: Key, stored: [MessageWidgetStorage.Entry]) -> MessageWidgetStorage {
-        let areas = self.areas[key]
-        return MessageWidgetStorage(local: areas?.local ?? stored, session: areas?.session ?? [])
+        if let areas = self.areas[key] {
+            return MessageWidgetStorage(local: areas.local ?? stored, session: areas.session)
+        }
+        self.areas[key] = Areas(local: stored)
+        return MessageWidgetStorage(local: stored, session: [])
     }
 
     /// Keeps a commit; a `local` one is also written through `writer`, once its widget has made no other commit for
