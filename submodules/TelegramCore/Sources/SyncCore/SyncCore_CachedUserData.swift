@@ -740,7 +740,7 @@ public final class TelegramBusinessHours: Equatable, Codable {
         var mappedDays: [[WorkingTimeInterval]] = Array(repeating: [], count: 7)
         
         var weekMinutes = IndexSet()
-        for interval in self.weeklyTimeIntervals {
+        for interval in self.weeklyTimeIntervals where interval.startMinute < interval.endMinute {
             weekMinutes.insert(integersIn: interval.startMinute ..< interval.endMinute)
         }
         
@@ -790,7 +790,7 @@ public final class TelegramBusinessHours: Equatable, Codable {
     public func weekMinuteSet() -> IndexSet {
         var result = IndexSet()
         
-        for interval in self.weeklyTimeIntervals {
+        for interval in self.weeklyTimeIntervals where interval.startMinute < interval.endMinute {
             result.insert(integersIn: interval.startMinute ..< interval.endMinute)
         }
         
