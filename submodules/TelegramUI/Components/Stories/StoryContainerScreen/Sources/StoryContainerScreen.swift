@@ -953,8 +953,8 @@ private final class StoryContainerScreenComponent: Component {
         }
         
         /// A swipe on `view`, which takes the touches beside the story (the backdrop beside the card), in the side area
-        /// (`storyViewerCardSideAreaContains`) drives the focused story's dismiss pan, so it closes the viewer as a swipe
-        /// on the story does (#269), down as up.
+        /// (`storyViewerCardSideAreaContains`) drives the focused story's dismiss pan as a swipe on the story does (#269):
+        /// down closes the viewer, up opens the reply input or the view lists.
         private func addSideAreaDismissPan(to view: UIView) {
             view.addGestureRecognizer(InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.sideAreaDismissPanGesture(_:)), allowedDirections: { [weak self, weak view] point in
                 guard let self, let view, !self.isAnimatingOut, !self.isDisplayingInteractionGuide else {
@@ -963,7 +963,7 @@ private final class StoryContainerScreenComponent: Component {
                 guard let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id], let itemSetComponentView = itemSetView.view.view as? StoryItemSetContainerComponent.View else {
                     return []
                 }
-                // One finger on the story and one beside it would both drive its one pan.
+                // Not while a finger on the story drives its pan already.
                 if itemSetComponentView.isDismissPanActive {
                     return []
                 }
