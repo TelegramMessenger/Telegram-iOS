@@ -30,7 +30,12 @@ import EdgeEffect
 import GlassBackgroundComponent
 import ContextUI
 
+// Debug builds show the filters whatever the number of listings.
+#if DEBUG
+private let minimumCountToDisplayFilters = 0
+#else
 private let minimumCountToDisplayFilters = 18
+#endif
 
 public final class GiftStoreContentComponent: Component {
     let context: AccountContext
@@ -534,8 +539,8 @@ public final class GiftStoreContentComponent: Component {
             component.scrollToTop()
         }
         
-        /// Toggles one listing category. The empty filter is the server default, stars and TON, so it shows those two as
-        /// checked; unchecking one of them from there keeps the other.
+        /// Toggles one listing category. The request names every checked category: Stars and TON together are not the
+        /// same as the empty filter, which leaves out the on-chain fixed sales held in wallets (`ton_only` brings them).
         func toggleCurrencyFilter(_ item: ResaleGiftsContext.CurrencyFilter) {
             guard let component = self.component else {
                 return
@@ -550,9 +555,6 @@ public final class GiftStoreContentComponent: Component {
             // category stays checked.
             if filter.isEmpty {
                 return
-            }
-            if filter == [.stars, .ton] {
-                filter = []
             }
             self.updateCurrencyFilter(filter)
         }
@@ -1161,7 +1163,13 @@ public final class GiftStoreContentComponent: Component {
                 }
                 transition.setFrame(view: filterSelectorView, frame: CGRect(origin: CGPoint(x: floor((availableSize.width - filterSize.width) / 2.0), y: topInset + 60.0 + 18.0), size: filterSize))
                 
-                if let initialCount = self.initialCount, initialCount >= minimumCountToDisplayFilters {
+                #if DEBUG
+                // With no listings at all `initialCount` stays nil: the filters are shown then as well.
+                let displaysFilters = true
+                #else
+                let displaysFilters = (self.initialCount ?? 0) >= minimumCountToDisplayFilters
+                #endif
+                if displaysFilters {
                     loadingTransition.setAlpha(view: filterSelectorView, alpha: 1.0)
                     showingFilters = true
                 }
@@ -1653,7 +1661,7 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
         self.overNavigationContainer = SparseContainerView()
         
         let initialCurrencyFilter = initialResaleCurrencyFilter(context: context, peerId: peerId)
-        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter)
+        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter, onchainFixedSalesOnly: false)
         
         super.init(context: context, component: GiftStoreScreenComponent(
             context: context,
@@ -1719,7 +1727,8 @@ private final class GiftStoreReferenceContentSource: ContextReferenceContentSour
 /// The listing categories the catalog's filter menu offers: Stars and TON unless the app config hides them
 /// (`stargifts_stars_resale`, `stargifts_ton_resale`), Fragment with `stargifts_fragment_resale_enabled`. Crafting
 /// offers Stars and TON only, whatever the config. Fragment lots are bought into the user's own wallet only, so a gift
-/// for someone else (`peerId` not the user) never offers them either.
+/// for someone else (`peerId` not the user) never offers them either; the on-chain fixed sales, which can be bought
+/// for someone else, come with TON.
 private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool, peerId: EnginePeer.Id) -> ResaleGiftsContext.CurrencyFilter {
     if forCrafting {
         return [.stars, .ton]
@@ -1758,14 +1767,13 @@ private func initialResaleCurrencyFilter(context: AccountContext, peerId: Engine
     if result.isEmpty {
         result = offeredResaleCurrencyFilter(context: context, forCrafting: false, peerId: peerId)
     }
-    // The empty filter is the server default, Stars and TON, so the same request either way.
-    if result == [.stars, .ton] {
-        result = []
-    }
+    // Stars and TON stay explicit in the request: the empty filter is not the same list (measured 2026-11-18, it
+    // leaves out the on-chain fixed sales held in wallets, which `ton_only` brings).
     return result
 }
 
-/// The categories a filter shows checked: the empty filter is the server default, stars and TON listings.
+/// The categories a filter shows checked. The empty filter (nothing offered by the config) is the server default,
+/// which shows as Stars and TON.
 private func displayedCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) -> ResaleGiftsContext.CurrencyFilter {
     return filter.isEmpty ? [.stars, .ton] : filter
 }

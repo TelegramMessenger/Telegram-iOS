@@ -4404,6 +4404,7 @@ private final class ResaleGiftsContextImpl {
     private let account: Account
     private let giftId: Int64
     private let forCrafting: Bool
+    private let onchainFixedSalesOnly: Bool
     
     private let disposable = MetaDisposable()
     
@@ -4431,12 +4432,14 @@ private final class ResaleGiftsContextImpl {
         account: Account,
         giftId: Int64,
         forCrafting: Bool,
-        currencyFilter: ResaleGiftsContext.CurrencyFilter
+        currencyFilter: ResaleGiftsContext.CurrencyFilter,
+        onchainFixedSalesOnly: Bool
     ) {
         self.queue = queue
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
+        self.onchainFixedSalesOnly = onchainFixedSalesOnly
         self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting))
         
         self.loadMore()
@@ -4460,6 +4463,7 @@ private final class ResaleGiftsContextImpl {
         let sorting = self.sorting
         let currencyFilter = self.currencyFilter
         let forCrafting = self.forCrafting
+        let onchainFixedSalesOnly = self.onchainFixedSalesOnly
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
@@ -4563,9 +4567,13 @@ private final class ResaleGiftsContextImpl {
                             }
                             if uniqueGift.flags.contains(.isOnchainSale) {
                                 // On-chain lots sell for TON only; fixed sales come with `ton_only`, Fragment
-                                // listings with `fragment_only`.
+                                // listings with `fragment_only`. A request without currency flags is not Stars and
+                                // TON: it leaves out the fixed sales held in wallets (measured 2026-11-18).
                                 guard currencyFilter.isEmpty || !currencyFilter.intersection([.ton, .fragment]).isEmpty,
                                       uniqueGift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true else {
+                                    continue
+                                }
+                                if onchainFixedSalesOnly && !uniqueGift.flags.contains(.isFixedSale) {
                                     continue
                                 }
                             } else {
@@ -4753,7 +4761,6 @@ public final class ResaleGiftsContext {
 
         public static let stars = CurrencyFilter(rawValue: 1 << 5)
         public static let ton = CurrencyFilter(rawValue: 1 << 6)
-        /// Fragment listings. On-chain fixed sales come with `.ton`.
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
 
         static func supported(forCrafting: Bool) -> CurrencyFilter {
@@ -4815,18 +4822,21 @@ public final class ResaleGiftsContext {
     
     public let forCrafting: Bool
     
-    /// `currencyFilter` is the filter the first page loads with.
+    /// `currencyFilter` is the filter the first page loads with. `onchainFixedSalesOnly` leaves out the on-chain lots
+    /// that are not fixed sales (Fragment listings), which can only be bought into the user's own wallet: a catalog
+    /// of gifts for someone else sets it.
     public init(
         account: Account,
         giftId: Int64,
         forCrafting: Bool,
-        currencyFilter: ResaleGiftsContext.CurrencyFilter = []
+        currencyFilter: ResaleGiftsContext.CurrencyFilter = [],
+        onchainFixedSalesOnly: Bool = false
     ) {
         self.forCrafting = forCrafting
         
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter)
+            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly)
         })
     }
     
@@ -4848,10 +4858,6 @@ public final class ResaleGiftsContext {
         }
     }
     
-    public func updateStarsOnly(_ starsOnly: Bool) {
-        self.updateCurrencyFilter(starsOnly ? .stars : [])
-    }
-
     public func updateCurrencyFilter(_ filter: CurrencyFilter) {
         self.impl.with { impl in
             impl.updateCurrencyFilter(filter)
