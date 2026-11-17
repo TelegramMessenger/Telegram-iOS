@@ -1330,7 +1330,19 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                                 }
                             }
                         } else {
-                            if fromOffer, let resaleStars {
+                            if message.id.peerId == accountPeerId, assigned, let resaleStars {
+                                // An on-chain purchase (a fixed sale, or an accepted on-chain offer, `from_offer`): the
+                                // gift is assigned to the profile and carries what it was bought for. Without the
+                                // amount, `assigned` is only the gift being attached to the profile.
+                                let starsString: String
+                                switch resaleStars.currency {
+                                case .stars:
+                                    starsString = strings.Notification_StarsGift_Bought_Stars(Int32(clamping: resaleStars.amount.value))
+                                case .ton:
+                                    starsString = formatTonAmountText(resaleStars.amount.value, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                                }
+                                attributedString = addAttributesToStringWithRanges(strings.Notification_StarsGift_BoughtForYouself(starsString)._tuple, body: bodyAttributes, argumentAttributes: [0: boldAttributes])
+                            } else if fromOffer, let resaleStars {
                                 let starsString: String
                                 switch resaleStars.currency {
                                 case .stars:

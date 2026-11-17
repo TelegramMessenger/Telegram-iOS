@@ -321,6 +321,23 @@ public final class GiftStoreContentComponent: Component {
                                                         return self.starGiftsContext?.updateStarGiftResellPrice(slug: uniqueGift.slug, price: price) ?? .complete()
                                                     }
                                                 )
+                                                // Bought from the wallet, not through the context's buyStarGift: the lot
+                                                // leaves the list here (the page swipes between gifts, so the one bought
+                                                // is the one reported).
+                                                giftController.onchainPurchaseSent = { [weak self] boughtGift in
+                                                    guard let self else {
+                                                        return
+                                                    }
+                                                    // The list's own copy, by slug: the page may hold a refreshed one, and
+                                                    // the context removes by equality.
+                                                    let listedGift = self.effectiveGifts?.first(where: { gift in
+                                                        if case let .unique(uniqueGift) = gift {
+                                                            return uniqueGift.slug == boughtGift.slug
+                                                        }
+                                                        return false
+                                                    })
+                                                    self.starGiftsContext?.removeStarGift(gift: listedGift ?? .unique(boughtGift))
+                                                }
                                                 mainController.push(giftController)
                                             }
                                         }

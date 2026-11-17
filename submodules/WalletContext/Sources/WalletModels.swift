@@ -1228,6 +1228,12 @@ extension WalletContext.ActiveOperation {
 
 public extension WalletOnchainGiftAction {
     /// Which way the gift itself moved; nil when it stayed put (an offer being placed or refunded).
+    /// A lot bought from this wallet's sale: the server reports the purchase (`buy`) to both sides, and the seller's
+    /// transaction is the incoming one (the Grams come in, the gift leaves).
+    func isSoldLot(direction: WalletContext.Transaction.Direction) -> Bool {
+        return self == .buy && direction == .incoming
+    }
+
     var movedCollectibleDirection: WalletContext.Transaction.Direction? {
         switch self {
         case .buy, .delist:

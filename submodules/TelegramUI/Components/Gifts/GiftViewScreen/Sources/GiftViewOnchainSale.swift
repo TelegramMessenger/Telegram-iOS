@@ -494,9 +494,22 @@ private func buyStarGiftOnchainWithSigningAccess(
         let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
+            // `completion` usually closes the screen the purchase was made from (the gift's page): the toast belongs to
+            // the screen that stays under it (the store, a profile), so it is shown there once the page is gone.
+            let sourceController = getController()
+            let navigationController = sourceController?.navigationController as? NavigationController
             completion()
-            if let controller = getController() {
-                presentGiftOnchainSaleToast(context: context, controller: controller, text: strings.Gift_Onchain_Buy_Sent(giftTitle).string)
+            let text = strings.Gift_Onchain_Buy_Sent(giftTitle).string
+            if let navigationController {
+                Queue.mainQueue().after(0.5, { [weak navigationController, weak sourceController] in
+                    if let lastController = navigationController?.viewControllers.last as? ViewController {
+                        presentGiftOnchainSaleToast(context: context, controller: lastController, text: text)
+                    } else if let sourceController {
+                        presentGiftOnchainSaleToast(context: context, controller: sourceController, text: text)
+                    }
+                })
+            } else if let sourceController {
+                presentGiftOnchainSaleToast(context: context, controller: sourceController, text: text)
             }
         }, error: { error in
             updateProgress(false)

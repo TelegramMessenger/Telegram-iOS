@@ -738,13 +738,18 @@ public final class WalletTransactionItemComponent: Component {
             let displayedDirection: WalletContext.Transaction.Direction = isSelfTransfer ? .incoming : transaction.direction
             let displayedAmount = isSelfTransfer ? abs(transaction.amount) : transaction.amount
             let onchainGiftAction = transaction.onchainGiftAction
+            // The seller's side of a purchase: the gift left this wallet for the Grams it brought in.
+            let isSoldLot = onchainGiftAction?.isSoldLot(direction: transaction.direction) == true
             // Which way the collectible itself went: a purchase brings the gift in while the Grams go out.
-            let collectibleDirection: WalletContext.Transaction.Direction = onchainGiftAction?.movedCollectibleDirection ?? displayedDirection
+            let collectibleDirection: WalletContext.Transaction.Direction = isSoldLot ? .outgoing : (onchainGiftAction?.movedCollectibleDirection ?? displayedDirection)
             // An offer being placed or refunded shows the gift's card but moves only Grams.
             let collectibleMoves = transaction.collectible != nil && (onchainGiftAction == nil || onchainGiftAction?.movedCollectibleDirection != nil)
-            // A seller's accepted offer leads with the Grams it brought in; the gift that left goes on the second line.
+            // A seller's accepted offer or sold lot leads with the Grams it brought in; the gift that left goes on the
+            // second line.
             let leadsWithGrams: Bool
             if case .offerAccept(_, false, _, _) = onchainGiftAction, transaction.currency == .ton, transaction.amount != 0 {
+                leadsWithGrams = true
+            } else if isSoldLot, transaction.currency == .ton, transaction.amount != 0 {
                 leadsWithGrams = true
             } else {
                 leadsWithGrams = false
@@ -840,7 +845,7 @@ public final class WalletTransactionItemComponent: Component {
                 }
                 switch onchainGiftAction {
                 case .buy:
-                    avatarPeer = .transaction(.exchange)
+                    avatarPeer = .transaction(isSoldLot ? .incomingExchange : .exchange)
                 case .list, .changePrice, .offerCreate:
                     avatarPeer = .transaction(.outgoing)
                 case .delist, .offerCancel, .offerDecline, .offerExpire:
@@ -862,7 +867,7 @@ public final class WalletTransactionItemComponent: Component {
             if let onchainGiftAction {
                 switch onchainGiftAction {
                 case .buy:
-                    collectibleActionText = component.strings.Wallet_Transaction_CollectiblePurchased
+                    collectibleActionText = isSoldLot ? component.strings.Wallet_Transaction_CollectibleSold : component.strings.Wallet_Transaction_CollectiblePurchased
                 case .list:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case let .changePrice(oldPrice, newPrice):

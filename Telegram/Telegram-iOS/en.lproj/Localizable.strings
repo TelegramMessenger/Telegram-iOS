@@ -17069,6 +17069,7 @@ Error: %8$@";
 "Wallet.Transaction.CollectibleReceived" = "Received";
 "Wallet.Transaction.CollectibleSent" = "Sent";
 "Wallet.Transaction.CollectiblePurchased" = "Purchased";
+"Wallet.Transaction.CollectibleSold" = "Sold";
 "Wallet.Transaction.CollectiblePutOnSale" = "Put on sale";
 "Wallet.Transaction.CollectiblePutOnSaleFor" = "Put on sale for %@";
 "Wallet.Transaction.CollectibleRepricedTo" = "Repriced to %@";

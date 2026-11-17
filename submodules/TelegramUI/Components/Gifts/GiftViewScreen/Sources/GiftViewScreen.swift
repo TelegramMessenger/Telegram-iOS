@@ -2771,6 +2771,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     if uniqueGift.flags.contains(.isOnchainSale) {
                         // The purchase is only sent: the "purchase sent" toast already says the gift arrives once the
                         // network confirms it, so there is nothing to celebrate or navigate to yet.
+                        controller.onchainPurchaseSent?(uniqueGift)
                         controller.dismissAnimated()
                         return
                     }
@@ -7299,6 +7300,9 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let customAction: CustomAction?
     
     public var disposed: () -> Void = {}
+    /// An on-chain lot was bought from this page (the wallet has sent the transaction): the screen that listed it
+    /// takes it off its list, as `buyGift` does for a resale purchase.
+    public var onchainPurchaseSent: ((StarGift.UniqueGift) -> Void)?
     
     public init(
         context: AccountContext,

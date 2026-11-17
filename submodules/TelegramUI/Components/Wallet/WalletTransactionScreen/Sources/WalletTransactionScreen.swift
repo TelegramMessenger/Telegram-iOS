@@ -2820,7 +2820,7 @@ private final class WalletTransactionContentComponent: Component {
                 if let onchainGiftAction = transaction.onchainGiftAction {
                     switch onchainGiftAction {
                     case .buy:
-                        subtitleText = environment.strings.Wallet_Transaction_CollectiblePurchased
+                        subtitleText = onchainGiftAction.isSoldLot(direction: transaction.direction) ? environment.strings.Wallet_Transaction_CollectibleSold : environment.strings.Wallet_Transaction_CollectiblePurchased
                     case .list:
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
                     case let .changePrice(oldPrice, _):
@@ -3275,7 +3275,11 @@ private final class WalletTransactionContentComponent: Component {
                 counterpartyTitle = environment.strings.Wallet_Transaction_OfferSeller
             case let .offerAccept(_, isBuyer, _, _):
                 counterpartyTitle = isBuyer ? environment.strings.Wallet_Transaction_OfferSeller : environment.strings.Wallet_Transaction_OfferBuyer
-            case .buy, .list, .delist, .changePrice, nil:
+            case .buy:
+                if transaction.onchainGiftAction?.isSoldLot(direction: transaction.direction) == true {
+                    counterpartyTitle = environment.strings.Wallet_Transaction_OfferBuyer
+                }
+            case .list, .delist, .changePrice, nil:
                 break
             }
             let peerDisplayName = transaction.peer.displayName.flatMap { value -> String? in
@@ -3285,12 +3289,20 @@ private final class WalletTransactionContentComponent: Component {
             // An offer's buyer-side stages name the seller: the server's `counterparty_address`, or, when it sends none,
             // the address that holds the gift (the seller, unless it has changed hands since).
             var counterpartyAddress = transaction.peer.address
-            if counterpartyAddress == nil, let headerGift, case let .address(ownerAddress) = headerGift.owner, ownerAddress != self.latestWalletState?.walletAddress {
-                switch transaction.onchainGiftAction {
-                case .offerCreate, .offerCancel, .offerDecline, .offerExpire:
-                    counterpartyAddress = ownerAddress
-                default:
-                    break
+            if counterpartyAddress == nil, let headerGift, case let .address(ownerAddress) = headerGift.owner {
+                let ownerIsThisWallet = self.latestWalletState?.walletAddress.flatMap { WalletContext.isSelfTransfer(recipient: ownerAddress, walletAddress: $0) } ?? false
+                if !ownerIsThisWallet {
+                    switch transaction.onchainGiftAction {
+                    case .offerCreate, .offerCancel, .offerDecline, .offerExpire:
+                        counterpartyAddress = ownerAddress
+                    case .buy:
+                        // A sold lot: the gift's holder is its buyer (unless it has changed hands since).
+                        if transaction.onchainGiftAction?.isSoldLot(direction: transaction.direction) == true {
+                            counterpartyAddress = ownerAddress
+                        }
+                    default:
+                        break
+                    }
                 }
             }
             var counterpartyName = peerDisplayName ?? transaction.peer.domain
