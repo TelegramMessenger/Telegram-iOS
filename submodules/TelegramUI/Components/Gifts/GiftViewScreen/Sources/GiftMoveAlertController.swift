@@ -5,6 +5,7 @@ import ComponentFlow
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import PresentationDataUtils
 import TelegramStringFormatting
 import AccountContext
 import AppBundle
@@ -563,6 +564,51 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
         }
         |> ignoreValues
     }
+}
+
+/// "Move to Gifts" for a gift held in the built-in wallet: confirms with the network fee, then deposits the gift to the
+/// user's own profile. `completion` runs once the transfer is submitted.
+public func presentGiftMoveFromWalletToProfile(context: AccountContext, slug: String, controller: ViewController, completion: @escaping () -> Void) {
+    let _ = (combineLatest(
+        context.engine.payments.getUniqueStarGift(slug: slug)
+        |> map { gift -> StarGift.UniqueGift? in
+            return gift
+        }
+        |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
+            return .single(nil)
+        },
+        context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+    )
+    |> deliverOnMainQueue).start(next: { [weak controller] gift, peer in
+        guard let controller, let gift, let peer else {
+            return
+        }
+        let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
+            let navigationController = controller?.navigationController as? NavigationController
+            var didFinish = false
+            let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
+                guard !didFinish else {
+                    return
+                }
+                didFinish = true
+                completion()
+                done()
+            })
+            |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
+                if !didFinish {
+                    didFinish = true
+                    done()
+                }
+                guard let lastController = navigationController?.viewControllers.last as? ViewController else {
+                    return
+                }
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                lastController.present(alertController, in: .window(.root))
+            })
+        })
+        controller.present(alertController, in: .window(.root))
+    })
 }
 
 public func presentGiftMovedToast(context: AccountContext, navigationController: NavigationController, gift: StarGift.UniqueGift, toWallet: Bool) {

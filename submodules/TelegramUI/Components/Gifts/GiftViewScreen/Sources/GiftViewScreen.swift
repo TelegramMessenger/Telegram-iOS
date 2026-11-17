@@ -54,6 +54,7 @@ import TranslateUI
 import TelegramUIPreferences
 import WalletContext
 import StarsWithdrawalScreen
+import WalletPeerSelectionScreen
 
 private let giftViewTopOverscrollBackgroundHeight: CGFloat = 250.0
 
@@ -1843,9 +1844,98 @@ private final class GiftViewSheetContent: CombinedComponent {
             })
         }
         
+        /// A gift held in the user's wallet is transferred on the blockchain, as from the wallet itself: the wallet's
+        /// recipient screen (a contact, an address, a scanned code, "Move to Gifts"), then the transfer's confirmation.
+        private func transferWalletGift(_ gift: StarGift.UniqueGift) {
+            guard let walletContext = self.context.walletContext else {
+                self.depositGift(gift)
+                return
+            }
+            let collectible: WalletContext.Collectible
+            if let current = walletContext.stateValue.collectibles.items.first(where: { $0.giftSlug == gift.slug }) {
+                collectible = current
+            } else if let giftAddress = gift.giftAddress {
+                // The wallet has not listed it yet (its collectibles are still loading): the gift names its own NFT.
+                collectible = WalletContext.Collectible(
+                    address: giftAddress,
+                    name: "\(gift.title) #\(gift.number)",
+                    kind: .gift,
+                    giftSlug: gift.slug
+                )
+            } else {
+                self.depositGift(gift)
+                return
+            }
+            let context = self.context
+            requestGiftWalletSigningAccess(context: context, getController: self.getController, action: { [weak self] in
+                guard let self, let controller = self.getController() as? GiftViewScreen else {
+                    return
+                }
+                controller.dismissAllTooltips()
+                
+                // The transfer's network fee is paid from the wallet.
+                if let balance = walletContext.stateValue.balance.currentValue, balance < 100_000_000 {
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    controller.present(textAlertController(
+                        context: context,
+                        title: presentationData.strings.Wallet_Backup_InsufficientFundsTitle,
+                        text: presentationData.strings.Wallet_Transfer_CollectibleTopUpText,
+                        actions: [
+                            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                            TextAlertAction(type: .defaultAction, title: presentationData.strings.Wallet_Backup_TopUp, action: { [weak controller] in
+                                guard let controller, let address = walletContext.stateValue.walletAddress else {
+                                    return
+                                }
+                                controller.push(context.sharedContext.makeWalletReceiveScreen(context: context, address: address))
+                            })
+                        ]
+                    ), in: .window(.root))
+                    return
+                }
+                
+                // Once the gift has left the wallet its page closes with the screens above it.
+                let closeGiftScreen: () -> Void = { [weak controller] in
+                    guard let controller else {
+                        return
+                    }
+                    if let navigationController = controller.navigationController as? NavigationController {
+                        var viewControllers = navigationController.viewControllers
+                        viewControllers.removeAll(where: { $0 === controller })
+                        navigationController.setViewControllers(viewControllers, animated: false)
+                    } else {
+                        controller.dismiss(animated: false)
+                    }
+                }
+                var moveToGiftsImpl: (() -> Void)?
+                let peerSelectionScreen = WalletPeerSelectionScreen(
+                    context: context,
+                    walletContext: walletContext,
+                    mode: .collectible(collectible),
+                    dismissSourceScreen: closeGiftScreen,
+                    moveToGifts: {
+                        moveToGiftsImpl?()
+                    }
+                )
+                moveToGiftsImpl = { [weak controller, weak peerSelectionScreen] in
+                    guard let controller, let peerSelectionScreen else {
+                        return
+                    }
+                    peerSelectionScreen.view.window?.endEditing(true)
+                    if let navigationController = controller.navigationController as? NavigationController {
+                        navigationController.setViewControllers(navigationController.viewControllers.filter { $0 !== peerSelectionScreen }, animated: true)
+                    }
+                    presentGiftMoveFromWalletToProfile(context: context, slug: gift.slug, controller: controller, completion: { [weak controller] in
+                        controller?.dismissAnimated()
+                    })
+                }
+                peerSelectionScreen.navigationPresentation = .modal
+                controller.push(peerSelectionScreen)
+            })
+        }
+        
         func transferGift() {
             if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isMyWalletGift(gift) {
-                self.depositGift(gift)
+                self.transferWalletGift(gift)
                 return
             }
             guard let arguments = self.subject.arguments, let controller = self.getController() as? GiftViewScreen, case let .unique(gift) = arguments.gift, let reference = arguments.reference, let transferStars = arguments.transferStars else {

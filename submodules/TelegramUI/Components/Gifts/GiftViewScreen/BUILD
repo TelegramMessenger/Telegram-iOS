@@ -73,6 +73,7 @@ swift_library(
         "//submodules/StatisticsUI",
         "//submodules/WalletContext",
         "//submodules/TelegramUI/Components/Wallet/WalletAuthorizationUI",
+        "//submodules/TelegramUI/Components/Wallet/WalletPeerSelectionScreen",
         "//submodules/PhoneNumberFormat",
         "//submodules/TelegramUI/Components/GlassControls",
         "//submodules/TelegramUI/Components/EdgeEffect",

@@ -4956,44 +4956,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let slug = collectible.giftSlug else {
                     return
                 }
-                let _ = (combineLatest(
-                    context.engine.payments.getUniqueStarGift(slug: slug)
-                    |> map(Optional.init)
-                    |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
-                        return .single(nil)
-                    },
-                    context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-                )
-                |> deliverOnMainQueue).start(next: { [weak controller] gift, peer in
-                    guard let controller, let gift, let peer else {
-                        return
-                    }
-                    let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
-                        let navigationController = controller?.navigationController as? NavigationController
-                        var didFinish = false
-                        let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
-                            guard !didFinish else {
-                                return
-                            }
-                            didFinish = true
-                            completion()
-                            done()
-                        })
-                        |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
-                            if !didFinish {
-                                didFinish = true
-                                done()
-                            }
-                            guard let lastController = navigationController?.viewControllers.last as? ViewController else {
-                                return
-                            }
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                            lastController.present(alertController, in: .window(.root))
-                        })
-                    })
-                    controller.present(alertController, in: .window(.root))
-                })
+                presentGiftMoveFromWalletToProfile(context: context, slug: slug, controller: controller, completion: completion)
             }
         )
     }
