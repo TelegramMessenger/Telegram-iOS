@@ -278,6 +278,10 @@ only to an admin who can post stories. A photo or video story has no stream call
 It also covers which touches the story viewer takes in iPhone Duo's side strip beside its band
 (`storyViewerSideStripTakesTouch`, #258): every one in the strip, so none reaches the chat list behind it, and none
 inside the band or without one.
+It also covers the side area beside the story where it is a card (iPad, iPhone Duo unfolded;
+`storyViewerCardSideAreaContains`, #269): left or right of the card the backdrop takes the touch, its taps go to the
+previous or next story and its vertical swipe drives the story's dismiss pan; on the card and above or below it the
+story's own views take it.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the

@@ -741,34 +741,7 @@ public final class StoryItemSetContainerComponent: Component {
                 guard let self else {
                     return []
                 }
-                
-                if let component = self.component, component.isEmbeddedInCamera {
-                    return []
-                }
-                
-                for (_, viewList) in self.viewLists {
-                    if let view = viewList.view.view, view.hitTest(self.convert(point, to: view), with: nil) != nil {
-                        return [.down]
-                    }
-                }
-                
-                if self.reactionContextNode != nil {
-                    return []
-                }
-                if hasFirstResponder(self) {
-                    return []
-                }
-                
-                if self.itemsContainerView.frame.contains(point) {
-                    if self.viewListDisplayState != .hidden {
-                    } else {
-                        if !self.isPointInsideContentArea(point: point) {
-                            return []
-                        }
-                    }
-                }
-                
-                return [.down]
+                return self.dismissPanAllowedDirections(point: point)
             })
             verticalPanRecognizer.delegate = self
             self.addGestureRecognizer(verticalPanRecognizer)
@@ -997,6 +970,39 @@ public final class StoryItemSetContainerComponent: Component {
                 return false
             }
             return true
+        }
+        
+        /// The directions the dismiss pan (down closes the viewer, up opens the view lists or the reply input) may start
+        /// in at `point`, in this view's coordinates. Also asked by the viewer's backdrop beside the card, whose touches
+        /// never reach this view (`StoryContainerScreen`, #269).
+        func dismissPanAllowedDirections(point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+            if let component = self.component, component.isEmbeddedInCamera {
+                return []
+            }
+            
+            for (_, viewList) in self.viewLists {
+                if let view = viewList.view.view, view.hitTest(self.convert(point, to: view), with: nil) != nil {
+                    return [.down]
+                }
+            }
+            
+            if self.reactionContextNode != nil {
+                return []
+            }
+            if hasFirstResponder(self) {
+                return []
+            }
+            
+            if self.itemsContainerView.frame.contains(point) {
+                if self.viewListDisplayState != .hidden {
+                } else {
+                    if !self.isPointInsideContentArea(point: point) {
+                        return []
+                    }
+                }
+            }
+            
+            return [.down]
         }
         
         func allowsVerticalPanGesture() -> Bool {
@@ -1272,7 +1278,8 @@ public final class StoryItemSetContainerComponent: Component {
             }
         }
         
-        @objc private func viewListDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
+        /// The dismiss pan, of this view's recognizer or of the viewer's backdrop beside the card (#269).
+        @objc func viewListDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
             guard let component = self.component else {
                 return
             }

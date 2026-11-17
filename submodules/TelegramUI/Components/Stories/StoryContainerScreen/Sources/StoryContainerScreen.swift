@@ -401,6 +401,8 @@ private final class StoryContainerScreenComponent: Component {
         
         private var itemSetPinchState: StoryItemSetContainerComponent.PinchState?
         private var itemSetPanState: ItemSetPanState?
+        /// The story whose dismiss pan a swipe on the backdrop beside the card drives, from its start to its end.
+        private weak var sideAreaDismissPanTarget: StoryItemSetContainerComponent.View?
         private var isHoldingTouch: Bool = false
         
         private var transitionCloneMasterView: UIView
@@ -659,6 +661,9 @@ private final class StoryContainerScreenComponent: Component {
                 }
             }
             self.addGestureRecognizer(pinchRecognizer)
+            
+            // The story's own dismiss pan never sees the touches the backdrop beside the card takes (`hitTest`).
+            self.backgroundEffectView.addGestureRecognizer(self.makeSideAreaDismissPanRecognizer())
             
             let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
             self.backgroundEffectView.addGestureRecognizer(tapGestureRecognizer)
@@ -947,6 +952,41 @@ private final class StoryContainerScreenComponent: Component {
             }
         }
         
+        /// A swipe in the side area beside the card (`storyViewerCardSideAreaContains`) drives the focused story's dismiss
+        /// pan, so it closes the viewer as a swipe on the story does (#269). The recognizer's view covers the viewer.
+        private func makeSideAreaDismissPanRecognizer() -> UIGestureRecognizer {
+            return InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.sideAreaDismissPanGesture(_:)), allowedDirections: { [weak self] point in
+                guard let self, !self.isAnimatingOut, !self.isDisplayingInteractionGuide else {
+                    return []
+                }
+                guard let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id], let itemSetComponentView = itemSetView.view.view as? StoryItemSetContainerComponent.View else {
+                    return []
+                }
+                if !storyViewerCardSideAreaContains(point: point, storyFrame: itemSetView.frame) {
+                    return []
+                }
+                return itemSetComponentView.dismissPanAllowedDirections(point: self.convert(point, to: itemSetComponentView))
+            })
+        }
+        
+        @objc private func sideAreaDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
+            if case .began = recognizer.state {
+                if let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id] {
+                    self.sideAreaDismissPanTarget = itemSetView.view.view as? StoryItemSetContainerComponent.View
+                }
+            }
+            guard let target = self.sideAreaDismissPanTarget else {
+                return
+            }
+            target.viewListDismissPanGesture(recognizer)
+            switch recognizer.state {
+            case .ended, .cancelled, .failed:
+                self.sideAreaDismissPanTarget = nil
+            default:
+                break
+            }
+        }
+        
         @objc private func longPressGesture(_ recognizer: StoryLongPressRecognizer) {
             switch recognizer.state {
             case .began:
@@ -1013,7 +1053,7 @@ private final class StoryContainerScreenComponent: Component {
                         if self.isCardLayout {
                             if result.isDescendant(of: self.backgroundEffectView) {
                                 if let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id] {
-                                    if point.x < itemSetView.frame.minX || point.x > itemSetView.frame.maxX {
+                                    if storyViewerCardSideAreaContains(point: point, storyFrame: itemSetView.frame) {
                                         return result
                                     }
                                     return itemSetView.view.view
