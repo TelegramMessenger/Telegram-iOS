@@ -8,7 +8,10 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
     return _internal_fetchChannelParticipant(account: account, peerId: peerId, participantId: memberId)
     |> mapToSignal { currentParticipant -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
         return account.postbox.transaction { transaction -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
-            if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer), let _ = transaction.getPeer(account.peerId), let memberPeer = transaction.getPeer(memberId), let inputPeer = apiInputPeer(memberPeer) {
+            if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer), let _ = transaction.getPeer(account.peerId), let memberPeer = transaction.getPeer(memberId), let inputPeer = removedMemberInputPeer(memberPeer) {
+                if apiInputPeer(memberPeer) == nil {
+                    Logger.shared.log("RemovePeerMember", "\(memberId) has no access hash: editBanned with hash 0")
+                }
                 let updatedParticipant: ChannelParticipant
                 if let currentParticipant = currentParticipant, case let .member(_, invitedAt, _, currentBanInfo, _, subscriptionUntilDate) = currentParticipant {
                     let banInfo: ChannelParticipantBannedInfo?
@@ -36,6 +39,10 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
                 }
                 
                 return account.network.request(Api.functions.channels.editBanned(channel: inputChannel, participant: inputPeer, bannedRights: apiRights))
+                |> mapError { error -> MTRpcError in
+                    Logger.shared.log("RemovePeerMember", "editBanned \(memberId) in \(peerId) failed: \(error.errorCode) \(error.errorDescription ?? "")")
+                    return error
+                }
                 |> retryRequest
                 |> mapToSignal { result -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
                     account.stateManager.addUpdates(result)

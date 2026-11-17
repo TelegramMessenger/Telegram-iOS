@@ -307,12 +307,13 @@ private final class PeerInfoMembersContextImpl {
         }
     }
     
-    func removeMember(memberId: EnginePeer.Id) {
+    func removeMember(memberId: EnginePeer.Id, failed: @escaping () -> Void) {
         if self.removingMemberIds[memberId] == nil {
-            let signal: Signal<Never, NoError>
+            let signal: Signal<Never, RemovePeerMemberError>
             if self.peerId.namespace == Namespaces.Peer.CloudChannel {
                 signal = context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: self.context.engine, peerId: self.peerId, memberId: memberId, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max))
                 |> ignoreValues
+                |> castError(RemovePeerMemberError.self)
             } else {
                 signal = self.context.engine.peers.removePeerMember(peerId: self.peerId, memberId: memberId)
                 |> ignoreValues
@@ -331,8 +332,12 @@ private final class PeerInfoMembersContextImpl {
             
             self.pushState()
             
+            // A refused removal brings the row back and says so (issue #266: it came back with nothing said).
             disposable.set((signal
-            |> deliverOn(self.queue)).startStrict(completed: {
+            |> deliverOn(self.queue)).startStrict(error: { _ in
+                completed()
+                failed()
+            }, completed: {
                 completed()
             }))
         }
@@ -368,9 +373,10 @@ public final class PeerInfoMembersContext: Equatable {
         }
     }
     
-    public func removeMember(memberId: EnginePeer.Id) {
+    /// `failed` runs on the main queue when the removal is refused; the member is back in the state by then.
+    public func removeMember(memberId: EnginePeer.Id, failed: @escaping () -> Void) {
         self.impl.with { impl in
-            impl.removeMember(memberId: memberId)
+            impl.removeMember(memberId: memberId, failed: failed)
         }
     }
     

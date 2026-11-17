@@ -601,7 +601,7 @@ public extension TelegramEngine {
             return _internal_joinChannel(account: self.account, peerId: peerId, hash: hash, forNews: forNews)
         }
 
-        public func removePeerMember(peerId: PeerId, memberId: PeerId) -> Signal<Void, NoError> {
+        public func removePeerMember(peerId: PeerId, memberId: PeerId) -> Signal<Void, RemovePeerMemberError> {
             return _internal_removePeerMember(account: self.account, peerId: peerId, memberId: memberId)
         }
 

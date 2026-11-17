@@ -585,6 +585,9 @@ public final class ChannelMembersSearchContainerNode: SearchDisplayControllerCon
                     }
                     
                     return context.engine.peers.removePeerMember(peerId: peerId, memberId: memberId)
+                    |> `catch` { _ -> Signal<Void, NoError> in
+                        return .complete()
+                    }
                     |> deliverOnMainQueue
                     |> afterDisposed {
                         updateState { state in
