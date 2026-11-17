@@ -55,7 +55,8 @@ TelegramWidget::TelegramWidget(Cx* ctx)
       m_deactivated(Allocator<HeldCallback>(ctx)),
       m_chatDataChanged(Allocator<HeldCallback>(ctx)),
       m_publicDataChanged(Allocator<HeldCallback>(ctx)),
-      m_contentSafeAreaChanged(Allocator<HeldCallback>(ctx)), m_onTheme(Allocator<HeldCallback>(ctx)) {}
+      m_contentSafeAreaChanged(Allocator<HeldCallback>(ctx)),
+      m_safeAreaChanged(Allocator<HeldCallback>(ctx)), m_onTheme(Allocator<HeldCallback>(ctx)) {}
 
 namespace {
 
@@ -81,6 +82,9 @@ std::optional<TelegramWidget::Event> eventNamed(Cx* ctx, const std::optional<Val
     }
     if (name.equalsASCII("contentSafeAreaChanged")) {
         return TelegramWidget::Event::ContentSafeAreaChanged;
+    }
+    if (name.equalsASCII("safeAreaChanged")) {
+        return TelegramWidget::Event::SafeAreaChanged;
     }
     return std::nullopt;
 }
@@ -142,6 +146,10 @@ std::optional<String> TelegramWidget::chatType(Cx* ctx) {
 
 bool TelegramWidget::isPreview(Cx* ctx) {
     return HostState::of(ctx).isPreview();
+}
+
+String TelegramWidget::surface(Cx* ctx) {
+    return String::fromUTF8(ctx, twidget::surfaceName(HostState::of(ctx).widgetContext().surface));
 }
 
 Value TelegramWidget::viewer(Cx* ctx) {
@@ -595,6 +603,23 @@ Value TelegramWidget::contentSafeAreaInset(Cx* ctx) {
     return m_contentSafeAreaInset.get(ctx);
 }
 
+Value TelegramWidget::safeAreaInset(Cx* ctx) {
+    const HostState& state = HostState::of(ctx);
+    if (m_safeAreaInset.isUndefined() || m_safeAreaGeneration != state.safeAreaGeneration()) {
+        // Upstream's SafeAreaInset, its fields in its order.
+        const SafeAreaInset& area = state.sdkSafeArea();
+        const std::pair<const char*, double> fields[] = {{"top", area.top}, {"right", area.right}, {"bottom", area.bottom}, {"left", area.left}};
+        const Local object = ctx->newObject();
+        for (const auto& [key, value] : fields) {
+            ctx->set(object, key, ctx->number(value));
+        }
+        ctx->freeze(object);
+        m_safeAreaInset.set(*this, object);
+        m_safeAreaGeneration = state.safeAreaGeneration();
+    }
+    return m_safeAreaInset.get(ctx);
+}
+
 void TelegramWidget::watchPublicData(Cx* ctx) {
     this->setWatching(ctx, true);
 }
@@ -617,6 +642,8 @@ Vector<HeldCallback>& TelegramWidget::handlersOf(Event event) {
         return m_publicDataChanged;
     case Event::ContentSafeAreaChanged:
         return m_contentSafeAreaChanged;
+    case Event::SafeAreaChanged:
+        return m_safeAreaChanged;
     }
     return m_themeChanged;
 }
@@ -683,6 +710,10 @@ void TelegramWidget::setResizeAnchor(Cx* ctx, std::optional<Value> edge) {
     }
     if (!checked) {
         throw TypeError{"TelegramWidget.setResizeAnchor: edge must be 'top' or 'bottom'"};
+    }
+    // A page grows downward from its top (sdk-v1 §2.19, tables.surfaces' resizeAnchor): checked, then nothing.
+    if (HostState::of(ctx).isProfilePage()) {
+        return;
     }
     HostState::of(ctx).setResizeAnchor(*checked == "bottom" ? ResizeAnchor::Bottom : ResizeAnchor::Top);
 }
@@ -791,7 +822,7 @@ HapticFeedback* HapticFeedback::selectionChanged(Cx* ctx) {
 }
 
 void TelegramWidget::trace(Tracer& t) const {
-    for (const Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
+    for (const Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_safeAreaChanged, &m_onTheme}) {
         for (const HeldCallback& held : *handlers) {
             held.mark(t);
         }
@@ -799,6 +830,7 @@ void TelegramWidget::trace(Tracer& t) const {
     m_themeParams.mark(t);
     m_viewer.mark(t);
     m_contentSafeAreaInset.mark(t);
+    m_safeAreaInset.mark(t);
     m_wallet.mark(t);
     m_hapticFeedback.mark(t);
     for (const PendingRequest& request : m_requests) {
@@ -807,7 +839,7 @@ void TelegramWidget::trace(Tracer& t) const {
 }
 
 void TelegramWidget::dispose() {
-    for (Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
+    for (Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_safeAreaChanged, &m_onTheme}) {
         for (HeldCallback& held : *handlers) {
             held.clear(*this);
         }
@@ -816,6 +848,7 @@ void TelegramWidget::dispose() {
     m_themeParams.clear(*this);
     m_viewer.clear(*this);
     m_contentSafeAreaInset.clear(*this);
+    m_safeAreaInset.clear(*this);
     m_wallet.clear(*this);
     m_hapticFeedback.clear(*this);
     for (PendingRequest& request : m_requests) {

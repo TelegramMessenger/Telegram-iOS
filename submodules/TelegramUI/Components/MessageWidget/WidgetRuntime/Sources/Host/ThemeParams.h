@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Sources/Render/RenderHost.h"
+#include "twidget/sdk_policy.h"
 
 namespace wr {
 
@@ -56,12 +57,31 @@ struct ContentSafeArea {
     double top = 0, right = 0, bottom = 0, left = 0, cornerLeft = 0, cornerRight = 0;
     bool operator==(const ContentSafeArea&) const = default;
 };
-/// upstream's checkContentSafeArea: each field a finite number within its range (an inset 0–64, a corner 0–200),
-/// rounded to two decimals (Math.round(v * 100) / 100); anything else 0.
-ContentSafeArea checkContentSafeArea(const ContentSafeArea& area);
+/// upstream's checkContentSafeArea: each field a finite number within its place's range (profile.json tables.surfaces:
+/// in a bubble an inset 0–64 and a corner 0–200; on a page any inset >= 0 and the corners 0), rounded to two decimals
+/// (Math.round(v * 100) / 100); anything else 0.
+ContentSafeArea checkContentSafeArea(const ContentSafeArea& area, twidget::WidgetSurface surface);
 /// contentSafeAreaVariables, as declarations for the root: the six --tg-content-safe-area-* of `area` (already checked),
 /// always all of them, each !important.
 std::string contentSafeAreaRootDeclarations(const ContentSafeArea& area);
+/// widget-sandbox bot-profile (SDK v1 §2.17, §2.19): the device's edges, in CSS px (the status bar or the notch, the home
+/// indicator, the sides in landscape), under the client's chrome. 0 in a bubble.
+struct SafeAreaInset {
+    double top = 0, right = 0, bottom = 0, left = 0;
+    bool operator==(const SafeAreaInset&) const = default;
+};
+/// upstream's checkSafeArea: each side a finite number within its place's range (a bubble 0, a page any number >= 0),
+/// rounded to two decimals; anything else 0.
+SafeAreaInset checkSafeArea(const SafeAreaInset& area, twidget::WidgetSurface surface);
+/// safeAreaVariables, as declarations for the root: the four --tg-safe-area-inset-* of `area` (already checked), always
+/// all of them, each !important.
+std::string safeAreaRootDeclarations(const SafeAreaInset& area);
+/// upstream's checkViewportHeight (SDK v1 §2.19): on a place with a viewport (a page) a finite number in (0, its
+/// ceiling], two decimals; anything else, and every bubble, 0 (no variable).
+double checkViewportHeight(twidget::WidgetSurface surface, double height);
+/// viewportVariables, as a declaration for the root: --tg-viewport-height of the checked viewport, !important; empty
+/// for none.
+std::string viewportRootDeclarations(twidget::WidgetSurface surface, double height);
 
 /// themeVariables, as declarations for the root: --tg-theme-<key, _ as -> and --tg-color-scheme, then --tg-button-* for
 /// each button token passed, then always the three --tg-text-* (all already checked), each !important.

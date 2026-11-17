@@ -66,6 +66,14 @@ typedef NS_ENUM(NSInteger, WRResizeAnchor) {
     WRResizeAnchorBottom,
 };
 
+/// SDK v1 §2.19 (widget-sandbox bot-profile): where the widget is shown.
+typedef NS_ENUM(NSInteger, WRWidgetSurface) {
+    /// A message's bubble in a chat.
+    WRWidgetSurfaceMessage,
+    /// The bot's profile page: the screen's width, at least the viewport tall.
+    WRWidgetSurfaceProfile,
+};
+
 /// A request the client could not complete (sdk-v1 §2.14): `None` is an answer. `Rejected` (the user declined in the
 /// wallet window) and `BadRequest` (the wallet refused it) are a wallet call's (§2.18); a request sees them as FAILED.
 typedef NS_ENUM(NSInteger, WRRequestFailure) {
@@ -360,8 +368,9 @@ typedef NS_ENUM(NSInteger, WREngine) {
 - (void)setLocale:(NSString *)locale;
 /// SDK v1 §2.13, §2.14 (widget-sandbox v0.2): the message's context, the server's flags as they are, the chat type
 /// ("private", "group", "supergroup", "channel", or nil) and the viewer; fixed for the widget's life. Set it before the
-/// boot. `wallet` (v0.5.0, §2.18): the client has Gram Wallet for this user.
-- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(nullable NSString *)chatType viewer:(nullable WRWidgetViewer *)viewer preview:(BOOL)preview wallet:(BOOL)wallet;
+/// boot, and before either safe-area layer (each is checked against the surface). `wallet` (v0.5.0, §2.18): the client
+/// has Gram Wallet for this user. `surface` (§2.19): a message's bubble or the bot's profile page, which has no chat type.
+- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(nullable NSString *)chatType viewer:(nullable WRWidgetViewer *)viewer preview:(BOOL)preview wallet:(BOOL)wallet surface:(WRWidgetSurface)surface;
 /// SDK v1 §2.13: the bot's state, as the server's bytes. Before the boot it is the state the widget starts with; after
 /// it, a change: the widget gets chatDataChanged and publicDataChanged for the values that changed, in a task.
 - (void)setChatData:(nullable NSData *)chatData publicData:(nullable NSData *)publicData;
@@ -370,6 +379,15 @@ typedef NS_ENUM(NSInteger, WREngine) {
 /// now and the widget gets a fresh TelegramWidget.contentSafeAreaInset and contentSafeAreaChanged, in a task. An equal
 /// value is nothing.
 - (void)setContentSafeAreaTop:(double)top right:(double)right bottom:(double)bottom left:(double)left cornerLeft:(double)cornerLeft cornerRight:(double)cornerRight;
+/// SDK v1 §2.17, §2.19 (widget-sandbox bot-profile): the device's edges under the client's chrome, in CSS px (checked
+/// against the surface: 0 in a bubble, any finite number >= 0 on a page, else 0). Before the boot it is what the first
+/// layout has, with no event; after it, a change lays out now and the widget gets a fresh TelegramWidget.safeAreaInset
+/// and safeAreaChanged, in a task. An equal value is nothing. Set it after the context.
+- (void)setSafeAreaTop:(double)top right:(double)right bottom:(double)bottom left:(double)left;
+/// SDK v1 §2.19 (widget-sandbox bot-profile): a page's whole area edge to edge, in CSS px, as --tg-viewport-height (on
+/// a page 0 < h <= 4000, else none; never in a bubble). Before the boot it is the first layout's; after it, a change lays
+/// out now, with no event. Set it after the context.
+- (void)setViewportHeight:(double)height;
 /// SDK v1 §2.14: the client's outcome for the widget's request `requestId` (its `request` or `wallet` bridge call),
 /// settled in a task; an answer's result is the server's bytes. An id the widget has no request out for is ignored.
 - (void)completeRequest:(int64_t)requestId result:(nullable NSData *)result failure:(WRRequestFailure)failure;

@@ -9,7 +9,8 @@ class LayoutPassTests: MessageWidgetTestCase {
     /// ruling 8).
     private let capped = MessageWidgetWaitPolicy(cap: 0.05)
     private static let tall = "<!doctype html><body style='margin:0;padding:0'><div style='height:300px;background:#f00'></div></body>"
-    private static let paragraph = "<!doctype html><body style='margin:0'><p style='margin:0;font:16px/20px sans-serif'>\(String(repeating: "word ", count: 80))</p></body>"
+    private static let paragraphBody = "<p style='margin:0;font:16px/20px sans-serif'>\(String(repeating: "word ", count: 80))</p>"
+    private static let paragraph = "<!doctype html><body style='margin:0'>\(LayoutPassTests.paragraphBody)</body>"
 
     /// The oracle `testAThemeChangeDuringABootAppliesAfterIt` reads: the widget's scripts see the theme the host set.
     /// Passes on arrival. If it fails, that test needs another observable, not another expectation.
@@ -187,6 +188,57 @@ class LayoutPassTests: MessageWidgetTestCase {
         XCTAssertTrue(self.pump(until: { instance.appliedForTesting[.theme] == 1 }))
         XCTAssertEqual(instance.appliedForTesting[.boot], 1)
         XCTAssertEqual(instance.evaluateForTesting("TelegramWidget.theme"), "dark")
+        instance.destroy()
+    }
+
+    // MARK: the profile page's painted first layout (`layoutPainted`)
+
+    /// Fails first: `layout` waits for a boot only within the turn's cap, so a boot held past it answered the
+    /// placeholder, and its tiles came later still.
+    func testAPaintedLayoutWaitsPastTheTurnsCapForTheBootAndItsTiles() {
+        let instance = self.make(LayoutPassTests.tall, policy: self.capped)
+        let gate = instance.gateNextTaskForTesting()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+            gate.release.signal()
+        }
+        let size = instance.layoutPainted(width: 300.0, timeout: 5.0)
+        XCTAssertEqual(size.height, 300.0, "the boot, held four caps long, was waited for")
+        XCTAssertFalse(instance.isDrawPendingForTesting, "its tiles were drawn and applied before the call returned")
+        XCTAssertFalse(instance.currentFrame.tiles.isEmpty)
+        instance.destroy()
+    }
+
+    /// Fails first: the tiles' draw is never waited for, so a boot done in time still left its picture to a later turn.
+    func testAPaintedLayoutAppliesTheTilesOfABootDoneInTime() {
+        // A page long enough that its tiles take a while to draw at 3x; its boot fits the turn's cap.
+        let page = "<!doctype html><body style='margin:0'>" + String(repeating: LayoutPassTests.paragraphBody, count: 12) + "</body>"
+        let instance = self.make(page, scale: 3.0, policy: MessageWidgetWaitPolicy(cap: 2.0), context: MessageWidgetContext(surface: .profile))
+        instance.maximumHeight = 4000.0
+        let size = instance.layoutPainted(width: 300.0, timeout: 5.0)
+        XCTAssertGreaterThan(size.height, 600.0, "booted within the call")
+        XCTAssertFalse(instance.isDrawPendingForTesting, "its tiles were drawn and applied before the call returned")
+        XCTAssertEqual(instance.currentFrame.tiles.count, WidgetFrame.grid(for: instance.currentFrame.size).count, "every tile of the page")
+        instance.destroy()
+    }
+
+    /// Fails first: a boot not done waited only the turn's cap. Then pins the bound: never longer than the timeout, the
+    /// placeholder answered, and the boot that lands later lays the page out again as `layout`'s does.
+    func testAPaintedLayoutEndsAtItsTimeout() {
+        let instance = self.make(LayoutPassTests.tall, policy: self.capped)
+        var changes = 0
+        instance.onLayoutChange = {
+            changes += 1
+        }
+        let gate = instance.gateNextTaskForTesting()
+        let start = CACurrentMediaTime()
+        let size = instance.layoutPainted(width: 300.0, timeout: 0.3)
+        let waited = CACurrentMediaTime() - start
+        XCTAssertEqual(size.height, MessageWidgetInstance.placeholderHeight, "a boot not done by the timeout leaves the placeholder")
+        XCTAssertGreaterThanOrEqual(waited, 0.25, "it waited out its timeout, past the turn's cap")
+        XCTAssertLessThan(waited, 1.0, "and no longer")
+        gate.release.signal()
+        XCTAssertTrue(self.pump(until: { changes == 1 }), "the late boot lays the page out again")
+        XCTAssertEqual(instance.layout(width: 300.0).height, 300.0)
         instance.destroy()
     }
 

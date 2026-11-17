@@ -5,7 +5,7 @@ import WidgetCoreValues
 /// link this module; nothing in it is trusted when it arrives in the app.
 public enum WidgetExtensionProtocol {
     /// Bumped whenever a request or reply changes shape; a reply of another version is refused.
-    public static let version: Int = 4
+    public static let version: Int = 5
     /// DEBUG builds of the extension: a widget whose source holds this writes through a freed block at a touch; under
     /// hard-mode memory tagging the write ends the process (the release check's positive control).
     public static let useAfterFreeWidgetMarker = "__widget_extension_use_after_free__"

@@ -81,8 +81,13 @@ public:
     /// SDK v1 §2.17: what the client draws over the widget (HostState::sdkContentSafeArea), frozen and the same object
     /// until a change.
     Value contentSafeAreaInset(Cx* ctx);
+    /// SDK v1 §2.17, §2.19 (widget-sandbox bot-profile): the device's edges (HostState::sdkSafeArea), { top, right,
+    /// bottom, left }, frozen and the same object until a change; all 0 in a bubble.
+    Value safeAreaInset(Cx* ctx);
     /// An inline result shown before it is sent (sdk-v1 §2.16).
     bool isPreview(Cx* ctx);
+    /// SDK v1 §2.19: 'message' in a bubble, 'profile' on the bot's profile page.
+    String surface(Cx* ctx);
     /// SDK v1 §2.14: a request to the bot. `data` is 1–64 bytes of well-formed UTF-8 (the SDK policy's
     /// checkRequestData), else a TypeError at once. The promise settles in a task of its own: with `{result}` (frozen)
     /// when the client answers (HostState::completeRequest), else a WidgetRequestError with its code: a refusal of the
@@ -112,7 +117,7 @@ public:
     void unwatchPublicData(Cx* ctx);
 
     // Native, inside the tasks HostState queues.
-    enum class Event { ThemeChanged, Activated, Deactivated, ChatDataChanged, PublicDataChanged, ContentSafeAreaChanged };
+    enum class Event { ThemeChanged, Activated, Deactivated, ChatDataChanged, PublicDataChanged, ContentSafeAreaChanged, SafeAreaChanged };
     /// The client's outcome for request `id`, sent to it: frees the request gate and settles the promise; nothing for
     /// an id that is not an outgoing request still pending.
     void settleRequest(Cx* ctx, int64_t id, const twidget::WidgetRequestOutcome& outcome);
@@ -151,6 +156,7 @@ private:
     Vector<HeldCallback> m_chatDataChanged;
     Vector<HeldCallback> m_publicDataChanged;
     Vector<HeldCallback> m_contentSafeAreaChanged;
+    Vector<HeldCallback> m_safeAreaChanged;
     Vector<HeldCallback> m_onTheme;
     Held m_hapticFeedback;
     /// themeParams' object, made for HostState::themeGeneration m_themeParamsGeneration.
@@ -162,6 +168,9 @@ private:
     /// contentSafeAreaInset's object, made for HostState::contentSafeAreaGeneration m_contentSafeAreaGeneration.
     Held m_contentSafeAreaInset;
     uint64_t m_contentSafeAreaGeneration = 0;
+    /// safeAreaInset's object, made for HostState::safeAreaGeneration m_safeAreaGeneration.
+    Held m_safeAreaInset;
+    uint64_t m_safeAreaGeneration = 0;
     /// wallet's object, made at the first read where the widget has the wallet.
     Held m_wallet;
 };

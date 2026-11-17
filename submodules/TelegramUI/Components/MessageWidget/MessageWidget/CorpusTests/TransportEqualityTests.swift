@@ -18,6 +18,8 @@ final class TransportEqualityTests: XCTestCase {
     private static let clock = WidgetPinnedClock(epochMs: 1_800_000_000_000, seed: 7)
     /// Every gate open, so honest requests and wallet calls (14 corpus documents make them) cross the app's guard.
     private static let context = MessageWidgetContext(canQuery: true, backgroundQuery: true, chatType: .private, viewer: MessageWidgetViewer(id: 1), wallet: true)
+    /// The bot's profile page after Start (widget-sandbox bot-profile): the same flags, no chat type, the profile surface.
+    private static let pageContext = MessageWidgetContext(canQuery: true, backgroundQuery: true, viewer: MessageWidgetViewer(id: 1), wallet: true, surface: .profile)
     private var now = 1000.0
 
     override func setUpWithError() throws {
@@ -103,8 +105,8 @@ final class TransportEqualityTests: XCTestCase {
         }
     }
 
-    private func setup(_ source: String) -> WidgetCoreSetup {
-        return WidgetCoreSetup(source: source, stoppedLabel: "Stopped", maxMessageLength: 4096, locale: "en-US", storage: .empty, context: TransportEqualityTests.context,
+    private func setup(_ source: String, page: Bool = false) -> WidgetCoreSetup {
+        return WidgetCoreSetup(source: source, stoppedLabel: "Stopped", maxMessageLength: 4096, locale: "en-US", storage: .empty, context: page ? TransportEqualityTests.pageContext : TransportEqualityTests.context,
                                startsStopped: false, scale: 2.0, limits: .strict, cpuLimits: .product, pinnedPageClock: TransportEqualityTests.clock)
     }
 
@@ -260,11 +262,17 @@ final class TransportEqualityTests: XCTestCase {
         }
     }
 
-    private func run(_ file: WidgetCorpus.File, channel: WidgetExtensionChannel, _ tally: inout Tally) {
+    /// `page`: the widget as the bot's profile page (its surface, the device's edges, a header and a button inside them,
+    /// the viewport) rather than a bubble.
+    private func run(_ file: WidgetCorpus.File, channel: WidgetExtensionChannel, _ tally: inout Tally, page: Bool = false) {
         self.now += 10.0
-        let pair = Pair(name: file.path, setup: self.setup(file.source), channel: channel)
-        let boot = WidgetCoreTask.boot(WidgetCoreBoot(width: 360, maximumHeight: 600, theme: .light, visible: true, reducedMotion: false,
-                                                      contentSafeArea: MessageWidgetContentSafeArea(), state: .empty))
+        let pair = Pair(name: file.path, setup: self.setup(file.source, page: page), channel: channel)
+        let boot = page
+            ? WidgetCoreTask.boot(WidgetCoreBoot(width: 390, maximumHeight: 600, theme: .light, visible: true, reducedMotion: false,
+                                                 contentSafeArea: MessageWidgetContentSafeArea(top: 56, bottom: 64), state: .empty,
+                                                 safeArea: MessageWidgetSafeArea(top: 47, right: 0, bottom: 34, left: 0), viewportHeight: 844))
+            : WidgetCoreTask.boot(WidgetCoreBoot(width: 360, maximumHeight: 600, theme: .light, visible: true, reducedMotion: false,
+                                                 contentSafeArea: MessageWidgetContentSafeArea(), state: .empty))
         var last = self.step(pair, boot, "boot", &tally)
         var draws = 0
         func draw() {
@@ -304,6 +312,8 @@ final class TransportEqualityTests: XCTestCase {
         _ = self.step(pair, .setWidth(300, fill: false), "width", &tally)
         _ = self.step(pair, .setTheme(.dark), "theme", &tally)
         _ = self.step(pair, .setContentSafeArea(MessageWidgetContentSafeArea(bottom: 34, cornerRight: 67)), "safe area", &tally)
+        _ = self.step(pair, .setSafeArea(MessageWidgetSafeArea(top: 59, right: 0, bottom: 21, left: 0)), "device safe area", &tally)
+        _ = self.step(pair, .setViewportHeight(700), "viewport", &tally)
         _ = self.step(pair, .setReducedMotion(true), "reduced motion", &tally)
         _ = self.step(pair, .setMaximumHeight(400), "maximum height", &tally)
         _ = self.step(pair, .setState(MessageWidgetState(chatData: Data("{\"n\":1}".utf8), publicData: Data("{\"p\":2}".utf8))), "state", &tally)
@@ -322,6 +332,23 @@ final class TransportEqualityTests: XCTestCase {
         pair.remote.teardown()
         pair.control.teardown()
         tally.documents += 1
+    }
+
+    /// widget-sandbox bot-profile: the safe-area corpus as the bot's profile page gives the same through both transports.
+    func testEveryPageDocumentGivesTheSameSnapshotsThroughBothTransports() {
+        let channel = InMemoryWidgetExtensionChannel()
+        var tally = Tally()
+        for file in WidgetCorpus.files(in: "safe-area") {
+            autoreleasepool {
+                self.run(file, channel: channel, &tally, page: true)
+            }
+        }
+        print("transport equality (pages): \(tally.documents) documents, \(tally.tasks) tasks compared, \(tally.differences.count) differences")
+        for difference in tally.differences.prefix(40) {
+            print("  " + difference)
+        }
+        XCTAssertGreaterThan(tally.documents, 0)
+        XCTAssertTrue(tally.differences.isEmpty)
     }
 
     func testEveryCorpusDocumentGivesTheSameSnapshotsThroughBothTransports() {

@@ -1109,43 +1109,60 @@ did. The order of the checks is upstream's glue's (`packages/ios` `SandboxEngine
 - posts no bridge call but `ready` (`refusedInPreview` reports, and `postBridgeCall` is the floor);
 - never reads its storage preload or commits (`Storage::load`, `commitIfChanged`).
 
-## The content safe area (widget-sandbox v0.4.0)
+## The safe areas and the profile page (widget-sandbox v0.4.0, bot-profile)
 
-sdk-v1 §2.17, §3 (`contentSafeArea`, `safeArea`), §5.12.
+sdk-v1 §2.17, §2.19, §3 (`contentSafeArea`, `deviceSafeArea`, `surface`), §5.12, §5.15.
 A widget with no caption below it gets the client's time over its bottom corner, and is told the band and the corner it
-takes. The bubble's numbers and its touches are the message widgets guide's ("The time over the widget").
+takes. The bubble's numbers and its touches are the message widgets guide's ("The time over the widget"). On the bot's
+profile page (`surface` `profile`) the content layer is the page's header and button, inside a second layer, the device's
+edges.
 
-- **The value** (`wr::ContentSafeArea`, `ThemeParams.h`): `{ top, right, bottom, left, cornerLeft, cornerRight }` in CSS
-  px, checked as upstream's `checkContentSafeArea` (an inset 0–64, a corner 0–200, the range before the rounding to two
-  decimals; anything else 0: `testTheValuesAreCheckedAsUpstreamChecksThem`).
+- **The surface** (`HostState::WidgetContextState::surface`, from `twidget::WidgetContext::surface`): `TelegramWidget.surface`
+  (`'message'` / `'profile'`); a page has no chat type whatever the host passes, and `setResizeAnchor` checks its argument
+  and does nothing there. The geometry of each place is generated from `profile.json`'s `tables.surfaces`
+  (`wr::profile::surfaceGeometry`: height bounds, viewport, resize anchor, each side's maximum, infinity for none).
+  `ProfilePageTests`.
+- **The values** (`ThemeParams.h`): `wr::ContentSafeArea` `{ top, right, bottom, left, cornerLeft, cornerRight }` and
+  `wr::SafeAreaInset` `{ top, right, bottom, left }` in CSS px, checked against the surface as upstream's
+  `checkContentSafeArea` and `checkSafeArea` (a bubble: an inset 0–64, a corner 0–200, the device layer 0; a page: any
+  finite number >= 0, the corners 0; the range before the rounding to two decimals; anything else 0:
+  `testTheValuesAreCheckedAsUpstreamChecksThem`, `testAPagesLayersHaveNoRanges`). The context is set before either
+  layer (`MessageWidgetCore.boot`).
 - **CSS** (`css::policy`'s `rewriteEnv`, run by `declaration` and `value`, so stylesheets, style attributes, CSSOM writes,
   substituted values and the SVG attributes whose value is CSS meet it alike): `env(safe-area-inset-top|right|bottom|left[, fb])`
-  becomes `var(--tg-content-safe-area-inset-…[, fb])` (Augment: `CSS.supports` and `@supports` say yes), an empty
-  fallback kept (`env(safe-area-inset-bottom,)` is `var(--…-bottom,)`, as upstream's rewrite keeps it); another name
+  becomes the sum of both layers, `calc(var(--tg-safe-area-inset-…,0px) + var(--tg-content-safe-area-inset-…[, fb]))`
+  (Augment: `CSS.supports` and `@supports` say yes), a fallback that is one number equal to 0 written `0px` and an empty
+  one (with or without whitespace) left out; another name
   becomes its fallback (Rewrite: they say no), or the declaration is dropped without one or with an empty one; names are
   exact, as in CSS; `url()` takes one string, so `env()` inside it stays out. The SVG attributes whose value is CSS are
   the profile's (`CSSValuedSVGAttributes`: paint, colours, urls, as upstream's validator judges them); any other SVG
   attribute is kept as written, as upstream keeps it, so `env()` in a `stroke-width` or a `width` is the renderer's own:
   0, or its fallback, never the band. `SafeAreaCSSTests` (`testAnSVGAttributeIsRewrittenWhenItsValueIsCSS`),
   `CSSPolicyTests`, `MarkupPolicyTests`.
-- **The root variables**: the six `--tg-content-safe-area-*`, each `!important`, always set (`0px` until the host says),
-  after the theme's (`RenderOptions::contentSafeAreaDeclarations`, apart from the theme's `rootDeclarations` so either
-  changes alone; `wr::rootDeclarationsOf` joins them for the builder and the tests' parse paths). The UA layer's
-  `body{padding-bottom:var(--tg-content-safe-area-inset-bottom,0px)}` comes from the profile's `uaStylesheet` (an origin
-  of its own: any author rule on the body's padding wins).
+- **The root variables**: the six `--tg-content-safe-area-*`, then the four `--tg-safe-area-inset-*`, each `!important`,
+  always set (`0px` until the host says), then on a page `--tg-viewport-height` (0 < h <= 4000, two decimals; none in a
+  bubble), after the theme's (`RenderOptions::contentSafeAreaDeclarations`, `safeAreaDeclarations`,
+  `viewportDeclarations`, apart from the theme's `rootDeclarations` so each changes alone; `wr::rootDeclarationsOf` joins
+  them for the builder and the tests' parse paths). `--tg-viewport-height` is a variable only: the renderer's viewport
+  (`RenderOptions::viewportHeight`) does not change. The UA layer pads the body by the sum of both layers on all four
+  sides (the profile's `uaStylesheet`, an origin of its own: any author rule on the body's padding wins).
 - **The host's value** (`HostState`): `setInitialContentSafeArea` before the boot's first layout (in the variables and in
   `TelegramWidget.contentSafeAreaInset`, no event); `setContentSafeArea` after it: an equal value (once checked) is
   nothing; otherwise the variables change and the document lays out at the call (`flushForHostChange` of kind
   `safeArea`), and a `safeArea` task, which the CPU windows never defer (`TaskKind::SafeArea`, outside `CpuBudget`'s
   deferrable kinds), gives script a fresh frozen object and fires `contentSafeAreaChanged` once (nothing if script
   already has the numbers). While the boot's tasks run it waits for the load with the state changes, in order (the held
-  inputs: upstream's inputs wait for its boot). A stopped widget takes nothing. `SafeAreaTests`.
-- **`TelegramWidget.contentSafeAreaInset`**: upstream's field order, frozen, the same object until a change
-  (`HostState::contentSafeAreaGeneration`); `contentSafeAreaChanged` is an `onEvent` type.
-- **Upward**: `WRSession.setContentSafeAreaTop:…` (before the boot the initial value, after it a change),
-  `MessageWidgetCore.boot(…contentSafeArea:)` and `setContentSafeArea`, `MessageWidgetInstance.contentSafeArea` (Swift
-  `SafeAreaTests`): a change is a waited `.layout` task, which a frozen widget is not given
-  (`testAFrozenWidgetQueuesNoChange`; one that failed to start still gets it, and its core drops it).
+  inputs: upstream's inputs wait for its boot). A stopped widget takes nothing. `SafeAreaTests`. The device layer is the
+  same (`setInitialSafeArea`, `setSafeArea`, `safeAreaChanged`, held in order with the others: `DeviceSafeAreaTests`);
+  the viewport too, with no event (`setInitialViewportHeight`, `setViewportHeight`).
+- **`TelegramWidget.contentSafeAreaInset` and `safeAreaInset`**: upstream's field order, frozen, the same object until a
+  change (`HostState::contentSafeAreaGeneration`, `safeAreaGeneration`); `contentSafeAreaChanged` and `safeAreaChanged`
+  are `onEvent` types.
+- **Upward**: `WRSession.setContentSafeAreaTop:…`, `setSafeAreaTop:…` and `setViewportHeight:` (before the boot the
+  initial value, after it a change), `MessageWidgetCore.boot(…contentSafeArea:safeArea:viewportHeight:)` and its setters,
+  `MessageWidgetInstance.contentSafeArea`, `safeArea` and `viewportHeight` (Swift `SafeAreaTests`, `PageSurfaceTests`): a
+  change is a waited `.layout` task (`.setContentSafeArea`, `.setSafeArea`, `.setViewportHeight`), which a frozen widget
+  is not given (`testAFrozenWidgetQueuesNoChange`; one that failed to start still gets it, and its core drops it).
 
 ## The wallet (widget-sandbox v0.5.0)
 

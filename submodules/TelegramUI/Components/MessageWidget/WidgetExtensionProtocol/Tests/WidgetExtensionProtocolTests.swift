@@ -14,7 +14,7 @@ final class WidgetExtensionProtocolTests: XCTestCase {
         XCTAssertEqual(try roundTrip(WidgetExtensionRequest.ping), .ping)
         let selfTest = WidgetExtensionRequest.selfTest(html: Data("<p>x</p>".utf8), width: 360)
         XCTAssertEqual(try roundTrip(selfTest), selfTest)
-        XCTAssertEqual(WidgetExtensionProtocol.version, 2)
+        XCTAssertEqual(WidgetExtensionProtocol.version, 5)
         XCTAssertEqual(WidgetExtensionProtocol.extensionPointName, "widgetRuntime")
     }
 
@@ -47,14 +47,21 @@ final class WidgetExtensionProtocolTests: XCTestCase {
                                                                   isPreview: false, wallet: true),
                                     startsStopped: false, scale: 3, limits: .strict, cpuLimits: .product,
                                     pinnedPageClock: WidgetPinnedClock(epochMs: 1_800_000_000_000, seed: 1))
+        let page = WidgetCoreSetup(source: "<p>x</p>", stoppedLabel: "Stopped", maxMessageLength: 4096, locale: "en-US", storage: .empty,
+                                   context: MessageWidgetContext(canQuery: true, backgroundQuery: true, surface: .profile),
+                                   startsStopped: false, scale: 3, limits: .strict, cpuLimits: .product)
+        let device = MessageWidgetSafeArea(top: 47, right: 0, bottom: 34.5, left: 0)
         let tasks: [WidgetCoreTask] = [
             .boot(WidgetCoreBoot(width: 360, maximumHeight: 600, theme: Self.theme, visible: true, reducedMotion: false, contentSafeArea: Self.area, state: Self.state)),
+            .boot(WidgetCoreBoot(width: 390, maximumHeight: 4000, theme: Self.theme, visible: true, reducedMotion: false, contentSafeArea: Self.area, state: Self.state,
+                                 safeArea: device, viewportHeight: 844)),
+            .setSafeArea(device), .setViewportHeight(700.5),
             .setWidth(300, fill: true), .setMaximumHeight(450), .setContentSafeArea(Self.area), .setTheme(.light), .setReducedMotion(true),
             .setState(Self.state), .completeRequest(id: 9, outcome: .answered(Data("ok".utf8))), .completeRequest(id: 10, outcome: .rateLimited),
             .setVisible(false), .touch(WidgetCoreTouch(action: 0, point: CGPoint(x: 10.5, y: 20), pointer: 3, primary: true, mouse: false, button: 0)),
             .frame(time: 1234.5), .wake(key: "wake", token: 4), .exportSelection(visibleHeight: 200), .draw(request: 2), .evaluate("1+1"),
         ]
-        var requests: [WidgetExtensionRequest] = [.ping, .open(widget: 1, setup: setup), .wake(widget: 1, wake: 77), .close(widget: 1),
+        var requests: [WidgetExtensionRequest] = [.ping, .open(widget: 1, setup: setup), .open(widget: 2, setup: page), .wake(widget: 1, wake: 77), .close(widget: 1),
                                                   .documentElementAttribute(widget: 1, name: "data-x"), .stressStats(widget: 1)]
         requests += tasks.map { .task(widget: 1, task: $0) }
         for request in requests {

@@ -133,18 +133,23 @@ WR_TEST(testTheDeclarationRules) {
                  {"height", "100vh", "Drop|"},
                  {"height", "0vh", "Drop|"},
                  {"width", "50cqw", "Drop|"},
-                 {"width", "env(safe-area-inset-left)", "Augment|var(--tg-content-safe-area-inset-left)"},
-                 // widget-sandbox v0.4.0 (sdk-v1 §2.17): a safe-area inset is the root variable, its fallback kept; another
-                 // name is its fallback, or the declaration is dropped.
-                 {"width", "env(safe-area-inset-bottom, 77px)", "Augment|var(--tg-content-safe-area-inset-bottom, 77px)"},
-                 {"width", "calc(1px + env(safe-area-inset-top))", "Augment|calc(1px + var(--tg-content-safe-area-inset-top))"},
+                 {"width", "env(safe-area-inset-left)", "Augment|calc(var(--tg-safe-area-inset-left,0px) + var(--tg-content-safe-area-inset-left))"},
+                 // widget-sandbox bot-profile (sdk-v1 §2.17): a safe-area inset is the sum of the two layers' root
+                 // variables, the device's (0px without one) and the client's chrome, its fallback kept in the second;
+                 // another name is its fallback, or the declaration is dropped.
+                 {"width", "env(safe-area-inset-bottom, 77px)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom, 77px))"},
+                 {"width", "calc(1px + env(safe-area-inset-top))", "Augment|calc(1px + calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top)))"},
+                 // A unitless 0 fallback is a length: a number cannot be added to one.
+                 {"width", "env(safe-area-inset-top, 0)", "Augment|calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top, 0px))"},
+                 {"width", "env(safe-area-inset-top, 0.0)", "Augment|calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top, 0px))"},
                  {"width", "env(keyboard-inset-height, 13px)", "Rewrite|13px"},
                  {"width", "env(keyboard-inset-height)", "Drop|"},
-                 // An empty fallback: kept for a safe-area inset (var() takes one), dropped for another name (resolveEnv).
-                 {"width", "env(safe-area-inset-bottom,)", "Augment|var(--tg-content-safe-area-inset-bottom,)"},
+                 // An empty fallback: none for a safe-area inset (resolveEnv), dropped for another name.
+                 {"width", "env(safe-area-inset-bottom,)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
+                 {"width", "env(safe-area-inset-bottom, )", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
                  {"width", "env(keyboard-inset-height,)", "Drop|"},
                  {"width", "env(SAFE-AREA-INSET-TOP)", "Drop|"},
-                 {"--s", "env(safe-area-inset-bottom)", "Augment|var(--tg-content-safe-area-inset-bottom)"},
+                 {"--s", "env(safe-area-inset-bottom)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
                  {"width", "round(10px, 3px)", "Drop|"},
                  {"margin-inline-start", "20px", "Drop|"},
                  {"content", "attr(class)", "Drop|"},

@@ -38,6 +38,32 @@ class ViewTests: MessageWidgetTestCase {
         XCTAssertEqual("\(self.pixel(image, 150, 20))", "\((r: 255, g: 0, b: 0))")
     }
 
+    /// A bot's profile page shows the document's canvas past the view when the page bounces at either end (the design's
+    /// call: the canvas colour behind the bounce): the view reports the canvas colour it draws, and each change of it.
+    func testTheViewReportsItsCanvasColour() throws {
+        func rgb(_ color: CGColor?) -> String {
+            guard let color else {
+                return "none"
+            }
+            var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0
+            UIColor(cgColor: color).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return "\(Int(round(r * 255.0))) \(Int(round(g * 255.0))) \(Int(round(b * 255.0)))"
+        }
+        let (instance, view) = self.booted("<!doctype html><body style='margin:0;background:#0f0'><div style='height:60px'></div></body>", width: 300.0)
+        self.settle(instance)
+        view.update()
+        var reported: [CGColor?] = []
+        view.onCanvasColorChange = { color in
+            reported.append(color)
+        }
+        XCTAssertEqual(rgb(view.canvasColor), "0 255 0")
+        _ = instance.evaluateForTesting("document.body.style.background = '#00f'")
+        self.settle(instance)
+        view.update()
+        XCTAssertEqual(reported.map { rgb($0) }, ["0 0 255"])
+        XCTAssertEqual(rgb(view.canvasColor), "0 0 255")
+    }
+
     func testHugeShadowKeepsBackingWithinTheTileBound() throws {
         for css in ["box-shadow:0 0 0 2000px #000", "box-shadow:0 0 0 9999px rgba(0,0,0,.5)", "text-indent:-9999px"] {
             let (_, view) = self.booted("<!doctype html><div style='margin:40px;width:100px;height:100px;background:#fff;\(css)'>text</div>", scale: 3.0)

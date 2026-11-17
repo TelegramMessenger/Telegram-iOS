@@ -125,7 +125,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   above or below, "edited", a wider views count; `testACaptionEditChangesTheBandOnce`). The widget sees
   it as `env(safe-area-inset-*)`, the `--tg-content-safe-area-*` root variables, the UA layer's body padding (an
   unstyled widget is that much taller; a full-bleed one sets `body { padding: 0 }`) and `TelegramWidget.contentSafeAreaInset`
-  with `contentSafeAreaChanged` (runtime record, "The content safe area"; `env()` in an SVG attribute that is no CSS
+  with `contentSafeAreaChanged` (runtime record, "The safe areas and the profile page"; `env()` in an SVG attribute that is no CSS
   value, a `stroke-width`, is the renderer's own, as upstream keeps it). The date, and the box around it (`timeCorner`:
   the pill with its margins on both sides, within the widget), are the bubble's, never the widget's: the content node
   takes touches there (`hitTest`), its tap action is `.none` (a reaction button of the date keeps `.ignore`) and it
@@ -138,6 +138,57 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   can still drift out of it under the shrink when the pill is wide against the widget (an incoming 200 pt widget with
   views and "edited", or on iPad; computed 2–5 pt, not measured, not reproducible in the harness). The harness:
   `WidgetHarnessSafeAreaTests`, posts with `captionAbove`, `WidgetHarnessListHost.replaceCaption`.
+- **The bot's profile page is a surface of the same runtime** (widget-sandbox's `bot-profile` branch `733594c`, vendored
+  before a tag; sdk-v1 §2.17, §2.19, §5.15; the client design is
+  `docs/superpowers/specs/2026-11-16-bot-profile-widget-design.md`). `MessageWidgetContext.surface` (`.message`, the
+  default, or `.profile`) reaches the runtime through `-[WRSession setContextCopy:…surface:]`; the runtime's surface table
+  is generated from `profile.json`'s `tables.surfaces` (`wr::profile::surfaceGeometry`). On a page:
+  `TelegramWidget.surface` is `'profile'`, the widget has no chat type whatever is passed, `setResizeAnchor` checks its
+  argument and does nothing, both safe-area layers keep any finite value >= 0 (two decimals; the content corners 0),
+  and `--tg-viewport-height` is the page's whole area (0 < h <= 4000). **The device's edges are a second layer**
+  (`MessageWidgetInstance.safeArea`, `.setSafeArea`, `-[WRSession setSafeAreaTop:right:bottom:left:]`): the root's
+  `--tg-safe-area-inset-*` (always set, `0px` in a bubble), `TelegramWidget.safeAreaInset` and `safeAreaChanged`, applied as
+  the content layer is (`HostState::setSafeArea`). `env(safe-area-inset-X[, fb])` is the sum,
+  `calc(var(--tg-safe-area-inset-X,0px) + var(--tg-content-safe-area-inset-X[, fb]))` (a unitless 0 fallback written `0px`,
+  an empty one left out; `CSSPolicy.cpp` `rewriteEnv`), and the UA layer pads the body by the sum on all four sides, so a
+  bubble draws as before. **The context goes in before either layer and the viewport** (`MessageWidgetCore.boot`): each is
+  checked against the surface, so a page's header past a bubble's 64 is kept
+  (`PageSurfaceTests.testAPageHeaderPastABubblesRangeSurvivesTheBoot`). `--tg-viewport-height` is a root declaration, not
+  the renderer's viewport (`RenderOptions::viewportHeight` stays 0). The conformance cases `auto/46`–`48` run on a page:
+  the DEBUG channel insertion and the harness's automatic set leave them out (`MessageWidgetMessageKind.isProfile`,
+  `ConformanceManifest.loadProfileSet`). Tests: the runtime's `ProfilePageTests`, `DeviceSafeAreaTests`,
+  `SafeAreaCSSTests`; `PageSurfaceTests`; the equality gate's page pass over `corpus/safe-area`.
+- **The page's host is the profile screen** (`ProfileScreen/Sources/ProfileWidgetPage.swift`, made and kept by
+  `ProfileScreen.updateWidgetPage` while the bot's `CachedUserData.botProfileWidget` is there; the normal profile's view
+  stays laid out under it, hidden, and gives the ⋯ menu its facts). It is made in `displayNodeDidLoad` with the first
+  data, after its stored area is read (the push's `ready` waits for that read), so a push opens on it and the chat's
+  expansion lands on it (`ProfileWidgetPageExpansionDestination`: the chat's title and status cross into the page's;
+  the chat's avatar button stays in the bar, whose own morph turns its capsule into ⋯ and back, `keepsCompanionInBar`).
+  **It opens painted**: its first layout waits on main, past the turn's cap, for the boot and the first tiles, up to 1 s
+  in all (`MessageWidgetInstance.layoutPainted`, `ProfileWidgetPage.firstFrameTimeout`; the user's call, 2026-11-17), so
+  the transition that shows it starts with the widget laid out and painted (8–28 ms on the simulator, either engine);
+  past the timeout it opens on the placeholder and lays out again when the widget lands. A widget missing from the first
+  data still opens the normal profile, which switches to the page when the data lands. Its header is a chat's: the
+  profile's soft top edge, and a glass island on the bar's row with the name and the status, the chat title pill's size,
+  glass and type (the user's ask), between the bar's back and ⋯. The loan says so (`holdsHeader`): the chat's pill and
+  the island coincide, so the expansion holds the labels at their places through the flight with no knock, and where
+  the pill is alone (a press at the open's start, the close's landing) the pill and its labels lift and land as the
+  regular profile's do (`ExpansionHeldHeaderTests`). The island's glass fades with the page's background, so it is gone
+  whenever the pill moves on its own: labels moving against the island's still glass read as the header jerking.
+  Under a swipe the chat's labels ride the card with the page's. A payload or flags change
+  makes it again; state reaches the running widget (`update(state:publicDataHash:)`). Its renderer ceiling is
+  `WidgetTreeRenderer.pageMaximumHeight` (4000), and it draws all of its tiles as a bubble does, up to ~60 MB for a full
+  page at 3x. Storage is keyed by (account, bot) (`MessageWidgetStorageStore.Key.Owner.botProfile`), one preference entry
+  per bot (`messageWidgetBotProfileStorage(botId:)`) with an index for Clear Cache. Polling of the bot's shared state
+  (`requestBotProfileWidgetPublicData`) runs in the page while the widget wants it. A widget that fails to start or stops
+  leaves the normal profile for that payload. Touches: a sideways drag the press claims fails the back swipe and the
+  page's scroll (`ProfileWidgetPageScrollView`); the rest is the bubble's policy without a message menu. The wallet is
+  the bubble's (`MessageWidgetWalletCalls`, `MessageWidgetWallet.perform`, public in ChatMessageWidgetBubbleContentNode),
+  its window pushed over the profile. The page's edges are a full-screen Mini App's (`navigationBarStatusBarHeight`,
+  the safe sides, the home indicator); its button spans `bottomEdgeSideInsets()`. **Debug path** (DEBUG builds): Debug
+  Settings ▸ "Open widget profile page" picks `auto/46`–`48` (`widgetProfilePageDebugCases`), and the next bot profile
+  opened shows it before Start in place of the server's widget, its button inert, its storage in memory
+  (`MessageWidgetProfilePageDebug`).
 - **Widgets exist only where the bubble lays out on main.** A widget's instance and the height cache are main-thread
   only, so the node boots and queries a widget only in a main-thread pass. The chat history's CoreList backend lays
   out on main; `ListViewImpl` (other lists, an embedded chat's among them) lays
@@ -155,7 +206,9 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   result behind the ones still to apply.
   **Only the size is on the critical path** (by user decision): a snapshot carries size and state, never tiles;
   applying one with `needsDraw` queues a `.draw` task main never waits for, which draws the changed 128 pt tiles in
-  parallel (`WidgetTileDrawer`), so a size change can show the old tiles for a frame. A boot not done is the offered
+  parallel (`WidgetTileDrawer`), so a size change can show the old tiles for a frame. The one exception is a profile
+  page's first layout (`layoutPainted`: its waits end at a deadline of their own, not the turn's cap, and it waits for
+  a draw too; `LayoutPassTests`' painted-layout tests). A boot not done is the offered
   width × 160 pt (`MessageWidgetInstance.placeholderHeight`); its late snapshot moves `layoutVersion` so the bubble
   lays out again (a late start failure too, which then shows the pill). Taps always wait and carry their permission;
   timer ticks and frames wait unless the widget is hidden or demoted (a timer, wake or frame task whose steps spend more

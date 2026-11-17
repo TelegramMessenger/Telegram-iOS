@@ -3593,6 +3593,28 @@ void RenderTree::setContentSafeArea(Cx* ctx, std::string declarations) {
     m_paint.markAll();
 }
 
+void RenderTree::setSafeArea(Cx* ctx, std::string declarations) {
+    if (Runtime::from(ctx).stopReason() != StopReason::None || declarations == m_container.options().safeAreaDeclarations) {
+        return;
+    }
+    RenderOptions options = m_container.options();
+    options.safeAreaDeclarations = std::move(declarations);
+    m_container.setOptions(std::move(options));
+    m_journal.markEnvironment(); // twidget edit 80, as the content safe area's
+    m_paint.markAll();
+}
+
+void RenderTree::setViewportDeclarations(Cx* ctx, std::string declarations) {
+    if (Runtime::from(ctx).stopReason() != StopReason::None || declarations == m_container.options().viewportDeclarations) {
+        return;
+    }
+    RenderOptions options = m_container.options();
+    options.viewportDeclarations = std::move(declarations);
+    m_container.setOptions(std::move(options));
+    m_journal.markEnvironment(); // twidget edit 80, as the safe areas'
+    m_paint.markAll();
+}
+
 void RenderTree::setReducedMotion(Cx* ctx, bool reduced) {
     if (Runtime::from(ctx).stopReason() != StopReason::None || reduced == m_container.options().reducedMotion) {
         return;
@@ -3787,6 +3809,8 @@ RenderTree& installRender(Cx* ctx, RenderHost& host, RenderOptions options) {
     state.setInitialTheme(options.theme);
     options.rootDeclarations = themeRootDeclarations(state.themeParams(), options.theme, state.buttonTokens(), state.textTokens());
     options.contentSafeAreaDeclarations = contentSafeAreaRootDeclarations(state.contentSafeArea());
+    options.safeAreaDeclarations = safeAreaRootDeclarations(state.safeArea());
+    options.viewportDeclarations = viewportRootDeclarations(state.widgetContext().surface, state.viewportHeight());
     state.setRender(std::make_unique<RenderTree>(ctx, host, std::move(options)));
     return *state.render();
 }

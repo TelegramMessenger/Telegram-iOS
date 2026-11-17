@@ -286,6 +286,11 @@ public:
     /// The root's content safe area declarations (RenderOptions::contentSafeAreaDeclarations): a change, as the theme's, is
     /// applied in place at the next flush (twidget edit 80).
     void setContentSafeArea(Cx* ctx, std::string declarations);
+    /// The root's device safe area declarations (RenderOptions::safeAreaDeclarations), applied as the content safe
+    /// area's are.
+    void setSafeArea(Cx* ctx, std::string declarations);
+    /// The root's viewport declaration (RenderOptions::viewportDeclarations), applied as the safe areas' are.
+    void setViewportDeclarations(Cx* ctx, std::string declarations);
     /// prefers-reduced-motion (RenderOptions::reducedMotion): the next flush applies a change in its patch. Never throws.
     void setReducedMotion(Cx* ctx, bool reduced);
     /// widget-sandbox v0.6.0's heavy boxes (PaintLedger.h): what the next flush counts, and the animations' rule 5.

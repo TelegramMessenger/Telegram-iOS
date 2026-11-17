@@ -44,8 +44,11 @@ public struct MessageWidgetContext: Hashable {
     /// The client has Gram Wallet for this user (sdk-v1 §2.18, §5.13; widget-sandbox v0.5.0): the widget gets
     /// `TelegramWidget.wallet` where it may ask the bot.
     public var wallet: Bool
+    /// Where the widget is shown (sdk-v1 §2.19): a message's bubble, or the bot's profile page, where it has no chat type
+    /// whatever is passed.
+    public var surface: MessageWidgetSurface
 
-    public init(isCopy: Bool = false, canQuery: Bool = false, backgroundQuery: Bool = false, chatType: MessageWidgetChatType? = nil, viewer: MessageWidgetViewer? = nil, isPreview: Bool = false, wallet: Bool = false) {
+    public init(isCopy: Bool = false, canQuery: Bool = false, backgroundQuery: Bool = false, chatType: MessageWidgetChatType? = nil, viewer: MessageWidgetViewer? = nil, isPreview: Bool = false, wallet: Bool = false, surface: MessageWidgetSurface = .message) {
         self.isCopy = isCopy
         self.canQuery = canQuery
         self.backgroundQuery = backgroundQuery
@@ -53,7 +56,35 @@ public struct MessageWidgetContext: Hashable {
         self.viewer = viewer
         self.isPreview = isPreview
         self.wallet = wallet
+        self.surface = surface
     }
+}
+
+/// The device's edges under the client's chrome (widget-sandbox bot-profile, sdk-v1 §2.17, §2.19), in points (CSS px):
+/// the status bar or the island, the home indicator, the sides in landscape. A page's; the runtime keeps 0 in a bubble.
+public struct MessageWidgetSafeArea: Equatable {
+    public var top: CGFloat
+    public var right: CGFloat
+    public var bottom: CGFloat
+    public var left: CGFloat
+
+    public static let none = MessageWidgetSafeArea(top: 0.0, right: 0.0, bottom: 0.0, left: 0.0)
+
+    public init(top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) {
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+        self.left = left
+    }
+}
+
+extension MessageWidgetSafeArea: Codable {}
+
+/// Where a widget is shown (widget-sandbox bot-profile, sdk-v1 §2.19; `TelegramWidget.surface`): a bubble in a chat, or
+/// the bot's profile page (the screen's width, at least the viewport tall, both safe-area layers).
+public enum MessageWidgetSurface: String, Codable, Hashable {
+    case message
+    case profile
 }
 
 /// The bot's state (sdk-v1 §2.13): the chat state and the shared state as the server's bytes, which the runtime checks

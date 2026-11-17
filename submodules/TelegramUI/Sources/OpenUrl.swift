@@ -15,6 +15,8 @@ import OverlayStatusController
 import PresentationDataUtils
 import UrlWhitelist
 import OpenUserGeneratedUrl
+import DebugSettingsUI
+import MessageWidget
 
 public struct ParsedSecureIdUrl {
     public let peerId: EnginePeer.Id
@@ -448,6 +450,18 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 handleResolvedUrl(.settings(.path("debug/crash_reports")))
                 return
             }
+            #if DEBUG
+            if host == "debug", parsedUrl.path == "/widget_profile" {
+                // The bot-profile widget design's debug path (§6.8) for driving a simulator, as Debug Settings ▸ "Open
+                // widget profile page" does: the profile case whose file name starts with `case` (`auto/46`–`48`) shows
+                // on the next bot profile opened.
+                let prefix = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "case" })?.value ?? ""
+                if let item = widgetProfilePageDebugCases().first(where: { $0.name.hasPrefix(prefix) }) {
+                    MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                }
+                return
+            }
+            #endif
             if host == "sendgrams" {
                 guard parsedUrl.path.isEmpty || parsedUrl.path == "/",
                       let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false) else {

@@ -89,6 +89,8 @@ public final class MessageWidgetInstance {
     private var offeredWidth: CGFloat = 0.0
     private var filled = false
     private var bootQueued = false
+    /// While `layoutPainted` runs: when its waits end (`CACurrentMediaTime`).
+    private var paintedDeadline: CFTimeInterval?
     private var destroyed = false
 
     /// Tests only: whether the widget was destroyed.
@@ -100,6 +102,8 @@ public final class MessageWidgetInstance {
     /// The maximum height the core has: the boot's, then the last change `layout` handed over.
     private var requestedMaximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight
     private var requestedContentSafeArea: MessageWidgetContentSafeArea = .none
+    private var requestedSafeArea: MessageWidgetSafeArea = .none
+    private var requestedViewportHeight: CGFloat = 0.0
     private var appliedSequence = 0
     /// The tile draws main asked for, and the newest one applied: a draw is pending while they differ.
     private var drawRequested = 0
@@ -218,6 +222,11 @@ public final class MessageWidgetInstance {
     /// when no caption is below it. Read by the next `layout`: the first boots with it, so the first height has the band;
     /// a later one hands a change to the running widget, waited for like a width. An equal value is nothing.
     public var contentSafeArea: MessageWidgetContentSafeArea = .none
+    /// widget-sandbox bot-profile (sdk-v1 §2.17, §2.19): a page's device edges under its chrome, and its whole area edge
+    /// to edge (`--tg-viewport-height`). As `contentSafeArea`: read by the next `layout`, the first boots with them, a later
+    /// one hands a change to the running widget, waited for like a width; an equal value is nothing. A bubble leaves them.
+    public var safeArea: MessageWidgetSafeArea = .none
+    public var viewportHeight: CGFloat = 0.0
 
     /// The widget's size at most `width` wide (spec D5). The first call boots the widget, a new width relays it out;
     /// either is waited for within the turn's cap. Until it finishes the answer is the placeholder (no
@@ -242,6 +251,17 @@ public final class MessageWidgetInstance {
             self.requestedContentSafeArea = self.contentSafeArea
             let area = self.contentSafeArea
             self.perform(.setContentSafeArea(area), wait: true, key: "contentSafeArea")
+        }
+        if self.bootQueued, self.deadReason == nil, self.safeArea != self.requestedSafeArea {
+            // Only with the screen's layout (a rotation, a window resized), never per frame.
+            self.requestedSafeArea = self.safeArea
+            let area = self.safeArea
+            self.perform(.setSafeArea(area), wait: true, key: "safeArea")
+        }
+        if self.bootQueued, self.deadReason == nil, abs(self.viewportHeight - self.requestedViewportHeight) >= 0.01 {
+            self.requestedViewportHeight = self.viewportHeight
+            let height = self.viewportHeight
+            self.perform(.setViewportHeight(height), wait: true, key: "viewportHeight")
         }
         if !self.bootQueued {
             self.offeredWidth = width
@@ -274,6 +294,25 @@ public final class MessageWidgetInstance {
         if abs(width - self.requestedWidth) > 0.5 {
             self.requestedWidth = width
             self.perform(.setWidth(width, fill: true), wait: true, key: "width")
+        }
+        return self.answer(within: width)
+    }
+
+    /// `layout(width:)`, then the tiles' draw, both waited for past the turn's cap until `timeout` has passed in all, so
+    /// the widget's picture is on its view when this returns: a bot's profile page opens on its widget painted (the
+    /// user's call of 2026-11-17, the one exception to "only the size waits"). Main blocks that long at most; what is not
+    /// done by then goes on as `layout` leaves it (the placeholder or the previous size, the draw applied when it lands).
+    public func layoutPainted(width: CGFloat, timeout: TimeInterval) -> CGSize {
+        dispatchPrecondition(condition: .onQueue(.main))
+        self.paintedDeadline = CACurrentMediaTime() + max(0.0, timeout)
+        defer {
+            self.paintedDeadline = nil
+        }
+        _ = self.layout(width: width)
+        // The boot's or the width's snapshot queued its draw unwaited; this one waits, and its result is applied after
+        // that one's (the handshake applies in task order, and a draw still queued is replaced by it).
+        if self.bootQueued, !self.destroyed, self.deadReason == nil, self.drawApplied < self.drawRequested {
+            self.requestDraw(wait: true)
         }
         return self.answer(within: width)
     }
@@ -610,9 +649,12 @@ public final class MessageWidgetInstance {
         let reducedMotion = self.reducedMotion
         let state = self.state
         let contentSafeArea = self.contentSafeArea
+        let safeArea = self.safeArea, viewportHeight = self.viewportHeight
         self.requestedMaximumHeight = maximumHeight
         self.requestedContentSafeArea = contentSafeArea
-        self.perform(.boot(WidgetCoreBoot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, reducedMotion: reducedMotion, contentSafeArea: contentSafeArea, state: state)), wait: true)
+        self.requestedSafeArea = safeArea
+        self.requestedViewportHeight = viewportHeight
+        self.perform(.boot(WidgetCoreBoot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, reducedMotion: reducedMotion, contentSafeArea: contentSafeArea, state: state, safeArea: safeArea, viewportHeight: viewportHeight)), wait: true)
     }
 
     /// Runs one task of the core through the transport (spec D2: main never calls into it) and applies its snapshot. The
@@ -624,6 +666,12 @@ public final class MessageWidgetInstance {
             return nil
         }
         let kind = task.kind
+        // Inside `layoutPainted`: a waited task ends by its deadline, not at the turn's cap (the handshake's cap counts
+        // the turn's waits so far, so it is set past them by what is left).
+        var policy = policy
+        if wait, policy == nil, let deadline = self.paintedDeadline {
+            policy = MessageWidgetWaitPolicy(cap: self.handshake.turn.timeWaited + max(0.0, deadline - CACurrentMediaTime()))
+        }
         if wait {
             self.queuedForTesting[kind, default: (waited: 0, unwaited: 0)].waited += 1
         } else {
@@ -737,12 +785,12 @@ public final class MessageWidgetInstance {
         }
     }
 
-    /// Queues the tiles' drawing after the tasks queued so far, never waited for. A draw still waiting is replaced in its
-    /// place, and draws everything changed by the time it runs.
-    private func requestDraw() {
+    /// Queues the tiles' drawing after the tasks queued so far, never waited for but by `layoutPainted`. A draw still
+    /// waiting is replaced in its place, and draws everything changed by the time it runs.
+    private func requestDraw(wait: Bool = false) {
         self.drawRequested += 1
         let request = self.drawRequested
-        self.perform(.draw(request: request), wait: false, key: "draw")
+        self.perform(.draw(request: request), wait: wait, key: "draw")
     }
 
     /// Tests only: a tile draw main asked for has not been applied yet.

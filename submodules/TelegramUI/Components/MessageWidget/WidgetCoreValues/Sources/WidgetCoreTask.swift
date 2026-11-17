@@ -12,6 +12,10 @@ public enum WidgetCoreTask: Equatable {
     case setMaximumHeight(CGFloat)
     /// What the bubble draws over the widget (sdk-v1 §2.17).
     case setContentSafeArea(MessageWidgetContentSafeArea)
+    /// The device's edges under the client's chrome, a page's (sdk-v1 §2.17, §2.19).
+    case setSafeArea(MessageWidgetSafeArea)
+    /// A page's whole area edge to edge, `--tg-viewport-height` (sdk-v1 §2.19).
+    case setViewportHeight(CGFloat)
     case setTheme(MessageWidgetTheme)
     /// The system's Reduce Motion (prefers-reduced-motion).
     case setReducedMotion(Bool)
@@ -39,7 +43,7 @@ public enum WidgetCoreTask: Equatable {
         switch self {
         case .boot:
             return .boot
-        case .setWidth, .setMaximumHeight, .setContentSafeArea:
+        case .setWidth, .setMaximumHeight, .setContentSafeArea, .setSafeArea, .setViewportHeight:
             return .layout
         case .setTheme, .setReducedMotion:
             return .theme
@@ -73,8 +77,11 @@ public struct WidgetCoreBoot: Equatable {
     public var contentSafeArea: MessageWidgetContentSafeArea
     /// The bot's state the boot starts with.
     public var state: MessageWidgetState
+    /// A page's device edges and viewport (sdk-v1 §2.19): none and 0 for a bubble.
+    public var safeArea: MessageWidgetSafeArea
+    public var viewportHeight: CGFloat
 
-    public init(width: CGFloat, maximumHeight: CGFloat, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool, contentSafeArea: MessageWidgetContentSafeArea, state: MessageWidgetState) {
+    public init(width: CGFloat, maximumHeight: CGFloat, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool, contentSafeArea: MessageWidgetContentSafeArea, state: MessageWidgetState, safeArea: MessageWidgetSafeArea = .none, viewportHeight: CGFloat = 0.0) {
         self.width = width
         self.maximumHeight = maximumHeight
         self.theme = theme
@@ -82,6 +89,8 @@ public struct WidgetCoreBoot: Equatable {
         self.reducedMotion = reducedMotion
         self.contentSafeArea = contentSafeArea
         self.state = state
+        self.safeArea = safeArea
+        self.viewportHeight = viewportHeight
     }
 }
 

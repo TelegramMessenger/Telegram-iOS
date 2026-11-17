@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace wr_test {
@@ -41,6 +42,20 @@ struct Register {
     }
 };
 
+/// Whether `name` contains one of the comma-separated parts of `filter` (`--test_arg=Surface,APage` runs both groups).
+inline bool matchesFilter(const char* name, const char* filter) {
+    const std::string_view parts(filter);
+    size_t start = 0;
+    while (start <= parts.size()) {
+        const size_t end = std::min(parts.find(',', start), parts.size());
+        if (end > start && std::string_view(name).find(parts.substr(start, end - start)) != std::string_view::npos) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
 inline int runAll(int argc, char** argv) {
     const char* filter = argc > 1 ? argv[1] : nullptr;
     const char* category = std::getenv("WR_TEST_CATEGORY");
@@ -60,7 +75,7 @@ inline int runAll(int argc, char** argv) {
     int skipped = 0;
     int selected = 0;
     for (const Case& c : cases()) {
-        if (filter && !std::strstr(c.name, filter)) {
+        if (filter && !matchesFilter(c.name, filter)) {
             continue;
         }
         if (category && std::strcmp(category, *c.category ? c.category : "default") != 0) {

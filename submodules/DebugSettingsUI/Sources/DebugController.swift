@@ -5,6 +5,7 @@ import MessageWidgetStress
 import Display
 import SwiftSignalKit
 import TelegramCore
+import MessageWidget
 import MtProtoKit
 import MessageUI
 import TelegramPresentationData
@@ -751,6 +752,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case widgetExtensionSelfTest
     case widgetsInExtension(Bool)
     case widgetEngine(Int32)
+    case openWidgetProfilePage
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -809,7 +811,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -1001,6 +1003,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 88
         case .widgetEngine:
             return 89
+        case .openWidgetProfilePage:
+            // Appended right after `widgetEngine`, before 104 in the same section.
+            return 90
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1678,6 +1683,29 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     controller?.present(share, animated: true)
                 }
                 presenter.present(controller, animated: true)
+            })
+        case .openWidgetProfilePage:
+            // The bot-profile widget design's debug path (§6.8): a conformance case on a page (`auto/46`–`48`, whose
+            // header says `"surface": "profile"`) shows on the next bot profile opened, in place of the server's widget.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Open widget profile page", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                let cases = widgetProfilePageDebugCases()
+                let present: (String) -> Void = { text in
+                    let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget profile page", text: text, actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                    arguments.presentController(controller, nil)
+                }
+                if cases.isEmpty {
+                    present("No profile cases in this build (WidgetConformance.bundle)")
+                    return
+                }
+                var actions = cases.map { item -> TextAlertAction in
+                    return TextAlertAction(type: .genericAction, title: item.name, action: {
+                        MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                        present("Open a bot's profile: it shows \(item.name) before Start, its button inert, once.")
+                    })
+                }
+                actions.append(TextAlertAction(type: .defaultAction, title: "Cancel", action: {}))
+                let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget profile page", text: "Show on the next bot profile opened", actions: actions, actionLayout: .vertical)
+                arguments.presentController(controller, nil)
             })
         case .widgetExtensionSelfTest:
             // The message widget runtime extension (design 2026-11-12, M1): launches it, boots the widget games in it and
@@ -2382,6 +2410,9 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         #endif
         entries.append(.widgetsInExtension(experimentalSettings.widgetsInExtension))
         entries.append(.widgetEngine(experimentalSettings.widgetEngine))
+        #if DEBUG
+        entries.append(.openWidgetProfilePage)
+        #endif
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

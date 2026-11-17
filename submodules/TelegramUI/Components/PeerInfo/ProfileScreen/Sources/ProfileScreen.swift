@@ -1,4 +1,6 @@
 import Foundation
+import MessageWidget
+import MessageWidgetStorage
 import UIKit
 import Display
 import SwiftSignalKit
@@ -13,6 +15,7 @@ import PeerInfoData
 import PeerInfoPaneNode
 import GlassBackgroundComponent
 import ProfileModel
+import ContextUI
 import UndoUI
 import UIKitRuntimeUtils
 import PeerInfoVisualMediaPaneNode
@@ -59,6 +62,26 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private var cachedPanePresentationData: (base: PresentationData, look: ProfilePaneLook, result: PresentationData)?
     private var presentationData: PresentationData
     private var currentData: PeerInfoScreenData?
+    /// The bot's profile page as its widget (widget-sandbox bot-profile), over the profile's own content while the bot's
+    /// cached data carries one; nil otherwise.
+    private var widgetPage: ProfileWidgetPage?
+    /// The page's stored widget area, once read; the page is made only after it is (nil: not read yet).
+    private var widgetPageStorage: [MessageWidgetStorage.Entry]?
+    private let widgetPageStorageLoaded = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private var widgetPageStorageDisposable: Disposable?
+    /// A payload whose widget could not run on this screen: the normal profile stays (design §6.6).
+    private var failedWidgetPayload: Data?
+    /// Whether the bot's chat holds no message (`TopMessage`), for the button's phase (design §6.4).
+    private var widgetPageChatIsEmpty = true
+    private var widgetPageChatDisposable: Disposable?
+    /// The debug path's widget (`MessageWidgetProfilePageDebug`, design §6.8): this open shows it in place of the
+    /// server's, before Start, its button inert and its storage in memory only.
+    private var debugWidgetHTML: String?
+    /// Where the page's widget runs (`MessageWidgetIsolation.placement` when it was made): a change remakes it there.
+    private var widgetPagePlacement: MessageWidgetIsolation.Placement?
+    /// The widgets' availability notice (the kill switch, the isolation switch): the page is a live state (design §6.1).
+    private var widgetAvailabilityObserver: NSObjectProtocol?
+    private var lastLayout: ContainerViewLayout?
     /// The initial data's, until the data subscription's first value: the replay of the data init applied.
     private var initialDataReplay: PeerInfoScreenData?
     /// The peer's story list and its first state, from the initial data: the page adopts them (the ring on the first frame).
@@ -333,10 +356,28 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: initialPresentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
 
+        // A bot's profile page starts from its stored widget area (the bot-profile widget design, §6.3): a local read,
+        // which the page waits for, and so does the push of a page whose first data has the widget, so that it opens on
+        // the widget.
+        var waitsForWidgetStorage = false
+        if case let .user(user)? = firstData.peer, user.botInfo != nil {
+            self.debugWidgetHTML = MessageWidgetProfilePageDebug.takeNextOpen()
+            waitsForWidgetStorage = (firstData.cachedData as? CachedUserData)?.botProfileWidget != nil || self.debugWidgetHTML != nil
+            if waitsForWidgetStorage {
+                // Past the 5-minute throttle of ordinary opens, so the page is the current one each time (design §6.1).
+                context.account.viewTracker.forceUpdateCachedPeerData(peerId: user.id)
+            }
+            self.readWidgetPageStorage(botId: user.id)
+        }
+
         // The first data has its peer: the push shows the page at once (the async opening).
         if firstData.peer != nil {
             self.didSetReady = true
-            self.readyValue.set(.single(true))
+            if waitsForWidgetStorage {
+                self.readyValue.set(self.widgetPageStorageLoaded.get() |> filter { $0 } |> take(1))
+            } else {
+                self.readyValue.set(.single(true))
+            }
         }
 
         // The first data's side effects, which the skipped replay below does not run: a forum root's topic exceptions,
@@ -372,6 +413,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             self.currentData = data
             self.presentationData = presentationData
             self.actionEnvironment.data = data
+            self.updateWidgetPage()
             self.actionEnvironment.presentationData = presentationData
             self.subscribeToForumTopicExceptionsIfNeeded(data: data)
             self.subscribeToOrbitGiftsIfNeeded(data: data)
@@ -652,6 +694,11 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.reactionDisposable?.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.refreshMessageTagStatsDisposable?.dispose()
+        self.widgetPageStorageDisposable?.dispose()
+        self.widgetPageChatDisposable?.dispose()
+        if let observer = self.widgetAvailabilityObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     /// `animated`: the bar's 0.2 s switch over the expanded photo (slice 2b).
@@ -677,6 +724,14 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// light over the cover until then. Not on the way to the plain page: re-adapting there as Edit leaves flashed the back
     /// button light for two frames (both measured on K2).
     func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
+        // Under the bot's profile page the hidden profile's look switches are recorded, not shown: the bar is the page's.
+        if self.widgetPage != nil {
+            self.glassFade?.fade.cancel()
+            self.glassFade = nil
+            self.navigationGlass = glass
+            self.applyAppearance()
+            return
+        }
         var shownFrom: ProfileBarGlassShown?
         if let fade = self.glassFade {
             if fade.target == glass {
@@ -747,7 +802,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// profile's pin flips the style in its layout, measured on the iPad, 2026-11-13); during the page's layout the style
     /// follows on the next main-queue turn instead, once, with the latest value (the light/dark flip and the theme alike).
     private func applyStatusBarStyle() {
-        let style: Display.StatusBarStyle = self.statusBarIsLight ? .White : self.presentationData.theme.rootController.statusBarStyle.style
+        // The bot's profile page: the theme's status bar over the page's colour, not the hidden profile's cover's.
+        let style: Display.StatusBarStyle = self.statusBarIsLight && self.widgetPage == nil ? .White : self.presentationData.theme.rootController.statusBarStyle.style
         if style == self.statusBar.statusBarStyle && !self.isStatusBarApplyPending {
             return
         }
@@ -768,15 +824,17 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     }
 
     private func applyAppearance(transition: ContainedViewLayoutTransition = .immediate) {
+        // The bot's profile page is the page's colour under its bar: plain glass, whatever the hidden profile's cover asks.
+        let glass: PeerInfoNavigationGlass = self.widgetPage != nil ? .plain : self.navigationGlass
         // A hand-stepped fade owns the bar's glass until it ends (its last step applies the glass).
-        if let navigationBar = self.navigationBar, self.glassFade == nil {
+        if let navigationBar = self.navigationBar, self.glassFade == nil || self.widgetPage != nil {
             let data: NavigationBarPresentationData
-            if let applied = self.appliedNavigationBarData, applied.glass == self.navigationGlass, applied.theme === self.presentationData.theme, applied.strings === self.presentationData.strings {
+            if let applied = self.appliedNavigationBarData, applied.glass == glass, applied.theme === self.presentationData.theme, applied.strings === self.presentationData.strings {
                 data = applied.data
             } else {
                 let base = NavigationBarPresentationData(presentationData: self.presentationData)
-                data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: self.navigationGlass, base: base.theme), strings: base.strings)
-                self.appliedNavigationBarData = (self.navigationGlass, self.presentationData.theme, self.presentationData.strings, data)
+                data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: glass, base: base.theme), strings: base.strings)
+                self.appliedNavigationBarData = (glass, self.presentationData.theme, self.presentationData.strings, data)
             }
             // A no-op unless the container replaced it: the bar compares its theme by identity.
             navigationBar.updatePresentationData(data, transition: transition)
@@ -792,6 +850,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// chat (`profileExpansionAllowed`): a push keeps today's 8 pt limit, so an open that pinned its tabs first is a plain
     /// push; the close goes from any scroll position (spec §2.11; the page is lent where it is, recorded on K2 in 1a).
     override public func navigationExpansionDestination(below controller: ViewController, operation: NavigationExpansionOperation) -> NavigationExpansionDestination? {
+        // The bot's profile page lands as a fully scrolled profile would; its own scroll never refuses the push.
+        if let page = self.widgetPage {
+            guard profileExpansionAllowed(isOpenedFromChat: self.isOpenedFromChat, isPush: operation == .push, scrollOffset: 0.0, isSearching: false) else {
+                return nil
+            }
+            return ProfileWidgetPageExpansionDestination(page: page, controller: self)
+        }
         guard self.isNodeLoaded, let pageView = self.node.hostView.componentView as? ProfileScreenComponent.View else {
             return nil
         }
@@ -826,6 +891,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.view.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
             return self?.pageView?.isEditing ?? false
         }
+        // The kill switch or the isolation switch changed: the page goes, comes, or is made again where widgets now run,
+        // in place (design §6.1), as a bubble lays itself out again.
+        self.widgetAvailabilityObserver = NotificationCenter.default.addObserver(forName: MessageWidgetAvailability.didChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.updateWidgetPage()
+        })
+        self.updateWidgetPage()
     }
 
     /// Today's: anything presented over the profile first commits its toasts.
@@ -883,7 +954,253 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, transition: transition)
         self.applyAppearance()
+        self.lastLayout = layout
+        self.layoutWidgetPage()
     }
+
+    // MARK: - The bot's profile page
+
+    /// Shows the bot's widget as the page while its cached data carries one (design §6.1): made when it appears, made
+    /// again when its payload or flags change, removed when it goes; a state change reaches the running widget.
+    private func updateWidgetPage() {
+        // The first data is applied in init; the page is made once the screen's view is (`displayNodeDidLoad`), so a
+        // push already opens on it.
+        guard self.isNodeLoaded else {
+            return
+        }
+        let debugWidget = self.debugWidgetHTML.map { _ in
+            return BotProfileWidget(canQuery: false, backgroundQuery: false, payload: Data(), publicData: nil, publicDataHash: nil, chatData: nil)
+        }
+        guard let data = self.currentData, case let .user(user)? = data.peer, let botInfo = user.botInfo,
+              let widget = debugWidget ?? (data.cachedData as? CachedUserData)?.botProfileWidget,
+              MessageWidgetAvailability.renderingEnabled else {
+            self.removeWidgetPage()
+            return
+        }
+        let isBlocked = (data.cachedData as? CachedUserData)?.isBlocked ?? false
+        // The chat's emptiness, until its first read lands taken as empty (the server's flag decides then).
+        self.observeWidgetPageChat(botId: user.id)
+        let phase: ProfileWidgetPage.Phase
+        if debugWidget != nil {
+            // The debug path's page is before Start, whatever the bot's chat holds.
+            phase = .start
+        } else {
+            switch profileWidgetPagePhase(canQuery: widget.canQuery, chatIsEmpty: self.widgetPageChatIsEmpty, isBlocked: isBlocked, hasMainApp: botInfo.flags.contains(.hasWebApp)) {
+            case .start:
+                phase = .start
+            case .restart:
+                phase = .restart
+            case .openApp:
+                phase = .openApp
+            case .message:
+                phase = .message
+            }
+        }
+        let title = EnginePeer.user(user).compactDisplayTitle
+        let status = data.status?.text ?? ""
+        if let page = self.widgetPage, page.widget.payload == widget.payload, page.widget.canQuery == widget.canQuery, page.widget.backgroundQuery == widget.backgroundQuery, self.widgetPagePlacement == MessageWidgetIsolation.placement {
+            page.update(presentationData: self.presentationData)
+            page.update(title: title, status: status)
+            page.update(phase: phase)
+            page.update(state: MessageWidgetState(chatData: widget.chatData, publicData: widget.publicData), publicDataHash: widget.publicDataHash)
+            return
+        }
+        self.removeWidgetPage()
+        // Made once its stored area is read (the read calls back here); never again for a payload that failed. A screen
+        // whose first data had no peer starts the read now.
+        if self.widgetPageStorage == nil {
+            self.readWidgetPageStorage(botId: user.id)
+        }
+        guard let stored = self.widgetPageStorage, self.failedWidgetPayload != widget.payload else {
+            return
+        }
+        let viewer = MessageWidgetViewer(id: self.context.account.peerId.id._internalGetInt64Value())
+        // Storage keyed by (account, bot), apart from the bot's messages', kept across Start, re-creation and payload
+        // changes (design §6.3).
+        let storageKey: MessageWidgetStorageStore.Key
+        let storageWriter: MessageWidgetStorageWriter?
+        if self.debugWidgetHTML != nil {
+            // The debug path's widget keeps its storage in memory, apart from the bot's own page (a key that persists
+            // nothing never answers a persisting one).
+            storageKey = MessageWidgetStorageStore.Key(accountPeerId: self.context.account.peerId, message: EngineMessage.Id(peerId: user.id, namespace: Namespaces.Message.Local, id: 0), persists: false)
+            storageWriter = nil
+        } else {
+            storageKey = MessageWidgetStorageStore.Key(accountPeerId: self.context.account.peerId, botProfile: user.id)
+            storageWriter = MessageWidgetEngineStorageWriter(engine: self.context.engine)
+        }
+        let storageSink = MessageWidgetStorageSink(owner: AnyHashable(user.id), key: storageKey, writer: storageWriter)
+        let storage = MessageWidgetStorageStore.shared.preload(storageKey, stored: self.debugWidgetHTML == nil ? stored : [])
+        guard let page = ProfileWidgetPage(context: self.context, bot: .user(user), botId: user.id, title: title, status: status, widget: widget, viewer: viewer, phase: phase, storage: storage, storageSink: storageSink, debugHTML: self.debugWidgetHTML, presentationData: self.presentationData) else {
+            return
+        }
+        let botId = user.id
+        let isDebug = self.debugWidgetHTML != nil
+        page.onButton = { [weak self] phase in
+            // The debug path's page sends nothing to the bot.
+            guard let self, !isDebug else {
+                return
+            }
+            switch phase {
+            case .start:
+                let _ = self.context.engine.messages.requestStartBot(botPeerId: botId, payload: nil).startStandalone()
+            case .restart:
+                // The chat's Restart (`unblockPeer`): unblock, then start.
+                let engine = self.context.engine
+                let _ = (engine.privacy.requestUpdatePeerIsBlocked(peerId: botId, isBlocked: false)
+                |> deliverOnMainQueue).startStandalone(completed: {
+                    let _ = engine.messages.requestStartBot(botPeerId: botId, payload: nil).startStandalone()
+                })
+            case .openApp:
+                self.actionRouter.perform(.openBotApp)
+            case .message:
+                self.actionRouter.perform(.openChat)
+            }
+        }
+        page.onFailed = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.failedWidgetPayload = widget.payload
+            self.removeWidgetPage()
+        }
+        page.present = { [weak self] controller in
+            guard let navigationController = self?.navigationController as? NavigationController else {
+                return false
+            }
+            navigationController.pushViewController(controller)
+            return true
+        }
+        page.pollsPublicData = self.debugWidgetHTML == nil
+        page.onCopyText = { [weak self] text in
+            self?.copyFromWidgetPage(text)
+        }
+        page.onOpenUrl = { [weak self] url, concealed in
+            self?.messageHandler.openUrl(url: url, concealed: concealed, forceConcealed: concealed, external: false)
+        }
+        self.widgetPage = page
+        self.widgetPagePlacement = MessageWidgetIsolation.placement
+        if let navigationBar = self.navigationBar, navigationBar.view.superview === self.view {
+            self.view.insertSubview(page, belowSubview: navigationBar.view)
+        } else {
+            self.view.addSubview(page)
+        }
+        self.node.hostView.isHidden = true
+        self.barKeys.onWidgetPageMore = { [weak self] sourceView, gesture in
+            self?.presentWidgetPageMenu(sourceView: sourceView, gesture: gesture)
+        }
+        self.barKeys.setWidgetPage(true)
+        self.layoutWidgetPage()
+        self.applyAppearance()
+    }
+
+    /// Follows whether the bot's chat is empty, once the page is in play; a change lays the button out again.
+    private func observeWidgetPageChat(botId: EnginePeer.Id) {
+        guard self.widgetPageChatDisposable == nil else {
+            return
+        }
+        // Held before it starts: a value delivered at once calls back into `updateWidgetPage`, which must find it.
+        let disposable = MetaDisposable()
+        self.widgetPageChatDisposable = disposable
+        disposable.set((self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.TopMessage(id: botId))
+        |> map { message -> Bool in
+            return message == nil
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isEmpty in
+            guard let self, self.widgetPageChatIsEmpty != isEmpty else {
+                return
+            }
+            self.widgetPageChatIsEmpty = isEmpty
+            self.updateWidgetPage()
+        }))
+    }
+
+    /// Reads the page's stored widget area once (a local read); the page is made when it lands.
+    private func readWidgetPageStorage(botId: EnginePeer.Id) {
+        guard self.widgetPageStorageDisposable == nil else {
+            return
+        }
+        let disposable = MetaDisposable()
+        self.widgetPageStorageDisposable = disposable
+        disposable.set((MessageWidgetEngineStorageWriter.botProfileArea(engine: self.context.engine, botId: botId)
+        |> take(1)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] entries in
+            guard let self else {
+                return
+            }
+            self.widgetPageStorage = entries
+            self.updateWidgetPage()
+            self.widgetPageStorageLoaded.set(true)
+        }))
+    }
+
+    private func removeWidgetPage() {
+        guard let page = self.widgetPage else {
+            return
+        }
+        self.widgetPage = nil
+        page.removeFromSuperview()
+        self.barKeys.setWidgetPage(false)
+        if self.isNodeLoaded {
+            self.node.hostView.isHidden = false
+        }
+        // The normal profile's bar keys, glass and status bar again: its page lays out and applies its set.
+        self.applyAppearance()
+        self.pageView?.relayout(transition: .immediate)
+    }
+
+    /// The page's copyText as a bubble's (sdk-v1 §2.15): copied with a toast that says what was copied, so a widget
+    /// cannot show one text and copy another unnoticed; where the bot's chat forbids copying, nothing is copied and the
+    /// toast says why.
+    private func copyFromWidgetPage(_ text: String) {
+        let presentationData = self.presentationData
+        let copyProtected = self.currentData.map { peerInfoIsCopyProtected(data: $0, sharedMediaFromForumTopic: nil) } ?? false
+        let content: UndoOverlayContent
+        if copyProtected {
+            content = .info(title: nil, text: presentationData.strings.Conversation_CopyProtectionInfoPrivate(self.currentData?.peer?.compactDisplayTitle ?? "").string, timeout: nil, customUndoText: nil)
+        } else {
+            UIPasteboard.general.string = text
+            content = .copy(text: text)
+        }
+        self.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+    }
+
+    /// The page's ⋯ (design §6.2): what the page hides from the header, then the bot's More menu, from the facts the
+    /// hidden page's snapshot holds.
+    private func presentWidgetPageMenu(sourceView: UIView, gesture: ContextGesture?) {
+        guard let page = self.widgetPage, let snapshot = self.pageView?.snapshot else {
+            gesture?.cancel()
+            return
+        }
+        let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false)
+        let _ = self.menuPresenter.present(.single(entries), tip: nil, anchor: .barButton(sourceView), gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: {})
+    }
+
+    /// The page's geometry from the screen's layout: the device's edges (the status bar, the home indicator, the sides)
+    /// and the bar's height below the status bar as the header (design §6.2).
+    private func layoutWidgetPage() {
+        guard let page = self.widgetPage, let layout = self.lastLayout else {
+            return
+        }
+        // What a full-screen Mini App gets (`WebAppController`'s `customInsets`): the status height the bar sits under
+        // (compact beside iPhone Duo's status island), the safe sides, the home indicator.
+        let device = MessageWidgetSafeArea(top: layout.navigationBarStatusBarHeight ?? 0.0, right: layout.safeInsets.right, bottom: layout.intrinsicInsets.bottom, left: layout.safeInsets.left)
+        let buttonSides = layout.bottomEdgeSideInsets()
+        page.frame = CGRect(origin: .zero, size: layout.size)
+        page.update(geometry: ProfileWidgetPage.Geometry(size: layout.size, deviceSafeArea: device, rowCenterY: self.widgetPageRowCenterY(layout: layout), buttonSideInsets: UIEdgeInsets(top: 0.0, left: buttonSides.left, bottom: 0.0, right: buttonSides.right)))
+    }
+
+    /// The bar's button row, as the profile's page finds it: the back button's centre, or where the bar puts its row
+    /// before it lays out (`ProfileScreenComponent`'s `rowCenterY`).
+    private func widgetPageRowCenterY(layout: ContainerViewLayout) -> CGFloat {
+        let navigationHeight = self.navigationLayout(layout: layout).navigationFrame.maxY
+        let statusBar = layout.statusBarHeight ?? 0.0
+        if let navigationBar = self.navigationBar, let backButtonFrame = navigationBar.backButtonFrame(in: navigationBar.view), backButtonFrame.height > 0.0, backButtonFrame.midY > statusBar, backButtonFrame.midY < navigationHeight {
+            return backButtonFrame.midY
+        }
+        return profileRowCenterFallback(navigationHeight: navigationHeight, barHeight: profileBarHeight(presentedInGlassModal: self._presentedInModal && self._hasGlassStyle))
+    }
+
 
     // MARK: - PeerInfoScreen
 

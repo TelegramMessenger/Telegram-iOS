@@ -801,7 +801,7 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
-- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet {
+- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet surface:(WRWidgetSurface)surface {
     WR_GUARD(, {
         if (_runtime) {
             twidget::WidgetContext context;
@@ -811,6 +811,7 @@ static WRStepResult stepOf(wr::StepResult result) {
             context.chatType = chatType.UTF8String ?: "";
             context.preview = preview;
             context.wallet = wallet;
+            context.surface = surface == WRWidgetSurfaceProfile ? twidget::WidgetSurface::Profile : twidget::WidgetSurface::Message;
             if (viewer) {
                 twidget::WidgetViewer checked;
                 checked.id = viewer.userId;
@@ -875,6 +876,41 @@ static std::optional<std::string> bytesOf(NSData* data) {
                 [self noteTree];
             } else {
                 wr::HostState::of(ctx).setInitialContentSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setSafeAreaTop:(double)top right:(double)right bottom:(double)bottom left:(double)left {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::SafeAreaInset area;
+            area.top = top;
+            area.right = right;
+            area.bottom = bottom;
+            area.left = left;
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setSafeArea(ctx, area);
+                // The layout changed at the call, and queuing the task can latch a memory stop.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setViewportHeight:(double)height {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setViewportHeight(ctx, height);
+                // The layout changed at the call.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialViewportHeight(ctx, height);
             }
         }
     });

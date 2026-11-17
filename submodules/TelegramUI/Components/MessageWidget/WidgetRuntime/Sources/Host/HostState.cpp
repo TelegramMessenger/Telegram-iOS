@@ -228,7 +228,9 @@ void HostState::setContext(Cx* ctx, const twidget::WidgetContext& context) {
     state.canQuery = !context.preview && context.canQuery;
     state.backgroundQuery = !context.preview && context.backgroundQuery;
     state.wallet = state.canQuery && context.wallet;
-    if (!state.preview && !state.isForward) {
+    state.surface = context.surface;
+    // A page is in no chat (sdk-v1 §2.19): no chat type there, as in a copy and a preview, whatever the host passes.
+    if (!state.preview && !state.isForward && state.surface == twidget::WidgetSurface::Message) {
         state.chatType = twidget::sdk::checkChatType(context.chatType);
     }
     if (state.canQuery) {
@@ -282,7 +284,7 @@ void HostState::setData(Cx* ctx, const twidget::WidgetData& data) {
 }
 
 void HostState::setInitialContentSafeArea(Cx* ctx, const ContentSafeArea& area) {
-    m_contentSafeArea = checkContentSafeArea(area);
+    m_contentSafeArea = checkContentSafeArea(area, m_widgetContext.surface);
     m_sdkContentSafeArea = m_contentSafeArea;
     m_contentSafeAreaGeneration++;
     if (m_render) {
@@ -291,7 +293,7 @@ void HostState::setInitialContentSafeArea(Cx* ctx, const ContentSafeArea& area) 
 }
 
 void HostState::setContentSafeArea(Cx* ctx, const ContentSafeArea& area) {
-    const ContentSafeArea checked = checkContentSafeArea(area);
+    const ContentSafeArea checked = checkContentSafeArea(area, m_widgetContext.surface);
     if (Runtime::from(ctx).stopReason() != StopReason::None || checked == m_contentSafeArea) {
         return;
     }
@@ -329,6 +331,81 @@ void HostState::queueContentSafeArea(Cx* ctx, const ContentSafeArea& area) {
     }), TaskKind::SafeArea);
 }
 
+void HostState::setInitialSafeArea(Cx* ctx, const SafeAreaInset& area) {
+    m_safeArea = checkSafeArea(area, m_widgetContext.surface);
+    m_sdkSafeArea = m_safeArea;
+    m_safeAreaGeneration++;
+    if (m_render) {
+        m_render->setSafeArea(ctx, safeAreaRootDeclarations(m_safeArea));
+    }
+}
+
+void HostState::setSafeArea(Cx* ctx, const SafeAreaInset& area) {
+    const SafeAreaInset checked = checkSafeArea(area, m_widgetContext.surface);
+    if (Runtime::from(ctx).stopReason() != StopReason::None || checked == m_safeArea) {
+        return;
+    }
+    try {
+        m_safeArea = checked;
+        if (m_render) {
+            m_render->setSafeArea(ctx, safeAreaRootDeclarations(m_safeArea));
+        }
+        // The device's edges change the layout now (the page's padding), as the content layer's do.
+        m_loop.flushForHostChange(TaskKind::SafeArea);
+        if (m_holdingInputs) {
+            m_heldInputs.emplace_back(checked);
+            return;
+        }
+        this->queueSafeArea(ctx, checked);
+    } catch (...) {
+        try {
+            abortForCaughtException(ctx);
+        } catch (const Aborted&) {
+        }
+    }
+}
+
+void HostState::setInitialViewportHeight(Cx* ctx, double height) {
+    m_viewportHeight = checkViewportHeight(m_widgetContext.surface, height);
+    if (m_render) {
+        m_render->setViewportDeclarations(ctx, viewportRootDeclarations(m_widgetContext.surface, m_viewportHeight));
+    }
+}
+
+void HostState::setViewportHeight(Cx* ctx, double height) {
+    const double checked = checkViewportHeight(m_widgetContext.surface, height);
+    if (Runtime::from(ctx).stopReason() != StopReason::None || checked == m_viewportHeight) {
+        return;
+    }
+    try {
+        m_viewportHeight = checked;
+        if (m_render) {
+            m_render->setViewportDeclarations(ctx, viewportRootDeclarations(m_widgetContext.surface, m_viewportHeight));
+        }
+        // A hero of the viewport's height follows now, as a safe area's padding does.
+        m_loop.flushForHostChange(TaskKind::SafeArea);
+    } catch (...) {
+        try {
+            abortForCaughtException(ctx);
+        } catch (const Aborted&) {
+        }
+    }
+}
+
+void HostState::queueSafeArea(Cx* ctx, const SafeAreaInset& area) {
+    // The shim's deviceSafeArea dispatch (sdk-v1 §2.17): a fresh object for script, then the event, in one task; nothing
+    // when script already has these numbers.
+    m_loop.queueTask(TaskSource::Rendering, makeTask(ctx, [area](Cx* ctx) {
+        HostState& host = HostState::of(ctx);
+        if (area == host.m_sdkSafeArea) {
+            return;
+        }
+        host.m_sdkSafeArea = area;
+        host.m_safeAreaGeneration++;
+        host.window().TelegramWidget(ctx)->runEvent(ctx, TelegramWidget::Event::SafeAreaChanged);
+    }), TaskKind::SafeArea);
+}
+
 void HostState::queueData(Cx* ctx, twidget::sdk::CheckedWidgetData checked) {
     // The bridge task of upstream's shim (sdk-v1 §3.3): the values change, then the events fire, in one task.
     m_loop.queueTask(TaskSource::UserInteraction, makeTask(ctx, [chatData = std::move(checked.chatData), publicData = std::move(checked.publicData)](Cx* ctx) {
@@ -349,13 +426,15 @@ void HostState::queueData(Cx* ctx, twidget::sdk::CheckedWidgetData checked) {
 
 void HostState::releaseHeldInputs(Cx* ctx) {
     m_holdingInputs = false;
-    std::vector<std::variant<twidget::sdk::CheckedWidgetData, ContentSafeArea>> held = std::move(m_heldInputs);
+    std::vector<std::variant<twidget::sdk::CheckedWidgetData, ContentSafeArea, SafeAreaInset>> held = std::move(m_heldInputs);
     m_heldInputs.clear();
     for (auto& input : held) {
         if (auto* data = std::get_if<twidget::sdk::CheckedWidgetData>(&input)) {
             this->queueData(ctx, std::move(*data));
+        } else if (auto* content = std::get_if<ContentSafeArea>(&input)) {
+            this->queueContentSafeArea(ctx, *content);
         } else {
-            this->queueContentSafeArea(ctx, std::get<ContentSafeArea>(input));
+            this->queueSafeArea(ctx, std::get<SafeAreaInset>(input));
         }
     }
 }

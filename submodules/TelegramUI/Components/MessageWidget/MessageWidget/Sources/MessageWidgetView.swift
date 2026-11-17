@@ -46,6 +46,11 @@ public final class MessageWidgetView: UIView {
     public private(set) var bottomCornerColors: (left: CGColor?, right: CGColor?) = (nil, nil)
     /// Called on main when `bottomCornerColors` changes.
     public var onBottomCornerColorsChange: ((_ left: CGColor?, _ right: CGColor?) -> Void)?
+    /// The document's canvas colour as the view last drew it (`WidgetFrame.canvasColor`): a host showing the canvas past
+    /// the view (a bot's profile page bouncing at either end) takes it from here.
+    public private(set) var canvasColor: CGColor?
+    /// Called on main when `canvasColor` changes.
+    public var onCanvasColorChange: ((CGColor?) -> Void)?
 
     init(instance: MessageWidgetInstance) {
         self.instance = instance
@@ -262,6 +267,10 @@ public final class MessageWidgetView: UIView {
         if corners.0 != self.bottomCornerColors.left || corners.1 != self.bottomCornerColors.right {
             self.bottomCornerColors = (corners.0, corners.1)
             self.onBottomCornerColorsChange?(corners.0, corners.1)
+        }
+        if frame.canvasColor != self.canvasColor {
+            self.canvasColor = frame.canvasColor
+            self.onCanvasColorChange?(frame.canvasColor)
         }
     }
 

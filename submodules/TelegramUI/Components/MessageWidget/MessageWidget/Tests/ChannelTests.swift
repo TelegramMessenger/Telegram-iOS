@@ -36,6 +36,19 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(posts.filter { $0.captionPlacement != .below }.count, 4)
     }
 
+    /// widget-sandbox bot-profile (733594c): the profile page's cases (`auto/46`–`48`, a profile message kind) are no
+    /// posts: they run on a profile screen, never as a message.
+    func testProfileCasesAreNotPosted() throws {
+        let url = try XCTUnwrap(Bundle(for: ChannelTests.self).resourceURL?.appendingPathComponent("conformance/channel.json"))
+        let posts = try MessageWidgetChannel.posts(fromJSON: Data(contentsOf: url))
+        let raw = try XCTUnwrap(String(data: Data(contentsOf: url), encoding: .utf8))
+        XCTAssertTrue(raw.contains("auto/46-profile-safe-area.html"), "the vendored channel has the profile cases")
+        for prefix in ["auto/46", "auto/47", "auto/48"] {
+            XCTAssertFalse(posts.contains { $0.widget.hasPrefix(prefix) }, prefix)
+        }
+        XCTAssertFalse(posts.contains { $0.message?.kind.isProfile ?? false })
+    }
+
     func testAPostWithoutRequiredFieldsIsRefused() {
         XCTAssertThrowsError(try MessageWidgetChannel.posts(fromJSON: Data("{\"posts\":[{\"width\":0}]}".utf8)))
         XCTAssertThrowsError(try MessageWidgetChannel.posts(fromJSON: Data("[]".utf8)))

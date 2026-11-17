@@ -56,6 +56,10 @@ swift_library(
     ],
     deps = [
         "//submodules/AccountContext",
+        "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+        "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode",
+        "//submodules/SolidRoundedButtonNode",
         "//submodules/AppBundle",
         "//submodules/AttachmentUI",
         "//submodules/Markdown",

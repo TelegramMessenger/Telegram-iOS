@@ -35,6 +35,11 @@ public struct BotProfileWidget: Codable, Equatable, Sendable {
         }
     }
 
+    /// The page's HTML: the payload inflated as a message widget's is (nil unless zlib or gzip, whole, and UTF-8).
+    public func html() -> String? {
+        return widgetPayloadHTML(self.payload)
+    }
+
     func withUpdatedChatData(_ chatData: Data?) -> BotProfileWidget {
         return BotProfileWidget(canQuery: self.canQuery, backgroundQuery: self.backgroundQuery, payload: self.payload, publicData: self.publicData, publicDataHash: self.publicDataHash, chatData: chatData)
     }

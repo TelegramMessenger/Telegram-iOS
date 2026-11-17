@@ -96,6 +96,9 @@ public struct ConformanceTest {
     /// widget-sandbox v0.4.0: the content safe area its runner passes (the header's `safeArea`: the reference band of a
     /// time drawn over the widget), `none` for every other test.
     public var safeArea: MessageWidgetContentSafeArea = .none
+    /// widget-sandbox bot-profile (733594c): where the test runs, the header's `surface`: `message` (a bubble, the
+    /// default) or `profile` (the bot's profile page, run on a page host, never in the bubble's automatic set).
+    public var surface: String = "message"
 
     public init(id: String, fileURL: URL, themes: [String], actions: [[String: Any]], stages: [ConformanceStage], host: [ConformanceHostCheck], expectedChecks: [ConformanceCheck] = [], loadOnly: Bool = false, message: ConformanceMessageSpec? = nil, bot: [String: ConformanceBotAction] = [:], stops: String? = nil, covers: [String] = []) {
         self.id = id
@@ -179,9 +182,14 @@ public enum ConformanceManifest {
         return root
     }
 
-    /// Every test with `set: "auto"`, in the manifest's order.
+    /// Every test with `set: "auto"` that runs in a bubble, in the manifest's order.
     public static func loadAutomaticSet() throws -> [ConformanceTest] {
-        return try self.entries(set: "auto").map(self.test)
+        return try self.entries(set: "auto").map(self.test).filter { $0.surface != "profile" }
+    }
+
+    /// Every test with `set: "auto"` that runs on the bot's profile page (`"surface": "profile"`), in the manifest's order.
+    public static func loadProfileSet() throws -> [ConformanceTest] {
+        return try self.entries(set: "auto").map(self.test).filter { $0.surface == "profile" }
     }
 
     /// Every test with `set: "visual"`, in the manifest's order, load-only: its widget, its themes, nothing else.
@@ -276,6 +284,7 @@ public enum ConformanceManifest {
         }
         var test = ConformanceTest(id: id, fileURL: root.appendingPathComponent(file), themes: themes, actions: (entry["actions"] as? [[String: Any]]) ?? [], stages: stages, host: host, expectedChecks: expected, message: self.message(entry), bot: self.bot(entry), stops: entry["stops"] as? String, covers: (entry["covers"] as? [String]) ?? [])
         test.safeArea = self.safeArea(entry)
+        test.surface = (entry["surface"] as? String) == "profile" ? "profile" : "message"
         return test
     }
 

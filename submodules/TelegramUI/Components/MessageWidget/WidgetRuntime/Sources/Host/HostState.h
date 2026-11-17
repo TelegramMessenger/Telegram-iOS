@@ -132,6 +132,9 @@ public:
         bool wallet = false;
         std::optional<std::string> chatType;
         std::optional<twidget::WidgetViewer> viewer;
+        /// sdk-v1 §2.19 (widget-sandbox bot-profile): a message's bubble, or the bot's profile page (no chat type, no
+        /// resize anchor, both safe-area layers without ranges, the viewport variable).
+        twidget::WidgetSurface surface = twidget::WidgetSurface::Message;
     };
     /// The host's, before the boot's scripts: the context for the runtime's life (sdk-v1 §2.14: fixed for the host's
     /// life), checked by the SDK policy; a viewer field that breaks its rule is left out and reported (`data-rejected`).
@@ -153,12 +156,28 @@ public:
     /// TelegramWidget.contentSafeAreaInset a fresh object and fires contentSafeAreaChanged (held for the load as
     /// setData's are). Never throws, and a stopped widget takes nothing.
     void setContentSafeArea(Cx* ctx, const ContentSafeArea& area);
+    /// widget-sandbox bot-profile (SDK v1 §2.17, §2.19): the device's edges before the boot's first layout, checked against
+    /// the surface (checkSafeArea: 0 in a bubble), in the root's variables and TelegramWidget.safeAreaInset, with no event.
+    /// Set it after the context.
+    void setInitialSafeArea(Cx* ctx, const SafeAreaInset& area);
+    /// The device's edges after the boot (a rotation, a window resized): as setContentSafeArea, with safeAreaChanged.
+    void setSafeArea(Cx* ctx, const SafeAreaInset& area);
+    /// widget-sandbox bot-profile (SDK v1 §2.19): a page's whole area edge to edge, before the boot's first layout, as
+    /// --tg-viewport-height (checkViewportHeight: none in a bubble). Set it after the context.
+    void setInitialViewportHeight(Cx* ctx, double height);
+    /// The same after the boot (a rotation, a window resized): the variable changes and the document lays out at the
+    /// call; no SDK event (SDK v1 has no viewport member). An equal value is nothing.
+    void setViewportHeight(Cx* ctx, double height);
+    /// The viewport as the host last set it, checked (0: none).
+    double viewportHeight() const { return m_viewportHeight; }
     /// The boot's: its tasks are queued, and the host's inputs (setData, setContentSafeArea) wait until releaseHeldInputs.
     void holdInputsUntilLoad() { m_holdingInputs = true; }
     /// The boot's load: the inputs that waited are queued, in order, and later ones at once. Throws as queueTask does.
     void releaseHeldInputs(Cx* ctx);
     const WidgetContextState& widgetContext() const { return m_widgetContext; }
     bool isPreview() const { return m_widgetContext.preview; }
+    /// The widget is the bot's profile page (sdk-v1 §2.19), not a message's bubble.
+    bool isProfilePage() const { return m_widgetContext.surface == twidget::WidgetSurface::Profile; }
     const std::optional<std::string>& chatData() const { return m_chatData; }
     const std::optional<std::string>& publicData() const { return m_publicData; }
     /// Counts the changes of the context, so TelegramWidget keeps one viewer object between them.
@@ -235,6 +254,10 @@ public:
     /// generation it was set in.
     const ContentSafeArea& sdkContentSafeArea() const { return m_sdkContentSafeArea; }
     uint64_t contentSafeAreaGeneration() const { return m_contentSafeAreaGeneration; }
+    /// The device's edges as the host last set them (checked), and as script sees them (TelegramWidget.safeAreaInset).
+    const SafeAreaInset& safeArea() const { return m_safeArea; }
+    const SafeAreaInset& sdkSafeArea() const { return m_sdkSafeArea; }
+    uint64_t safeAreaGeneration() const { return m_safeAreaGeneration; }
     /// Counts the changes of themeParams, so TelegramWidget keeps one object between them.
     uint64_t themeGeneration() const { return m_themeGeneration; }
     /// The main document's focus, hover and active state (Sources/Events/UserActions.h), installed as its ElementState.
@@ -305,13 +328,19 @@ private:
     ContentSafeArea m_contentSafeArea;
     ContentSafeArea m_sdkContentSafeArea;
     uint64_t m_contentSafeAreaGeneration = 0;
+    SafeAreaInset m_safeArea;
+    SafeAreaInset m_sdkSafeArea;
+    uint64_t m_safeAreaGeneration = 0;
+    double m_viewportHeight = 0;
     bool m_holdingInputs = false;
     /// The host's inputs that wait for the load, in order: a state change (setData's) or a content safe area.
-    std::vector<std::variant<twidget::sdk::CheckedWidgetData, ContentSafeArea>> m_heldInputs;
+    std::vector<std::variant<twidget::sdk::CheckedWidgetData, ContentSafeArea, SafeAreaInset>> m_heldInputs;
     /// The bridge task that puts `checked` in place (setData's).
     void queueData(Cx* ctx, twidget::sdk::CheckedWidgetData checked);
     /// The safeArea task that puts `area` in place for script and fires contentSafeAreaChanged (setContentSafeArea's).
     void queueContentSafeArea(Cx* ctx, const ContentSafeArea& area);
+    /// The safeArea task that puts `area` in place for script and fires safeAreaChanged (setSafeArea's).
+    void queueSafeArea(Cx* ctx, const SafeAreaInset& area);
     twidget::sdk::RequestGate m_requestGate;
     int64_t m_lastRequestId = 0;
     bool m_watchesPublicData = false;

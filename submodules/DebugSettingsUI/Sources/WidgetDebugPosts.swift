@@ -37,6 +37,20 @@ func widgetConformanceDebugPosts() -> [EngineLocalWidgetPost] {
     }
 }
 
+/// The conformance cases that run on a bot's profile page (`auto/46`–`48`: a header with `"surface": "profile"`), by file
+/// name, for Debug Settings ▸ "Open widget profile page". Empty without `WidgetConformance.bundle`.
+public func widgetProfilePageDebugCases() -> [(name: String, html: String)] {
+    guard let root = widgetDebugBundleRoot("WidgetConformance"), let names = try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("auto").path) else {
+        return []
+    }
+    return names.filter { $0.hasSuffix(".html") }.sorted().compactMap { name in
+        guard let html = try? String(contentsOf: root.appendingPathComponent("auto").appendingPathComponent(name), encoding: .utf8), html.contains("\"surface\":\"profile\"") else {
+            return nil
+        }
+        return (name: name, html: html)
+    }
+}
+
 /// widget-sandbox v0.3.0's renderer stress kit (manifest.json and widgets/), nil without `WidgetStress.bundle`.
 func widgetStressDebugKitRoot() -> URL? {
     return widgetDebugBundleRoot("WidgetStress")

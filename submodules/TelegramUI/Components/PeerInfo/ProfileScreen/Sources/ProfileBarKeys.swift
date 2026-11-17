@@ -26,6 +26,36 @@ final class ProfileBarKeys {
         self.iconButton.setIconHiddenBySearch(hidden, animated: true)
     }
     private var latch = PeerInfoPaneSetLatch()
+    /// The bot's profile page (the bot-profile widget design, §6.2): the bar shows only ⋯, whatever the hidden page's
+    /// tabs would show, and ⋯ opens the page's menu (`onWidgetPageMore`).
+    private(set) var isWidgetPage = false
+    var onWidgetPageMore: ((UIView, ContextGesture?) -> Void)?
+
+    func setWidgetPage(_ isWidgetPage: Bool) {
+        guard self.isWidgetPage != isWidgetPage, let controller = self.controller else {
+            return
+        }
+        self.isWidgetPage = isWidgetPage
+        if isWidgetPage {
+            self.applyWidgetPageSet(controller: controller)
+        } else {
+            // The page's own layout applies its set again on its next pass.
+            self.latch = PeerInfoPaneSetLatch()
+            self.items.apply(PeerInfoNavigationButtonSet(left: [], right: []), resources: self.resources(presentationData: controller.actionEnvironment.presentationData), to: controller.navigationItem, animated: false)
+        }
+    }
+
+    private func applyWidgetPageSet(controller: ProfileScreen) {
+        let presentationData = controller.actionEnvironment.presentationData
+        let set = PeerInfoNavigationButtonSet(left: [], right: [.more])
+        // As `update`: the slot takes its key and colour before the set shows it.
+        if let slotKey = set.slotKey {
+            self.iconButton.update(key: slotKey, strings: presentationData.strings)
+            self.updateIconColor(controller.navigationButtonColor ?? presentationData.theme.rootController.navigationBar.buttonColor)
+        }
+        self.items.apply(set, resources: self.resources(presentationData: presentationData), to: controller.navigationItem, animated: false)
+        self.didApply = true
+    }
     private var didApply = false
     private var iconColor: UIColor?
     private var cachedResources: (theme: PresentationTheme, strings: PresentationStrings, resources: PeerInfoNavigationItemResources)?
@@ -50,7 +80,7 @@ final class ProfileBarKeys {
     /// X and the checkmark (slice 3a). `isReordering`: Done; `canEditBotPreviews`: the previews tab's More (slice 4b);
     /// `canPostStories`: Post Story (slice 5b); `isOwnStories`: the account's own stories tab's More (7b review).
     func update(paneKey: PeerInfoPaneKey?, isSelecting: Bool, isReordering: Bool, hasSavedMessageTags: Bool, canEdit: Bool, isEditing: Bool, canEditBotPreviews: Bool, canPostStories: Bool, isOwnStories: Bool = false, pinnedFraction: CGFloat, buttonColor: UIColor?, animated: Bool) {
-        guard let controller = self.controller else {
+        guard let controller = self.controller, !self.isWidgetPage else {
             return
         }
         let showsPaneSet = self.latch.update(fraction: pinnedFraction)
@@ -115,7 +145,9 @@ final class ProfileBarKeys {
             router.perform(.activateSearch, source: source)
         case .more:
             // Today's `guard let source`: the menu needs the slot to grow out of.
-            if sourceView != nil {
+            if let sourceView, self.isWidgetPage {
+                self.onWidgetPageMore?(sourceView, gesture)
+            } else if sourceView != nil {
                 router.perform(.openMediaMoreMenu, source: source)
             }
         case .sort:
