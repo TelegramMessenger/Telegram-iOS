@@ -94,43 +94,64 @@ Compiler-invisible rules:
   `-c release -Xswiftc -enable-testing`), `swift test --package-path build-system/SwiftTL`; Bazel:
   `Make.py test --target //submodules/TelegramApi:TelegramApiTests`.
 
-## Parking an API: the news feed and the agent
+## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-The news feed API (`feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s
-`for_news`, `inputFeedEvent` and `messages.reportFeedEvents`) and the agent API (`agent.*`, `updateAgentSettings`) each sit behind a condition, `TELEGRAM_NEWS_FEED_API`
-and `TELEGRAM_AGENT_API`, so that either can be parked when a server layer drops it: TelegramCore wraps only the lines
-that name one of their Api symbols. Both conditions are on (`submodules/TelegramCore/BUILD`, `Package.swift`). None of
-this shows up as a build error:
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it, and **all four are
+parked** (the maintainer's schema of 2026-11-18; the feed and the agent were last parked on 2026-10-30): TelegramCore
+wraps only the lines that name one of their Api symbols, and nothing defines the conditions.
+
+- **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`,
+  `channels.joinChannel`'s `for_news`, `inputFeedEvent`, `messages.reportFeedEvents`, and `inputMessageReadMetric`'s
+  recommendation, surface and event-time fields (a read metric is sent without them while parked).
+- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`.
+- **The bot profile widget**, `TELEGRAM_BOT_PROFILE_WIDGET_API`: `userFull`'s `bot_profile_widget`,
+  `botProfileWidget`, `updateBotProfileWidget`, `updateBotProfileWidgetData`, `updateBotProfileWidgetQuery` and the
+  `bots.*ProfileWidget*` calls (`TelegramEngine/Peers/BotProfileWidget.swift`).
+- **Page block groups**, `TELEGRAM_PAGE_BLOCK_GROUP_API`: `pageBlockGroup` (`ApiUtils/InstantPage.swift`, and the
+  streaming draft's groups in `SyncCore_RichTextMessageAttribute.swift`). Parse-only: nothing sends one.
+
+None of this shows up as a build error:
 
 - **Each `#else` sends nothing.** The feed answers with empty successes (an empty For you batch or Added page, a read
   mark kept local, the interests unchanged, a vote dropped), so no context retries; a join is always the plain one and
   asserts that nothing asked for a News-only one. The agent's requests fail with `.notAvailable` and its provider
-  refresh completes. Both features' models, contexts, caches and read state compile either way. Code in an inactive
-  `#if` is not type-checked, which is why the blocks are kept small.
+  refresh completes. The widget's requests fail (`.failed`, `.generic`), its updates are not decoded, and a full user
+  refresh drops a widget cached before (`withUpdatedBotProfileWidget(nil)`). Without groups a rich message's blocks are
+  parsed as they come and a streaming draft carries no groups. Every feature's models, contexts, caches and read state
+  compile either way. Code in an inactive `#if` is not type-checked, which is why the blocks are kept small; a function
+  whose body is parked is wrapped whole, so the `#else` leaves no unused local (warnings are errors).
 - **The agent settings travel as `EngineAgentSettings`** through the state pipeline (the operation, the final state's
   events, the event hub), not as the Api type: a parameter of `AccountFinalStateEvents`' initializer cannot be inside
   an `#if`. Only the interpreter's decode is behind the condition.
-- **One gate per feature hides it in the app.** TelegramCore exports `newsFeedApiIsAvailable` and
-  `agentApiIsAvailable` (Swift defines are per module, so the app cannot test the conditions itself).
+- **One gate per feature hides it in the app.** TelegramCore exports `newsFeedApiIsAvailable`,
+  `agentApiIsAvailable` and `botProfileWidgetApiIsAvailable` (Swift defines are per module, so the app cannot test the
+  conditions itself); `pageBlockGroupApiIsAvailable` is internal (only the tests read it).
   `isNewsFeedEnabled` and `isNewsFeedServerAvailable` (NewsFeedSupport) are false while the first is: News is off for
   every account, the device-built Added feed included (`submodules/TelegramUI/Components/News/CLAUDE.md`).
   An agent bot's profile shows no provider rows while the second is false (`peerInfoScreenData` checks it beside
-  `isAgentBotPeer`, which stays ungated: the agent chat's composer does not use the API). A new entry point to either
-  feature's API must go through its gate.
+  `isAgentBotPeer`, which stays ungated: the agent chat's composer does not use the API). A bot's widget page shows
+  only the debug page while the third is false (`ProfileScreen.updateWidgetPage`, the push's wait for its storage and
+  the factory's `botProfileIsWidgetPage` read a cached widget only through it). A new entry point to any feature's API
+  must go through its gate.
 - **`in_news` is outside the condition:** `channel` carries `flags2.21` whether or not the feed API is there. With
   News off a channel stored with it shows Join or Mute/Unmute, as before News (`NewsChannelBarAction`).
+- **Constructors a client kept for an older layout go with the schema that drops them** (the server no longer sends
+  them), with their decode and its test: `exportedNoPaidMessagesTokenLegacy` on 2026-10-30; on 2026-11-18
+  `messageActionGramTransferLegacy`, `peerSettingsLegacy`, `legacyStarGiftUnique`, `layer234StarGiftUnique` and the
+  token's again.
 
 To park one:
 
 1. remove its entries from `swift_scheme.tl` as the server's layer drops them;
-2. remove its condition from both TelegramCore and its tests: `"-DTELEGRAM_NEWS_FEED_API"` (or
-   `"-DTELEGRAM_AGENT_API"`) in the `copts` of `TelegramCore` and `TelegramCoreTestsLib` in
-   `submodules/TelegramCore/BUILD`, and `.define(...)` in the `swiftSettings` of the `TelegramCore` and
-   `TelegramCoreTests` targets in its `Package.swift`. The tests are their own module: `ParkedApiTests` fails when
-   only one of the two has the condition, which would leave the tests of that code (`FeedApiConversionTests`' Api
-   cases) compiled out while TelegramCore talks the API;
+2. remove its condition from both TelegramCore and its tests: `"-DTELEGRAM_NEWS_FEED_API"` (or the agent's, the
+   widget's, the groups') in the `copts` of `TelegramCore` and `TelegramCoreTestsLib` in `submodules/TelegramCore/BUILD`,
+   and `.define(...)` in the `swiftSettings` of the `TelegramCore` and `TelegramCoreTests` targets in its
+   `Package.swift`. The tests are their own module: `ParkedApiTests` fails when only one of the two has a condition,
+   which would leave the tests of that code (`FeedApiConversionTests`' Api cases, `BotProfileWidgetTests`, the group
+   cases of `InstantPageGroupTests`) compiled out while TelegramCore talks the API;
 3. run `generate-swiftpm.sh`.
 
 Bringing one back is the reverse: its entries as the server has them, and its condition in all four places.
 
-Both API conditions are defined for TelegramCore and its tests. Generic `query:!X` wrappers are generated from the schema into Api0.swift; each appends the inner request and returns its response parser unchanged. They do not allocate schema-table objects.
+Generic `query:!X` wrappers are generated from the schema into Api0.swift; each appends the inner request and returns
+its response parser unchanged. They do not allocate schema-table objects.

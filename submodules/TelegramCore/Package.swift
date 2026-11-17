@@ -55,16 +55,12 @@ let package = Package(
             path: "Sources",
             swiftSettings: [
                 .unsafeFlags(["-warnings-as-errors"]),
-                .define("TELEGRAM_NEWS_FEED_API"),
-                .define("TELEGRAM_AGENT_API"),
             ]),
         .testTarget(
             name: "TelegramCoreTests",
             dependencies: ["TelegramCore"],
             path: "Tests",
             swiftSettings: [
-                .define("TELEGRAM_NEWS_FEED_API"),
-                .define("TELEGRAM_AGENT_API"),
             ]
         ),
     ]

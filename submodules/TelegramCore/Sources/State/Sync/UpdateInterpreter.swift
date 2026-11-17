@@ -453,10 +453,12 @@ struct UpdateInterpreter {
                 self.applyMessageExtendedMedia(updateMessageExtendedMediaData)
             case let .updateMessageWidgetData(updateMessageWidgetDataData):
                 self.applyMessageWidgetData(updateMessageWidgetDataData)
+            #if TELEGRAM_BOT_PROFILE_WIDGET_API
             case let .updateBotProfileWidget(updateBotProfileWidgetData):
                 self.applyBotProfileWidget(updateBotProfileWidgetData)
             case let .updateBotProfileWidgetData(updateBotProfileWidgetDataData):
                 self.applyBotProfileWidgetData(updateBotProfileWidgetDataData)
+            #endif
             case let .updateStory(updateStoryData):
                 self.applyStory(updateStoryData)
             case let .updateReadStories(updateReadStoriesData):

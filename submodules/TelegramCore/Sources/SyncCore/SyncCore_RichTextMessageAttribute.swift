@@ -85,12 +85,18 @@ extension RichTextMessageAttribute {
             let isRtl = (richMessage.flags & (1 << 0)) != 0
             let isPartial = (richMessage.flags & (1 << 1)) != 0
             var noAnimatePaths = Set<[Int]>()
+            #if TELEGRAM_PAGE_BLOCK_GROUP_API
             var groups: [TypingDraftBlockGroup] = []
             let blocks = InstantPageBlock.blocks(apiBlocks: richMessage.blocks, path: [], noAnimatePaths: &noAnimatePaths) { group, range in
                 if isStreamingDraft {
                     groups.append(TypingDraftBlockGroup(id: group.id, noAnimate: (group.flags & (1 << 1)) != 0, blockRange: range))
                 }
             }
+            #else
+            // `pageBlockGroup` is parked: a draft carries no groups.
+            let groups: [TypingDraftBlockGroup] = []
+            let blocks = InstantPageBlock.blocks(apiBlocks: richMessage.blocks, path: [], noAnimatePaths: &noAnimatePaths)
+            #endif
             let instantPage = InstantPage(blocks: blocks, rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil, noAnimatePaths: noAnimatePaths)
             return (instantPage, groups)
         }

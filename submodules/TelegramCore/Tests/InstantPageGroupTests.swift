@@ -13,6 +13,8 @@ import TelegramApi
 /// must be the ones the V2 layout's `pathPrefix` reaches, which is the scheme `instantPageQuotableNodes` also uses
 /// (the reply-quote node ids the renderer stamps), so the nested cases are checked against it.
 final class InstantPageGroupTests: XCTestCase {
+    // The groups' Api cases, parked with `pageBlockGroup` (`TELEGRAM_PAGE_BLOCK_GROUP_API`).
+    #if TELEGRAM_PAGE_BLOCK_GROUP_API
     private func paragraph(_ text: String) -> Api.PageBlock {
         return .pageBlockParagraph(Api.PageBlock.Cons_pageBlockParagraph(text: .textPlain(Api.RichText.Cons_textPlain(text: text))))
     }
@@ -114,6 +116,7 @@ final class InstantPageGroupTests: XCTestCase {
         XCTAssertEqual(InstantPageBlock(apiBlock: lone), .cover(.paragraph(.plain("cover"))))
         XCTAssertEqual(InstantPageBlock(apiBlock: two), .cover(.unsupported))
     }
+    #endif
 
     // MARK: Storage
 

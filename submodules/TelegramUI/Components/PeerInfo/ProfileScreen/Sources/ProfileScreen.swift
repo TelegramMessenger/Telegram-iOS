@@ -375,7 +375,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         var waitsForWidgetStorage = false
         if case let .user(user)? = firstData.peer, user.botInfo != nil {
             self.debugWidgetHTML = MessageWidgetProfilePageDebug.takeNextOpen()
-            waitsForWidgetStorage = (firstData.cachedData as? CachedUserData)?.botProfileWidget != nil || self.debugWidgetHTML != nil
+            // A cached widget counts only while TelegramCore talks its API (it may be parked: `botProfileWidgetApiIsAvailable`).
+            waitsForWidgetStorage = (botProfileWidgetApiIsAvailable && (firstData.cachedData as? CachedUserData)?.botProfileWidget != nil) || self.debugWidgetHTML != nil
             if waitsForWidgetStorage {
                 // Past the 5-minute throttle of ordinary opens, so the page is the current one each time (design §6.1).
                 context.account.viewTracker.forceUpdateCachedPeerData(peerId: user.id)
@@ -1131,7 +1132,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return BotProfileWidget(canQuery: false, backgroundQuery: false, payload: Data(), publicData: nil, publicDataHash: nil, chatData: nil)
         }
         guard let data = self.currentData, case let .user(user)? = data.peer, let botInfo = user.botInfo,
-              let widget = debugWidget ?? (data.cachedData as? CachedUserData)?.botProfileWidget,
+              let widget = debugWidget ?? (botProfileWidgetApiIsAvailable ? (data.cachedData as? CachedUserData)?.botProfileWidget : nil),
               MessageWidgetAvailability.renderingEnabled else {
             self.removeWidgetPage()
             return

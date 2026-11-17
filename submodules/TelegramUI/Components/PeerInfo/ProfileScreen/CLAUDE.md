@@ -2,8 +2,9 @@
 
 **Off by default** (the user, 2026-11-17): profiles open on today's `PeerInfoScreenImpl` unless Debug Settings ▸
 "Profile v2" (`ExperimentalUISettings.profileV2`) is on, except a bot whose profile is its widget page, which lives here
-(the user, 2026-11-18: its cached full user has a widget while widgets render, or the debug page is armed; a bot not
-cached yet opens on today's screen). The server's killswitch (`ios_killswitch_disable_profile_v2`) still switches it
+(the user, 2026-11-18: its cached full user has a widget while widgets render and the widget API is not parked, or
+the debug page is armed; a bot not cached yet opens on today's screen). The widget API is parked since 2026-11-18, so
+for now only the debug page routes a bot here. The server's killswitch (`ios_killswitch_disable_profile_v2`) still switches it
 all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
 on before checking anything here on a simulator or device.
 

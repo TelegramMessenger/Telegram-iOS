@@ -5539,14 +5539,15 @@ private func profileScreenRoute(context: AccountContext, peer: EnginePeer) -> Pr
 }
 
 /// Whether a bot's profile opens as its widget page (`ProfileScreen.updateWidgetPage`'s test): the debug page armed for
-/// this open, or a widget in its cached full user while widgets render. A bot not cached yet has none: its first open
-/// with Profile v2 off is today's screen.
+/// this open, or a widget in its cached full user while widgets render and the widget API is not parked
+/// (`botProfileWidgetApiIsAvailable`). A bot not cached yet has none: its first open with Profile v2 off is today's
+/// screen.
 @MainActor
 private func botProfileIsWidgetPage(context: AccountContext, botId: EnginePeer.Id) async -> Bool {
     if MessageWidgetProfilePageDebug.hasNextOpen {
         return true
     }
-    guard MessageWidgetAvailability.renderingEnabled else {
+    guard botProfileWidgetApiIsAvailable, MessageWidgetAvailability.renderingEnabled else {
         return false
     }
     let cachedData = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.CachedData(id: botId)).get()
