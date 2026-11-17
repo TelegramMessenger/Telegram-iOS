@@ -12,6 +12,7 @@ import TextFormat
 import StarsAvatarComponent
 import WalletContext
 import WalletCollectibleImageComponent
+import GiftItemComponent
 
 private final class WalletTransactionAddressTitleComponent: Component {
     let address: String
@@ -390,6 +391,9 @@ public final class WalletTransactionItemComponent: Component {
         private let secondaryCollectibleIcon = ComponentView<Empty>()
         private let collectibleBackground = ComponentView<Empty>()
         private let collectibleImage = ComponentView<Empty>()
+        /// The gift's own thumbnail (its model on its backdrop), shown instead of `collectibleImage` when the NFT comes
+        /// with the gift's data: the NFT's metadata may carry no image at all.
+        private let collectibleGiftImage = ComponentView<Empty>()
         private let collectibleTitle = ComponentView<Empty>()
         private let collectibleSubtitle = ComponentView<Empty>()
         private let customAvatar = ComponentView<Empty>()
@@ -506,6 +510,7 @@ public final class WalletTransactionItemComponent: Component {
             self.secondaryCollectibleIcon.view?.isHidden = hidden
             self.collectibleBackground.view?.isHidden = hidden
             self.collectibleImage.view?.isHidden = hidden
+            self.collectibleGiftImage.view?.isHidden = hidden
             self.collectibleTitle.view?.isHidden = hidden
             self.collectibleSubtitle.view?.isHidden = hidden
         }
@@ -1421,6 +1426,10 @@ public final class WalletTransactionItemComponent: Component {
                 contentHeight += 4.0
                 let collectibleImageSize = CGSize(width: 40.0, height: 40.0)
                 let collectibleTextOriginX: CGFloat = 50.0
+                // A gift is named and pictured by its own data ("Crystal Ball #796", the model on its backdrop): the
+                // NFT's metadata can be a bare slug with no image.
+                let collectibleGift = collectible.nft?.gift
+                let collectibleName = collectibleGift.map { "\($0.title) #\(formatCollectibleNumber($0.number, dateTimeFormat: component.dateTimeFormat))" } ?? collectible.name
                 // Keep the card clear of the second amount line on the right.
                 let collectibleMaxWidth = max(0.0, textAvailableWidth - (secondaryAmountContentSize.map { $0.width + 12.0 } ?? 0.0))
                 let collectibleTextAvailableWidth = max(0.0, collectibleMaxWidth - collectibleTextOriginX - 8.0)
@@ -1428,7 +1437,7 @@ public final class WalletTransactionItemComponent: Component {
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
-                            string: collectible.name,
+                            string: collectibleName,
                             font: collectibleActionText != nil ? Font.regular(14.0) : Font.semibold(14.0),
                             textColor: component.theme.list.itemPrimaryTextColor
                         )),
@@ -1513,24 +1522,51 @@ public final class WalletTransactionItemComponent: Component {
                     origin: CGPoint(x: collectibleFrame.minX + 2.0, y: collectibleFrame.minY + 2.0),
                     size: collectibleImageSize
                 )
-                let _ = self.collectibleImage.update(
-                    transition: transition,
-                    component: AnyComponent(WalletCollectibleImageComponent(
-                        context: component.context,
-                        file: collectible.thumbnail ?? collectible.image,
-                        placeholderColor: component.theme.list.mediaPlaceholderColor,
-                        cornerRadius: 8.0
-                    )),
-                    environment: {},
-                    containerSize: collectibleImageSize
-                )
-                if let collectibleImageView = self.collectibleImage.view {
-                    if collectibleImageView.superview == nil {
-                        collectibleImageView.isUserInteractionEnabled = false
-                        self.addSubview(collectibleImageView)
+                if let collectibleGift {
+                    let _ = self.collectibleGiftImage.update(
+                        transition: transition,
+                        component: AnyComponent(GiftItemComponent(
+                            context: component.context,
+                            theme: component.theme,
+                            strings: component.strings,
+                            peer: nil,
+                            subject: .uniqueGift(gift: collectibleGift, price: nil),
+                            mode: .thumbnail,
+                            allowAnimations: false
+                        )),
+                        environment: {},
+                        containerSize: collectibleImageSize
+                    )
+                    if let collectibleGiftImageView = self.collectibleGiftImage.view {
+                        if collectibleGiftImageView.superview == nil {
+                            collectibleGiftImageView.isUserInteractionEnabled = false
+                            self.addSubview(collectibleGiftImageView)
+                        }
+                        collectibleGiftImageView.isHidden = false
+                        transition.setFrame(view: collectibleGiftImageView, frame: collectibleImageFrame)
                     }
-                    collectibleImageView.isHidden = false
-                    transition.setFrame(view: collectibleImageView, frame: collectibleImageFrame)
+                    self.collectibleImage.view?.isHidden = true
+                } else {
+                    self.collectibleGiftImage.view?.isHidden = true
+                    let _ = self.collectibleImage.update(
+                        transition: transition,
+                        component: AnyComponent(WalletCollectibleImageComponent(
+                            context: component.context,
+                            file: collectible.thumbnail ?? collectible.image,
+                            placeholderColor: component.theme.list.mediaPlaceholderColor,
+                            cornerRadius: 8.0
+                        )),
+                        environment: {},
+                        containerSize: collectibleImageSize
+                    )
+                    if let collectibleImageView = self.collectibleImage.view {
+                        if collectibleImageView.superview == nil {
+                            collectibleImageView.isUserInteractionEnabled = false
+                            self.addSubview(collectibleImageView)
+                        }
+                        collectibleImageView.isHidden = false
+                        transition.setFrame(view: collectibleImageView, frame: collectibleImageFrame)
+                    }
                 }
 
                 if let collectibleTitleView = self.collectibleTitle.view {
@@ -1581,6 +1617,7 @@ public final class WalletTransactionItemComponent: Component {
                     )
                     collectibleImageView.isHidden = true
                 }
+                self.collectibleGiftImage.view?.isHidden = true
                 self.collectibleTitle.view?.isHidden = true
                 self.collectibleSubtitle.view?.isHidden = true
             }
