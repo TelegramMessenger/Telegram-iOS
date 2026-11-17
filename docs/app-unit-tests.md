@@ -300,6 +300,14 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/UrlHandling:UrlHandlingTests` covers the `t` parameter of t.me message links (`hTmeParseDuration`),
+through `parseFullInternalUrl(context:url:)` and `parseInternalUrl(context:query:)`, the parses without a shared
+context. A chat parses its inline URL buttons' t.me links while laying them out, so a `t` that does not parse or lies
+outside `0...Int32.max` seconds is dropped, never trapped on: the link keeps everything else and has no timecode. It
+also pins that an `@id` link takes only a positive user id: a negative one that does not fit `Int32` has no
+`PeerId.toInt64()` form, which opening it needs. A `t.me/bg` link keeps `intensity` only in `-100...100` and
+`rotation` only in `0..<360`: a background link's preview takes `abs(intensity)` while it lays out.
+
 `//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests` covers
 `storyFooterCountSegment`, the one segment every counter of the story footer (views, reactions, reposts) is drawn with:
 `countString`'s compact form, "151.1K" and "1.2M", never the full integer.
