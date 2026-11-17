@@ -168,8 +168,11 @@ private final class GiftOnchainOfferConfirmContentComponent: Component {
 
             let titleSize = self.title.update(
                 transition: .immediate,
+                // Not balanced: balancing narrows the lines as long as their count holds, which splits a long word in two
+                // ("Подтверждени / е предложения") once the width drops below it.
                 component: AnyComponent(BalancedTextComponent(
                     text: .plain(NSAttributedString(string: component.title, font: Font.bold(24.0), textColor: theme.list.itemPrimaryTextColor)),
+                    balanced: false,
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0
                 )),

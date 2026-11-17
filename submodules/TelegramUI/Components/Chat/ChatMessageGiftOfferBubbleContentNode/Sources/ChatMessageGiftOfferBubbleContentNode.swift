@@ -23,6 +23,7 @@ import ChatMessageBubbleContentNode
 import ChatMessageItemCommon
 import TextNodeWithEntities
 import GiftItemComponent
+import TextLoadingEffect
 
 private func attributedServiceMessageString(theme: ChatPresentationThemeData, strings: PresentationStrings, nameDisplayOrder: PresentationPersonNameOrder, dateTimeFormat: PresentationDateTimeFormat, message: EngineMessage, accountPeerId: EnginePeer.Id) -> NSAttributedString? {
     return universalServiceMessageString(presentationData: (theme.theme, theme.wallpaper), strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: false, forForumOverview: false, forAdditionalServiceMessage: true)
@@ -37,6 +38,9 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     private let buttonNode: HighlightTrackingButtonNode
     private let buttonStarsNode: PremiumStarsNode
     private let buttonTitleNode: TextNode
+    /// The shimmer over the button while the card's action is being prepared (an on-chain offer's withdrawal), the
+    /// one inline keyboard buttons show while they load.
+    private var buttonLoadingEffectView: TextLoadingEffectView?
         
     private var absoluteRect: (CGRect, CGSize)?
     
@@ -116,6 +120,12 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         
         self.buttonNode.highligthedChanged = { [weak self] highlighted in
             if let self {
+                // While its action is being prepared the button shimmers and does not react to touches.
+                if let item = self.item, item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
+                    self.buttonNode.layer.removeAnimation(forKey: "opacity")
+                    self.buttonNode.alpha = 1.0
+                    return
+                }
                 if highlighted {
                     self.buttonNode.layer.removeAnimation(forKey: "opacity")
                     self.buttonNode.alpha = 0.4
@@ -139,6 +149,9 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     
     @objc private func buttonPressed() {
         guard let item = self.item else {
+            return
+        }
+        if item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
             return
         }
         let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
@@ -401,6 +414,27 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                             animation.animator.updateFrame(layer: strongSelf.buttonNode.layer, frame: buttonFrame, completion: nil)
                             strongSelf.buttonStarsNode.frame = CGRect(origin: .zero, size: buttonSize)
                             strongSelf.buttonTitleNode.frame = CGRect(origin: CGPoint(x: 19.0, y: 8.0), size: buttonTitleLayout.size)
+                            
+                            let buttonInProgress = buttonTitle != nil && item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id)
+                            if buttonInProgress {
+                                let loadingEffectView: TextLoadingEffectView
+                                if let current = strongSelf.buttonLoadingEffectView {
+                                    loadingEffectView = current
+                                } else {
+                                    loadingEffectView = TextLoadingEffectView(frame: CGRect())
+                                    loadingEffectView.isUserInteractionEnabled = false
+                                    strongSelf.buttonLoadingEffectView = loadingEffectView
+                                    strongSelf.buttonNode.view.insertSubview(loadingEffectView, at: 0)
+                                }
+                                let loadingRect = CGRect(origin: .zero, size: buttonSize)
+                                loadingEffectView.frame = loadingRect
+                                loadingEffectView.update(color: UIColor(white: 1.0, alpha: 1.0), rect: loadingRect, path: UIBezierPath(roundedRect: loadingRect, cornerRadius: buttonSize.height / 2.0).cgPath)
+                            } else if let loadingEffectView = strongSelf.buttonLoadingEffectView {
+                                strongSelf.buttonLoadingEffectView = nil
+                                loadingEffectView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak loadingEffectView] _ in
+                                    loadingEffectView?.removeFromSuperview()
+                                })
+                            }
                             
                             if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                 backgroundContent.clipsToBounds = true

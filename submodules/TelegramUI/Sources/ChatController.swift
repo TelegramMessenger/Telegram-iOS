@@ -1567,8 +1567,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         case let .starGiftOnchainOffer(offer):
                             // The card's button: the owner reviews an active offer, the buyer withdraws it. A finished
                             // offer's card opens the gift.
-                            if openStarGiftOnchainOfferAction(context: self.context, messageId: message.id, offer: offer, getController: { [weak self] in
+                            let messageId = message.id
+                            if openStarGiftOnchainOfferAction(context: self.context, messageId: messageId, offer: offer, getController: { [weak self] in
                                 return self
+                            }, updateProgress: { [weak self] inProgress in
+                                guard let self, let controllerInteraction = self.controllerInteraction else {
+                                    return
+                                }
+                                if inProgress {
+                                    controllerInteraction.onchainOfferMessageIdsInProgress.insert(messageId)
+                                } else {
+                                    controllerInteraction.onchainOfferMessageIdsInProgress.remove(messageId)
+                                }
+                                controllerInteraction.requestMessageUpdate(messageId, false, nil)
                             }) {
                                 return true
                             }
