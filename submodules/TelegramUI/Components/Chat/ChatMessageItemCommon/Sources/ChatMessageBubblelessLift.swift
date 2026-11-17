@@ -210,3 +210,17 @@ public func chatMessageBubblelessMenuInfoRows(hasAuthor: Bool, editedRowShowsSen
 public func chatReadReportRowUsesCompactMetrics(isCloudUserChat: Bool, isBubblelessInfoRow: Bool) -> Bool {
     return isCloudUserChat || isBubblelessInfoRow
 }
+
+/// The width the menu's read-report row lays its text out in (the row has an 18pt side inset and its text starts at
+/// 60pt). The read and reaction rows keep room at their end for the readers' avatars or the read badge; a row about the
+/// message itself (sent, edited, author) shows neither, so its text runs to the compact rows' 8pt trailing inset.
+public func chatReadReportRowTextWidth(rowWidth: CGFloat, iconWidth: CGFloat, compactMetrics: Bool, isInfoRow: Bool) -> CGFloat {
+    let sideInset: CGFloat = 18.0
+    let compactRightTextInset: CGFloat = 8.0
+    if isInfoRow {
+        let textOriginX: CGFloat = sideInset + 42.0
+        return rowWidth - textOriginX - compactRightTextInset
+    }
+    let rightTextInset: CGFloat = compactMetrics ? compactRightTextInset : sideInset + 36.0
+    return rowWidth - sideInset - rightTextInset - iconWidth - 4.0
+}

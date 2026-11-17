@@ -3678,16 +3678,8 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
 
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
         let sideInset: CGFloat = 18.0
-        let verticalInset: CGFloat
-        let rightTextInset: CGFloat
-        
-        if chatReadReportRowUsesCompactMetrics(isCloudUserChat: self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser, isBubblelessInfoRow: self.item.usesInfoRowMetrics) {
-            verticalInset = 7.0
-            rightTextInset = 8.0
-        } else {
-            verticalInset = 11.0
-            rightTextInset = sideInset + 36.0
-        }
+        let compactMetrics = chatReadReportRowUsesCompactMetrics(isCloudUserChat: self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser, isBubblelessInfoRow: self.item.usesInfoRowMetrics)
+        let verticalInset: CGFloat = compactMetrics ? 7.0 : 11.0
 
         let iconSize: CGSize = self.iconNode.image?.size ?? CGSize(width: 10.0, height: 10.0)
 
@@ -3784,9 +3776,10 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.textNode.attributedText = NSAttributedString(string: " ", font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
 
-        let textSize = self.textNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
+        let textWidth = chatReadReportRowTextWidth(rowWidth: calculatedWidth, iconWidth: iconSize.width, compactMetrics: compactMetrics, isInfoRow: self.item.info != nil)
+        let textSize = self.textNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
 
-        let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
+        let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         
         var badgeTextSize: CGSize?
         if showReadBadge {
@@ -3812,7 +3805,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             
             badgeText.attributedText = NSAttributedString(string: self.presentationData.strings.Chat_ContextMenuReadDate_ReadAvailableBadge, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0), textColor: self.presentationData.theme.contextMenu.primaryColor)
             
-            badgeTextSize = badgeText.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0 - textSize.width - 12.0, height: 100.0))
+            badgeTextSize = badgeText.updateLayout(CGSize(width: textWidth - textSize.width - 12.0, height: 100.0))
         } else {
             if let badgeBackground = self.badgeBackground {
                 badgeBackground.removeFromSuperview()
