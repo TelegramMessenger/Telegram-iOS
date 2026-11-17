@@ -3458,7 +3458,9 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.textNode.isUserInteractionEnabled = false
         self.textNode.displaysAsynchronously = false
         self.textNode.attributedText = NSAttributedString(string: " ", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
-        self.textNode.maximumNumberOfLines = 1
+        // A row about the message itself wraps to a second line where the menu is too narrow for its date (Russian,
+        // German), rather than cutting the time off; a long author's name takes the second line too.
+        self.textNode.maximumNumberOfLines = item.info != nil ? 2 : 1
         self.textNode.alpha = 0.0
 
         self.shimmerNode = ShimmerEffectNode()
