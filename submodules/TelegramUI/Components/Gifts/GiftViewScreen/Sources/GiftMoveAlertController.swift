@@ -566,6 +566,10 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
 }
 
 public func presentGiftMovedToast(context: AccountContext, navigationController: NavigationController, gift: StarGift.UniqueGift, toWallet: Bool) {
+    if toWallet {
+        // The gift shows in the wallet only once it is minted there: refetch until Collectibles has it.
+        context.walletContext?.pollCollectibles(untilGiftSlug: gift.slug)
+    }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     var animationFile: TelegramMediaFile?
     for attribute in gift.attributes {

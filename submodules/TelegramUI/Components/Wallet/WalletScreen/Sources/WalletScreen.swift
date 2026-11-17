@@ -817,8 +817,13 @@ private final class WalletScreenComponent: Component {
         private var walletStateDisposable: Disposable?
         private var suppressedCollectibleAddresses = Set<String>()
         private var suppressedCollectiblesWalletAddress: String?
-        /// Refetches the collectibles after a listed gift's page closes (it may have been re-priced or unlisted).
-        private let listedGiftRefreshDisposable = MetaDisposable()
+        /// Refetches the collectibles while a sale change made here is not in the server's data yet: the server lists it
+        /// only once it has indexed the confirmed transaction, which nothing announces. Backs off from 3 to 30 seconds.
+        private var updatedGiftsRefreshTimer: SwiftSignalKit.Timer?
+        private var updatedGiftsRefreshAttempt: Int = 0
+        /// How long a sale change made here is shown without the server confirming it; after that the server's data
+        /// wins (the transaction failed, or the gift is gone).
+        private static let updatedGiftLifetime: Double = 10.0 * 60.0
         /// Gifts listed, re-priced or unlisted from this wallet, by slug, as they are now: `wallet.getNfts` reports the
         /// change only once the network confirms it, so Collectibles shows these until the server's data agrees.
         private var updatedGifts: [String: UpdatedGift] = [:]
@@ -1010,7 +1015,7 @@ private final class WalletScreenComponent: Component {
             self.signingAccessDisposable.dispose()
             self.tonConnectAccessDisposable.dispose()
             self.peerAddressDisposable.dispose()
-            self.listedGiftRefreshDisposable.dispose()
+            self.updatedGiftsRefreshTimer?.invalidate()
         }
 
         func refreshTwoStepAuth() {
@@ -2899,21 +2904,54 @@ private final class WalletScreenComponent: Component {
                     ), in: .current)
                 }
             }
-            if let walletContext = self.component?.walletContext {
-                self.listedGiftRefreshDisposable.set(walletContext.beginCollectiblesScreenUpdates())
-            }
+            self.component?.walletContext.refreshCollectibles()
+            self.updatedGiftsRefreshAttempt = 0
+            self.scheduleUpdatedGiftsRefresh()
             if !self.isUpdating {
                 self.componentState?.updated(transition: .easeInOut(duration: 0.25))
             }
         }
 
+        private func scheduleUpdatedGiftsRefresh() {
+            self.updatedGiftsRefreshTimer?.invalidate()
+            let delay = min(30.0, 3.0 * pow(2.0, Double(self.updatedGiftsRefreshAttempt)))
+            let timer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.updatedGiftsRefreshTimer = nil
+                let now = CFAbsoluteTimeGetCurrent()
+                let expired = self.updatedGifts.filter { now - $0.value.timestamp > Self.updatedGiftLifetime }
+                for (slug, _) in expired {
+                    self.updatedGifts.removeValue(forKey: slug)
+                }
+                if !expired.isEmpty, !self.isUpdating {
+                    self.componentState?.updated(transition: .easeInOut(duration: 0.25))
+                }
+                guard !self.updatedGifts.isEmpty else {
+                    return
+                }
+                self.component?.walletContext.refreshCollectibles()
+                self.updatedGiftsRefreshAttempt += 1
+                self.scheduleUpdatedGiftsRefresh()
+            }, queue: Queue.mainQueue())
+            self.updatedGiftsRefreshTimer = timer
+            timer.start()
+        }
+
         /// `collectible` with a sale change made here and not yet in the server's data applied; drops the change once the
         /// server reports the same sale state.
         private func applyingUpdatedGift(_ collectible: WalletContext.Collectible) -> WalletContext.Collectible {
-            guard let nft = collectible.nft, let gift = nft.gift, let updatedGift = self.updatedGifts[gift.slug]?.gift else {
+            guard let nft = collectible.nft, let gift = nft.gift, let updated = self.updatedGifts[gift.slug] else {
                 return collectible
             }
+            let updatedGift = updated.gift
             if gift.flags.contains(.isMySale) == updatedGift.flags.contains(.isMySale) && Self.listedPrice(gift) == Self.listedPrice(updatedGift) {
+                self.updatedGifts.removeValue(forKey: gift.slug)
+                return collectible
+            }
+            if CFAbsoluteTimeGetCurrent() - updated.timestamp > Self.updatedGiftLifetime {
+                // The server never confirmed the change (the transaction failed): its data stands.
                 self.updatedGifts.removeValue(forKey: gift.slug)
                 return collectible
             }
@@ -3467,7 +3505,7 @@ private final class WalletScreenComponent: Component {
                 guard !serverSlugs.contains(slug), let collectible = updated.collectible else {
                     continue
                 }
-                if now - updated.timestamp > 10.0 * 60.0 {
+                if now - updated.timestamp > Self.updatedGiftLifetime {
                     self.updatedGifts.removeValue(forKey: slug)
                     continue
                 }

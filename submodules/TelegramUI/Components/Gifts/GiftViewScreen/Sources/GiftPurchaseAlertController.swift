@@ -116,7 +116,8 @@ public func giftPurchaseAlertController(
             }
         case .ton:
             if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
-                priceString = "**\(formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams))**"
+                // An on-chain fixed sale charges its royalty on top of the listed price: the buyer confirms the total.
+                priceString = "**\(formatTonAmountText(onchainSalePayAmount(gift: gift, price: resellAmount.amount.value), dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams))**"
             }
         }
     
@@ -244,7 +245,7 @@ public func giftPurchaseAlertController(
             }
         case .ton:
             if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
-                buyString = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
+                buyString = formatTonAmountText(onchainSalePayAmount(gift: gift, price: resellAmount.amount.value), dateTimeFormat: presentationData.dateTimeFormat, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
             }
         }
         actions.append(.init(id: "buy", title: buyString, type: .default, action: {

@@ -166,9 +166,33 @@ public func giftGramsBalance(context: AccountContext) -> Signal<Int64, NoError> 
 }
 
 private enum StarGiftOnchainSaleStep {
-    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?)
+    /// `maxTotal`: the most the wallet may send for a fixed sale, in nanotons (the price with its royalty, plus the
+    /// gas allowance): the server's transaction is refused above it.
+    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?, maxTotal: Int64)
     case list(amount: Int64)
+    /// Re-prices a listed lot in place. Only a fixed sale can: the step fails with `.saleInactive` for a Fragment lot,
+    /// whose transaction is never sent.
+    case changePrice(amount: Int64)
     case cancel
+}
+
+/// What a fixed-sale purchase may carry above the price and its royalty for the sale contract's gas, in nanotons.
+private let onchainSaleBuyGasAllowance: Int64 = 1_000_000_000
+
+/// The sum of the messages' values, nil when it is not a valid amount.
+private func onchainSaleMessagesTotal(_ messages: [StarGiftOnchainSalePayload.FixedSale.Message]) -> Int64? {
+    var total: Int64 = 0
+    for message in messages {
+        guard message.value >= 0 else {
+            return nil
+        }
+        let (sum, overflow) = total.addingReportingOverflow(message.value)
+        guard !overflow else {
+            return nil
+        }
+        total = sum
+    }
+    return total
 }
 
 /// Requests the step's transaction from the server and sends it from the user's wallet. Completes once the wallet has
@@ -183,16 +207,27 @@ private func performStarGiftOnchainSaleStep(
     }
     let action: StarGiftOnchainSaleAction
     switch step {
-    case let .buy(expectedAmount, recipientPeerId):
+    case let .buy(expectedAmount, recipientPeerId, _):
         action = .buy(expectedAmount: expectedAmount, peerId: recipientPeerId)
     case let .list(amount):
         action = .list(amount: amount)
+    case let .changePrice(amount):
+        action = .changePrice(amount: amount)
     case .cancel:
         action = .cancel
     }
     return context.engine.payments.requestStarGiftOnchainSalePayload(slug: gift.slug, action: action)
     |> mapError { GiftOnchainSaleFlowError.server($0) }
     |> mapToSignal { payload -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> in
+        // The buyer confirmed the price with its royalty: a fixed-sale transaction that carries more than that and
+        // the gas allowance (in either delivery form) is not signed; the caller asks again with the fresh price.
+        if case let .buy(_, _, maxTotal) = step, case let .fixedSale(sale) = payload {
+            for messages in [sale.messages, sale.gaslessMessages ?? []] {
+                guard let total = onchainSaleMessagesTotal(messages), total <= maxTotal else {
+                    return .fail(.server(.priceChanged))
+                }
+            }
+        }
         // Every step is resolved by its message hash rather than by an outgoing collectible in the history. A Fragment
         // step never moves the NFT out of the wallet (its lot lives in the NFT itself); a fixed-sale listing does, to
         // the sale contract, but the lot only becomes active once the contract confirms the escrow.
@@ -274,17 +309,30 @@ public func unlistStarGiftOnchain(context: AccountContext, gift: StarGift.Unique
 /// while the old sale is active. Errors after that cancellation was sent are `.cancellationPending` or
 /// `.relistFailed`: the gift is then unlisted.
 public func changeStarGiftOnchainPrice(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64) -> Signal<Never, GiftOnchainSaleFlowError> {
+    // The in-place change is tried first whatever the gift's flags say: a copy updated locally after a listing does
+    // not know the lot's protocol (`fixed_sale` comes with the server's data), and the server does. A Fragment lot
+    // answers with `.saleInactive` (its own transaction is never sent for this step) or `.saleActive`.
+    let inPlace: Signal<Never, GiftOnchainSaleFlowError> = performStarGiftOnchainSaleStep(context: context, gift: gift, step: .changePrice(amount: amount))
+    |> ignoreValues
     if gift.flags.contains(.isFixedSale) {
-        return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .list(amount: amount))
-        |> ignoreValues
+        return inPlace
     }
-    return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .cancel)
+    let relist: Signal<Never, GiftOnchainSaleFlowError> = performStarGiftOnchainSaleStep(context: context, gift: gift, step: .cancel)
     |> mapToSignal { _ -> Signal<Never, GiftOnchainSaleFlowError> in
         return waitForOnchainSaleEnded(context: context, gift: gift)
         |> then(
             listStarGiftOnchainRetryingWhileActive(context: context, gift: gift, amount: amount, attempts: 5)
             |> mapError { GiftOnchainSaleFlowError.relistFailed($0) }
         )
+    }
+    return inPlace
+    |> `catch` { error -> Signal<Never, GiftOnchainSaleFlowError> in
+        switch error {
+        case .server(.saleInactive), .server(.saleActive):
+            return relist
+        default:
+            return .fail(error)
+        }
     }
 }
 
@@ -425,9 +473,10 @@ private func buyStarGiftOnchainWithSigningAccess(
         }
         return
     }
-    // What the wallet pays: a fixed sale's royalty comes on top of the base price. The server's transaction is final;
-    // this only checks the balance up front.
+    // What the wallet pays: a fixed sale's royalty comes on top of the base price. It is what the buyer confirms and
+    // what the balance is checked against; the server's transaction may add only the gas allowance to it.
     let payAmount = onchainSalePayAmount(gift: uniqueGift, price: price)
+    let (maxTotal, maxTotalOverflow) = payAmount.addingReportingOverflow(onchainSaleBuyGasAllowance)
     if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.selfPurchase), controller: controller)
@@ -442,7 +491,7 @@ private func buyStarGiftOnchainWithSigningAccess(
     }
     let performBuy: () -> Void = {
         updateProgress(true)
-        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId))
+        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
             completion()
@@ -453,6 +502,11 @@ private func buyStarGiftOnchainWithSigningAccess(
             updateProgress(false)
             HapticFeedback().error()
             guard let controller = getController() else {
+                return
+            }
+            if case .server(.priceChanged) = error, acceptedPrice != nil {
+                // The price was already refreshed and accepted once: do not ask in a loop.
+                presentGiftOnchainSaleError(context: context, error: .server(.generic), controller: controller)
                 return
             }
             if case .server(.priceChanged) = error {
@@ -468,11 +522,18 @@ private func buyStarGiftOnchainWithSigningAccess(
                     let format: (Int64) -> String = { value in
                         return formatTonAmountText(value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
                     }
-                    let tonValueString = formatTonAmountText(newPrice, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
+                    // Both figures are what the wallet pays, royalty included, as in the confirmation.
+                    let newPayAmount = onchainSalePayAmount(gift: updatedGift, price: newPrice)
+                    guard newPayAmount != payAmount else {
+                        // Nothing to accept: the price is the same, so the transaction itself was refused.
+                        presentGiftOnchainSaleError(context: context, error: .server(.generic), controller: controller)
+                        return
+                    }
+                    let tonValueString = formatTonAmountText(newPayAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
                     controller.present(textAlertController(
                         context: context,
                         title: strings.Gift_Buy_ErrorPriceChanged_Title,
-                        text: strings.Gift_Buy_ErrorPriceChanged_Text(format(price), format(newPrice)).string,
+                        text: strings.Gift_Buy_ErrorPriceChanged_Text(format(payAmount), format(newPayAmount)).string,
                         actions: [
                             TextAlertAction(type: .defaultAction, title: strings.Gift_Buy_Confirm_BuyForTon(tonValueString).string, action: {
                                 buyStarGiftOnchainImpl(
