@@ -457,6 +457,13 @@ private final class SheetContent: CombinedComponent {
                     text: .plain(amountInfoString),
                     maximumNumberOfLines: 0
                 ))
+            case .starGiftResell where starGiftResellRequiresTon(component.mode):
+                // An on-chain listing: the resale commission does not apply to it, so there is no "you will receive"
+                // line; the price's dollar value is shown inside the field, as on the on-chain offer screen.
+                amountFooter = nil
+                if let tonUsdRate = withdrawConfiguration.tonUsdRate, let value = state.amount?.value, value > 0 {
+                    amountLabel = formatTonUsdValue(value, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat)
+                }
             case .starGiftResell:
                 let amountInfoString: NSAttributedString
                 switch state.currency {

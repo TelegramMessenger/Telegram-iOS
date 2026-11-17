@@ -318,8 +318,8 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     let outcomePriceString = priceString.replacingOccurrences(of: " ", with: "\u{00a0}")
                     let outcomeGiftTitle = giftTitle.replacingOccurrences(of: " ", with: "\u{00a0}")
                     if offer.flags.contains(.accepted) {
+                        // Accepted, as declined, is told by the line under the card only.
                         if isBuyer {
-                            additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
                             outcomeText = strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(outcomePriceString, outcomeGiftTitle).string
                         } else {
                             isSold = true
@@ -414,7 +414,32 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 } else {
                     outcomeAttributedText = nil
                 }
-                let (outcomeLayout, outcomeApply) = makeOutcomeLabelLayout(TextNodeLayoutArguments(attributedString: outcomeAttributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: min(270.0, constrainedSize.width - 32.0), height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+                let outcomeMaxWidth = min(270.0, constrainedSize.width - 32.0)
+                func layoutOutcome(_ width: CGFloat) -> (TextNodeLayout, () -> TextNode) {
+                    return makeOutcomeLabelLayout(TextNodeLayoutArguments(attributedString: outcomeAttributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+                }
+                var (outcomeLayout, outcomeApply) = layoutOutcome(outcomeMaxWidth)
+                if outcomeLayout.numberOfLines > 1 {
+                    // Lines of even length rather than a full line and a stray word: the narrowest width that keeps
+                    // the line count.
+                    let lineCount = outcomeLayout.numberOfLines
+                    var lowWidth = floor(outcomeMaxWidth / CGFloat(lineCount))
+                    var highWidth = outcomeMaxWidth
+                    for _ in 0 ..< 6 {
+                        if highWidth - lowWidth < 4.0 {
+                            break
+                        }
+                        let width = floor((lowWidth + highWidth) / 2.0)
+                        let (layout, apply) = layoutOutcome(width)
+                        if layout.numberOfLines <= lineCount {
+                            highWidth = width
+                            outcomeLayout = layout
+                            outcomeApply = apply
+                        } else {
+                            lowWidth = width
+                        }
+                    }
+                }
                 
                 // The plate under the line: one rounded rect per line, as a service message's.
                 var outcomeRects = outcomeLayout.linesRects()
