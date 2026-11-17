@@ -2089,6 +2089,7 @@ private final class ProfileGiftsContextImpl {
     private var gifts: [ProfileGiftsContext.State.StarGift] = []
     private var count: Int32?
     private var dataState: ProfileGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
+    private var unfilteredDataStateBeforeLoad: ProfileGiftsContext.State.DataState?
     
     private var filteredGifts: [ProfileGiftsContext.State.StarGift] = []
     private var filteredCount: Int32?
@@ -2200,8 +2201,13 @@ private final class ProfileGiftsContextImpl {
         }
         
         if isFiltered {
+            if let unfilteredDataStateBeforeLoad = self.unfilteredDataStateBeforeLoad {
+                self.dataState = unfilteredDataStateBeforeLoad
+                self.unfilteredDataStateBeforeLoad = nil
+            }
             self.filteredDataState = .loading
         } else {
+            self.unfilteredDataStateBeforeLoad = self.dataState
             self.dataState = .loading
         }
         if !reload {
@@ -2292,6 +2298,7 @@ private final class ProfileGiftsContextImpl {
                 self.filteredCount = updatedCount
                 self.filteredDataState = .ready(canLoadMore: count != 0 && updatedCount > self.filteredGifts.count && nextOffset != nil, nextOffset: nextOffset)
             } else {
+                self.unfilteredDataStateBeforeLoad = nil
                 if initialNextOffset == nil || reload {
                     self.gifts = gifts
                     self.cacheDisposable.set(self.account.postbox.transaction { transaction in
