@@ -174,6 +174,13 @@ public final class WalletContext {
         }
     }
 
+    public func refreshCollectibles() {
+        let impl = self.impl
+        Task {
+            await impl.requestSynchronization(scope: .nfts, force: true)
+        }
+    }
+
     public func refreshBalance() -> Disposable {
         let id = UUID()
         self.updateScreenDemand { $0.balanceRequests.insert(id) }

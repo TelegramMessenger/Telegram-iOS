@@ -110,6 +110,79 @@ final class Layer234WireTests: XCTestCase {
         XCTAssertEqual(payload.gaslessMessages?.count, 0)
     }
 
+    func testWalletNftFirstPageWithOwnFixedSale() throws {
+        let (_, payload, response) = Api.functions.wallet.getNfts(offset: "", limit: 1)
+        XCTAssertEqual(payload.makeData(), bytes("a4 f3 12 8c 00 00 00 00 01 00 00 00"))
+        let (_, zeroOffsetPayload, _) = Api.functions.wallet.getNfts(offset: "0", limit: 1)
+        XCTAssertEqual(zeroOffsetPayload.makeData(), bytes("a4 f3 12 8c 01 30 00 00 01 00 00 00"))
+
+        let raw = Buffer()
+        raw.appendInt32(0x794d486f)
+        raw.appendInt32(1)
+        raw.appendInt32(0x1cb5c415)
+        raw.appendInt32(2)
+
+        let saleFlags: Int32 = (1 << 17) | (1 << 19) | (1 << 21) | (1 << 4)
+        raw.appendInt32(0x173dfaf3)
+        raw.appendInt32(1 << 9)
+        serializeString("sale-nft", buffer: raw, boxed: false)
+        serializeString("seller-wallet", buffer: raw, boxed: false)
+        serializeString("1", buffer: raw, boxed: false)
+        raw.appendInt32(Int32(bitPattern: 0x87214192))
+        raw.appendInt32(saleFlags)
+        raw.appendInt64(1)
+        raw.appendInt64(2)
+        serializeString("Gift", buffer: raw, boxed: false)
+        serializeString("Gift-3", buffer: raw, boxed: false)
+        raw.appendInt32(3)
+        raw.appendInt32(0x1cb5c415)
+        raw.appendInt32(0)
+        raw.appendInt32(4)
+        raw.appendInt32(5)
+        raw.appendInt32(0x1cb5c415)
+        raw.appendInt32(1)
+        raw.appendInt32(0x74aee3e0)
+        raw.appendInt64(42)
+
+        raw.appendInt32(0x173dfaf3)
+        raw.appendInt32(0)
+        serializeString("ordinary-nft", buffer: raw, boxed: false)
+        serializeString("seller-wallet", buffer: raw, boxed: false)
+        serializeString("2", buffer: raw, boxed: false)
+        serializeString("next", buffer: raw, boxed: false)
+
+        let page = try XCTUnwrap(response.parse(raw))
+        guard case let .nftItems(pageData) = page else {
+            return XCTFail("Expected a wallet page")
+        }
+        XCTAssertEqual(pageData.nextOffset, "next")
+        XCTAssertEqual(pageData.items.count, 2)
+        guard case let .nftItem(saleItem)? = pageData.items.first,
+              case let .starGiftUnique(saleGift)? = saleItem.gift,
+              case let .starsTonAmount(price)? = saleGift.resellAmount?.first,
+              case let .nftItem(ordinaryItem)? = pageData.items.last else {
+            return XCTFail("Expected the seller's gift followed by an ordinary NFT")
+        }
+        XCTAssertEqual(saleGift.flags, saleFlags)
+        XCTAssertEqual(saleItem.ownerAddress, "seller-wallet")
+        XCTAssertEqual(price.amount, 42)
+        XCTAssertEqual(ordinaryItem.address, "ordinary-nft")
+        XCTAssertNil(ordinaryItem.gift)
+
+        let (_, nextPayload, nextResponse) = Api.functions.wallet.getNfts(offset: "next", limit: 1)
+        XCTAssertEqual(nextPayload.makeData(), bytes("a4 f3 12 8c 04 6e 65 78 74 00 00 00 01 00 00 00"))
+        let terminal = try XCTUnwrap(nextResponse.parse(Buffer(data: bytes("6f 48 4d 79 00 00 00 00 15 c4 b5 1c 00 00 00 00"))))
+        guard case let .nftItems(terminalData) = terminal else {
+            return XCTFail("Expected a terminal wallet page")
+        }
+        XCTAssertNil(terminalData.nextOffset)
+        XCTAssertTrue(terminalData.items.isEmpty)
+
+        let encoded = Buffer()
+        page.serialize(encoded, true)
+        XCTAssertEqual(encoded.makeData(), raw.makeData())
+    }
+
     func testWalletGiftPriceChangeWithOptionalOldPrice() throws {
         let cases: [(Int64?, String)] = [
             (nil, "00 00 00 00"),

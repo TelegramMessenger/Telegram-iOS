@@ -431,6 +431,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             public static let isBurned = Flags(rawValue: 1 << 1)
             public static let isOnchainSale = Flags(rawValue: 1 << 2)
             public static let isFixedSale = Flags(rawValue: 1 << 3)
+            public static let isMySale = Flags(rawValue: 1 << 4)
         }
         
         public enum Attribute: Equatable, Codable, PostboxCoding {
@@ -813,8 +814,12 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         public let minOfferNanotons: Int64?
         public let resaleFeeBasisPoints: Int32?
 
+        public var isMySale: Bool {
+            return self.flags.contains(.isMySale)
+        }
+
         public var usesOnchainSale: Bool {
-            return self.flags.contains(.isOnchainSale)
+            return self.isMySale || self.flags.contains(.isOnchainSale)
         }
 
         public var isListedOnchain: Bool {
@@ -822,7 +827,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         }
 
         public var canChangeOnchainSalePrice: Bool {
-            return self.isListedOnchain && self.flags.contains(.isFixedSale)
+            return self.isListedOnchain && (self.isMySale || self.flags.contains(.isFixedSale))
         }
         public let craftChancePermille: Int32?
         
@@ -1322,7 +1327,7 @@ extension StarGift {
             ))
         case let .legacyStarGiftUnique(gift):
             self.init(apiStarGift: .starGiftUnique(.init(
-                flags: gift.flags & ~((1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)),
+                flags: gift.flags & ~((1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21)),
                 offerMinAmount: nil,
                 feeBps: nil,
                 id: gift.id,
@@ -1350,7 +1355,7 @@ extension StarGift {
             )))
         case let .layer234StarGiftUnique(gift):
             self.init(apiStarGift: .starGiftUnique(.init(
-                flags: gift.flags & ~((1 << 19) | (1 << 20)),
+                flags: gift.flags & ~((1 << 19) | (1 << 20) | (1 << 21)),
                 offerMinAmount: gift.offerMinAmount,
                 feeBps: nil,
                 id: gift.id,
@@ -1401,6 +1406,9 @@ extension StarGift {
             }
             if flags.contains(.isOnchainSale), (apiFlags & (1 << 19)) != 0 {
                 flags.insert(.isFixedSale)
+            }
+            if (apiFlags & (1 << 21)) != 0 {
+                flags.insert(.isMySale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
             switch peerColor {
@@ -2236,12 +2244,6 @@ private final class ProfileGiftsContextImpl {
                     flags |= (1 << 4)
                 }
             }
-            if filter.contains(.excludeTonSale) {
-                flags |= (1 << 11)
-            }
-            if filter.contains(.excludeNotTonSale) {
-                flags |= (1 << 12)
-            }
             return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.SavedStarGifts?, NoError> in
@@ -2907,8 +2909,6 @@ public final class ProfileGiftsContext {
         public static let displayed = Filters(rawValue: 1 << 4)
         public static let hidden = Filters(rawValue: 1 << 5)
         public static let peerColor = Filters(rawValue: 1 << 6)
-        public static let excludeTonSale = Filters(rawValue: 1 << 7)
-        public static let excludeNotTonSale = Filters(rawValue: 1 << 8)
         
         public static var All: Filters {
             return [.unlimited, .limitedUpgradable, .limitedNonUpgradable, .unique, .displayed, .hidden]
