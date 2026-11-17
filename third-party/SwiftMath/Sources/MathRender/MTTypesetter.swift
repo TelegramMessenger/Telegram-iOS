@@ -341,10 +341,19 @@ func changeFont(_ str:String, fontStyle:MTFontStyle) -> String {
     let codes = Array(str)
     for i in 0..<str.count {
         let ch = codes[i]
+        // A character of several scalars has no styled form: keep it as it is. Styling it did arithmetic on
+        // `utf32Char` and force-unwrapped the result, both of which trap on it (Telegram change, `VENDOR.md`).
+        if ch.utf32Char == multiScalarUTF32Char {
+            retval.append(ch)
+            continue
+        }
         var unicode = styleCharacter(ch, fontStyle: fontStyle);
         unicode = NSSwapHostIntToLittle(unicode)
-        let charStr = String(UnicodeScalar(unicode)!)
-        retval.append(charStr)
+        guard let scalar = UnicodeScalar(unicode) else {
+            retval.append(ch)
+            continue
+        }
+        retval.append(String(scalar))
     }
     return retval
 }
@@ -1215,6 +1224,9 @@ class MTTypesetter {
         assert(inner!.leftBoundary != nil || inner!.rightBoundary != nil, "Inner should have a boundary to call this function");
 
         let glyphHeight: CGFloat
+        // The inner list is typeset once, for the delimiters' height and for the display. Typesetting it again for
+        // the display doubled the work per nested \left…\right (Telegram change, `VENDOR.md`).
+        var innerListDisplay: MTMathListDisplay?
 
         // Check if we have an explicit delimiter height (from \big, \Big, etc.)
         if let delimiterMultiplier = inner!.delimiterHeight {
@@ -1223,7 +1235,7 @@ class MTTypesetter {
             glyphHeight = styleFont.fontSize * delimiterMultiplier
         } else {
             // Calculate height based on inner content (for \left...\right)
-            let innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth)
+            innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth)
             let axisHeight = styleFont.mathTable!.axisHeight
             // delta is the max distance from the axis
             let delta = max(innerListDisplay!.ascent - axisHeight, innerListDisplay!.descent + axisHeight);
@@ -1253,7 +1265,6 @@ class MTTypesetter {
         // Only include inner content if not using explicit delimiter height
         // (explicit height commands like \big produce standalone delimiters)
         if inner!.delimiterHeight == nil {
-            let innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth)
             innerListDisplay!.position = position;
             position.x += innerListDisplay!.width;
             innerElements.append(innerListDisplay!)

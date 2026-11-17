@@ -41,7 +41,56 @@ public final class InstantPageMathAttachment: NSObject {
     }
 }
 
+/// The longest formula source handed to SwiftMath, in UTF-16 code units: the server's cut for a block formula.
+let instantPageMathMaxSourceLength = 16 * 1024
+/// Scalars allowed in one grapheme cluster of a formula source. The longest emoji sequences have 10; SwiftMath reads
+/// a formula one cluster at a time, and a cluster of thousands of combining marks once trapped in it.
+let instantPageMathMaxScalarsPerCharacter = 32
+
+/// Whether a formula source from a message is within the limits SwiftMath is given input under. A source outside them
+/// gets no attachment, so it is drawn as its plain source text, like one that does not parse.
+func instantPageMathSourceIsAcceptable(_ latex: String) -> Bool {
+    if latex.utf16.count > instantPageMathMaxSourceLength {
+        return false
+    }
+    for character in latex {
+        if character.unicodeScalars.count > instantPageMathMaxScalarsPerCharacter {
+            return false
+        }
+    }
+    return true
+}
+
+/// The stack SwiftMath renders on. It recurses once per nesting level: a formula at the parser's limit
+/// (`MTMathListBuilder.maxNestingDepth`, 64 levels) takes up to ~730 KiB in a debug build, more than the 512 KiB of the
+/// GCD worker that lays a chat message out. `InstantPageMathSmallStackTests` keeps the deepest under half of it.
+let instantPageMathRenderStackSize = 4 * 1024 * 1024
+
+/// Written by the render thread before it signals, read by the waiting caller after.
+private final class InstantPageMathRenderResultBox<T>: @unchecked Sendable {
+    var value: T?
+}
+
+/// Runs `body` on a thread of its own with `instantPageMathRenderStackSize` of stack, and waits for it.
+func instantPageMathRunOnRenderStack<T>(_ body: @escaping () -> T) -> T {
+    let result = InstantPageMathRenderResultBox<T>()
+    let semaphore = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        result.value = body()
+        semaphore.signal()
+    }
+    thread.stackSize = instantPageMathRenderStackSize
+    thread.qualityOfService = Thread.current.qualityOfService
+    thread.start()
+    semaphore.wait()
+    return result.value!
+}
+
 public func instantPageMathAttachment(latex: String, fontSize: CGFloat, textColor: UIColor, mode: InstantPageMathMode) -> InstantPageMathAttachment? {
+    if !instantPageMathSourceIsAcceptable(latex) {
+        return nil
+    }
+
     let effectiveFontSize: CGFloat
     let multiplier: CGFloat = 1.12
     switch mode {
@@ -66,7 +115,9 @@ private func instantPageRenderMath(latex: String, fontSize: CGFloat, textColor: 
         renderMode = .display
     }
 
-    guard let rendered = MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode) else {
+    guard let rendered = instantPageMathRunOnRenderStack({
+        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode)
+    }) else {
         return nil
     }
     return InstantPageMathRenderResult(

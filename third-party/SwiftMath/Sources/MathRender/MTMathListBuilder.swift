@@ -60,6 +60,8 @@ enum MTParseErrors:Int {
     case internalError
     /// Limit control applied incorrectly
     case invalidLimits
+    /// Groups nested deeper than `MTMathListBuilder.maxNestingDepth` (Telegram change, `VENDOR.md`).
+    case nestingTooDeep
 }
 
 let MTParseError = "ParseError"
@@ -96,6 +98,13 @@ public struct MTMathListBuilder {
 
     /** Contains any error that occurred during parsing. */
     var error:NSError?
+
+    /// Groups (arguments, braces, environments, `\left`…`\right`) nested below the top level that the parser takes.
+    /// It recurses once per level and the typesetter follows the parsed structure, so a deeper formula overflowed a
+    /// thread's stack (Telegram change, `VENDOR.md`).
+    static let maxNestingDepth = 64
+    /// `buildInternal` calls in progress.
+    var depth = 0
     
     // MARK: - Character-handling routines
     
@@ -388,6 +397,15 @@ public struct MTMathListBuilder {
     }
     
     public mutating func buildInternal(_ oneCharOnly: Bool, stopChar stop: Character?) -> MTMathList? {
+        // Every nested group is parsed by a recursive call of this function (Telegram change, `VENDOR.md`).
+        if self.depth > Self.maxNestingDepth {
+            self.setError(.nestingTooDeep, message: "Nested deeper than \(Self.maxNestingDepth) levels")
+            return nil
+        }
+        self.depth += 1
+        defer {
+            self.depth -= 1
+        }
         let list = MTMathList()
         assert(!(oneCharOnly && stop != nil), "Cannot set both oneCharOnly and stopChar.")
         var prevAtom: MTMathAtom? = nil
