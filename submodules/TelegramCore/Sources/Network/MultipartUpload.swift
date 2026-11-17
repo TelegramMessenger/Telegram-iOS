@@ -358,12 +358,14 @@ final class MultipartUploadManager {
     private func readPart(resourceData: MultipartUploadData, offset: Int64, size: Int64) -> Data? {
         switch resourceData {
             case let .resourceData(data):
-                guard let file = ManagedFile(queue: nil, path: data.path, mode: .read) else {
+                guard size > 0, let reader = data.reader() else {
                     return nil
                 }
-                let _ = file.seek(position: offset)
-                let partData = file.readData(count: Int(size))
-                return partData.count == size ? partData : nil
+                var partData = Data(count: Int(size))
+                let readCount = partData.withUnsafeMutableBytes { bytes -> Int in
+                    return reader.read(bytes.baseAddress!, count: Int(size), at: offset)
+                }
+                return readCount == Int(size) ? partData : nil
             case let .data(data):
                 if data.count >= offset + size {
                     return data.subdata(in: Int(offset) ..< Int(offset + size))

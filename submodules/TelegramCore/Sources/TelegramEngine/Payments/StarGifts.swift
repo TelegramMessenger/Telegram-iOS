@@ -417,6 +417,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             case minOfferStars
             case minOfferNanotons
             case feeBps
+            case resaleFeeBasisPoints
             case craftChancePermille
         }
         
@@ -825,6 +826,22 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         /// The royalty of an active on-chain sale in basis points, charged on top of the base price
         /// (`resellAmounts`): 200 for a fixed sale, the on-chain royalty (usually 500) for a Fragment listing.
         public let feeBps: Int32?
+
+        public var isMySale: Bool {
+            return self.flags.contains(.isMySale)
+        }
+
+        public var usesOnchainSale: Bool {
+            return self.isMySale || self.flags.contains(.isOnchainSale)
+        }
+
+        public var isListedOnchain: Bool {
+            return self.usesOnchainSale && self.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
+        }
+
+        public var canChangeOnchainSalePrice: Bool {
+            return self.isListedOnchain && (self.flags.contains(.isFixedSale) || (self.isMySale && !self.flags.contains(.isOnchainSale)))
+        }
         public let craftChancePermille: Int32?
         
         public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, feeBps: Int32? = nil, craftChancePermille: Int32?) {
@@ -891,6 +908,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.minOfferStars = try container.decodeIfPresent(Int64.self, forKey: .minOfferStars)
             self.minOfferNanotons = try container.decodeIfPresent(Int64.self, forKey: .minOfferNanotons)
             self.feeBps = try container.decodeIfPresent(Int32.self, forKey: .feeBps)
+                ?? container.decodeIfPresent(Int32.self, forKey: .resaleFeeBasisPoints)
             self.craftChancePermille = try container.decodeIfPresent(Int32.self, forKey: .craftChancePermille)
         }
         
@@ -931,6 +949,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.minOfferStars = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferStars.rawValue)
             self.minOfferNanotons = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferNanotons.rawValue)
             self.feeBps = decoder.decodeOptionalInt32ForKey(CodingKeys.feeBps.rawValue)
+                ?? decoder.decodeOptionalInt32ForKey(CodingKeys.resaleFeeBasisPoints.rawValue)
             self.craftChancePermille = decoder.decodeOptionalInt32ForKey(CodingKeys.craftChancePermille.rawValue)
         }
         
@@ -2090,6 +2109,7 @@ private final class ProfileGiftsContextImpl {
     private var gifts: [ProfileGiftsContext.State.StarGift] = []
     private var count: Int32?
     private var dataState: ProfileGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
+    private var unfilteredDataStateBeforeLoad: ProfileGiftsContext.State.DataState?
     
     private var filteredGifts: [ProfileGiftsContext.State.StarGift] = []
     private var filteredCount: Int32?
@@ -2205,8 +2225,13 @@ private final class ProfileGiftsContextImpl {
         }
         
         if isFiltered {
+            if let unfilteredDataStateBeforeLoad = self.unfilteredDataStateBeforeLoad {
+                self.dataState = unfilteredDataStateBeforeLoad
+                self.unfilteredDataStateBeforeLoad = nil
+            }
             self.filteredDataState = .loading
         } else {
+            self.unfilteredDataStateBeforeLoad = self.dataState
             self.dataState = .loading
         }
         if !reload {
@@ -2300,6 +2325,7 @@ private final class ProfileGiftsContextImpl {
                 self.filteredCount = updatedCount
                 self.filteredDataState = .ready(canLoadMore: count != 0 && updatedCount > self.filteredGifts.count && nextOffset != nil, nextOffset: nextOffset)
             } else {
+                self.unfilteredDataStateBeforeLoad = nil
                 if initialNextOffset == nil || reload {
                     self.gifts = gifts
                     self.cacheDisposable.set(self.account.postbox.transaction { transaction in

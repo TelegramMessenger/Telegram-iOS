@@ -138,6 +138,57 @@ func _internal_requestBotProfileWidgetPublicData(account: Account, botId: PeerId
 #endif
 }
 
+private let botProfileWidgetMinimumPollPeriod: Double = 5.0
+private let botProfileWidgetMaximumPollPeriod: Double = 3600.0
+
+func botProfileWidgetPollDelay(period: Int32) -> Double {
+    return min(max(Double(period), botProfileWidgetMinimumPollPeriod), botProfileWidgetMaximumPollPeriod)
+}
+
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
+private func botProfileWidgetPollLoop(account: Account, botId: PeerId, hash: Int64?) -> Signal<Never, NoError> {
+    return _internal_requestBotProfileWidgetPublicData(account: account, botId: botId, hash: hash)
+    |> map { value -> BotProfileWidgetPublicData? in
+        return value
+    }
+    |> `catch` { _ -> Signal<BotProfileWidgetPublicData?, NoError> in
+        return .single(nil)
+    }
+    |> mapToSignal { result -> Signal<Never, NoError> in
+        var nextHash = hash
+        var waitSeconds = 30.0
+        switch result {
+        case let .notModified(period):
+            waitSeconds = botProfileWidgetPollDelay(period: period)
+        case let .updated(updatedHash, _, period):
+            nextHash = updatedHash
+            waitSeconds = botProfileWidgetPollDelay(period: period)
+        case .none:
+            break
+        }
+        return Signal<Void, NoError>.single(Void())
+        |> delay(waitSeconds, queue: Queue.concurrentDefaultQueue())
+        |> mapToSignal { _ -> Signal<Never, NoError> in
+            return botProfileWidgetPollLoop(account: account, botId: botId, hash: nextHash)
+        }
+    }
+}
+
+#endif
+
+func _internal_pollBotProfileWidgetPublicData(account: Account, botId: PeerId) -> Signal<Never, NoError> {
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
+    return account.postbox.transaction { transaction -> Int64? in
+        return (transaction.getPeerCachedData(peerId: botId) as? CachedUserData)?.botProfileWidget?.publicDataHash
+    }
+    |> mapToSignal { storedHash -> Signal<Never, NoError> in
+        return botProfileWidgetPollLoop(account: account, botId: botId, hash: storedHash)
+    }
+#else
+    return .complete()
+#endif
+}
+
 func _internal_editBotProfileWidgetData(account: Account, publicData: String, cacheTime: Int32?) -> Signal<Never, BotProfileWidgetError> {
 #if TELEGRAM_BOT_PROFILE_WIDGET_API
     var flags: Int32 = 0

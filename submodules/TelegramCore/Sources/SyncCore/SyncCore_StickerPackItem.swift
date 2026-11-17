@@ -17,7 +17,7 @@ public final class StickerPackItem: ItemCollectionItem, Equatable {
     public init?(index: ItemCollectionItemIndex, serializedFile: Data, indexKeys: [MemoryBuffer]) {
         self.index = index
         
-        var byteBuffer = ByteBuffer(data: serializedFile)
+        var byteBuffer = ByteBuffer(referencing: serializedFile)
         let accessor = FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile
         self.file = TelegramMediaFile.Accessor(accessor, serializedFile)
         
@@ -28,7 +28,7 @@ public final class StickerPackItem: ItemCollectionItem, Equatable {
         self.index = ItemCollectionItemIndex(index: decoder.decodeInt32ForKey("i.n", orElse: 0), id: decoder.decodeInt64ForKey("i.i", orElse: 0))
         
         if let serializedFileData = decoder.decodeDataForKey("fd") {
-            var byteBuffer = ByteBuffer(data: serializedFileData)
+            var byteBuffer = ByteBuffer(referencing: serializedFileData)
             self.file = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, serializedFileData)
         } else {
             let file = decoder.decodeObjectForKey("f") as! TelegramMediaFile

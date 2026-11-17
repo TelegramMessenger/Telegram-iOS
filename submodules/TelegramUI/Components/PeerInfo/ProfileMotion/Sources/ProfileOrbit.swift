@@ -192,6 +192,7 @@ public final class ProfileOrbitSatellite {
     var position = ProfileOrbitPoint.zero
     var radius: CGFloat = 0.0
     var held = false
+    var landing = false
     /// Thrown and not yet back on its ring: only it can knock others.
     var launched = false
     /// 0 gone, 1 here: a new drop springs in past 1, a removed one shrinks out.
@@ -264,6 +265,7 @@ public final class ProfileOrbit {
     /// Reduce Motion: the springs come to rest without overshoot, a tap does not bounce (spec §7).
     public var reduceMotion = false
 
+    private let keepsHeldGiftCentered: Bool
     private var direction = 1.0
     private let maxSpeed = 8.0
     /// The ring a spin is measured on: every ring turns by the same angle.
@@ -284,13 +286,14 @@ public final class ProfileOrbit {
     private enum Touch {
         case none
         case spin
-        case hold(ProfileOrbitSatellite, since: Double)
+        case hold(ProfileOrbitSatellite, since: Double, origin: CGPoint?)
     }
     private var touch = Touch.none
     private var translation = CGSize.zero
     private var lastTranslation = CGSize.zero
 
-    public init(ids: [String]) {
+    public init(ids: [String], keepsHeldGiftCentered: Bool = false) {
+        self.keepsHeldGiftCentered = keepsHeldGiftCentered
         self.setIds(ids)
         for s in self.satellites {
             s.presence = 1.0
@@ -358,7 +361,7 @@ public final class ProfileOrbit {
             }
             self.satellites.append(ProfileOrbitSatellite(id: id, index: index, angle: angle, cruise: self.cruise * self.direction))
         }
-        if case let .hold(held, _) = self.touch, held.leaving {
+        if case let .hold(held, _, _) = self.touch, held.leaving {
             self.touch = .none
         }
         self.satellites.sort { lhs, rhs in
@@ -385,8 +388,10 @@ public final class ProfileOrbit {
         let dt = min(max(rawDt, 0.0), 1.0 / 30.0)
 
         var held: ProfileOrbitSatellite?
-        if case let .hold(s, _) = self.touch {
+        var holdOrigin: CGPoint?
+        if case let .hold(s, _, origin) = self.touch {
             held = s
+            holdOrigin = origin
         }
         let lag = self.formation()
         let members = self.satellites.filter { !$0.leaving }.count
@@ -398,7 +403,7 @@ public final class ProfileOrbit {
 
         for s in self.satellites {
             s.held = s === held
-            if !s.held {
+            if !s.held && !s.landing {
                 if !self.isSpinning {
                     // Back to the common speed, corrected towards its place in the formation; never to a stop.
                     let correction = min(max(-0.6 * (lag[ObjectIdentifier(s)] ?? 0.0), -0.55), 0.55)
@@ -421,13 +426,19 @@ public final class ProfileOrbit {
             }
             let lift = CGFloat(min(max(s.grow, 0.0), 1.0))
 
-            // The tether: held, the drop follows the finger tightly, up and left of it, softly held at the header's edges;
-            // let go, its offset springs back.
+            // The drop follows the pointer or the touch tether, softly held at the header's edges. On release its offset springs back.
             let home = s.ring.point(s.angle, around: self.center)
             var target = ProfileOrbitPoint.zero
             if s.held {
-                let reach = profileOrbitTether(self.translation)
-                let p = self.soften(CGPoint(x: home.x + reach.width - 34.0 * lift, y: home.y + reach.height - 46.0 * lift), margin: s.radius * 0.45)
+                let margin = s.radius * 0.45
+                let p: CGPoint
+                if let holdOrigin {
+                    let dragged = CGPoint(x: holdOrigin.x + self.translation.width, y: holdOrigin.y + self.translation.height)
+                    p = self.soften(dragged, margin: margin, including: holdOrigin)
+                } else {
+                    let reach = profileOrbitTether(self.translation)
+                    p = self.soften(CGPoint(x: home.x + reach.width - 34.0 * lift, y: home.y + reach.height - 46.0 * lift), margin: margin)
+                }
                 target = ProfileOrbitPoint(x: p.x - home.x, y: p.y - home.y, z: max(0.0, 40.0 - home.z))
             }
             let (k, c): (CGFloat, CGFloat) = s.held ? (260.0, rm ? CGFloat(ProfileOrbit.damping(260.0)) : 26.0) : (90.0, rm ? CGFloat(ProfileOrbit.damping(90.0)) : 9.0)
@@ -446,6 +457,10 @@ public final class ProfileOrbit {
             // Back on its ring: it knocks no more.
             if s.launched, s.offset.length < 3.0, s.offsetVelocity.length < 30.0 {
                 s.launched = false
+            }
+            if s.landing, abs(s.grow) < 0.025, abs(s.growVelocity) < 0.3,
+               s.offset.length < 3.0, s.offsetVelocity.length < 30.0 {
+                s.landing = false
             }
 
             // Perspective: smaller behind the avatar, larger in front; none on the held drop.
@@ -498,7 +513,7 @@ public final class ProfileOrbit {
             moments.append(ProfileOrbitMoment(
                 id: s.id,
                 position: position,
-                z: s.position.z + (s.held ? 500.0 : 0.0),
+                z: s.position.z + (s.held || s.landing ? 500.0 : 0.0),
                 radius: s.radius * CGFloat(1.0 + 0.1 * bounce),
                 pull: CGSize(width: s.pull.dx, height: s.pull.dy),
                 squash: CGSize(width: s.squash.dx, height: s.squash.dy),
@@ -540,7 +555,7 @@ public final class ProfileOrbit {
     }
 
     /// A point in the header, softly held at its edges: no more than about 16 pt past them.
-    private func soften(_ p: CGPoint, margin: CGFloat) -> CGPoint {
+    private func soften(_ p: CGPoint, margin: CGFloat, including origin: CGPoint? = nil) -> CGPoint {
         func axis(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
             if v < lo {
                 return lo - 16.0 * tanh((lo - v) / 16.0)
@@ -550,7 +565,12 @@ public final class ProfileOrbit {
             }
             return v
         }
-        return CGPoint(x: axis(p.x, self.bounds.minX + margin, self.bounds.maxX - margin), y: axis(p.y, self.bounds.minY + margin, self.bounds.maxY - margin))
+        let minX = self.bounds.minX + margin
+        let maxX = self.bounds.maxX - margin
+        let minY = self.bounds.minY + margin
+        let maxY = self.bounds.maxY - margin
+        return CGPoint(x: axis(p.x, min(minX, origin?.x ?? minX), max(maxX, origin?.x ?? maxX)),
+                       y: axis(p.y, min(minY, origin?.y ?? minY), max(maxY, origin?.y ?? maxY)))
     }
 
     private var isSpinning: Bool {
@@ -684,14 +704,20 @@ public final class ProfileOrbit {
         var event: ProfileOrbitTouchEvent?
         if case .none = self.touch {
             if let hit = self.hit(start) {
-                self.touch = .hold(hit, since: now)
+                let origin = self.keepsHeldGiftCentered ? hit.position.flat : nil
+                self.touch = .hold(hit, since: now, origin: origin)
+                if origin != nil {
+                    hit.offsetVelocity = .zero
+                }
                 hit.speed = 0.0
                 hit.launched = false
+                hit.landing = false
                 event = .grabbed(hit.id)
             } else {
                 self.touch = .spin
                 for s in self.satellites {
                     s.speed = 0.0
+                    s.landing = false
                 }
                 event = .spinStarted
             }
@@ -710,31 +736,37 @@ public final class ProfileOrbit {
     }
 
     /// The finger lifted.
-    public func release(translation: CGSize, velocity v: CGSize, now: Double) -> ProfileOrbitTouchEvent? {
+    public func release(translation: CGSize, velocity v: CGSize, now: Double, wasDragged: Bool = false) -> ProfileOrbitTouchEvent? {
         defer {
             self.touch = .none
         }
         switch self.touch {
-        case let .hold(s, since):
-            // Back to the nearest place on the near half, the offset recomputed from it so the drop does not jump.
-            let position = s.position
-            s.angle = s.ring.nearestFront(to: position.flat, around: self.center)
-            let home = s.ring.point(s.angle, around: self.center)
-            s.offset = position - home
+        case let .hold(s, since, origin):
+            let tapSized = hypot(translation.width, translation.height) < 8.0
+            if origin != nil, !wasDragged, tapSized {
+                s.offsetVelocity = self.reduceMotion ? .zero : ProfileOrbitPoint(x: 0, y: 240, z: 0)
+                s.landing = true
+            } else {
+                // Back to the nearest place on the near half, the offset recomputed from it so the drop does not jump.
+                let position = s.position
+                s.angle = s.ring.nearestFront(to: position.flat, around: self.center)
+                let home = s.ring.point(s.angle, around: self.center)
+                s.offset = position - home
 
-            // The finger's velocity along the ring becomes the drop's speed; the rest a flight back to it.
-            let tangent = s.ring.tangent(s.angle, around: self.center)
-            let along = (v.width * tangent.dx + v.height * tangent.dy) / max(tangent.dx * tangent.dx + tangent.dy * tangent.dy, 1.0)
-            s.speed = min(max(Double(along), -self.maxSpeed), self.maxSpeed)
-            var rest = CGVector(dx: v.width - tangent.dx * along, dy: v.height - tangent.dy * along)
-            let restSpeed = hypot(rest.dx, rest.dy)
-            if restSpeed > 1500.0 {
-                rest.dx *= 1500.0 / restSpeed
-                rest.dy *= 1500.0 / restSpeed
+                // The finger's velocity along the ring becomes the drop's speed; the rest a flight back to it.
+                let tangent = s.ring.tangent(s.angle, around: self.center)
+                let along = (v.width * tangent.dx + v.height * tangent.dy) / max(tangent.dx * tangent.dx + tangent.dy * tangent.dy, 1.0)
+                s.speed = min(max(Double(along), -self.maxSpeed), self.maxSpeed)
+                var rest = CGVector(dx: v.width - tangent.dx * along, dy: v.height - tangent.dy * along)
+                let restSpeed = hypot(rest.dx, rest.dy)
+                if restSpeed > 1500.0 {
+                    rest.dx *= 1500.0 / restSpeed
+                    rest.dy *= 1500.0 / restSpeed
+                }
+                s.offsetVelocity = ProfileOrbitPoint(x: rest.dx, y: rest.dy, z: 0.0)
+                s.launched = true
             }
-            s.offsetVelocity = ProfileOrbitPoint(x: rest.dx, y: rest.dy, z: 0.0)
-            s.launched = true
-            if now - since < ProfileOrbit.tapDuration, hypot(translation.width, translation.height) < 8.0 {
+            if now - since < ProfileOrbit.tapDuration, tapSized, origin == nil || !wasDragged {
                 if !self.reduceMotion {
                     s.pop = now
                 }
@@ -758,7 +790,7 @@ public final class ProfileOrbit {
     /// The gesture ended without a release (the page left, edit mode, the list changed): a held drop goes back to the near
     /// half of its ring as a release sends it, without the finger's speed; a spin keeps its angles.
     public func cancelTouch() {
-        if case let .hold(s, _) = self.touch {
+        if case let .hold(s, _, _) = self.touch {
             let position = s.position
             s.angle = s.ring.nearestFront(to: position.flat, around: self.center)
             s.offset = position - s.ring.point(s.angle, around: self.center)
