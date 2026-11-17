@@ -458,24 +458,27 @@ private final class SheetContent: CombinedComponent {
                     maximumNumberOfLines: 0
                 ))
             case let .starGiftResell(gift, _, _) where starGiftResellRequiresTon(component.mode):
-                // An on-chain listing: the resale commission does not apply to it, the seller receives the price. The
-                // lot's fee is charged on top, so the line names what buyers will pay. It keeps its height while the
-                // field is empty, so the sheet does not jump as a price is typed.
-                func buyersPayFooter(_ value: Int64) -> AnyComponent<Empty> {
-                    let payString = formatTonAmountText(starGiftOnchainSaleBuyerAmount(gift: gift, price: value), dateTimeFormat: environment.dateTimeFormat, formatString: presentationData.strings.Currency_Grams)
-                    return AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_BuyersWillPay(payString).string, attributes: amountMarkdownAttributes, textAlignment: .natural))),
-                        maximumNumberOfLines: 0
-                    ))
-                }
+                // An on-chain listing: the lot's own fee (`fee_bps`) is taken from the price, not the resale
+                // commission of gifts sold inside Telegram.
+                let feeBps = starGiftOnchainSaleFeeBps(gift: gift)
+                let amountInfoString: NSAttributedString
                 if let value = state.amount?.value, value > 0 {
-                    amountFooter = AnyComponent(StableHeightFooterComponent(content: buyersPayFooter(value), reserve: buyersPayFooter(value)))
+                    let tonValue = starGiftOnchainSaleSellerAmount(price: value, feeBps: feeBps)
+                    let tonString = formatTonAmountText(tonValue, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 3, formatString: presentationData.strings.Currency_Grams)
+                    amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_AmountInfo(tonString).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                    
                     if let tonUsdRate = withdrawConfiguration.tonUsdRate {
-                        amountLabel = "~\(formatTonUsdValue(value, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat))"
+                        amountRightLabel = "~\(formatTonUsdValue(tonValue, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat))"
                     }
                 } else {
-                    amountFooter = AnyComponent(StableHeightFooterComponent(content: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString()))), reserve: buyersPayFooter(1_000_000_000)))
+                    let percent = Double(10_000 - feeBps) / 100.0
+                    let percentString = percent == percent.rounded() ? "\(Int(percent))" : String(format: "%.2f", percent)
+                    amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_AmountInfo("\(percentString)%").string, attributes: amountMarkdownAttributes, textAlignment: .natural))
                 }
+                amountFooter = AnyComponent(MultilineTextComponent(
+                    text: .plain(amountInfoString),
+                    maximumNumberOfLines: 0
+                ))
             case .starGiftResell:
                 let amountInfoString: NSAttributedString
                 switch state.currency {
@@ -2990,14 +2993,17 @@ private final class DurationMenuComponent: Component {
     }
 }
 
-/// What a buyer's wallet sends for an on-chain lot listed at `price` (nanotons): the price plus the lot's fee
-/// (`fee_bps`, 200 when the server gave none), as the purchase confirmation charges it.
-private func starGiftOnchainSaleBuyerAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
-    let feeBps = Int64(max(0, gift.feeBps ?? 200))
+/// The fee of an on-chain lot in basis points: the gift's `fee_bps`, 200 when the server gave none, never more than
+/// the whole price.
+private func starGiftOnchainSaleFeeBps(gift: StarGift.UniqueGift) -> Int64 {
+    return min(10_000, Int64(max(0, gift.feeBps ?? 200)))
+}
+
+/// What the seller receives for an on-chain lot listed at `price` (nanotons): the price less its fee.
+private func starGiftOnchainSaleSellerAmount(price: Int64, feeBps: Int64) -> Int64 {
     let (product, overflow) = price.multipliedReportingOverflow(by: feeBps)
     let fee = overflow ? (price / 10_000) * feeBps : product / 10_000
-    let (total, totalOverflow) = price.addingReportingOverflow(fee)
-    return totalOverflow ? Int64.max : total
+    return max(0, price - fee)
 }
 
 /// A gift held on-chain (owned by a wallet address) is listed through Fragment, which sells for TON only.

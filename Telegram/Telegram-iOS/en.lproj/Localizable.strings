@@ -14388,7 +14388,6 @@ Sorry for the inconvenience.";
 "Stars.SellGift.AmountInfo" = "You will receive **%@**.";
 "Stars.SellGift.AmountInfo.Stars_1" = "%@ Star";
 "Stars.SellGift.AmountInfo.Stars_any" = "%@ Stars";
-"Stars.SellGift.BuyersWillPay" = "Buyers will pay **%@**.";
 "Stars.SellGift.Sell" = "Sell";
 "Stars.SellGift.SellFor" = "Sell for";
 
