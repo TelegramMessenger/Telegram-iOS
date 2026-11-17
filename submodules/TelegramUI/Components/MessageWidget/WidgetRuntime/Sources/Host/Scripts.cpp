@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Scripts.h"
 
 #include <algorithm>
@@ -32,7 +31,7 @@ constexpr char kUnreadable = '\x01';
 /// `maxLength` units, or with a non-ASCII character, is no name HTML knows: it comes back as kUnreadable without being
 /// converted.
 std::string lowercased(Cx* ctx, const String& value, bool strip, uint32_t maxLength) {
-    JSStringView v = value.view();
+    StringView v = value.view();
     auto unit = [&](uint32_t i) -> char16_t { return v.latin1 ? char16_t(v.latin1[i]) : v.utf16[i]; };
     uint32_t start = 0;
     uint32_t end = v.length;
@@ -118,7 +117,7 @@ std::string clipped(const String& s) {
 void queueElementEvent(Cx* ctx, HTMLScriptElement& el, const char* type) {
     EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation,
                                  makeTask(ctx, [script = Ref<HTMLScriptElement>::retain(ctx, &el), type](Cx* ctx) mutable {
-                                     fireEvent(ctx, *script, Atom::fromUTF8(ctx, type).get());
+                                     fireEvent(ctx, *script, (Atom::fromUTF8(ctx, type)).id());
                                  }));
 }
 
@@ -138,8 +137,8 @@ void queueExecution(Cx* ctx, HTMLScriptElement& el, bool parserInserted) {
 } // namespace
 
 ScriptElements::ScriptElements(Cx* ctx, Document& document)
-    : m_ctx(ctx), m_document(Ref<Document>::retain(ctx, &document)), m_pending(JSAllocator<Pending>(JS_GetRuntime(wr::qjs::raw(ctx)))),
-      m_afterParsing(JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+    : m_ctx(ctx), m_document(Ref<Document>::retain(ctx, &document)), m_pending(Allocator<Pending>(ctx)),
+      m_afterParsing(Allocator<Ref<HTMLScriptElement>>(ctx)) {
     document.mutationListeners().push_back(this);
 }
 
@@ -177,7 +176,7 @@ void ScriptElements::childrenChanged(Node& parent) {
 // null", so not its removal) runs the post-connection steps. Only for the null namespace ("if namespace is not null,
 // return"), and only for a connected script: the parser sets attributes on elements it has not attached yet (a parsed
 // script must wait for the boot's task, not run as a script-inserted one), and those have no parent.
-void ScriptElements::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
+void ScriptElements::attributeChanged(Element& element, AtomId localName, Namespace ns) {
     try {
         DOMState& state = DOMState::of(m_ctx);
         if (ns != Namespace::None || !element.hasHTMLName(state.name(Name::script))) {
@@ -200,7 +199,7 @@ void ScriptElements::preparePending(Cx* ctx) {
     while (!m_pending.empty()) {
         // Take this round's entries: a script run below that inserts another prepares that one in a nested call, at
         // once, before the rest of this round (HTML runs an inserted inline script during the script inserting it).
-        Vector<Pending> round{JSAllocator<Pending>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+        Vector<Pending> round{Allocator<Pending>(ctx)};
         std::swap(round, m_pending);
         for (Pending& p : round) {
             if (!p.subtree) {
@@ -217,7 +216,7 @@ void ScriptElements::preparePending(Cx* ctx) {
                 continue;
             }
             // HTML's static node list: the scripts in the subtree as inserted, before any of them runs.
-            Vector<Ref<HTMLScriptElement>> scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+            Vector<Ref<HTMLScriptElement>> scripts{Allocator<Ref<HTMLScriptElement>>(ctx)};
             for (Node* n = &root; n; n = n->nextInTreeOrder(&root)) {
                 if (isHTMLScript(ctx, *n)) {
                     scripts.push_back(Ref<HTMLScriptElement>::retain(ctx, static_cast<HTMLScriptElement*>(n)));
@@ -322,7 +321,7 @@ void ScriptElements::prepare(Cx* ctx, HTMLScriptElement& el, Caller caller) {
             el.setResult(ctx, String::fromUTF8(ctx, source->text), String::fromUTF8(ctx, source->url));
         } else {
             host.diagnostic("script-skipped", "external script not available: " + clipped(src));
-            el.setNullResult(JS_GetRuntime(wr::qjs::raw(ctx)));
+            el.setNullResult();
         }
         if (parserInserted) {
             el.setReadyToBeParserExecuted(true);
@@ -362,7 +361,7 @@ void ScriptElements::execute(Cx* ctx, HTMLScriptElement& el) {
     }
     // 4.
     if (el.result() == HTMLScriptElement::Result::Null) {
-        fireEvent(ctx, el, Atom::fromUTF8(ctx, "error").get());
+        fireEvent(ctx, el, (Atom::fromUTF8(ctx, "error")).id());
         return;
     }
     String source = el.resultSource(ctx);
@@ -386,7 +385,7 @@ void ScriptElements::execute(Cx* ctx, HTMLScriptElement& el) {
     }
     // 8.
     if (el.fromExternalFile()) {
-        fireEvent(ctx, el, Atom::fromUTF8(ctx, "load").get());
+        fireEvent(ctx, el, (Atom::fromUTF8(ctx, "load")).id());
     }
 }
 

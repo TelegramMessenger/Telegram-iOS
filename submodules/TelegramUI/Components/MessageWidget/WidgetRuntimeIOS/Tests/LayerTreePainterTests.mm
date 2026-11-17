@@ -4,7 +4,10 @@
 #import <ImageIO/ImageIO.h>
 #import "LHDocument.h"
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdlib>
 #include <memory>
 #include <string>

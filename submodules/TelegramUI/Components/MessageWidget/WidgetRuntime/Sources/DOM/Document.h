@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -35,7 +35,7 @@ public:
     virtual void nodeRemoved(Node& node, Node& oldParent) {}
     /// After the attribute `localName` in namespace `ns` (None: the null namespace) of `element` was set, changed or
     /// removed.
-    virtual void attributeChanged(Element& element, JSAtom localName, Namespace ns) {}
+    virtual void attributeChanged(Element& element, AtomId localName, Namespace ns) {}
     virtual void characterDataChanged(Node& node) {}
 };
 

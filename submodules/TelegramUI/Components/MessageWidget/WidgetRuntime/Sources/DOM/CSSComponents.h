@@ -3,7 +3,7 @@
 // parser and CSS.supports.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <array>
 #include <climits>
 #include <cstdint>
@@ -13,7 +13,9 @@
 #include <litehtml/css_parser.h>
 #include <litehtml/css_tokenizer.h>
 
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr::css {
 

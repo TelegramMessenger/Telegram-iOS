@@ -4,7 +4,9 @@
 // looked; HTMLCollection has no named properties in M1a (M1a plan, ruling 3: namedItem is an ordinary method).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include <span>
+
+#include "Sources/Engine/Cx.h"
 #include <vector>
 
 #include "Sources/DOM/Element.h"
@@ -17,9 +19,9 @@ class NodeList : public PlatformObject {
 public:
     virtual uint32_t length(Cx* ctx) = 0;
     virtual Node* item(Cx* ctx, uint32_t index) = 0;
-    JSValue indexedValue(Cx* ctx, uint32_t index) {
+    Value indexedValue(Cx* ctx, uint32_t index) {
         Node* n = this->item(ctx, index);
-        return n ? JS_DupValue(wr::qjs::raw(ctx), n->object()) : JS_UNDEFINED;
+        return n ? n->object(ctx) : ctx->undefined();
     }
 };
 
@@ -31,7 +33,7 @@ public:
 /// from its own start and can be driven by script to the recorded number.
 class LiveElements {
 public:
-    explicit LiveElements(JSRuntime* rt) : m_elements(JSAllocator<Element*>(rt)) {}
+    explicit LiveElements(MemoryAccount& memory) : m_elements(Allocator<Element*>(memory)) {}
     /// The elements, if they are still the answer for `document`; else nullptr.
     const Vector<Element*>* current(const Document& document) const;
     /// Empties the answer for a new walk. Until record(), it is current for no document: a walk the memory limit stops
@@ -53,7 +55,7 @@ private:
 /// Node.childNodes: live, over the root's children.
 class ChildNodeList : public NodeList {
 public:
-    ChildNodeList(Cx* ctx, Node& root) : m_root(&root) { m_rootRef.value = JS_DupValue(wr::qjs::raw(ctx), root.object()); }
+    ChildNodeList(Cx* ctx, Node& root) : m_root(&root) { m_rootRef.set(*this, root.object(ctx)); }
     uint32_t length(Cx*) override { return uint32_t(m_root->childCount()); }
     Node* item(Cx*, uint32_t index) override { return index < m_root->childCount() ? m_root->childAt(index) : nullptr; }
     void trace(Tracer& t) const override { m_rootRef.mark(t); }
@@ -67,10 +69,10 @@ private:
 /// A static list (querySelectorAll): it holds its nodes.
 class StaticNodeList : public NodeList {
 public:
-    explicit StaticNodeList(Cx* ctx) : m_items(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    explicit StaticNodeList(Cx* ctx) : m_items(Allocator<Held>(ctx)) {}
     static Ref<StaticNodeList> make(Cx* ctx, const std::vector<Node*>& nodes);
     uint32_t length(Cx*) override { return uint32_t(m_items.size()); }
-    Node* item(Cx*, uint32_t index) override { return index < m_items.size() ? static_cast<Node*>(payloadOfKnown(m_items[index].value)) : nullptr; }
+    Node* item(Cx*, uint32_t index) override { return index < m_items.size() ? m_items[index].as<Node>(this->heap()) : nullptr; }
     void trace(Tracer& t) const override;
     void dispose() override;
 
@@ -107,9 +109,9 @@ public:
     uint32_t length(Cx* ctx) { return uint32_t(this->elements(ctx).size()); }
     Element* item(Cx* ctx, uint32_t index);
     Element* namedItem(Cx* ctx, String name);
-    JSValue indexedValue(Cx* ctx, uint32_t index) {
+    Value indexedValue(Cx* ctx, uint32_t index) {
         Element* e = this->item(ctx, index);
-        return e ? JS_DupValue(wr::qjs::raw(ctx), e->object()) : JS_UNDEFINED;
+        return e ? e->object(ctx) : ctx->undefined();
     }
     void trace(Tracer& t) const override;
     void dispose() override;
@@ -124,38 +126,33 @@ private:
     bool m_any = false;
     /// getElementsByTagName's name, and lowercased (for HTML elements in an HTML document): as atoms, which an unprefixed
     /// element's local name is compared with in O(1), and as strings, for a prefixed element's qualified name.
-    HeldAtom m_qualifiedNameAtom;
-    HeldAtom m_qualifiedNameLowerAtom;
+    Atom m_qualifiedNameAtom;
+    Atom m_qualifiedNameLowerAtom;
     Held m_qualifiedName;
     Held m_qualifiedNameLower;
     bool m_anyNamespace = false;
     Namespace m_ns = Namespace::None;
-    HeldAtom m_otherNamespace;
+    Atom m_otherNamespace;
     bool m_anyLocalName = false;
-    HeldAtom m_localName;
-    Vector<Held> m_classes;
+    Atom m_localName;
+    /// Strings reach no object, so the collection holds them as plain counted values, not edges.
+    Vector<String> m_classes;
     LiveElements m_cache;
 };
 
 /// A non-owning list of class-name strings to test, read in place: a parsed selector's std::vector<String> (one class
-/// per Class simple), or an HTMLCollection's Vector<Held> of string values (getElementsByClassName, possibly many).
-/// Reading a class is O(1) and copies nothing, so a recompute over a large class list allocates nothing.
+/// per Class simple), or an HTMLCollection's Vector<String> (getElementsByClassName, possibly many). Reading a class is
+/// O(1) and copies nothing, so a recompute over a large class list allocates nothing.
 class ClassNameList {
 public:
-    ClassNameList(const std::vector<String>& strings) : m_strings(&strings) {}
-    ClassNameList(const Vector<Held>& held) : m_held(&held) {}
-    bool empty() const { return this->size() == 0; }
-    size_t size() const { return m_strings ? m_strings->size() : m_held->size(); }
-    JSStringView view(size_t i) const {
-        JSValueConst value = m_strings ? (*m_strings)[i].value() : (*m_held)[i].value;
-        JSStringView out{nullptr, nullptr, 0};
-        JS_GetStringView(value, &out);
-        return out;
-    }
+    ClassNameList(const std::vector<String>& strings) : m_strings(strings) {}
+    ClassNameList(const Vector<String>& strings) : m_strings(strings) {}
+    bool empty() const { return m_strings.empty(); }
+    size_t size() const { return m_strings.size(); }
+    StringView view(size_t i) const { return m_strings[i].view(); }
 
 private:
-    const std::vector<String>* m_strings = nullptr;
-    const Vector<Held>* m_held = nullptr;
+    std::span<const String> m_strings;
 };
 
 /// Whether `element`'s class attribute holds every class (ASCII case-insensitively in quirks mode). The value's tokens

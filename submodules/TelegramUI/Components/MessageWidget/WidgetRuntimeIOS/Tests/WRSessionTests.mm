@@ -872,3 +872,113 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
 }
 
 @end
+
+@interface WRSessionTests (Engines)
+@end
+
+@implementation WRSessionTests (Engines)
+
+/// A session runs the engine it was made with: QuickJS everywhere, JSC where it can run; elsewhere a JSC session cannot
+/// be made (no fallback to QuickJS: the engine is the server's or Debug Settings' to choose).
+- (void)testTheSessionRunsTheEngineItWasMadeWith {
+    for (WREngine engine : {WREngineQuickJS, WREngineJSC}) {
+        WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+        WRSession* session = [[WRSession alloc] initWithWidth:200 dark:NO themeParams:@{} buttonTokens:@{} textTokens:@{} scale:2
+                                                     delegate:delegate policy:WRLimitPolicyStrict cpuLimits:[WRCpuLimits productLimits]
+                                                       engine:engine];
+        if (engine == WREngineJSC && !WRSession.jscAvailable) {
+            XCTAssertNil(session);
+            continue;
+        }
+        XCTAssertNotNil(session);
+        XCTAssertEqual(session.engine, engine);
+        XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p id=p>x</p></body></html>"]);
+        // The sandbox's absent names are absent on both (JSC's realm has WebAssembly until the backend removes it).
+        XCTAssertEqualObjects([session evaluateForTesting:@"typeof WebAssembly + ':' + document.getElementById('p').textContent"], @"undefined:x");
+    }
+}
+
+/// Rejection tracking (the JSC matrix's smoke set): a rejection nothing handles is reported once, after its task.
+- (void)testAnUnhandledRejectionIsReported {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p><script>"
+                                            "Promise.reject(new TypeError('nobody')); Promise.reject(1).catch(() => {});"
+                                            "</script></body></html>"]);
+    drain(session);
+    NSArray* reports = [delegate.diagnostics filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'unhandled-rejection:'"]];
+    XCTAssertEqual(reports.count, 1u, @"%@", delegate.diagnostics);
+    XCTAssertTrue([reports.firstObject containsString:@"nobody"], @"%@", reports);
+}
+
+/// Lifetime (§5): a tree only the DOM's edges reach, its listeners and expandos survive a collection; garbage does not
+/// keep the session's memory.
+- (void)testATreeOnlyEdgesReachSurvivesACollection {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><div id=root></div></body></html>"]);
+    XCTAssertEqualObjects([session evaluateForTesting:@"(() => { const root = document.getElementById('root');"
+                                                       " for (let i = 0; i < 300; i++) { const c = root.appendChild(document.createElement('i'));"
+                                                       " c.expando = { n: i }; c.addEventListener('ping', () => { globalThis.pings = (globalThis.pings || 0) + 1 }); }"
+                                                       " for (let i = 0; i < 3000; i++) document.createElement('b').append('garbage ' + i); return 'made' })()"],
+                          @"made");
+    [session collectGarbageForTesting];
+    XCTAssertEqualObjects([session evaluateForTesting:@"(() => { let sum = 0; for (const c of document.getElementById('root').children)"
+                                                       " { sum += c.expando.n; c.dispatchEvent(new Event('ping')) } return sum + ':' + globalThis.pings })()"],
+                          @"44850:300");
+}
+
+/// A pinned clock (the self-test's) pins Date and Math.random on either engine: two sessions pinned alike agree.
+- (void)testAPinnedClockPinsDateAndRandom {
+    NSMutableArray<NSString*>* answers = [NSMutableArray array];
+    for (int run = 0; run < 2; run++) {
+        WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+        WRSession* session = [self sessionWith:delegate];
+        XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p></body></html>"]);
+        [session pinClockForSelfTest:1767225600000 seed:42];
+        NSString* answer = [session evaluateForTesting:@"[Date.now(), new Date().getTime(), Math.random(), Math.random()].join()"];
+        XCTAssertTrue([answer hasPrefix:@"1767225600000,1767225600000,"], @"%@", answer);
+        [answers addObject:answer ?: @""];
+    }
+    XCTAssertEqualObjects(answers[0], answers[1]);
+}
+
+/// Only an Error clones as one: a plain object that names itself an Error does not (the JSC realm's isError, which
+/// falls back to the class string where the system's JSC lacks Error.isError; Tests/JSC/Expectations.md).
+- (void)testOnlyAnErrorClonesAsAnError {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p></body></html>"]);
+    XCTAssertEqualObjects([session evaluateForTesting:@"[structuredClone(new TypeError('t')) instanceof TypeError,"
+                                                       " structuredClone({ [Symbol.toStringTag]: 'Error', message: 'm' }) instanceof Error].join()"],
+                          @"true,false");
+}
+
+@end
+
+/// The whole of WRSessionTests on JSC (spec M3's iOS matrix): the initializers without an engine make JSC sessions while
+/// it runs. Where JSC is not available (a build without it, an iOS below the floor) every case is skipped.
+@interface WRSessionJSCTests : WRSessionTests
+@end
+
+@implementation WRSessionJSCTests
+
+- (void)setUp {
+    [super setUp];
+    if (!WRSession.jscAvailable) {
+        XCTSkip(@"JSC is not available here");
+    }
+    WRSession.defaultEngineForTesting = WREngineJSC;
+}
+
+- (void)tearDown {
+    WRSession.defaultEngineForTesting = WREngineQuickJS;
+    [super tearDown];
+}
+
+/// JSC's heap has no cap (spec D15): an endless allocation would grow until the process ran out of memory.
+- (void)testMemoryStopIsFatal {
+    XCTSkip(@"JSC's JS heap is not capped (spec D15)");
+}
+
+@end

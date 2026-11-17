@@ -83,6 +83,9 @@ The user's answers to the design review (2026-11-16):
 - **D11 Uploaded builds leave JSC out until M3.** The JSC backend is behind a compile-time switch that the builds CI
   uploads to TestFlight and the App Store do not set until M3. M3's upload is the first to carry the private imports.
   If Apple refuses them, JSC stays compiled out and the layer stays, for the next engine.
+  **Decided (the user, 2026-11-17): JSC ships.** Every configuration compiles it in, the uploaded ones included;
+  release builds carry four private imports (the synchronous collection is debug-only), and widgets run JSC only where
+  the server's `ios_widgets_engine` says so.
 - **D12 Performance on JSC is recorded, and decided at M3.** Production limits are the same on both engines. The corpus
   test's budgets do not gate JSC: JSC's numbers, and every widget past a budget, are recorded and listed. The user
   decides on shipping JSC with those numbers.
@@ -103,8 +106,15 @@ worktree):
 - **D15 The memory account tells the engine about DOM bytes** (`MemoryAccount::reportExternalBytes`, a no-op on
   QuickJS). Without it JSC lets dead nodes of 32 KiB or more pile up to 20-50 MiB against the 8 MiB cap, and stops
   widgets falsely. Either a no-copy `ArrayBuffer` over payload memory (public) or `JSReportExtraMemoryCost` (D9) keeps
-  the peak near 1 MiB. M2 chooses between them.
+  the peak near 1 MiB. M2 chooses between them. **Settled (the user, 2026-11-17: public API wherever it exists):**
+  the no-copy `ArrayBuffer`, a view of reserved address space nothing touches, made for each 256 KiB the account
+  allocates; `JSReportExtraMemoryCost` is not used. Likewise the time limit is lifted by an infinite one, not
+  `JSContextGroupClearExecutionTimeLimit`. The private functions left are the time limit and unhandled rejections,
+  neither of which public API can do (a watchdog thread cannot run script or release the context while the widget's
+  thread holds JSC's lock; the user: "Use the private function").
 - **D16 iOS 15-17 are not checked** (D8.4). The client's floor for JSC (§10, M3) is the oldest version the matrix checks.
+  **Superseded (the user, 2026-11-17): no floor.** JSC runs on iOS 15.0 and later, wherever its private functions
+  resolve.
   M0 checked iOS 18.6, 26.0, 26.5, 27.0 and 27.1.
 
 ## 3. Goals, non-goals, anti-goals
@@ -290,8 +300,9 @@ backend's.
   must still pass with it loaded. The release build is checked once, since the framework export lists are involved
   (`Telegram/CLAUDE.md`).
 - The private functions (D7, D9) are declared by us, weak-imported and called directly. If any the backend uses is
-  missing at run time, JSC is unavailable and the engine falls back to QuickJS, logged (my call: all or none, so JSC
-  never runs without its stop or its rejection tracking).
+  missing at run time, JSC is unavailable (my call: all or none, so JSC never runs without its stop or its rejection
+  tracking). **Superseded (the user, 2026-11-17): no fallback.** A widget whose engine is JSC where JSC is unavailable,
+  or whose JSC context cannot be made, fails to start; only the server's key or Debug Settings put a widget on QuickJS.
 - The backend is behind a compile-time switch (D11). Local and test builds set it; the builds CI uploads do not until
   M3. With it unset, no JSC code or import is in the binary, the key's `jsc` means QuickJS, and Debug Settings shows
   no JSC choice.
@@ -310,7 +321,10 @@ backend's.
 
 ## 9. Selection
 
-- **The key**: app configuration `ios_widgets_engine`, `quickjs` or `jsc`. Absent or unknown means QuickJS. It is
+- **Changed (the user, 2026-11-17): JSC is the default**, subject to the server's override: `ios_widgets_engine` =
+  `quickjs` for any live account selects QuickJS; `jsc`, absent or unknown is JSC. The rest of this section's rules
+  (Debug Settings, the flip, isolation winning, telemetry) stand.
+- **The key** (as first designed): app configuration `ios_widgets_engine`, `quickjs` or `jsc`. Absent or unknown means QuickJS. It is
   process-wide, like `ios_widgets_isolation`. My call for several accounts: JSC only when every live non-temporary
   account says `jsc`. That is the conservative mirror of isolation's strictest-wins rule, so a server rollback always
   takes effect.

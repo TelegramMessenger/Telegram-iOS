@@ -8,7 +8,9 @@
 
 #include "../Sources/CoreTextRenderHost.h"
 #include "Sources/Canvas/CanvasInterpreter.h"
-#include "quickjs.h"
+#include <cstdlib>
+
+#include "Sources/Engine/Memory.h"
 
 using namespace wr::canvas;
 
@@ -46,9 +48,11 @@ CanvasOp fillOf(float x0, float y0, float x1, float y1, Color color) {
 }
 
 /// A JS heap for the retained paths and clips; declared first, so it goes last.
-struct Heap {
-    JSRuntime* rt = JS_NewRuntime();
-    ~Heap() { JS_FreeRuntime(rt); }
+struct Heap final : wr::MemoryAccount {
+    void* allocate(size_t bytes) override { return std::malloc(bytes); }
+    void deallocate(void* p, size_t) override { std::free(p); }
+    size_t usedBytes() const override { return 0; }
+    void reportExternalBytes(ptrdiff_t) override {}
 };
 
 class Fonts final : public CanvasHost {
@@ -120,7 +124,7 @@ private:
     auto canvas = host.createCanvas(10, 10);
     CanvasOp op = fillOf(0, 0, 10, 10, Color{0, 255, 0, 255});
     const CanvasOp half = fillOf(0, 0, 5, 10, Color{});
-    RetainedGeometry clipPath(heap.rt);
+    RetainedGeometry clipPath(heap);
     clipPath.verbs.assign(half.path.verbs.begin(), half.path.verbs.end());
     clipPath.points.assign(half.path.points.begin(), half.path.points.end());
     op.clip = std::make_shared<ClipNode>(std::move(clipPath), false, nullptr);
@@ -159,7 +163,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(60, 30);
     std::vector<CanvasOp> ops;
     interpreter.setTextBaseline(TextBaseline::Top);
@@ -185,7 +189,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(60, 30);
     interpreter.setTextBaseline(TextBaseline::Top);
     auto inkOf = [&](bool stroke) {
@@ -213,7 +217,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(60, 30);
     interpreter.setTextBaseline(TextBaseline::Top);
     std::vector<CanvasOp> ops;
@@ -234,7 +238,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(120, 60);
     interpreter.setTextBaseline(TextBaseline::Top);
     CTFontRef ctFont = static_cast<const wr::ios::IOSHostFont&>(*fonts.font("16px sans-serif")->font).font();
@@ -309,7 +313,7 @@ private:
     Fonts fonts(host);
     CTFontRef italic = static_cast<const wr::ios::IOSHostFont&>(*fonts.font("italic 20px fantasy")->font).font();
     XCTAssertFalse(CGAffineTransformIsIdentity(CTFontGetMatrix(italic)), @"the italic is not synthesized");
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(100, 60);
     interpreter.setTextBaseline(TextBaseline::Top);
     std::vector<CanvasOp> first, second;
@@ -363,7 +367,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(60, 30);
     interpreter.setTextBaseline(TextBaseline::Top);
     std::vector<CanvasOp> ops;
@@ -386,7 +390,7 @@ private:
     Heap heap;
     wr::ios::CoreTextRenderHost host;
     Fonts fonts(host);
-    CanvasInterpreter interpreter(fonts, heap.rt);
+    CanvasInterpreter interpreter(fonts, heap);
     interpreter.setSize(60, 30);
     interpreter.setTextBaseline(TextBaseline::Top);
     interpreter.setGlobalAlpha(0.5);

@@ -2,11 +2,14 @@
 // Host::randomBytes.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstddef>
 #include <optional>
 
-#include "Sources/Support/Bindings.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 

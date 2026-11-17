@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/UIEvents.h"
 
 #include "Generated/Bindings.h"
@@ -12,12 +11,12 @@ namespace {
 
 // A counted reference to `payload`'s object in `held`, an edge of `owner`, or none.
 void hold(Cx* ctx, PlatformObject& owner, Held& held, PlatformObject* payload) {
-    held.set(owner, payload ? JS_DupValue(wr::qjs::raw(ctx), payload->object()) : JS_UNDEFINED);
+    held.set(owner, payload ? payload->object(ctx) : ctx->undefined());
 }
 
 template <class T>
-T* heldPayload(const Held& held) {
-    return held.isUndefined() ? nullptr : static_cast<T*>(payloadOfKnown(held.value));
+T* heldPayload(const PlatformObject& owner, const Held& held) {
+    return held.as<T>(owner.heap());
 }
 
 } // namespace
@@ -33,7 +32,7 @@ Ref<UIEvent> UIEvent::construct(Cx* ctx, String type, idl::UIEventInit init) {
 }
 
 Window* UIEvent::view(Cx*) {
-    return heldPayload<Window>(m_view);
+    return heldPayload<Window>(*this, m_view);
 }
 
 void UIEvent::setView(Cx* ctx, Window* view) {
@@ -46,7 +45,6 @@ void UIEvent::trace(Tracer& t) const {
 }
 
 void UIEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_view.clear(*this);
     Event::dispose();
 }
@@ -63,7 +61,7 @@ Ref<FocusEvent> FocusEvent::construct(Cx* ctx, String type, idl::FocusEventInit 
 }
 
 EventTarget* FocusEvent::relatedTarget(Cx*) {
-    return heldPayload<EventTarget>(m_relatedTarget);
+    return heldPayload<EventTarget>(*this, m_relatedTarget);
 }
 
 void FocusEvent::setRelatedTarget(Cx* ctx, EventTarget* target) {
@@ -76,7 +74,6 @@ void FocusEvent::trace(Tracer& t) const {
 }
 
 void FocusEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_relatedTarget.clear(*this);
     UIEvent::dispose();
 }
@@ -113,7 +110,7 @@ void MouseEvent::initMouse(Cx* ctx, const idl::MouseEventInit& init) {
 }
 
 EventTarget* MouseEvent::relatedTarget(Cx*) {
-    return heldPayload<EventTarget>(m_relatedTarget);
+    return heldPayload<EventTarget>(*this, m_relatedTarget);
 }
 
 bool MouseEvent::isActivationClick(Cx* ctx) const {
@@ -126,7 +123,6 @@ void MouseEvent::trace(Tracer& t) const {
 }
 
 void MouseEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_relatedTarget.clear(*this);
     UIEvent::dispose();
 }
@@ -161,7 +157,7 @@ Ref<PointerEvent> PointerEvent::construct(Cx* ctx, String type, idl::PointerEven
     event->m_twist = init.twist;
     event->m_altitudeAngle = init.altitudeAngle;
     event->m_azimuthAngle = init.azimuthAngle;
-    event->m_pointerType.set(*event, JS_DupValue(wr::qjs::raw(ctx), init.pointerType.value()));
+    event->m_pointerType.set(*event, ctx->string(init.pointerType));
     event->m_isPrimary = init.isPrimary;
     event->m_persistentDeviceId = init.persistentDeviceId;
     return event;
@@ -169,14 +165,14 @@ Ref<PointerEvent> PointerEvent::construct(Cx* ctx, String type, idl::PointerEven
 
 String PointerEvent::pointerType(Cx* ctx) {
     return m_pointerType.isUndefined() ? String::fromUTF8(ctx, "")
-                                       : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_pointerType.value));
+                                       : ctx->toString(m_pointerType.get(ctx));
 }
 
 void PointerEvent::setPointer(Cx* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType) {
     m_pointerId = pointerId;
     m_isPrimary = primary;
     m_pressure = pressure;
-    m_pointerType.set(*this, JS_NewStringLen(wr::qjs::raw(ctx), pointerType.data(), pointerType.size()));
+    m_pointerType.set(*this, ctx->string(String::fromUTF8(ctx, pointerType)));
 }
 
 void PointerEvent::trace(Tracer& t) const {
@@ -185,7 +181,6 @@ void PointerEvent::trace(Tracer& t) const {
 }
 
 void PointerEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_pointerType.clear(*this);
     MouseEvent::dispose();
 }
@@ -223,7 +218,7 @@ Ref<Touch> Touch::make(Cx* ctx, int32_t identifier, EventTarget& target, double 
 }
 
 EventTarget* Touch::target(Cx*) {
-    return heldPayload<EventTarget>(m_target);
+    return heldPayload<EventTarget>(*this, m_target);
 }
 
 String Touch::touchType(Cx* ctx) {
@@ -235,29 +230,28 @@ void Touch::trace(Tracer& t) const {
 }
 
 void Touch::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_target.clear(*this);
 }
 
 // TouchList
 
-TouchList::TouchList(Cx* ctx) : m_touches(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+TouchList::TouchList(Cx* ctx) : m_touches(Allocator<Held>(ctx)) {}
 
 Ref<TouchList> TouchList::make(Cx* ctx, Touch* touch) {
     Ref<TouchList> list = create<TouchList>(ctx, idl::kTouchList, ctx);
     if (touch) {
         list->m_touches.push_back(Held{});
-        list->m_touches.back().set(*list, JS_DupValue(wr::qjs::raw(ctx), touch->object()));
+        list->m_touches.back().set(*list, touch->object(ctx));
     }
     return list;
 }
 
 Touch* TouchList::item(Cx*, uint32_t index) {
-    return index < m_touches.size() ? static_cast<Touch*>(payloadOfKnown(m_touches[index].value)) : nullptr;
+    return index < m_touches.size() ? m_touches[index].as<Touch>(this->heap()) : nullptr;
 }
 
-JSValue TouchList::indexedValue(Cx* ctx, uint32_t index) {
-    return index < m_touches.size() ? JS_DupValue(wr::qjs::raw(ctx), m_touches[index].value) : JS_UNDEFINED;
+Value TouchList::indexedValue(Cx* ctx, uint32_t index) {
+    return index < m_touches.size() ? Value(m_touches[index].get(ctx)) : Value(ctx->undefined());
 }
 
 void TouchList::trace(Tracer& t) const {
@@ -287,9 +281,9 @@ Ref<TouchEvent> TouchEvent::construct(Cx* ctx, String type, idl::TouchEventInit 
 TouchList* TouchEvent::list(Cx* ctx, Held& held) {
     if (held.isUndefined()) {
         Ref<TouchList> empty = TouchList::make(ctx, nullptr);
-        held.set(*this, empty.release());
+        held.set(*this, empty->object(ctx));
     }
-    return heldPayload<TouchList>(held);
+    return heldPayload<TouchList>(*this, held);
 }
 
 TouchList* TouchEvent::touches(Cx* ctx) {
@@ -318,7 +312,6 @@ void TouchEvent::trace(Tracer& t) const {
 }
 
 void TouchEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_touches.clear(*this);
     m_targetTouches.clear(*this);
     m_changedTouches.clear(*this);

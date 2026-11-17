@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Links.h"
 
 #include <algorithm>
@@ -206,8 +205,8 @@ std::optional<std::string> checkLink(LinkMethod method, const String& url) {
 
 void openLinkFromWidget(Cx* ctx, LinkMethod method, const std::optional<Value>& url) {
     std::optional<std::string> checked;
-    if (url && JS_IsString(url->get())) {
-        const String text = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), url->get()));
+    if (url && ctx->isString(*url)) {
+        const String text = ctx->toString(*url);
         checked = checkLink(method, text);
     }
     if (!checked) {

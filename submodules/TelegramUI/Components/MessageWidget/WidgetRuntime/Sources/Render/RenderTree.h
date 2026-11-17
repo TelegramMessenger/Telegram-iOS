@@ -199,7 +199,11 @@
 //   ~40 bytes a byte measured), and an animation's samples stay out of it (twidget edit 129).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -475,7 +479,7 @@ public:
     void childrenChanged(Node& parent) override;
     void nodeInserted(Node& node) override;
     void nodeRemoved(Node& node, Node& oldParent) override;
-    void attributeChanged(Element& element, JSAtom localName, Namespace ns) override;
+    void attributeChanged(Element& element, AtomId localName, Namespace ns) override;
     /// An element's animated declarations changed (V5e plan, Task 6; animation::AnimationState::collectRenderChanges): an
     /// attribute change to the builder's animated_style_attribute, journaled as attributeChanged journals one.
     void animatedStyleChanged(Element& element);

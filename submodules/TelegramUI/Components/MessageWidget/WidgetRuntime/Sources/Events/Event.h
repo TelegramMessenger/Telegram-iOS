@@ -3,13 +3,12 @@
 // visits, counted and traced while it runs.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <vector>
 
 #include "Generated/Bindings.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -60,11 +59,11 @@ public:
     void initEvent(Cx* ctx, String type, bool bubbles, bool cancelable);
 
     // Native (DOM's flags; dispatch is Sources/Events/Dispatch.h)
-    JSAtom typeAtom() const { return m_type.atom; }
-    void setTypeAtom(Cx* ctx, JSAtom type);
+    AtomId typeAtom() const { return m_type.id(); }
+    void setTypeAtom(Cx* ctx, AtomId type);
     /// DOM "initialize": the initialized flag set, the propagation and canceled flags cleared, isTrusted false, no
     /// target, and the type, bubbles and cancelable given.
-    void initialize(Cx* ctx, JSAtom type, bool bubbles, bool cancelable);
+    void initialize(Cx* ctx, AtomId type, bool bubbles, bool cancelable);
     void setComposed(bool composed) { m_composed = composed; }
     bool initialized() const { return m_initialized; }
     void setInitialized(bool value) { m_initialized = value; }
@@ -106,7 +105,7 @@ private:
         }
     }
 
-    HeldAtom m_type;
+    Atom m_type;
     Held m_target;
     Held m_currentTarget;
     Vector<Held> m_path;
@@ -128,7 +127,7 @@ class CustomEvent : public Event {
 public:
     explicit CustomEvent(Cx* ctx) : Event(ctx) {}
     static Ref<CustomEvent> construct(Cx* ctx, String type, idl::CustomEventInit init);
-    Value detail(Cx* ctx) { return Value::dup(ctx, m_detail.isUndefined() ? JS_NULL : m_detail.value); }
+    Value detail(Cx* ctx) { return m_detail.isUndefined() ? ctx->null() : m_detail.get(ctx); }
     void initCustomEvent(Cx* ctx, String type, bool bubbles, bool cancelable, Value detail);
     void trace(Tracer& t) const override;
     void dispose() override;
@@ -145,15 +144,15 @@ public:
     String filename(Cx* ctx) { return stringOf(ctx, m_filename); }
     uint32_t lineno(Cx*) { return m_lineno; }
     uint32_t colno(Cx*) { return m_colno; }
-    Value error(Cx* ctx) { return Value::dup(ctx, m_error.value); }
+    Value error(Cx* ctx) { return m_error.get(ctx); }
     /// HTML "report the exception" (Task 9) fills these.
-    void setDetails(Cx* ctx, const String& message, const String& filename, uint32_t lineno, uint32_t colno, JSValueConst error);
+    void setDetails(Cx* ctx, const String& message, const String& filename, uint32_t lineno, uint32_t colno, const Local& error);
     void trace(Tracer& t) const override;
     void dispose() override;
 
 private:
     static String stringOf(Cx* ctx, const Held& held) {
-        return held.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), held.value));
+        return held.isUndefined() ? String::fromUTF8(ctx, "") : ctx->toString(held.get(ctx));
     }
     Held m_message;
     Held m_filename;
@@ -166,10 +165,10 @@ class PromiseRejectionEvent : public Event {
 public:
     explicit PromiseRejectionEvent(Cx* ctx) : Event(ctx) {}
     static Ref<PromiseRejectionEvent> construct(Cx* ctx, String type, idl::PromiseRejectionEventInit init);
-    Value promise(Cx* ctx) { return Value::dup(ctx, m_promise.value); }
-    Value reason(Cx* ctx) { return Value::dup(ctx, m_reason.value); }
+    Value promise(Cx* ctx) { return m_promise.get(ctx); }
+    Value reason(Cx* ctx) { return m_reason.get(ctx); }
     /// HTML "notify about rejected promises" (Task 9) fills these.
-    void setDetails(Cx* ctx, JSValueConst promise, JSValueConst reason);
+    void setDetails(Cx* ctx, const Local& promise, const Local& reason);
     void trace(Tracer& t) const override;
     void dispose() override;
 

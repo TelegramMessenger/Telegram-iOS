@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 
 #include "Sources/Runtime/Runtime.h"

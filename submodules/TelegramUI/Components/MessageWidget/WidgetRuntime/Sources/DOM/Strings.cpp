@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Strings.h"
 
 #include <algorithm>
@@ -9,7 +8,7 @@
 namespace wr {
 
 static String mapASCII(Cx* ctx, const String& s, char16_t from, char16_t to, int delta) {
-    JSStringView v = s.view();
+    StringView v = s.view();
     bool needs = false;
     for (uint32_t i = 0; i < v.length && !needs; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
@@ -18,7 +17,7 @@ static String mapASCII(Cx* ctx, const String& s, char16_t from, char16_t to, int
     if (!needs) {
         return s;
     }
-    Vector<char16_t> out(v.length, u'\0', JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx))));
+    Vector<char16_t> out(v.length, u'\0', Allocator<char16_t>(ctx));
     for (uint32_t i = 0; i < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
         out[i] = c >= from && c <= to ? char16_t(c + delta) : c;
@@ -36,7 +35,7 @@ String asciiUppercase(Cx* ctx, const String& s) {
 
 std::vector<String> splitOnASCIIWhitespace(Cx* ctx, const String& s) {
     std::vector<String> out;
-    JSStringView v = s.view();
+    StringView v = s.view();
     auto at = [&](uint32_t i) -> char16_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
     uint32_t i = 0;
     while (i < v.length) {
@@ -54,12 +53,12 @@ std::vector<String> splitOnASCIIWhitespace(Cx* ctx, const String& s) {
     return out;
 }
 
-static char16_t unitAt(const JSStringView& v, uint32_t i) {
+static char16_t unitAt(const StringView& v, uint32_t i) {
     return v.latin1 ? char16_t(v.latin1[i]) : char16_t(v.utf16[i]);
 }
 
 /// Orders two tokens of `v` by code unit, then by length. Reads at most the shorter token's units plus one.
-static int compareTokens(const JSStringView& v, const TokenRange& a, const TokenRange& b) {
+static int compareTokens(const StringView& v, const TokenRange& a, const TokenRange& b) {
     uint32_t la = a.end - a.start;
     uint32_t lb = b.end - b.start;
     uint32_t n = la < lb ? la : lb;
@@ -74,9 +73,9 @@ static int compareTokens(const JSStringView& v, const TokenRange& a, const Token
 }
 
 Vector<TokenRange> orderedSetTokens(Cx* ctx, const String& s) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    JSStringView v = s.view();
-    Vector<TokenRange> tokens{JSAllocator<TokenRange>(rt)};
+    MemoryAccount& memory = memoryOf(ctx);
+    StringView v = s.view();
+    Vector<TokenRange> tokens{Allocator<TokenRange>(memory)};
     for (uint32_t i = 0; i < v.length;) {
         while (i < v.length && isASCIIWhitespace(unitAt(v, i))) {
             i++;
@@ -93,11 +92,11 @@ Vector<TokenRange> orderedSetTokens(Cx* ctx, const String& s) {
     if (n < 2) {
         return tokens;
     }
-    Vector<uint32_t> order(n, 0, JSAllocator<uint32_t>(rt));
+    Vector<uint32_t> order(n, 0, Allocator<uint32_t>(memory));
     for (size_t k = 0; k < n; k++) {
         order[k] = uint32_t(k);
     }
-    Vector<uint32_t> merged(n, 0, JSAllocator<uint32_t>(rt));
+    Vector<uint32_t> merged(n, 0, Allocator<uint32_t>(memory));
     for (size_t width = 1; width < n; width *= 2) {
         for (size_t lo = 0; lo < n; lo += 2 * width) {
             size_t mid = std::min(lo + width, n);
@@ -118,7 +117,7 @@ Vector<TokenRange> orderedSetTokens(Cx* ctx, const String& s) {
     }
     // Equal tokens are adjacent, earliest occurrence first (the sort is stable): drop every later one, then compact in
     // the original order.
-    Vector<uint8_t> drop(n, 0, JSAllocator<uint8_t>(rt));
+    Vector<uint8_t> drop(n, 0, Allocator<uint8_t>(memory));
     for (size_t k = 1; k < n; k++) {
         if (compareTokens(v, tokens[order[k - 1]], tokens[order[k]]) == 0) {
             drop[order[k]] = 1;
@@ -135,8 +134,8 @@ Vector<TokenRange> orderedSetTokens(Cx* ctx, const String& s) {
 }
 
 String stripAndCollapseASCIIWhitespace(Cx* ctx, const String& s) {
-    JSStringView v = s.view();
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    StringView v = s.view();
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     out.reserve(v.length);
     bool pendingSpace = false;
     for (uint32_t i = 0; i < v.length; i++) {
@@ -156,7 +155,7 @@ String stripAndCollapseASCIIWhitespace(Cx* ctx, const String& s) {
 
 /// Non-empty, without ASCII whitespace, NUL, '/', '>', and '=' when `noEquals`.
 static bool isValidName(Cx* ctx, const String& s, bool noEquals) {
-    JSStringView v = s.view();
+    StringView v = s.view();
     if (v.length == 0) {
         return false;
     }
@@ -177,14 +176,14 @@ bool isValidNamespacePrefix(Cx* ctx, const String& s) {
     return isValidName(ctx, s, false);
 }
 
-bool qualifiedNameIs(Cx* ctx, JSAtom prefix, JSAtom localName, const String& name) {
-    String p = String::fromAtom(ctx, prefix);
-    String l = String::fromAtom(ctx, localName);
-    JSStringView pv = p.view(), lv = l.view(), nv = name.view();
+bool qualifiedNameIs(Cx* ctx, AtomId prefix, AtomId localName, const String& name) {
+    String p = ctx->atomToString(prefix);
+    String l = ctx->atomToString(localName);
+    StringView pv = p.view(), lv = l.view(), nv = name.view();
     if (uint64_t(nv.length) != uint64_t(pv.length) + 1 + lv.length) {
         return false;
     }
-    auto unit = [](const JSStringView& v, uint32_t i) -> char16_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
+    auto unit = [](const StringView& v, uint32_t i) -> char16_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
     for (uint32_t i = 0; i < pv.length; i++) {
         if (unit(nv, i) != unit(pv, i)) {
             return false;

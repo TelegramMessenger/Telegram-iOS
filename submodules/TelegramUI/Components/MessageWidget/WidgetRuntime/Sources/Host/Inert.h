@@ -2,11 +2,14 @@
 // throw NetworkDisabledError, and the helpers the inert members share (Sources/Host/Inert.cpp).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Support/PlatformObject.h"
 #include <vector>
 
 #include "Generated/Bindings.h"
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 

@@ -1,5 +1,6 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Support/Promises.h"
+
+#include <string>
 
 #include "Sources/Support/Errors.h"
 
@@ -7,77 +8,70 @@ namespace wr {
 
 namespace {
 
-/// argv: the reject function, the name and the message.
-JSValue rejectWithDOMExceptionJob(JSContext* jsctx, int, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
-    const char* name = JS_ToCString(wr::qjs::raw(ctx), argv[1]);
-    const char* message = JS_ToCString(wr::qjs::raw(ctx), argv[2]);
-    if (!name || !message) {
-        JS_FreeCString(wr::qjs::raw(ctx), name);
-        JS_FreeCString(wr::qjs::raw(ctx), message);
-        return JS_EXCEPTION;
-    }
-    JS_ThrowDOMException(wr::qjs::raw(ctx), name, "%s", message);
-    JS_FreeCString(wr::qjs::raw(ctx), name);
-    JS_FreeCString(wr::qjs::raw(ctx), message);
-    JSValue error = JS_GetException(wr::qjs::raw(ctx));
-    JSValue result = JS_Call(wr::qjs::raw(ctx), argv[0], JS_UNDEFINED, 1, &error);
-    JS_FreeValue(wr::qjs::raw(ctx), error);
-    return result;
+/// args: the resolve function and the value.
+void resolveJob(Cx* ctx, std::span<const Local> args) {
+    const Local argv[1] = {args[1]};
+    ctx->call(args[0], ctx->undefined(), argv);
 }
 
-void enqueue(Cx* ctx, JSJobFunc* job, int argc, JSValueConst* argv) {
-    if (JS_EnqueueJob(wr::qjs::raw(ctx), job, argc, argv) < 0) {
-        throw Thrown{};
+/// args: the reject function, the name and the message.
+void rejectWithDOMExceptionJob(Cx* ctx, std::span<const Local> args) {
+    const std::string name = ctx->toString(args[1]).utf8();
+    const std::string message = ctx->toString(args[2]).utf8();
+    Local error;
+    try {
+        ctx->throwDOMException(name.c_str(), message);
+    } catch (const Thrown&) {
+        error = ctx->takeException();
     }
+    const Local argv[1] = {error};
+    ctx->call(args[0], ctx->undefined(), argv);
 }
 
 } // namespace
 
 void makePending(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, bool handled) {
-    JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(wr::qjs::raw(ctx), resolving);
-    if (JS_IsException(promise)) {
-        throw Thrown{};
-    }
-    slot.promise.set(owner, promise);
-    slot.resolve.set(owner, resolving[0]);
-    slot.reject.set(owner, resolving[1]);
+    PromiseCapability capability = ctx->newPromise();
+    slot.promise.set(owner, capability.promise);
+    slot.resolve.set(owner, capability.resolve);
+    slot.reject.set(owner, capability.reject);
     slot.settled = false;
     if (handled) {
-        JS_PromiseMarkAsHandled(wr::qjs::raw(ctx), slot.promise.value);
+        ctx->markPromiseHandled(capability.promise);
     }
 }
 
-void makeResolved(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, JSValueConst value) {
+void makeResolved(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, const Local& value) {
     makePending(ctx, owner, slot, false);
     resolveNow(ctx, slot, value);
 }
 
-void resolveNow(Cx* ctx, PromiseSlot& slot, JSValueConst value) {
+void resolveNow(Cx* ctx, PromiseSlot& slot, const Local& value) {
     if (slot.settled) {
         return;
     }
     slot.settled = true;
     // Script reading `then` may replace the slot (cancel() makes a new finished promise): call a reference of our own.
-    Value resolve = Value::dup(ctx, slot.resolve.value);
-    Value result = Value::adopt(ctx, JS_Call(wr::qjs::raw(ctx), resolve.get(), JS_UNDEFINED, 1, &value));
-    if (JS_IsException(result.get())) {
-        throw Thrown{};
+    const Local resolve = slot.resolve.get(ctx);
+    if (ctx->runsMicrotasksOnReturn()) {
+        // JSC with no script on the stack runs a resolution's reactions as the call returns, inside the host's algorithm
+        // (before "all timelines are updated"). The resolution waits for the runtime's checkpoint instead, where QuickJS
+        // runs the reactions it queues now.
+        const Local args[2] = {resolve, value};
+        ctx->enqueueJob(resolveJob, args);
+        return;
     }
+    const Local argv[1] = {value};
+    ctx->call(resolve, ctx->undefined(), argv);
 }
 
 void queueRejectWithDOMException(Cx* ctx, PromiseSlot& slot, const char* name, const char* message) {
     if (slot.settled) {
         return;
     }
-    Value nameValue = Value::adopt(ctx, JS_NewString(wr::qjs::raw(ctx), name));
-    Value messageValue = Value::adopt(ctx, JS_NewString(wr::qjs::raw(ctx), message));
-    if (JS_IsException(nameValue.get()) || JS_IsException(messageValue.get())) {
-        throw Thrown{};
-    }
-    JS_PromiseMarkAsHandled(wr::qjs::raw(ctx), slot.promise.value);
-    JSValueConst argv[3] = {slot.reject.value, nameValue.get(), messageValue.get()};
-    enqueue(ctx, rejectWithDOMExceptionJob, 3, argv);
+    const Local args[3] = {slot.reject.get(ctx), ctx->string(String::fromUTF8(ctx, name)), ctx->string(String::fromUTF8(ctx, message))};
+    ctx->markPromiseHandled(slot.promise.get(ctx));
+    ctx->enqueueJob(rejectWithDOMExceptionJob, args);
     slot.settled = true;
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <vector>
 
@@ -12,7 +12,7 @@ namespace wr {
 /// come from the attributes' qualified names, in the attribute list's order.
 class DOMStringMap : public PlatformObject {
 public:
-    DOMStringMap(Cx* ctx, Element& element) : m_element(&element) { m_elementRef.value = JS_DupValue(wr::qjs::raw(ctx), element.object()); }
+    DOMStringMap(Cx* ctx, Element& element) : m_element(&element) { m_elementRef.set(*this, element.object(ctx)); }
     // The NamedExotic contract.
     std::vector<String> supportedNames(Cx* ctx);
     std::optional<String> namedValue(Cx* ctx, const String& name);

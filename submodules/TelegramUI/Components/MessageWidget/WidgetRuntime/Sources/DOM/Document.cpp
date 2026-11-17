@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Document.h"
 
 #include "Generated/Bindings.h"
@@ -47,17 +46,17 @@ Document& Document::templateContentsOwner(Cx* ctx) {
     if (m_templateOwner.isUndefined()) {
         Ref<Document> owner = create<Document>(ctx, idl::kDocument, ctx, m_kind);
         owner->m_isTemplateOwner = true;
-        m_templateOwner.set(*this, owner.release());
+        m_templateOwner.set(*this, owner->object(ctx));
     }
-    return *static_cast<Document*>(payloadOfKnown(m_templateOwner.value));
+    return *m_templateOwner.as<Document>(this->heap());
 }
 
 HTMLScriptElement* Document::currentScriptElement() const {
-    return m_currentScript.isUndefined() ? nullptr : static_cast<HTMLScriptElement*>(payloadOfKnown(m_currentScript.value));
+    return m_currentScript.isUndefined() ? nullptr : m_currentScript.as<HTMLScriptElement>(this->heap());
 }
 
 void Document::setCurrentScript(Cx* ctx, HTMLScriptElement* script) {
-    m_currentScript.set(*this, script ? JS_DupValue(wr::qjs::raw(ctx), script->object()) : JS_UNDEFINED);
+    m_currentScript.set(*this, script ? script->object(ctx) : ctx->undefined());
 }
 
 void Document::trace(Tracer& t) const {
@@ -67,7 +66,6 @@ void Document::trace(Tracer& t) const {
 }
 
 void Document::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_documentElement = nullptr;
     m_doctype = nullptr;
     m_templateOwner.clear(*this);
@@ -81,14 +79,14 @@ String Document::nodeName(Cx* ctx) {
 }
 
 void Document::setURL(Cx* ctx, std::string_view url) {
-    m_url.set(*this, String::fromUTF8(ctx, url).toJS(ctx));
+    m_url.set(*this, ctx->string(String::fromUTF8(ctx, url)));
 }
 
 USVString Document::URL(Cx* ctx) {
     if (m_url.isUndefined()) {
         return USVString(String::fromUTF8(ctx, "about:srcdoc"));
     }
-    return USVString(String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_url.value)));
+    return USVString(ctx->toString(m_url.get(ctx)));
 }
 
 USVString Document::documentURI(Cx* ctx) {
@@ -160,7 +158,7 @@ Ref<Element> Document::createElement(Cx* ctx, String localName, std::variant<Str
     }
     Namespace ns = m_kind == DocumentKind::HTML ? Namespace::HTML : Namespace::None;
     Atom name = Atom::fromString(ctx, localName);
-    return createElementNode(ctx, *this, ns, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+    return createElementNode(ctx, *this, ns, name.id(), kNullAtom, kNullAtom);
 }
 
 Ref<Element> Document::createElementNS(Cx* ctx, std::optional<String> namespaceURI, String qualifiedName, std::variant<String, idl::ElementCreationOptions>) {
@@ -199,7 +197,7 @@ Ref<Element> Document::createElementNS(Cx* ctx, std::optional<String> namespaceU
     Atom name = Atom::fromString(ctx, localName);
     Atom prefixAtom = prefix ? Atom::fromString(ctx, *prefix) : Atom();
     Atom otherNamespace = ns == Namespace::Other ? Atom::fromString(ctx, *namespaceURI) : Atom();
-    return createElementNode(ctx, *this, ns, name.get(), prefixAtom.get(), otherNamespace.get());
+    return createElementNode(ctx, *this, ns, name.id(), prefixAtom.id(), otherNamespace.id());
 }
 
 Ref<DocumentFragment> Document::createDocumentFragment(Cx* ctx) {
@@ -237,12 +235,12 @@ Ref<Attr> Document::createAttribute(Cx* ctx, String localName) {
         localName = asciiLowercase(ctx, localName);
     }
     Atom local = Atom::fromString(ctx, localName);
-    return create<Attr>(ctx, idl::kAttr, ctx, *this, Namespace::None, JS_ATOM_NULL, JS_ATOM_NULL, local.get(), String());
+    return create<Attr>(ctx, idl::kAttr, ctx, *this, Namespace::None, kNullAtom, kNullAtom, local.id(), String());
 }
 
 Ref<Attr> Document::createAttributeNS(Cx* ctx, std::optional<String> namespaceURI, String qualifiedName) {
     AttributeName name = validateAndExtractAttributeName(ctx, namespaceURI, qualifiedName);
-    return create<Attr>(ctx, idl::kAttr, ctx, *this, name.ns, name.otherNamespace.get(), name.prefix.get(), name.localName.get(), String());
+    return create<Attr>(ctx, idl::kAttr, ctx, *this, name.ns, name.otherNamespace.id(), name.prefix.id(), name.localName.id(), String());
 }
 
 Ref<Node> Document::cloneShallow(Cx* ctx, Document&) {

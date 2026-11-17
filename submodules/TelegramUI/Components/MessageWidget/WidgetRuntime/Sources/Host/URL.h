@@ -1,15 +1,18 @@
 // URLSearchParams and URL (V5a plan, Tasks 6 and 7; the URL Standard).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <utility>
 #include <vector>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Host/Encoding.h"
 #include "Sources/Host/URLParser.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 

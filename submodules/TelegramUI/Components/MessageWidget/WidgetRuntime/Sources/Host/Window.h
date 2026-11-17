@@ -1,7 +1,7 @@
 // The Window: the payload of the global object itself (quickjs-ng change 6 makes the global an instance of its class).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <variant>
 #include <vector>
@@ -37,7 +37,7 @@ public:
     Window* frames(Cx*) { return this; }
     uint32_t length(Cx*) { return 0; }
     Window* top(Cx*) { return this; }
-    Value opener(Cx* ctx) { return Value::adopt(ctx, JS_NULL); }
+    Value opener(Cx* ctx) { return ctx->null(); }
     Window* parent(Cx*) { return this; }
     // WindowOrWorkerGlobalScope
     Performance* performance(Cx* ctx);
@@ -115,7 +115,7 @@ public:
     /// The window ends an event path.
     EventTarget* getTheParent(Cx*, Event&) override { return nullptr; }
     /// DOM "default passive value": touch and wheel listeners on the window.
-    bool defaultPassive(Cx* ctx, JSAtom type) override;
+    bool defaultPassive(Cx* ctx, AtomId type) override;
 
     void trace(Tracer& t) const override;
     void dispose() override;
@@ -135,7 +135,7 @@ private:
         std::vector<Ref<T>> out;
         if (m_observers) {
             for (const Held& held : *m_observers) {
-                if (T* observer = dynamic_cast<T*>(payloadOfKnown(held.value))) {
+                if (T* observer = dynamic_cast<T*>(held.as<PlatformObject>(this->heap()))) {
                     out.push_back(Ref<T>::retain(ctx, observer));
                 }
             }

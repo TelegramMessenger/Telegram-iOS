@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Location.h"
 
 #include "Sources/DOM/DOM.h"

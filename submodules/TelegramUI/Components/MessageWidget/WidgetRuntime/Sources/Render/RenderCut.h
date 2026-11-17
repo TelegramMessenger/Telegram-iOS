@@ -6,7 +6,10 @@
 // DOM as it now is would cut.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -80,11 +83,11 @@ private:
 
 /// The dry walk's answer, against a published build.
 struct RenderCutDiff {
-    explicit RenderCutDiff(JSRuntime* rt) : nodes(JSAllocator<RenderCutNode>(rt)) {}
+    explicit RenderCutDiff(MemoryAccount& memory) : nodes(Allocator<RenderCutNode>(memory)) {}
     /// Every node whose fate, pieces, bytes or units differ from `published`'s entries, and every node of `wanted` (every
     /// node visited, with `all`), in tree order; then the published entries the walk did not reach (past a stop, or out of
     /// the document) that hold an element, pieces or a place in the render input, Stopped, with the end state as theirs.
-    std::vector<RenderCutNode, JSAllocator<RenderCutNode>> nodes;
+    std::vector<RenderCutNode, Allocator<RenderCutNode>> nodes;
     /// The limits a build of the DOM as it now is would post during its walk, in the order first hit.
     std::vector<std::string> limits;
     RenderCutState end;

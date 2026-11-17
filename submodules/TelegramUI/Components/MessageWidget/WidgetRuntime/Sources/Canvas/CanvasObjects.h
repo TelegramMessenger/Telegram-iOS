@@ -1,13 +1,16 @@
 // The 2D context's objects (V5d plan, Task 3): CanvasGradient, CanvasPattern, Path2D, TextMetrics and ImageData.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <memory>
 #include <optional>
 #include <variant>
 
 #include "Sources/Canvas/CanvasInterpreter.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -41,7 +44,7 @@ canvas::Matrix matrixFromInit(const idl::DOMMatrix2DInit& init);
 
 class Path2D : public PlatformObject {
 public:
-    explicit Path2D(JSRuntime* rt) : m_data(rt) {}
+    explicit Path2D(MemoryAccount& memory) : m_data(memory) {}
     /// Path data (`new Path2D(d)`) longer than this, in UTF-16 units, makes an empty path (widget-sandbox v0.1.0's limit).
     static constexpr uint32_t kMaxPathData = 65536;
     static Ref<Path2D> construct(Cx* ctx, std::optional<std::variant<Path2D*, String>> path);
@@ -115,7 +118,7 @@ public:
     static Ref<ImageData> make(Cx* ctx, uint32_t width, uint32_t height);
     uint32_t width(Cx*) const { return m_width; }
     uint32_t height(Cx*) const { return m_height; }
-    Value data(Cx* ctx) const { return Value::dup(ctx, m_data.value); }
+    Value data(Cx* ctx) const { return m_data.get(ctx); }
     String colorSpace(Cx* ctx) const { return String::fromUTF8(ctx, "srgb"); }
     void trace(Tracer& t) const override { m_data.mark(t); }
     void dispose() override { m_data.clear(*this); }

@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Storage.h"
 
 #include <algorithm>
@@ -12,14 +11,14 @@
 namespace wr {
 
 Storage::Storage(Cx* ctx, std::string area)
-    : m_area(std::move(area)), m_entries(JSAllocator<Entry>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    : m_area(std::move(area)), m_entries(Allocator<Entry>(ctx)) {}
 
 void Storage::load(Cx* ctx) {
     if (m_loaded) {
         return;
     }
     m_loaded = true;
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     Host& host = Runtime::from(ctx).host();
     // SDK v1 §2.16: a preview's storage starts empty and is never kept.
     const HostState* state = HostState::find(ctx);
@@ -36,7 +35,7 @@ void Storage::load(Cx* ctx) {
         return;
     }
     for (const auto& [key, value] : stored) {
-        m_entries.push_back(Entry{Text(key.begin(), key.end(), JSAllocator<char>(rt)), Text(value.begin(), value.end(), JSAllocator<char>(rt))});
+        m_entries.push_back(Entry{Text(key.begin(), key.end(), Allocator<char>(memory)), Text(value.begin(), value.end(), Allocator<char>(memory))});
     }
     m_bytes = bytes;
 }
@@ -101,9 +100,9 @@ void Storage::setItem(Cx* ctx, String keyString, String valueString) {
     if (keyCut || valueCut || m_bytes - old + key.size() + value.size() > kStorageQuotaBytes) {
         throw DOMError{"QuotaExceededError", "The widget's storage is full (" + std::to_string(kStorageQuotaBytes / 1024) + " KB per area)."};
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     if (i < 0) {
-        m_entries.push_back(Entry{Text(key.begin(), key.end(), JSAllocator<char>(rt)), Text(value.begin(), value.end(), JSAllocator<char>(rt))});
+        m_entries.push_back(Entry{Text(key.begin(), key.end(), Allocator<char>(memory)), Text(value.begin(), value.end(), Allocator<char>(memory))});
     } else {
         m_entries[size_t(i)].value.assign(value.begin(), value.end());
     }
@@ -144,13 +143,8 @@ std::vector<String> Storage::supportedNames(Cx* ctx) {
 
 std::optional<String> Storage::namedValue(Cx* ctx, const String& name) {
     // Named property visibility: nothing on the prototype chain may have the name.
-    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(wr::qjs::raw(ctx), this->object())));
-    Atom atom = Atom::fromString(ctx, name);
-    const int found = JS_HasProperty(wr::qjs::raw(ctx), proto.get(), atom.get());
-    if (found < 0) {
-        throw Thrown{};
-    }
-    if (found) {
+    const Local proto = ctx->prototypeOf(this->object(ctx));
+    if (ctx->has(proto, Atom::fromString(ctx, name))) {
         return std::nullopt;
     }
     return this->getItem(ctx, name);
@@ -189,22 +183,22 @@ void Storage::commitIfChanged(Cx* ctx) {
 
 Storage* Window::localStorage(Cx* ctx) {
     if (m_localStorage.isUndefined()) {
-        m_localStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("local")).release());
+        m_localStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("local"))->object(ctx));
     }
-    return static_cast<Storage*>(payloadOfKnown(m_localStorage.value));
+    return m_localStorage.as<Storage>(this->heap());
 }
 
 Storage* Window::sessionStorage(Cx* ctx) {
     if (m_sessionStorage.isUndefined()) {
-        m_sessionStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("session")).release());
+        m_sessionStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("session"))->object(ctx));
     }
-    return static_cast<Storage*>(payloadOfKnown(m_sessionStorage.value));
+    return m_sessionStorage.as<Storage>(this->heap());
 }
 
 void Window::commitStorage(Cx* ctx) {
     for (Held* held : {&m_localStorage, &m_sessionStorage}) {
         if (!held->isUndefined()) {
-            static_cast<Storage*>(payloadOfKnown(held->value))->commitIfChanged(ctx);
+            held->as<Storage>(this->heap())->commitIfChanged(ctx);
         }
     }
 }

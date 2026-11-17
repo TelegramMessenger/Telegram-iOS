@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Performance.h"
 
 #include "Sources/Events/Event.h"
@@ -15,9 +14,9 @@ double Performance::timeOrigin(Cx* ctx) {
 }
 
 Object Performance::toJSON(Cx* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
-    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), "timeOrigin", JS_NewFloat64(wr::qjs::raw(ctx), this->timeOrigin(ctx)), JS_PROP_C_W_E));
-    return Object(std::move(object));
+    const Local object = ctx->newObject();
+    ctx->defineData(object, "timeOrigin", ctx->number(this->timeOrigin(ctx)), Writable | Enumerable | Configurable);
+    return Object(object);
 }
 
 } // namespace wr

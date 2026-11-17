@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/Node.h"
 
@@ -10,14 +10,14 @@ class DocumentType : public Node {
 public:
     DocumentType(Cx* ctx, Document& document, String name, String publicId, String systemId)
         : Node(ctx, NodeType::DocumentType, &document) {
-        m_name.value = name.toJS(ctx);
-        m_publicId.value = publicId.toJS(ctx);
-        m_systemId.value = systemId.toJS(ctx);
+        m_name.set(*this, ctx->string(name));
+        m_publicId.set(*this, ctx->string(publicId));
+        m_systemId.set(*this, ctx->string(systemId));
     }
     String nodeName(Cx* ctx) override { return this->name(ctx); }
-    String name(Cx* ctx) { return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_name.value)); }
-    String publicId(Cx* ctx) { return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_publicId.value)); }
-    String systemId(Cx* ctx) { return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_systemId.value)); }
+    String name(Cx* ctx) { return ctx->toString(m_name.get(ctx)); }
+    String publicId(Cx* ctx) { return ctx->toString(m_publicId.get(ctx)); }
+    String systemId(Cx* ctx) { return ctx->toString(m_systemId.get(ctx)); }
     Ref<Node> cloneShallow(Cx* ctx, Document& document) override {
         return create<DocumentType>(ctx, idl::kDocumentType, ctx, document, this->name(ctx), this->publicId(ctx), this->systemId(ctx));
     }

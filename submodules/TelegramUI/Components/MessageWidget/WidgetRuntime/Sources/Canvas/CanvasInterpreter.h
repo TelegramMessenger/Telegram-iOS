@@ -48,7 +48,7 @@ public:
 /// What a CanvasGradient holds. Its stops grow after it was made a fill or stroke style, and later draws use them, as
 /// in browsers: the state keeps the object, not a copy. `None` paints nothing (a conic gradient or a pattern).
 struct GradientData {
-    explicit GradientData(JSRuntime* rt) : stops(JSAllocator<Stop>(rt)) {}
+    explicit GradientData(MemoryAccount& memory) : stops(Allocator<Stop>(memory)) {}
     enum class Kind : uint8_t { Linear, Radial, None } kind = Kind::None;
     double args[6] = {};
     /// In the JS heap (V5d final review, C3).
@@ -62,7 +62,7 @@ struct GradientData {
 /// A path being built: the current path (points in canvas px) or a Path2D (in its own space). Its geometry is in the
 /// JS heap.
 struct PathData {
-    explicit PathData(JSRuntime* rt) : geometry(rt) {}
+    explicit PathData(MemoryAccount& memory) : geometry(memory) {}
     RetainedGeometry geometry;
     bool open = false;     // a subpath is open: segments append to it
     bool hasPoint = false; // there is a current point; after closePath it is the closed subpath's start
@@ -111,7 +111,7 @@ public:
     static constexpr uint64_t kMaxDashSegments = 100000;
 
     /// `rt`: the JS heap the retained paths, clips and saved states live in.
-    CanvasInterpreter(CanvasHost& host, JSRuntime* rt) : m_host(host), m_rt(rt), m_stack(JSAllocator<State>(rt)), m_path(rt) {}
+    CanvasInterpreter(CanvasHost& host, MemoryAccount& memory) : m_host(host), m_memory(&memory), m_stack(Allocator<State>(memory)), m_path(memory) {}
 
     /// The bitmap's size; a canvas with a 0 side draws nothing.
     void setSize(int width, int height);
@@ -148,7 +148,7 @@ public:
     std::vector<double> lineDash() const;
     void setLineDashOffset(double offset);
     void setFont(SharedText css) { m_state.font = std::move(css); }
-    void setFont(std::string_view css) { m_state.font = makeSharedText(m_rt, css); }
+    void setFont(std::string_view css) { m_state.font = makeSharedText(*m_memory, css); }
     void setTextAlign(TextAlign align) { m_state.align = align; }
     void setTextBaseline(TextBaseline baseline) { m_state.baseline = baseline; }
     void setRightToLeft(bool rtl) { m_state.rtl = rtl; }
@@ -161,7 +161,7 @@ public:
     void strokeRect(double x, double y, double w, double h, std::vector<CanvasOp>& out);
 
     // CanvasDrawPath. `p` null: the current path; else a Path2D, through the current transform.
-    void beginPath() { m_path = PathData(m_rt); }
+    void beginPath() { m_path = PathData(*m_memory); }
     PathData& currentPath() { return m_path; }
     void fill(const PathData* p, bool evenodd, std::vector<CanvasOp>& out);
     void stroke(const PathData* p, std::vector<CanvasOp>& out);
@@ -215,7 +215,7 @@ private:
     void concat(const Matrix& m);
 
     CanvasHost& m_host;
-    JSRuntime* m_rt;
+    MemoryAccount* m_memory;
     int m_width = 300, m_height = 150;
     State m_state;
     /// In the JS heap (V5d final review, C2); a state's strings and dash are capped.

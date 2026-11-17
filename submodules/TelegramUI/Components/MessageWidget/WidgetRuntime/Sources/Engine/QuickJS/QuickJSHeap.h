@@ -5,6 +5,7 @@
 
 #include "quickjs.h"
 #include "Sources/Engine/Heap.h"
+#include "Sources/Engine/QuickJS/QuickJSMemory.h"
 #include "Sources/Engine/Tracer.h"
 
 namespace wr {
@@ -32,13 +33,25 @@ inline JSValue value(const ValueBits& b) {
 
 class QuickJSHeap final : public Heap {
 public:
-    explicit QuickJSHeap(JSRuntime* rt) : m_rt(rt) {}
+    explicit QuickJSHeap(JSRuntime* rt) : m_rt(rt), m_memory(rt) {}
+    MemoryAccount& memory() override { return m_memoryForTesting ? *m_memoryForTesting : m_memory; }
+    void setMemoryForTesting(MemoryAccount* account) override { m_memoryForTesting = account; }
+    PlatformObject* payloadOf(const ValueBits& bits) const override;
+    void adoptEdge(PlatformObject&, const ValueBits&) override {}
+    void releaseEdge(PlatformObject&, const ValueBits& bits) override { JS_FreeValueRT(m_rt, qjs::value(bits)); }
     void retain(const ValueBits& bits) override { JS_DupValueRT(m_rt, qjs::value(bits)); }
     void release(const ValueBits& bits) override { JS_FreeValueRT(m_rt, qjs::value(bits)); }
+    // A Local is a counted reference, as a root is.
+    void retainLocal(const ValueBits& bits) override { JS_DupValueRT(m_rt, qjs::value(bits)); }
+    void releaseLocal(const ValueBits& bits) override { JS_FreeValueRT(m_rt, qjs::value(bits)); }
+    void rootLocal(const ValueBits&) override {}
+    void unrootToLocal(const ValueBits&) override {}
     JSRuntime* runtime() const { return m_rt; }
 
 private:
     JSRuntime* m_rt;
+    QuickJSMemoryAccount m_memory;
+    MemoryAccount* m_memoryForTesting = nullptr;
 };
 
 /// QuickJS's gc_mark callback as a Tracer.
@@ -55,7 +68,7 @@ private:
 namespace qjs {
 
 inline JSRuntime* rawRuntime(Heap& heap) { return static_cast<QuickJSHeap&>(heap).runtime(); }
-/// The heap of a QuickJS runtime a Runtime made (its opaque is the Runtime).
+/// The heap of a QuickJS runtime a QuickJSCx made (its opaque is the QuickJSCx).
 Heap& heapOf(JSRuntime* rt);
 /// Reports a raw QuickJS value (code still on QuickJS).
 inline void mark(Tracer& tracer, JSValueConst v) { tracer.mark(bits(v)); }

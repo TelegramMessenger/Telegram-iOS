@@ -1,6 +1,5 @@
 // Event, its M1b subclasses and EventTarget's listener lists (M1b plan, Task 6; DOM "Events", HTML's event
 // interfaces). Dispatch is DispatchTests.cpp's.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 
 #include "Sources/DOM/DOM.h"
@@ -12,9 +11,8 @@ namespace {
 
 /// The EventTarget a global names (the global holds it alive).
 wr::EventTarget* targetNamed(wr::Cx* ctx, const char* name) {
-    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), g.get(), name));
-    return static_cast<wr::EventTarget*>(wr::payloadImplementing(ctx, v.get(), wr::idl::kEventTarget));
+    const wr::Local v = ctx->get(ctx->globalObject(), name);
+    return static_cast<wr::EventTarget*>(wr::payloadImplementing(ctx, v, wr::idl::kEventTarget));
 }
 
 size_t listenerCount(wr::Cx* ctx, const char* name) {
@@ -154,7 +152,7 @@ WR_TEST(testListenerCyclesAreCollected) {
              "const t = new EventTarget(); t.addEventListener('x', { handleEvent() { return t } }); } })()");
     CHECK(runtime.liveObjects() > before);
     env.eval("gc()");
-    CHECK_EQ(runtime.liveObjects(), before);
+    CHECK(wr_test::countsMatch(env.ctx(), runtime.liveObjects(), before));
     // A connected node keeps its listener, and so its closure, alive.
     env.eval("(() => { const d = document.body.appendChild(document.createElement('div')); d.addEventListener('click', () => d); })(); gc()");
     wr::Node* div = wr::globalDocument(env.ctx()).body(env.ctx())->lastChildNode();

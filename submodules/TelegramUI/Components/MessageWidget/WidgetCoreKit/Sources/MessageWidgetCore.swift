@@ -110,8 +110,11 @@ public final class MessageWidgetCore {
     private let cpuClock: MessageWidgetCpuClock
     /// Tests only: the page clock and Math.random's seed, fixed (WidgetCoreSetup.pinnedPageClock).
     private let pinnedPageClock: WidgetPinnedClock?
+    /// The engine its session runs (WidgetCoreSetup.engine); QuickJS where JSC is not available.
+    private let engine: MessageWidgetEngineKind
 
-    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetStorageCommitSink = MessageWidgetStorageCommitSink(), timers: WidgetWakeScheduling, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product, cpuClock: MessageWidgetCpuClock = .thread, pinnedPageClock: WidgetPinnedClock? = nil) {
+    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetStorageCommitSink = MessageWidgetStorageCommitSink(), timers: WidgetWakeScheduling, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product, cpuClock: MessageWidgetCpuClock = .thread, pinnedPageClock: WidgetPinnedClock? = nil, engine: MessageWidgetEngineKind = .quickJS) {
+        self.engine = engine
         self.cpuClock = cpuClock
         self.pinnedPageClock = pinnedPageClock
         self.limits = limits
@@ -280,7 +283,7 @@ public final class MessageWidgetCore {
             return
         }
         let delegate = SessionDelegate(core: self)
-        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : (self.cpuClock == .uptime ? .extension : .strict), cpuLimits: self.cpuLimits.session) else {
+        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : (self.cpuClock == .uptime ? .extension : .strict), cpuLimits: self.cpuLimits.session, engine: self.engine == .jsc ? .JSC : .quickJS) else {
             self.appendDiag("core-error", "the widget runtime could not be created")
             self.state = .failedToStart
             return

@@ -2,7 +2,10 @@
 // context, and the read-back members profile 1 leaves out.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <optional>
 
 #include "Sources/DOM/DOM.h"

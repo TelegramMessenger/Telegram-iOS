@@ -4,7 +4,11 @@
 // play state over from style.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <memory>
 #include <string_view>
 #include <unordered_map>

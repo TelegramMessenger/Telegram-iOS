@@ -4,13 +4,12 @@
 // traced and released, as every payload's are.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <vector>
 
 #include "Generated/Bindings.h"
 #include "Sources/Events/Event.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -211,7 +210,7 @@ public:
     static Ref<TouchList> make(Cx* ctx, Touch* touch);
     uint32_t length(Cx*) { return uint32_t(m_touches.size()); }
     Touch* item(Cx*, uint32_t index);
-    JSValue indexedValue(Cx* ctx, uint32_t index);
+    Value indexedValue(Cx* ctx, uint32_t index);
     void trace(Tracer& t) const override;
     void dispose() override;
 

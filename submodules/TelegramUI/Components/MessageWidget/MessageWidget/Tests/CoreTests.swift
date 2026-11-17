@@ -245,7 +245,9 @@ class CoreTests: MessageWidgetTestCase {
         _ = instance.layout(width: 360.0)
         XCTAssertTrue(self.pump(until: { instance.throttledStepsForTesting > 0 }, timeout: 5.0), "the second timer was never deferred")
         instance.setVisible(false)
-        XCTAssertTrue(self.pump(until: { instance.evaluateForTesting("log.join()") == "heavy,next" }, timeout: 6.0), "the retry never ran it")
+        // Each check is a step under the 10 ms quota: polled every 5 ms on JSC (the app's default, whose entries cost
+        // more than QuickJS's) the checks alone kept the widget throttled.
+        XCTAssertTrue(self.pump(until: { instance.evaluateForTesting("log.join()") == "heavy,next" }, timeout: 6.0, interval: 0.1), "the retry never ran it")
         XCTAssertNil(instance.deadReason)
     }
 

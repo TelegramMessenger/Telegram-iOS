@@ -13,6 +13,6 @@ WR_TEST(testContextRoundTrips) {
     CHECK(wr::qjs::cx(raw) == cx);
     CHECK(cx->kind() == wr::EngineKind::QuickJS);
     CHECK(&wr::Runtime::from(cx) == &env.runtime());
-    CHECK(&wr::Runtime::from(raw) == &env.runtime());
+    CHECK(&wr::qjs::cx(raw)->runtime() == &env.runtime());
     CHECK(&cx->runtime() == &env.runtime());
 }

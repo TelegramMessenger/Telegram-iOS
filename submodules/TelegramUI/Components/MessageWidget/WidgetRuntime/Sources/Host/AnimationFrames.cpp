@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/AnimationFrames.h"
 
 #include "Sources/Host/ErrorReporting.h"
@@ -8,11 +7,11 @@
 
 namespace wr {
 
-AnimationFrames::AnimationFrames(Cx* ctx) : m_rt(JS_GetRuntime(wr::qjs::raw(ctx))), m_entries(JSAllocator<Entry>(m_rt)) {}
+AnimationFrames::AnimationFrames(Cx* ctx) : m_heap(&ctx->runtime().heap()), m_memory(&m_heap->memory()), m_entries(Allocator<Entry>(*m_memory)) {}
 
 AnimationFrames::~AnimationFrames() {
     for (Entry& entry : m_entries) {
-        entry.callback.clear(qjs::heapOf(m_rt));
+        entry.callback.clear(*m_heap);
     }
 }
 
@@ -45,14 +44,14 @@ uint32_t AnimationFrames::request(Cx* ctx, Callback callback) {
     Entry& entry = m_entries.back();
     entry.handle = handle;
     entry.sequence = m_nextSequence++;
-    entry.callback.value = callback.newRef();
+    entry.callback.set(*m_heap, callback);
     return handle;
 }
 
 void AnimationFrames::cancel(Cx* ctx, uint32_t handle) {
     for (size_t i = 0; i < m_entries.size(); i++) {
         if (m_entries[i].handle == handle) {
-            m_entries[i].callback.clear(qjs::heapOf(m_rt));
+            m_entries[i].callback.clear(*m_heap);
             m_entries.erase(m_entries.begin() + long(i));
             return;
         }
@@ -65,26 +64,28 @@ bool AnimationFrames::run(Cx* ctx, double timestamp) {
     }
     // The callbacks present now; one requested while they run waits for the next frame, even when it was given the
     // handle of one an earlier callback canceled.
-    Vector<uint64_t> present{JSAllocator<uint64_t>(m_rt)};
+    Vector<uint64_t> present{Allocator<uint64_t>(*m_memory)};
     for (const Entry& entry : m_entries) {
         present.push_back(entry.sequence);
     }
-    Value now = Value::adopt(ctx, JS_NewFloat64(wr::qjs::raw(ctx), timestamp));
+    const Local now = ctx->number(timestamp);
     for (uint64_t sequence : present) {
-        Value callback;
+        Local callback;
+        bool found = false;
         for (size_t i = 0; i < m_entries.size(); i++) {
             if (m_entries[i].sequence == sequence) {
-                callback = Value::adopt(ctx, m_entries[i].callback.value);   // takes the entry's reference
-                m_entries[i].callback.value = JS_UNDEFINED;
+                callback = m_entries[i].callback.get(ctx);
+                m_entries[i].callback.clear(*m_heap);
                 m_entries.erase(m_entries.begin() + long(i));
+                found = true;
                 break;
             }
         }
-        if (JS_IsUndefined(callback.get())) {
+        if (!found) {
             continue;   // canceled by an earlier callback of this frame
         }
-        JSValueConst argv[1] = {now.get()};
-        invokeWithReport(ctx, callback.get(), JS_UNDEFINED, 1, argv);
+        const Local argv[1] = {now};
+        invokeWithReport(ctx, callback, ctx->undefined(), argv);
     }
     return true;
 }

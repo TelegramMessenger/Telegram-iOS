@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Namespaces.h"
 
 namespace wr {
@@ -16,7 +15,7 @@ Namespace namespaceOf(const std::optional<String>& uri) {
     return Namespace::Other;
 }
 
-std::optional<String> namespaceURIOf(Cx* ctx, Namespace ns, JSAtom other) {
+std::optional<String> namespaceURIOf(Cx* ctx, Namespace ns, AtomId other) {
     switch (ns) {
     case Namespace::None: return std::nullopt;
     case Namespace::HTML: return String::fromUTF8(ctx, kHTMLNamespace);
@@ -25,7 +24,7 @@ std::optional<String> namespaceURIOf(Cx* ctx, Namespace ns, JSAtom other) {
     case Namespace::XLink: return String::fromUTF8(ctx, kXLinkNamespace);
     case Namespace::XML: return String::fromUTF8(ctx, kXMLNamespace);
     case Namespace::XMLNS: return String::fromUTF8(ctx, kXMLNSNamespace);
-    case Namespace::Other: return String::fromAtom(ctx, other);
+    case Namespace::Other: return ctx->atomToString(other);
     }
     return std::nullopt;
 }

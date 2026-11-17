@@ -2,7 +2,10 @@
 // microtask checkpoint is the runtime's cleanup hook and whose report is the runtime's report.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,9 +30,6 @@ namespace wr {
 class RenderTree;
 class ScriptElements;
 class Window;
-namespace intl {
-struct IntlState;
-}
 namespace canvas {
 class CanvasState;
 }
@@ -195,8 +195,6 @@ public:
     /// characters shaped /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/; anything else (an empty one too) is en-US.
     void setLocale(std::string_view locale);
     const std::string& locale() const { return m_locale; }
-    /// Intl's per-runtime state (Sources/Host/Intl.h).
-    intl::IntlState& intl() { return *m_intl; }
     /// activation-blocked and navigation-blocked (Links.h), each posted to the host at most kMaxLinkDiagnostics times.
     void reportLinkDiagnostic(Cx* ctx, std::string_view kind, const std::string& detail);
     /// The bridge (M1d plan, Task 4), from script: Host::bridgeCall, whose throw (a host bug) is dropped.
@@ -269,7 +267,7 @@ public:
     /// HTML "clean up after running script": the microtask checkpoint, when the outermost callback returned.
     void afterOutermostScript(Cx* ctx) override { m_loop.performMicrotaskCheckpoint(ctx); }
     /// Runtime::runScript and callFunction's callers report through here: an ErrorEvent at the window.
-    void reportException(Cx* ctx, JSValue exception) override { reportTheException(ctx, exception); }
+    void reportException(Cx* ctx, Value exception) override { reportTheException(ctx, std::move(exception)); }
     /// Ruling 6: the outermost native frame was left normally; the scripts mutations inserted, filled or gave a src are
     /// prepared now.
     void afterOutermostNative(Cx* ctx) override;
@@ -320,12 +318,12 @@ private:
     uint32_t m_requestBlockedReports = 0;
     uint32_t m_previewBlockedReports = 0;
     std::string m_locale = "en-US";
-    std::unique_ptr<intl::IntlState> m_intl;
     twidget::sdk::HapticGate m_hapticGate;
     UserActions m_userActions;
     /// Its construction needs only the context, and a queued task's destruction needs none of the members above.
     /// Destroyed with the host state, before the context, so what a task captured is released while it is alive.
-    EventLoop m_loop;
+    /// The runtime's (ExtensionSlot::EventLoop), installed by the constructor.
+    EventLoop& m_loop;
     /// After the loop: it unregisters from the DOM state before the loop's tasks are destroyed (neither depends on the
     /// other). It registers with the DOM state, which installDOM made.
     EventHandlerAttributes m_eventHandlerAttributes;

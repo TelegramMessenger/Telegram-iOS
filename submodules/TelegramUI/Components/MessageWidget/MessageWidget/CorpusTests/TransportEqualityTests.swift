@@ -20,6 +20,14 @@ final class TransportEqualityTests: XCTestCase {
     private static let context = MessageWidgetContext(canQuery: true, backgroundQuery: true, chatType: .private, viewer: MessageWidgetViewer(id: 1), wallet: true)
     private var now = 1000.0
 
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // The extension always runs QuickJS (D3): the transports compare equal on one engine, so the app's runs QuickJS
+        // here too, whatever the app's default.
+        try XCTSkipIf(CorpusTests.engineOverride == .jsc, "the extension runs QuickJS")
+        MessageWidgetEngine.debugOverride = .quickJS
+    }
+
     override func setUp() {
         super.setUp()
         self.now = 1000.0
@@ -45,6 +53,7 @@ final class TransportEqualityTests: XCTestCase {
     override func tearDown() {
         MessageWidgetCore.mediaTimeForTesting = nil
         MessageWidgetCore.cpuClockFactoryForTesting = nil
+        MessageWidgetEngine.debugOverride = .server
         super.tearDown()
     }
 

@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Timers.h"
 
 #include <cstdint>
@@ -12,7 +11,7 @@
 
 namespace wr {
 
-Timers::Timers(Cx* ctx) : m_rt(JS_GetRuntime(wr::qjs::raw(ctx))), m_active(JSAllocator<ActiveTimer>(m_rt)) {}
+Timers::Timers(Cx* ctx) : m_heap(&ctx->runtime().heap()), m_memory(&m_heap->memory()), m_active(Allocator<ActiveTimer>(*m_memory)) {}
 
 Timers::~Timers() {
     for (ActiveTimer& timer : m_active) {
@@ -21,7 +20,7 @@ Timers::~Timers() {
 }
 
 void Timers::release(ActiveTimer& timer) {
-    Heap& heap = qjs::heapOf(m_rt);
+    Heap& heap = *m_heap;
     timer.function.clear(heap);
     timer.source.clear(heap);
     for (Root& argument : timer.arguments) {
@@ -45,19 +44,19 @@ int32_t Timers::start(Cx* ctx, std::variant<String, Callback> handler, int32_t t
     }
     // Step 2.
     int32_t id = this->takeId(ctx);
-    m_active.emplace_back(m_rt);
+    m_active.emplace_back(*m_memory);
     try {
         ActiveTimer& timer = m_active.back();
         timer.id = id;
         timer.repeat = repeat;
         if (auto* fn = std::get_if<Callback>(&handler)) {
-            timer.function.value = fn->newRef();
+            timer.function.set(*m_heap, *fn);
         } else {
-            timer.source.value = std::get<String>(handler).toJS(ctx);
+            timer.source.set(*m_heap, ctx->string(std::get<String>(handler)));
         }
         for (Value& argument : arguments) {
             timer.arguments.emplace_back();
-            timer.arguments.back().value = argument.release();
+            timer.arguments.back().set(*m_heap, std::move(argument));
         }
         this->schedule(ctx, id, timeout);
         return id;
@@ -120,24 +119,22 @@ void Timers::fire(Cx* ctx, int32_t id, uint64_t handle, int taskNesting) {
         ~Nesting() { loop.setTimerNestingLevel(saved); }
     } nesting{loop, loop.timerNestingLevel()};
     loop.setTimerNestingLevel(taskNesting);
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    if (!JS_IsUndefined(timer->function.value)) {
-        // The callback may clear this timer, which frees the entry: call through references of our own.
-        Value fn = Value::dup(ctx, timer->function.value);
-        Vector<Value> arguments{JSAllocator<Value>(m_rt)};
-        Vector<JSValueConst> argv{JSAllocator<JSValueConst>(m_rt)};
+    const Local global = ctx->globalObject();
+    if (!timer->function.isUndefined()) {
+        // The callback may clear this timer, which frees the entry: call through references of our own (Values, which
+        // every engine keeps alive wherever they are).
+        const Local fn = timer->function.get(ctx);
+        Vector<Value> arguments{Allocator<Value>(*m_memory)};
         for (const Root& argument : timer->arguments) {
-            arguments.push_back(Value::dup(ctx, argument.value));
+            arguments.push_back(argument.get(ctx));
         }
-        for (const Value& argument : arguments) {
-            argv.push_back(argument.get());
-        }
-        invokeWithReport(ctx, fn.get(), global.get(), int(argv.size()), argv.data());
+        invokeWithReportWithValues(ctx, fn, global, arguments);
     } else {
         // HTML: create a classic script from the string and run it (its exception is reported by runScript).
-        String source = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), timer->source.value));
+        String source = ctx->toString(timer->source.get(ctx));
         std::string code = source.utf8();
-        String url = DOMState::of(ctx).document().URL(ctx);
+        // The document's URL is the script's; without the DOM (G4), none.
+        String url = DOMState::find(ctx) ? DOMState::of(ctx).document().URL(ctx) : String::fromUTF8(ctx, "");
         std::string filename = url.utf8();
         Runtime::from(ctx).runScript(code, filename.c_str(), false);
     }

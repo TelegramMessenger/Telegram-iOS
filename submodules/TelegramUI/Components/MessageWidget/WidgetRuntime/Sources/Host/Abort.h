@@ -1,11 +1,14 @@
 // AbortController and AbortSignal (V5a plan, Task 8; DOM §3.1–3.2).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Events/EventTarget.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 

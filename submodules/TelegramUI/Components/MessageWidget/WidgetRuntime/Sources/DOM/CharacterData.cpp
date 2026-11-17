@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/CharacterData.h"
 
 #include <algorithm>
@@ -8,17 +7,15 @@
 
 namespace wr {
 
-CharacterData::CharacterData(Cx* ctx, NodeType type, Document& document, String data) : Node(ctx, type, &document) {
-    m_data.value = data.toJS(ctx);
-}
+CharacterData::CharacterData(Cx* ctx, NodeType type, Document& document, String data) : Node(ctx, type, &document), m_data(std::move(data)) {}
 
-String CharacterData::dataString(Cx* ctx) const {
-    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_data.value));
+String CharacterData::dataString(Cx*) const {
+    return m_data;
 }
 
 void CharacterData::setDataString(Cx* ctx, String data) {
     this->countDataChange(ctx);
-    m_data.set(*this, data.toJS(ctx));
+    m_data = std::move(data);
     Document& document = this->nodeDocument();
     document.noteMutation();
     document.forEachMutationListener([&](MutationListener& listener) { listener.characterDataChanged(*this); });
@@ -74,7 +71,7 @@ String Text::wholeText(Cx* ctx) {
     while (first->previousSiblingNode() && first->previousSiblingNode()->type() == NodeType::Text) {
         first = first->previousSiblingNode();
     }
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     for (Node* n = first; n && n->type() == NodeType::Text; n = n->nextSiblingNode()) {
         appendCodeUnits(out, static_cast<Text*>(n)->dataString(ctx));
     }

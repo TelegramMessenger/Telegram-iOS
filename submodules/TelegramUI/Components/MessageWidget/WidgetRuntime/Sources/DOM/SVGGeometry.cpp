@@ -1,7 +1,6 @@
 // SVG geometry (V3b plan, Task 4): SVGGraphicsElement, SVGGeometryElement and SVGTextContentElement's queries, each a
 // layout query reading the published layout through RenderTree (svgBBox, svgPathLength, svgPointAtLength,
 // svgTextLength), in the element's user units.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cmath>
 #include <cstring>
 

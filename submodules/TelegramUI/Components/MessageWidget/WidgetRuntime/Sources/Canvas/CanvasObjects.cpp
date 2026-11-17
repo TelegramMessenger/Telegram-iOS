@@ -1,4 +1,4 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/CanvasObjects.h"
 
 #include <array>
@@ -25,18 +25,15 @@ bool finite(std::initializer_list<double> values) {
 
 /// One of roundRect's radii: a number (x = y) or a DOMPointInit's x and y. nullopt: a non-finite value (the call does
 /// nothing); a negative one is a RangeError.
-std::optional<std::pair<double, double>> radiusOf(Cx* ctx, JSValueConst v) {
+std::optional<std::pair<double, double>> radiusOf(Cx* ctx, const Local& v) {
     double x = 0, y = 0;
-    if (JS_IsObject(v)) {
+    if (ctx->isObject(v)) {
         // DOMPointInit: x and y, default 0, in that order.
         for (const char* member : {"x", "y"}) {
-            Value m = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), v, member));
-            if (JS_IsException(m.get())) {
-                throw Thrown{};
-            }
+            const Local m = ctx->get(v, member);
             double& out = member[0] == 'x' ? x : y;
-            if (!JS_IsUndefined(m.get())) {
-                out = convert<Unrestricted>(ctx, m.get(), ArgInfo{"CanvasRenderingContext2D", "roundRect", 4}).value;
+            if (!ctx->isUndefined(m)) {
+                out = convert<Unrestricted>(ctx, m, ArgInfo{"CanvasRenderingContext2D", "roundRect", 4}).value;
             }
         }
     } else {
@@ -84,7 +81,7 @@ canvas::Matrix matrixFromInit(const idl::DOMMatrix2DInit& init) {
 // Path2D.
 
 Ref<Path2D> Path2D::construct(Cx* ctx, std::optional<std::variant<Path2D*, String>> path) {
-    Ref<Path2D> made = create<Path2D>(ctx, idl::kPath2D, JS_GetRuntime(wr::qjs::raw(ctx)));
+    Ref<Path2D> made = create<Path2D>(ctx, idl::kPath2D, memoryOf(ctx));
     if (path) {
         if (Path2D* const* other = std::get_if<Path2D*>(&*path)) {
             made->m_data = (*other)->m_data;
@@ -173,11 +170,11 @@ void roundRect(Cx* ctx, canvas::PathData& p, const canvas::Matrix& m, double x, 
     bool skip = !finite({x, y, w, h});
     if (!radii) {
         list.push_back({0, 0});
-    } else if (JS_IsObject(radii->get()) && !JS_IsFunction(wr::qjs::raw(ctx), radii->get())) {
-        std::optional<std::vector<Value>> items = sequenceValues(ctx, radii->get(), "roundRect", 5);
+    } else if (ctx->isObject(*radii) && !ctx->isFunction(*radii)) {
+        std::optional<std::vector<Value>> items = sequenceValues(ctx, *radii, "roundRect", 5);
         if (!items) {
             // A DOMPointInit on its own.
-            std::optional<std::pair<double, double>> r = radiusOf(ctx, radii->get());
+            std::optional<std::pair<double, double>> r = radiusOf(ctx, *radii);
             if (!r) {
                 skip = true;
             } else {
@@ -189,7 +186,7 @@ void roundRect(Cx* ctx, canvas::PathData& p, const canvas::Matrix& m, double x, 
                                  " entries, not one to four."};
             }
             for (const Value& item : *items) {
-                std::optional<std::pair<double, double>> r = radiusOf(ctx, item.get());
+                std::optional<std::pair<double, double>> r = radiusOf(ctx, item);
                 if (!r) {
                     skip = true;
                 } else {
@@ -198,7 +195,7 @@ void roundRect(Cx* ctx, canvas::PathData& p, const canvas::Matrix& m, double x, 
             }
         }
     } else {
-        std::optional<std::pair<double, double>> r = radiusOf(ctx, radii->get());
+        std::optional<std::pair<double, double>> r = radiusOf(ctx, *radii);
         if (!r) {
             skip = true;
         } else {
@@ -244,42 +241,36 @@ Ref<ImageData> ImageData::make(Cx* ctx, uint32_t width, uint32_t height) {
         throw RangeError{"ImageData: more than 3,500,000 pixels."};
     }
     Ref<ImageData> made = create<ImageData>(ctx, idl::kImageData, width, height);
-    JSValue length = JS_NewInt64(wr::qjs::raw(ctx), int64_t(width) * height * 4);
-    JSValue array = JS_NewTypedArray(wr::qjs::raw(ctx), 1, &length, JS_TYPED_ARRAY_UINT8C);
-    if (JS_IsException(array)) {
-        throw Thrown{};
-    }
-    made->m_data.set(*made, array);
+    made->m_data.set(*made, ctx->newUint8ClampedArray(size_t(width) * height * 4));
     return made;
 }
 
 Ref<ImageData> ImageData::construct(Cx* ctx, Value a, Value b, std::optional<Value> c, std::optional<Value> d) {
     (void)d;
     const ArgInfo info{"ImageData", "constructor", 0};
-    if (JS_IsObject(a.get())) {
+    if (ctx->isObject(a)) {
         // (data, sw[, sh]): a Uint8ClampedArray whose length is a non-zero multiple of 4 × sw.
-        if (JS_GetTypedArrayType(a.get()) != JS_TYPED_ARRAY_UINT8C) {
+        if (!ctx->isUint8ClampedArray(a)) {
             throw TypeError{"ImageData: the data is not a Uint8ClampedArray."};
         }
         size_t bytes = 0;
-        Value length = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), a.get(), "length"));
-        bytes = size_t(convert<uint32_t>(ctx, length.get(), info));
-        const uint32_t sw = convert<uint32_t>(ctx, b.get(), info);
+        bytes = size_t(convert<uint32_t>(ctx, ctx->get(a, "length"), info));
+        const uint32_t sw = convert<uint32_t>(ctx, b, info);
         if (bytes == 0 || bytes % 4 != 0 || sw == 0 || (bytes / 4) % sw != 0) {
             throw DOMError{"IndexSizeError", "ImageData: the data's length does not fit the width."};
         }
         const uint32_t sh = uint32_t(bytes / 4 / sw);
-        if (c && convert<uint32_t>(ctx, c->get(), info) != sh) {
+        if (c && convert<uint32_t>(ctx, *c, info) != sh) {
             throw DOMError{"IndexSizeError", "ImageData: the height does not fit the data."};
         }
         if (uint64_t(sw) * sh > kMaxPixels) {
             throw RangeError{"ImageData: more than 3,500,000 pixels."};
         }
         Ref<ImageData> made = create<ImageData>(ctx, idl::kImageData, sw, sh);
-        made->m_data.set(*made, JS_DupValue(wr::qjs::raw(ctx), a.get()));
+        made->m_data.set(*made, a);
         return made;
     }
-    return make(ctx, convert<uint32_t>(ctx, a.get(), info), convert<uint32_t>(ctx, b.get(), info));
+    return make(ctx, convert<uint32_t>(ctx, a, info), convert<uint32_t>(ctx, b, info));
 }
 
 } // namespace wr

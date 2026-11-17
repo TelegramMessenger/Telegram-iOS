@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Canvas/CanvasElement.h"
 
 #include <atomic>
@@ -70,17 +69,17 @@ void HTMLCanvasElement::setHeight(Cx* ctx, uint32_t value) { setReflectedDimensi
 
 Value HTMLCanvasElement::getContext(Cx* ctx, String contextId, std::optional<Value>) {
     if (!contextId.equalsASCII("2d")) {
-        return Value::adopt(ctx, JS_NULL);
+        return ctx->null();
     }
     if (!m_contextImpl) {
         // Its change steps watch every canvas's width and height from now on.
         canvas::CanvasState::of(ctx);
         Ref<CanvasRenderingContext2D> made =
-            create<CanvasRenderingContext2D>(ctx, idl::kCanvasRenderingContext2D, ctx, *this, this->object());
+            create<CanvasRenderingContext2D>(ctx, idl::kCanvasRenderingContext2D, ctx, *this, this->object(ctx));
         m_contextImpl = made.get();
-        m_context.set(*this, made->newRef(ctx));
+        m_context.set(*this, made->object(ctx));
     }
-    return Value::dup(ctx, m_context.value);
+    return m_context.get(ctx);
 }
 
 USVString HTMLCanvasElement::toDataURL(Cx* ctx, String, std::optional<Value>) {
@@ -88,12 +87,12 @@ USVString HTMLCanvasElement::toDataURL(Cx* ctx, String, std::optional<Value>) {
 }
 
 void HTMLCanvasElement::toBlob(Cx* ctx, Value callback, String, std::optional<Value>) {
-    if (!JS_IsFunction(wr::qjs::raw(ctx), callback.get())) {
+    if (!ctx->isFunction(callback)) {
         throw TypeError{"HTMLCanvasElement.toBlob: the callback is not a function."};
     }
     EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation, makeTask(ctx, [callback = std::move(callback)](Cx* ctx) {
-        JSValue argv[] = {JS_NULL};
-        invokeWithReport(ctx, callback.get(), JS_UNDEFINED, 1, argv);
+        const Local argv[1] = {ctx->null()};
+        invokeWithReport(ctx, callback, ctx->undefined(), argv);
     }));
 }
 
@@ -113,7 +112,6 @@ void HTMLCanvasElement::trace(Tracer& t) const {
 }
 
 void HTMLCanvasElement::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_contextImpl = nullptr;
     m_context.clear(*this);
     HTMLElement::dispose();

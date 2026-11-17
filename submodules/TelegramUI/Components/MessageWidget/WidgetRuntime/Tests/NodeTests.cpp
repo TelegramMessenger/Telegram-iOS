@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/DOMHarness.h"
 
 #include "Sources/DOM/DOM.h"
@@ -107,7 +106,7 @@ WR_TEST(testDocumentElementAndDoctypeFollowTheChildren) {
     doc.removeChildAt(ctx, html->indexInParent());
     CHECK_JS(env, "document.documentElement === null && document.doctype !== null");
     wr::Atom name = wr::Atom::fromUTF8(ctx, "html");
-    wr::Ref<wr::Element> other = wr::createElementNode(ctx, doc, wr::Namespace::HTML, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+    wr::Ref<wr::Element> other = wr::createElementNode(ctx, doc, wr::Namespace::HTML, name.id(), wr::kNullAtom, wr::kNullAtom);
     doc.insertChildAt(ctx, doc.childCount(), *other);
     CHECK_JS(env, "document.documentElement !== html && document.documentElement === document.lastChild && document.documentElement.localName === 'html'");
 }
@@ -134,7 +133,7 @@ WR_TEST(testNodesAreCollectedAndKeepExpandos) {
     size_t baseline = env.runtime().liveObjects();
     env.eval("for (let i = 0; i < 1000; i++) { const d = document.createElement('div'); d.self = d; }");
     env.eval("gc()");
-    CHECK(env.runtime().liveObjects() <= baseline + 1);
+    CHECK(env.runtime().liveObjects() <= baseline + 1 + wr_test::collectorSlack(env.ctx()));
     env.eval("document.documentElement.lastChild.mark = 42; gc(); gc()");
     CHECK_JS(env, "document.documentElement.lastChild.mark === 42");
 }

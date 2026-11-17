@@ -7,7 +7,6 @@
 // the run until it is removed. A .dat that gives no case, or a total other than 1,792 cases in 57 files, fails it too.
 //
 // Usage: WidgetRuntimeBuilderHtml5libTests <expected-failures.txt> <file.dat>...
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <memory>
 #include <string>
 
@@ -29,11 +28,11 @@ std::string ourTree(wr::Cx* ctx, const gumbo_test::Case& c) {
         gumbo_test::FragmentContext context = gumbo_test::fragmentContextOf(c);
         wr::Namespace ns = context.ns == GUMBO_NAMESPACE_SVG ? wr::Namespace::SVG : context.ns == GUMBO_NAMESPACE_MATHML ? wr::Namespace::MathML : wr::Namespace::HTML;
         wr::Atom localName = wr::Atom::fromUTF8(ctx, context.localName);
-        wr::Ref<wr::Element> element = wr::createElementNode(ctx, *document, ns, localName.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+        wr::Ref<wr::Element> element = wr::createElementNode(ctx, *document, ns, localName.id(), wr::kNullAtom, wr::kNullAtom);
         wr::Ref<wr::DocumentFragment> fragment = wr::parseFragment(ctx, *element, c.data);
         return wr_test::html5libDumpChildren(ctx, *fragment);
     } catch (...) {
-        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
+        ctx->takeException();
         return "THREW\n";
     }
 }
@@ -54,7 +53,7 @@ int main(int argc, char** argv) {
         // A parsed tree is cycles (a child's reference to its parent, a template's to its contents and back), which only
         // the collector frees: collect as the run goes, so its heap stays small.
         if (++parsed % 64 == 0) {
-            JS_RunGC(runtime->jsRuntime());
+            runtime->context()->collectGarbage();
         }
         return tree;
     };

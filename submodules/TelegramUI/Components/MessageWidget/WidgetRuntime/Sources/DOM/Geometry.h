@@ -4,13 +4,16 @@
 // document's top-left: a widget has no scrolling viewport.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Support/PlatformObject.h"
 #include <vector>
 
 #include "Sources/DOM/Element.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Render/HitTest.h"
 #include "Sources/Runtime/Runtime.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -72,13 +75,13 @@ public:
 /// getClientRects' answer: a static list that holds its rects.
 class DOMRectList final : public PlatformObject {
 public:
-    explicit DOMRectList(Cx* ctx) : m_items(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    explicit DOMRectList(Cx* ctx) : m_items(Allocator<Held>(ctx)) {}
     static Ref<DOMRectList> make(Cx* ctx, const std::vector<RenderBox>& boxes);
 
     uint32_t length(Cx*) { return uint32_t(m_items.size()); }
     DOMRect* item(Cx*, uint32_t index);
     /// The indexed exotic's read: a new reference, undefined past the end.
-    JSValue indexedValue(Cx* ctx, uint32_t index);
+    Value indexedValue(Cx* ctx, uint32_t index);
     void trace(Tracer& t) const override;
     void dispose() override;
 

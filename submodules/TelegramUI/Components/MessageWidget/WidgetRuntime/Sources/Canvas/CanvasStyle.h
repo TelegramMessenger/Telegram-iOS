@@ -3,14 +3,16 @@
 // as HTML says the 2D context reads them back.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <optional>
 #include <string>
 
 #include <litehtml/font_description.h>
 
 #include "Sources/Canvas/CanvasOps.h"
-#include "Sources/Support/Values.h"
 
 namespace wr::canvas {
 

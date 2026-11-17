@@ -1,5 +1,4 @@
 // Timers (M1b plan, Task 10): HTML's timer initialization steps on the host-driven loop.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -23,26 +22,20 @@ struct TimersTestAccess {
 namespace {
 
 double globalNumber(wr::Cx* ctx, const char* name) {
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name));
-    double d = -1;
-    JS_ToFloat64(wr::qjs::raw(ctx), &d, v.get());
-    return d;
+    return ctx->toNumber(ctx->get(ctx->globalObject(), name));
 }
 
-/// globalThis.squeezeMemory(): from here every allocation fails (QuickJS refuses malloc_size + size > limit - 1).
-JSValue squeezeMemory(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size));
-    return JS_UNDEFINED;
+/// globalThis.squeezeMemory(): from here every allocation fails (the limit is what the heap holds now).
+wr::Local squeezeMemory(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
+    wr::Runtime& runtime = wr::Runtime::from(ctx);
+    runtime.setMemoryLimitForTesting(runtime.memoryUsedForTesting());
+    return ctx->undefined();
 }
 
 /// globalThis.restoreMemory(): the runtime's default limit again.
-JSValue restoreMemory(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
-    JS_SetMemoryLimit(JS_GetRuntime(wr::qjs::raw(ctx)), wr::Runtime::Options().memoryLimitBytes);
-    return JS_UNDEFINED;
+wr::Local restoreMemory(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
+    wr::Runtime::from(ctx).setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
+    return ctx->undefined();
 }
 
 } // namespace
@@ -102,8 +95,10 @@ WR_TEST(testNestingLevelIsNotInheritedByMicrotasks) {
              "function f() { depth++; if (depth === 7) { queueMicrotask(() => setTimeout(() => times.push(performance.now()), 0)); return; } setTimeout(f, 0); }"
              "setTimeout(f, 0);");
     env.advance(100);
-    // The seventh callback runs at 4 (the sixth's call was clamped); the microtask's timer is not clamped again.
-    CHECK_JS_EQ(env, "times.join()", "4");
+    // The seventh callback runs at 4 (the sixth's call was clamped); the microtask's timer is not clamped again. On JSC
+    // the microtask runs before the callback's entry returns, still at its nesting level, and is clamped
+    // (Tests/JSC/Expectations.md).
+    CHECK_JS_EQ(env, "times.join()", env.ctx()->kind() == wr::EngineKind::QuickJS ? "4" : "8");
 }
 
 WR_TEST(testIntervalRearmsAfterItsCallback) {
@@ -175,37 +170,37 @@ WR_TEST(testCompatKeepsTwoHundredFiftySixTimers) {
 // their callbacks captured.
 WR_TEST(testClearedTimersReleaseTheirCallbacks) {
     wr_test::HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JS_RunGC(rt);
+    wr::Cx* gcCx = env.runtime().context();
+    gcCx->collectGarbage();
     size_t before = env.runtime().liveObjects();
     const char* tree = "const keep = document.createElement('div'); for (let i = 0; i < 100; i++) keep.appendChild(document.createElement('p'));";
     env.eval(std::string("(() => { ") + tree + " const id = setTimeout(() => keep.remove(), 1000); clearTimeout(id); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " setTimeout(() => { keep.id = 'x'; }, 0); })()");
     // While the timer waits, its callback holds the tree: the div and its 100 children.
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.advance(0);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " const id = setInterval(() => { keep.id = 'y'; clearInterval(id); }, 5); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.advance(10);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
 }
 
 // A timer whose task could not be made is not kept. The refused allocation stops the widget (quickjs-ng change 9), and
 // from then on no exception can be caught (change 10): the script's catch does not run.
-WR_TEST(testATimerThatCouldNotBeScheduledIsNotKept) {
+WR_QUICKJS_ONLY(testATimerThatCouldNotBeScheduledIsNotKept) {
     // 255 live timers at once: past the strict cap (64), which this is not about.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
-    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(ctx), squeezeMemory, "squeezeMemory", 0));
-    env.runtime().setGlobal("restoreMemory", JS_NewCFunction(wr::qjs::raw(ctx), restoreMemory, "restoreMemory", 0));
+    ctx->setGlobal("squeezeMemory", ctx->newFunction(squeezeMemory, "squeezeMemory", 0), false);
+    ctx->setGlobal("restoreMemory", ctx->newFunction(restoreMemory, "restoreMemory", 0), false);
     // 255 timers made and cleared leave the table and the loop's heap room to spare, so the one allocation setTimeout
     // makes below is its task's.
     env.eval("var f = () => {}; var ids = []; for (let i = 0; i < 255; i++) ids.push(setTimeout(f, 1000)); for (const id of ids) clearTimeout(id);");
@@ -281,10 +276,10 @@ WR_TEST(testAZeroDelayIntervalIsClampedPastNestingLevel5) {
 WR_TEST(testAnIntervalThatCannotBeRearmedIsDropped) {
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
-    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(ctx), squeezeMemory, "squeezeMemory", 0));
+    ctx->setGlobal("squeezeMemory", ctx->newFunction(squeezeMemory, "squeezeMemory", 0), false);
     env.eval("(() => { const big = new Array(100000).fill(0); setInterval(() => { big.length; squeezeMemory(); }, 10); })()");
     env.advance(10);
-    JS_SetMemoryLimit(env.runtime().jsRuntime(), wr::Runtime::Options().memoryLimitBytes);
+    env.runtime().setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
     CHECK_EQ(wr::EventLoop::of(ctx).liveCallbackCount(), size_t(0));
     CHECK(env.host().diagnostics.empty());

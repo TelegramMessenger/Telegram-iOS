@@ -1,6 +1,5 @@
 // ParentNode's querySelector and querySelectorAll, and Element's closest, matches and webkitMatchesSelector: DOM's
 // "scope-match a selectors string" over Selectors.h.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
 

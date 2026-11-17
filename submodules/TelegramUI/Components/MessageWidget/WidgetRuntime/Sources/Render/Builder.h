@@ -38,7 +38,10 @@
 // `<style>`.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -54,7 +57,6 @@
 #include "Sources/Runtime/Limits.h"
 #include "Sources/Support/Allocator.h"
 #include "Sources/Support/PlatformObject.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -150,8 +152,8 @@ struct RenderAttributes {
 
 /// A rendered DOM node, as RenderTree maps it (Ruling 14).
 struct RenderEntry {
-    RenderEntry(Ref<Node> node, litehtml::element::ptr element, JSRuntime* rt)
-        : node(std::move(node)), element(std::move(element)), pieces(JSAllocator<litehtml::element::ptr>(rt)) {}
+    RenderEntry(Ref<Node> node, litehtml::element::ptr element, MemoryAccount& memory)
+        : node(std::move(node)), element(std::move(element)), pieces(Allocator<litehtml::element::ptr>(memory)) {}
 
     /// An untraced, counted root (Global Constraints, "Payload rules"): released when the entry goes.
     Ref<Node> node;
@@ -186,12 +188,12 @@ struct RenderEntry {
 };
 
 using RenderNodeMap = std::unordered_map<Node*, RenderEntry, std::hash<Node*>, std::equal_to<Node*>,
-                                         JSAllocator<std::pair<Node* const, RenderEntry>>>;
+                                         Allocator<std::pair<Node* const, RenderEntry>>>;
 /// Every litehtml element and piece the build made → the DOM node it renders (a `<style>`'s sheet piece → the style).
 using RenderElementMap = std::unordered_map<const litehtml::element*, Node*, std::hash<const litehtml::element*>,
                                             std::equal_to<const litehtml::element*>,
-                                            JSAllocator<std::pair<const litehtml::element* const, Node*>>>;
-using RenderString = std::basic_string<char, std::char_traits<char>, JSAllocator<char>>;
+                                            Allocator<std::pair<const litehtml::element* const, Node*>>>;
+using RenderString = std::basic_string<char, std::char_traits<char>, Allocator<char>>;
 
 /// One build's output. RenderTree keeps the published one; a build in progress is another, swapped in only when it
 /// has succeeded. The maps and the render input go through QuickJS's allocator (Global Constraints, "Memory").

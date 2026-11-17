@@ -2,14 +2,15 @@
 // (https://html.spec.whatwg.org/#run-the-animation-frame-callbacks). When frames happen is the host's.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstddef>
 #include <cstdint>
 
-#include "quickjs.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Support/Allocator.h"
 #include "Sources/Support/Callbacks.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -47,7 +48,8 @@ private:
     /// Whether an entry has `handle`.
     bool contains(Cx* ctx, uint32_t handle);
 
-    JSRuntime* m_rt;
+    Heap* m_heap;
+    MemoryAccount* m_memory;
     /// In request order.
     Vector<Entry> m_entries;
     /// The next handle takeHandle tries.

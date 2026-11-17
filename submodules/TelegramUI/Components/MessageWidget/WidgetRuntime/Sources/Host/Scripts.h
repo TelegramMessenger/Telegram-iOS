@@ -4,7 +4,10 @@
 // executes. One per runtime, owned by HostState; it listens to the main document's mutations.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 
 #include "Sources/DOM/Document.h"
@@ -42,7 +45,7 @@ public:
     // half-notified mutation is never observed (as EventHandlerAttributes does).
     void nodeInserted(Node& node) override;
     void childrenChanged(Node& parent) override;
-    void attributeChanged(Element& element, JSAtom localName, Namespace ns) override;
+    void attributeChanged(Element& element, AtomId localName, Namespace ns) override;
 
 private:
     struct Pending {

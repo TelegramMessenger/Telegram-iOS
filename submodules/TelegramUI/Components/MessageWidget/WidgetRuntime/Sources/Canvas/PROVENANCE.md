@@ -43,7 +43,7 @@ It is owned here from the port on (V5d plan, Task 1): edit it in place. Nothing 
 11. `CanvasOp`'s `Text` keeps twidget's convention: the alignment offset `textDx` is applied before the horizontal
     `scaleX` a `maxWidth` gives.
 12. **What a context keeps is in the JS heap** (V5d final review, C2 and C3; fix-wave review, I-C). Paths
-    (`RetainedGeometry`), gradient stops, the state stack and a state's font and dash allocate through `JSAllocator`,
+    (`RetainedGeometry`), gradient stops, the state stack and a state's font and dash allocate through `Allocator`,
     so the widget's memory limit bounds them; the font and dash are immutable values a save copies by pointer. A clip
     is one link of a `ClipNode` chain that each saved state shares, at most `kMaxClipDepth` (64) deep, a clip past it
     ignored. twidget kept all of these in std containers and copied every clip path into every saved state. An op's

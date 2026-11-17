@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Namespaces.h"
 #include "Sources/DOM/Node.h"
 
@@ -15,11 +15,12 @@ class NamedNodeMap;
 /// One entry of an element's attribute list: counted references the element releases. Its Attr object is made on
 /// first request and then kept (traced); while it exists, the value lives here, not in the Attr.
 struct Attribute {
-    HeldAtom localName;
+    Atom localName;
     Namespace ns = Namespace::None;
-    HeldAtom otherNamespace;
-    HeldAtom prefix;
-    Held value;
+    Atom otherNamespace;
+    Atom prefix;
+    /// The value, in the runtime's storage (spec §6).
+    String value;
     Held node;
     /// The batch of this attribute's last counted change (Node::countsChange; limit.batch).
     uint64_t opBatch = 0;
@@ -50,21 +51,21 @@ struct KeyframeAnimationOptions;
 class Element : public Node {
 public:
     /// The atoms are borrowed; the element keeps its own references.
-    Element(Cx* ctx, Document& document, Namespace ns, JSAtom localName, JSAtom prefix, JSAtom otherNamespace);
+    Element(Cx* ctx, Document& document, Namespace ns, AtomId localName, AtomId prefix, AtomId otherNamespace);
 
     Namespace ns() const { return m_ns; }
-    JSAtom localNameAtom() const { return m_localName.atom; }
-    JSAtom prefixAtom() const { return m_prefix.atom; }
-    JSAtom otherNamespaceAtom() const { return m_otherNamespace.atom; }
+    AtomId localNameAtom() const { return m_localName.id(); }
+    AtomId prefixAtom() const { return m_prefix.id(); }
+    AtomId otherNamespaceAtom() const { return m_otherNamespace.id(); }
     bool isHTMLElement() const { return m_ns == Namespace::HTML; }
-    bool hasHTMLName(JSAtom name) const { return m_ns == Namespace::HTML && m_localName.atom == name; }
+    bool hasHTMLName(AtomId name) const { return m_ns == Namespace::HTML && m_localName.id() == name; }
 
     // The attribute list (https://dom.spec.whatwg.org/#concept-element-attributes). Views: an entry is valid until the
     // list next changes.
     size_t attributeCount() const { return m_attributes.size(); }
     const Attribute& attributeAt(size_t i) const { return m_attributes[i]; }
     /// The index of the attribute `localName` in namespace `ns` (`otherNamespace` for Other), or -1.
-    int findByNamespace(Cx* ctx, Namespace ns, JSAtom otherNamespace, JSAtom localName) const;
+    int findByNamespace(Cx* ctx, Namespace ns, AtomId otherNamespace, AtomId localName) const;
     /// DOM "get an attribute by name": the first attribute whose qualified name is `qualifiedName`, lowercased first
     /// for an HTML element in an HTML document; or -1.
     int findByQualifiedName(Cx* ctx, const String& qualifiedName) const;
@@ -72,12 +73,12 @@ public:
     int indexOfAttr(Cx* ctx, const Attr& attr) const;
     /// The value of the null-namespace attribute `localName`, as reflection and the DOM's "get an attribute value"
     /// read it.
-    std::optional<String> attributeValue(Cx* ctx, JSAtom localName) const;
-    bool hasAttributeAtom(Cx* ctx, JSAtom localName) const { return this->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, localName) >= 0; }
+    std::optional<String> attributeValue(Cx* ctx, AtomId localName) const;
+    bool hasAttributeAtom(Cx* ctx, AtomId localName) const { return this->findByNamespace(ctx, Namespace::None, kNullAtom, localName) >= 0; }
     /// DOM "set an attribute value" with no namespace and no prefix.
-    void setAttributeValue(Cx* ctx, JSAtom localName, const String& value);
+    void setAttributeValue(Cx* ctx, AtomId localName, const String& value);
     /// DOM "remove an attribute by namespace and local name" with no namespace.
-    void removeAttributeAtom(Cx* ctx, JSAtom localName);
+    void removeAttributeAtom(Cx* ctx, AtomId localName);
     /// The Attr of the entry at `index`, made on first request.
     Attr* attrAt(Cx* ctx, size_t index);
     String qualifiedNameOf(Cx* ctx, const Attribute& attribute) const;
@@ -87,7 +88,7 @@ public:
     // namespace) and bumps the document's version.
     void changeAttribute(Cx* ctx, size_t index, const String& value);
     /// The atoms are borrowed. `node`, when given, is a detached Attr that becomes the entry's.
-    void appendAttribute(Cx* ctx, Namespace ns, JSAtom otherNamespace, JSAtom prefix, JSAtom localName, const String& value, Attr* node);
+    void appendAttribute(Cx* ctx, Namespace ns, AtomId otherNamespace, AtomId prefix, AtomId localName, const String& value, Attr* node);
     /// The caller holds a Ref to the entry's Attr if it still needs it.
     void removeAttributeAt(Cx* ctx, size_t index);
     /// Replaces the entry at `index` (same namespace and local name) with the detached `attr`, prefix included. The
@@ -95,9 +96,9 @@ public:
     void replaceAttributeAt(Cx* ctx, size_t index, Attr& attr);
 
     // Element
-    std::optional<String> namespaceURI(Cx* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.atom); }
+    std::optional<String> namespaceURI(Cx* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.id()); }
     std::optional<String> prefix(Cx* ctx);
-    String localName(Cx* ctx) { return String::fromAtom(ctx, m_localName.atom); }
+    String localName(Cx* ctx) { return ctx->atomToString(m_localName.id()); }
     String tagName(Cx* ctx);
     String nodeName(Cx* ctx) override { return this->tagName(ctx); }
     String id(Cx* ctx);
@@ -191,9 +192,9 @@ private:
     String attributeNameCase(Cx* ctx, const String& name) const;
 
     Namespace m_ns;
-    HeldAtom m_localName;
-    HeldAtom m_prefix;
-    HeldAtom m_otherNamespace;
+    Atom m_localName;
+    Atom m_prefix;
+    Atom m_otherNamespace;
     Vector<Attribute> m_attributes;
     // The [SameObject] objects, made on first request: counted references, traced.
     Held m_classList;

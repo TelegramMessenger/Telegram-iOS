@@ -1,11 +1,14 @@
 // TextEncoder and TextDecoder (V5a plan, Task 3; the Encoding Standard, UTF-8 only).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -71,6 +74,6 @@ struct ByteSpan {
     const uint8_t* data = nullptr;
     size_t size = 0;
 };
-ByteSpan bufferSourceBytes(Cx* ctx, JSValueConst value, const char* what);
+ByteSpan bufferSourceBytes(Cx* ctx, const Local& value, const char* what);
 
 } // namespace wr

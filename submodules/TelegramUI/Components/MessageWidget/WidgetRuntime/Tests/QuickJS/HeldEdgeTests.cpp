@@ -5,6 +5,7 @@
 
 #include "Generated/Bindings.h"
 #include "Sources/Engine/QuickJS/QuickJSHeap.h"
+#include "Sources/Engine/QuickJS/QuickJSValues.h"
 #include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/PlatformObject.h"
 #include "Tests/DOMHarness.h"

@@ -2,7 +2,7 @@
 // without shadow roots. Iterative: a tree of any depth serializes in constant native stack.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Node.h"
 
 namespace wr {

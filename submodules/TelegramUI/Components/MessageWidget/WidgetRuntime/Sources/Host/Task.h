@@ -1,13 +1,14 @@
-// A task of the event loop: a move-only owner of its work, which lives in QuickJS's allocator so a queued task counts
-// toward the widget's memory limit (Global Constraints).
+// A task of the event loop: a move-only owner of its work, which lives in the runtime's memory account so a queued task
+// counts toward the widget's memory limit (Global Constraints).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/Memory.h"
+#include <cstddef>
 #include <new>
 #include <type_traits>
 #include <utility>
 
-#include "quickjs.h"
 #include "Sources/Support/Errors.h"
 
 namespace wr {
@@ -24,13 +25,15 @@ public:
 class Task {
 public:
     Task() = default;
-    Task(JSRuntime* rt, TaskBody* body) noexcept : m_rt(rt), m_body(body) {}
-    Task(Task&& other) noexcept : m_rt(other.m_rt), m_body(other.m_body) { other.m_body = nullptr; }
+    /// Takes over `body`, `bytes` of `account`'s memory.
+    Task(MemoryAccount& account, TaskBody* body, size_t bytes) noexcept : m_account(&account), m_body(body), m_bytes(bytes) {}
+    Task(Task&& other) noexcept : m_account(other.m_account), m_body(other.m_body), m_bytes(other.m_bytes) { other.m_body = nullptr; }
     Task& operator=(Task&& other) noexcept {
         if (this != &other) {
             this->reset();
-            m_rt = other.m_rt;
+            m_account = other.m_account;
             m_body = other.m_body;
+            m_bytes = other.m_bytes;
             other.m_body = nullptr;
         }
         return *this;
@@ -46,16 +49,17 @@ private:
     void reset() noexcept {
         if (m_body) {
             m_body->~TaskBody();
-            js_free_rt(m_rt, m_body);
+            deallocateReported(*m_account, m_body, m_bytes);
             m_body = nullptr;
         }
     }
 
-    JSRuntime* m_rt = nullptr;
+    MemoryAccount* m_account = nullptr;
     TaskBody* m_body = nullptr;
+    size_t m_bytes = 0;
 };
 
-/// A task that calls `f(ctx)`. Throws Thrown at the memory limit.
+/// A task that calls `f(ctx)`. Throws std::bad_alloc at the memory limit (the account has stopped the widget).
 template <class F>
 Task makeTask(Cx* ctx, F&& f) {
     using Fn = std::decay_t<F>;
@@ -64,18 +68,9 @@ Task makeTask(Cx* ctx, F&& f) {
         void run(Cx* ctx) override { fn(ctx); }
         Fn fn;
     };
-    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Body));
-    if (!memory) {
-        throw Thrown{};
-    }
-    Body* body;
-    try {
-        body = new (memory) Body(Fn(std::forward<F>(f)));
-    } catch (...) {
-        js_free(wr::qjs::raw(ctx), memory);
-        throw;
-    }
-    return Task(JS_GetRuntime(wr::qjs::raw(ctx)), body);
+    MemoryAccount& account = memoryOf(ctx);
+    Body* body = makeInAccount<Body>(account, Fn(std::forward<F>(f)));
+    return Task(account, body, sizeof(Body));
 }
 
 } // namespace wr

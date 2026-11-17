@@ -2,7 +2,11 @@
 // animation or transition dispatches at its owning element.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <string_view>
 
 #include "Sources/Events/Event.h"

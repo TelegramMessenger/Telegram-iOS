@@ -4,17 +4,20 @@
 // (HostState::setVisible) back in, each run as a task.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string_view>
 
 #include "Generated/Bindings.h"
 #include "Sources/Host/Profile.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 #include "Sources/Support/Callbacks.h"
 #include "Sources/Support/Promises.h"
 #include "twidget/sdk_policy.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 
@@ -140,7 +143,7 @@ private:
     void setWatching(Cx* ctx, bool on);
     /// The pending request `id`, or nullptr.
     PendingRequest* pendingRequest(int64_t id);
-    void removeRequest(JSRuntime* rt, int64_t id);
+    void removeRequest(int64_t id);
     Vector<PendingRequest> m_requests;
     Vector<HeldCallback> m_themeChanged;
     Vector<HeldCallback> m_activated;

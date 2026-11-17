@@ -14,13 +14,11 @@
 // Each phase is one task on the user interaction task source, queued by the host's call; every event is trusted.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
-#include "quickjs.h"
 #include "twidget/gesture_policy.h"
 #include "Sources/Support/PlatformObject.h"
 

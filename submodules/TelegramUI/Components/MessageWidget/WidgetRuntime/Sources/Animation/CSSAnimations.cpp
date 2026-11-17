@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/CSSAnimations.h"
 
 #include "Generated/Bindings.h"
@@ -73,7 +72,7 @@ std::optional<double> scheduledAt(Cx* ctx, Animation& animation, const Moment& m
 Ref<CSSAnimation> CSSAnimation::make(Cx* ctx, Element& owner, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
     AnimationState& state = AnimationState::of(ctx);
     Ref<CSSAnimation> made = create<CSSAnimation>(ctx, idl::kCSSAnimation, ctx, state.nextSequence());
-    made->m_owner.set(*made, owner.newRef(ctx));
+    made->m_owner.set(*made, owner.object(ctx));
     made->m_spec = spec;
     made->m_rule = std::move(rule);
     Ref<KeyframeEffect> effect = KeyframeEffect::makeForCSS(
@@ -94,13 +93,12 @@ void CSSAnimation::trace(Tracer& t) const {
 }
 
 void CSSAnimation::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_owner.clear(*this);
     Animation::dispose();
 }
 
 Element* CSSAnimation::owner() const {
-    return JS_IsUndefined(m_owner.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_owner.value));
+    return m_owner.as<Element>(this->heap());
 }
 
 void CSSAnimation::play(Cx* ctx) {
@@ -190,17 +188,17 @@ void CSSAnimation::applyStyle(Cx* ctx, const CSSAnimationSpec& spec, std::shared
 Ref<CSSTransition> CSSTransition::make(Cx* ctx, Element& owner, std::string_view property, std::string_view from,
                                        std::string_view to, const animation::CSSTransitionSpec& spec) {
     AnimationState& state = AnimationState::of(ctx);
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     Ref<CSSTransition> made = create<CSSTransition>(ctx, idl::kCSSTransition, ctx, state.nextSequence());
-    made->m_owner.set(*made, owner.newRef(ctx));
-    made->m_property = makeSharedText(rt, property);
-    made->m_to = makeSharedText(rt, to);
-    Vector<animation::Keyframe> frames{JSAllocator<animation::Keyframe>(rt)};
+    made->m_owner.set(*made, owner.object(ctx));
+    made->m_property = makeSharedText(memory, property);
+    made->m_to = makeSharedText(memory, to);
+    Vector<animation::Keyframe> frames{Allocator<animation::Keyframe>(memory)};
     for (const auto& [offset, value] : {std::make_pair(0.0, from), std::make_pair(1.0, to)}) {
-        animation::Keyframe frame(rt);
+        animation::Keyframe frame(memory);
         frame.offset = offset;
         frame.computedOffset = offset;
-        frame.values.emplace_back(made->m_property, makeSharedText(rt, value));
+        frame.values.emplace_back(made->m_property, makeSharedText(memory, value));
         frames.push_back(std::move(frame));
     }
     animation::EffectTiming timing;
@@ -220,7 +218,6 @@ void CSSTransition::trace(Tracer& t) const {
 }
 
 void CSSTransition::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_owner.clear(*this);
     Animation::dispose();
 }
@@ -276,7 +273,7 @@ void CSSTransition::afterUpdate(Cx* ctx) {
 }
 
 Element* CSSTransition::owner() const {
-    return JS_IsUndefined(m_owner.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_owner.value));
+    return m_owner.as<Element>(this->heap());
 }
 
 namespace animation {

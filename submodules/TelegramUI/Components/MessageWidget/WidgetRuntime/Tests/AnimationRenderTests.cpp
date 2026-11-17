@@ -11,7 +11,6 @@
 #include <string>
 #include <vector>
 
-#include "quickjs.h"
 #include "Sources/Render/LayerMirror.h"
 #include "Sources/Render/LayerTree.h"
 #include "Tests/JSHarness.h"

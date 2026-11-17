@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/Easing.h"
 
 #include <algorithm>
@@ -7,6 +6,11 @@
 #include <vector>
 
 #include "Sources/Animation/CSSText.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/Errors.h"
 
 namespace wr::animation {
 
@@ -109,16 +113,13 @@ std::optional<double> plainNumber(std::string_view raw) {
 
 /// JavaScript's String(number), through the engine (no script runs).
 std::string jsNumber(Cx* ctx, double v) {
-    JSValue number = JS_NewFloat64(wr::qjs::raw(ctx), v);
-    const char* text = JS_ToCString(wr::qjs::raw(ctx), number);
-    JS_FreeValue(wr::qjs::raw(ctx), number);
-    if (!text) {
-        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
+    try {
+        return ctx->toString(ctx->number(v)).utf8();
+    } catch (const Thrown&) {
+        // Only out of memory: a number's conversion runs no script.
+        ctx->takeException();
         throw std::bad_alloc();
     }
-    std::string out = text;
-    JS_FreeCString(wr::qjs::raw(ctx), text);
-    return out;
 }
 
 /// twidget's `linear_function` with the reference's bounds: 2..256 items, inputs only as percentages.
@@ -275,8 +276,8 @@ std::shared_ptr<const Easing> parseEasing(Cx* ctx, std::string_view raw) {
         return nullptr;
     }
     const std::string t = lowered(trimmed(raw));
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    std::shared_ptr<Easing> easing = std::allocate_shared<Easing>(JSAllocator<Easing>(rt), rt);
+    MemoryAccount& memory = memoryOf(ctx);
+    std::shared_ptr<Easing> easing = std::allocate_shared<Easing>(Allocator<Easing>(memory), memory);
     Easing& e = *easing;
     auto bezier = [&](double a, double b, double c, double d) {
         e.kind = Easing::Kind::Bezier;

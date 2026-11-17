@@ -1,5 +1,4 @@
 // Boot (M1b Task 14): the parse's scripts each a task in tree order, then HTML's "the end" (Ruling 9).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,8 +23,7 @@ public:
     std::string failing;
     std::optional<wr::ScriptSource> load(std::string_view url) override {
         if (url == failing) {
-            JS_ThrowRangeError(wr::qjs::raw(ctx), "invalid string length");
-            throw wr::Thrown{};
+            ctx->throwError(wr::ErrorKind::RangeError, "invalid string length");
         }
         return MapScriptLoader::load(url);
     }
@@ -257,10 +255,7 @@ WR_TEST(testABootThatHitsTheMemoryLimitStops) {
     bool threw = false;
     try {
         env = wr_test::HostEnv::booted(options, 1, [](wr_test::HostEnv& e) {
-            JSRuntime* rt = e.runtime().jsRuntime();
-            JSMemoryUsage usage;
-            JS_ComputeMemoryUsage(rt, &usage);
-            JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + 256 * 1024);
+            e.runtime().setMemoryLimitForTesting(e.runtime().memoryUsedForTesting() + 256 * 1024);
         });
     } catch (...) {
         threw = true;

@@ -3,7 +3,11 @@
 // getContext('2d') or <img>, and owned by the HostState.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -72,7 +76,7 @@ public:
     /// textWidth caches every text in a process-wide cache on iOS); 0 without a host.
     double textWidth(const HostFont& font, std::string_view utf8);
 
-    void attributeChanged(Element& element, JSAtom localName, Namespace ns) override;
+    void attributeChanged(Element& element, AtomId localName, Namespace ns) override;
 
     /// The canvases with a context, by HTMLCanvasElement::serial: what a twcanvas: source draws (V5d plan, Task 4).
     /// Shared with the contexts, each of which takes itself out when it goes (possibly after this state).
@@ -119,7 +123,7 @@ private:
     /// entry however many images stay alive (V5d fix-wave 2 review, I-1).
     size_t m_sweepAt = 256;
     /// In the JS heap, so the widget's memory limit counts it.
-    Vector<Ref<HTMLImageElement>> m_parsedImages{JSAllocator<Ref<HTMLImageElement>>(JS_GetRuntime(wr::qjs::raw(m_ctx)))};
+    Vector<Ref<HTMLImageElement>> m_parsedImages{Allocator<Ref<HTMLImageElement>>(m_ctx)};
 };
 
 } // namespace canvas

@@ -5,7 +5,7 @@
 // the widget drops it; it holds its targets.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <vector>
 
 #include "Generated/Bindings.h"
@@ -34,9 +34,9 @@ public:
     Element* target(Cx*);
     DOMRectReadOnly* contentRect(Cx*);
     /// Frozen arrays of one ResizeObserverSize (`any` in the IDL: the generator emits no FrozenArray, README.md).
-    Value borderBoxSize(Cx* ctx) { return Value::dup(ctx, m_borderBoxSize.value); }
-    Value contentBoxSize(Cx* ctx) { return Value::dup(ctx, m_contentBoxSize.value); }
-    Value devicePixelContentBoxSize(Cx* ctx) { return Value::dup(ctx, m_deviceBoxSize.value); }
+    Value borderBoxSize(Cx* ctx) { return m_borderBoxSize.get(ctx); }
+    Value contentBoxSize(Cx* ctx) { return m_contentBoxSize.get(ctx); }
+    Value devicePixelContentBoxSize(Cx* ctx) { return m_deviceBoxSize.get(ctx); }
     void trace(Tracer& t) const override;
     void dispose() override;
 
@@ -51,7 +51,7 @@ private:
 
 class ResizeObserver final : public PlatformObject {
 public:
-    explicit ResizeObserver(Cx* ctx) : m_observations(JSAllocator<Observation>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    explicit ResizeObserver(Cx* ctx) : m_observations(Allocator<Observation>(ctx)) {}
     static Ref<ResizeObserver> construct(Cx* ctx, Callback callback);
     void observe(Cx* ctx, Element* target, idl::ResizeObserverOptions options);
     void unobserve(Cx* ctx, Element* target);

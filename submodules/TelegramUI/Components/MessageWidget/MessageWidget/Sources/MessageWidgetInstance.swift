@@ -41,6 +41,9 @@ public final class MessageWidgetInstance {
     public private(set) var lastError: String?
     /// The runtime could not be created or the widget did not start: the host draws the block as code instead.
     public private(set) var failedToStart = false
+    /// The engine its core was asked to run (the app's or, in the extension, QuickJS), for the log: stop reports name it
+    /// (the replaceable-engine design's §9).
+    private(set) var engine: MessageWidgetEngineKind = .quickJS
     public var onLayoutChange: (() -> Void)?
     public var onBridge: ((BridgeCall) -> Void)?
     /// SDK v1 §5.4: each storage commit, on main at its task's end, in commit order and before that task's bridge
@@ -158,8 +161,11 @@ public final class MessageWidgetInstance {
     /// `limits`: widget-sandbox v0.3.0's counted caps, strict for every widget the app shows (compat: the stress kit's
     /// measuring runs). `cpuLimits`: its runtime limits, the product's for every widget the app shows.
     public convenience init?(source: String, theme: Theme, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), state: MessageWidgetState = .empty, startsStopped: Bool = false, pool: MessageWidgetPool = .shared, waitPolicy: MessageWidgetWaitPolicy = .standard, turn: MessageWidgetTurn = .shared, scale: CGFloat = UIScreen.main.scale, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product) {
-        let setup = WidgetCoreSetup(source: source, stoppedLabel: stoppedLabel, maxMessageLength: maxMessageLength, locale: locale, storage: storage, context: context, startsStopped: startsStopped, scale: scale, limits: limits, cpuLimits: cpuLimits)
+        // Where it runs, then on which engine (isolation first: the extension always runs QuickJS).
+        let engine = MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
+        let setup = WidgetCoreSetup(source: source, stoppedLabel: stoppedLabel, maxMessageLength: maxMessageLength, locale: locale, storage: storage, context: context, startsStopped: startsStopped, scale: scale, limits: limits, cpuLimits: cpuLimits, engine: engine)
         self.init(transport: MessageWidgetIsolation.transport(setup: setup), theme: theme, state: state, startsStopped: startsStopped, pool: pool, waitPolicy: waitPolicy, turn: turn, scale: scale)
+        self.engine = engine
     }
 
     /// The widget on `transport`; the storage commits the transport posts to its sink reach `onStorageCommit`.
@@ -667,6 +673,9 @@ public final class MessageWidgetInstance {
         case let .frozen(reason):
             if self.deadReason == nil {
                 self.deadReason = reason
+                if !self.startedStopped {
+                    MessageWidgetIsolationLog.log("widget stopped (\(self.engine.rawValue)): \(reason.prefix(200))")
+                }
                 self.updateSelectableText(nil)
                 self.frameRequested = false
                 self.viewStorage?.setDead()
@@ -677,6 +686,10 @@ public final class MessageWidgetInstance {
         case .failedToStart:
             if !self.failedToStart {
                 self.failedToStart = true
+                // The extension path logs its own failed starts (ExtensionWidgetCoreTransport).
+                if !(self.transport is ExtensionWidgetCoreTransport) {
+                    MessageWidgetIsolationLog.log("widget failed to start (\(self.engine.rawValue))")
+                }
                 changed = true
             }
         }

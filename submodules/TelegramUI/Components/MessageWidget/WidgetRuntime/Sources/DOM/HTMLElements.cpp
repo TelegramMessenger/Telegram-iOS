@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/HTMLElements.h"
 
 #include <string>
@@ -18,7 +17,7 @@ void HTMLElement::click(Cx* ctx) {
     }
     Ref<MouseEvent> event = create<MouseEvent>(ctx, idl::kMouseEvent, ctx);
     Atom atom = Atom::fromUTF8(ctx, "click");
-    event->initialize(ctx, atom.get(), true, true);
+    event->initialize(ctx, atom.id(), true, true);
     event->setComposed(true);
     if (HostState* host = HostState::find(ctx)) {
         event->setView(ctx, &host->window());
@@ -32,16 +31,16 @@ void HTMLElement::focus(Cx*) {}
 void HTMLElement::blur(Cx*) {}
 
 String HTMLDialogElement::returnValue(Cx* ctx) const {
-    return m_returnValue.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_returnValue.value));
+    return m_returnValue.isUndefined() ? String::fromUTF8(ctx, "") : ctx->toString(m_returnValue.get(ctx));
 }
 
 void HTMLDialogElement::setReturnValue(Cx* ctx, String value) {
-    m_returnValue.set(*this, value.toJS(ctx));
+    m_returnValue.set(*this, ctx->string(value));
 }
 
 void HTMLDialogElement::show(Cx* ctx) {
-    Atom open = Atom::fromUTF8(ctx, "open");
-    this->setAttributeValue(ctx, open.get(), String::fromUTF8(ctx, ""));
+    Atom openName = Atom::fromUTF8(ctx, "open");
+    this->setAttributeValue(ctx, openName.id(), String::fromUTF8(ctx, ""));
 }
 
 void HTMLDialogElement::showModal(Cx* ctx) {
@@ -52,14 +51,13 @@ void HTMLDialogElement::close(Cx* ctx, std::optional<String> returnValue) {
     if (returnValue) {
         this->setReturnValue(ctx, std::move(*returnValue));
     }
-    Atom open = Atom::fromUTF8(ctx, "open");
-    this->removeAttributeAtom(ctx, open.get());
+    Atom openName = Atom::fromUTF8(ctx, "open");
+    this->removeAttributeAtom(ctx, openName.id());
     Atom type = Atom::fromUTF8(ctx, "close");
-    fireEvent(ctx, *this, type.get());
+    fireEvent(ctx, *this, type.id());
 }
 
 void HTMLDialogElement::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_returnValue.clear(*this);
     HTMLElement::dispose();
 }
@@ -70,7 +68,7 @@ int32_t HTMLElement::tabIndex(Cx* ctx) {
 
 void HTMLElement::setTabIndex(Cx* ctx, int32_t value) {
     Atom atom = Atom::fromUTF8(ctx, "tabindex");
-    this->setAttributeValue(ctx, atom.get(), String::fromUTF8(ctx, std::to_string(value)));
+    this->setAttributeValue(ctx, atom.id(), String::fromUTF8(ctx, std::to_string(value)));
 }
 
 bool HTMLElement::hasActivationBehavior(Cx* ctx) {
@@ -91,11 +89,11 @@ void HTMLElement::legacyCanceledActivationBehavior(Cx* ctx) {
 
 void HTMLElement::saveActivation(Cx* ctx, bool checked, Element* previousRadio) {
     m_savedChecked = checked;
-    m_savedRadio.set(*this, previousRadio ? JS_DupValue(wr::qjs::raw(ctx), previousRadio->object()) : JS_UNDEFINED);
+    m_savedRadio.set(*this, previousRadio ? previousRadio->object(ctx) : ctx->undefined());
 }
 
 Element* HTMLElement::savedRadio() const {
-    return m_savedRadio.isUndefined() ? nullptr : static_cast<Element*>(payloadOfKnown(m_savedRadio.value));
+    return m_savedRadio.isUndefined() ? nullptr : m_savedRadio.as<Element>(this->heap());
 }
 
 void HTMLElement::clearActivation(Cx* ctx) {
@@ -108,7 +106,6 @@ void HTMLElement::trace(Tracer& t) const {
 }
 
 void HTMLElement::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_savedRadio.clear(*this);
     Element::dispose();
 }
@@ -118,9 +115,9 @@ DocumentFragment* HTMLTemplateElement::content(Cx* ctx) {
         Document& owner = this->nodeDocument().templateContentsOwner(ctx);
         Ref<DocumentFragment> content = owner.createDocumentFragment(ctx);
         content->setHost(ctx, *this);
-        m_content.set(*this, content.release());
+        m_content.set(*this, content->object(ctx));
     }
-    return static_cast<DocumentFragment*>(payloadOfKnown(m_content.value));
+    return m_content.as<DocumentFragment>(this->heap());
 }
 
 // The copy's contents get copies of this one's children, in the copy's template contents owner document. Queued, not
@@ -130,7 +127,7 @@ void HTMLTemplateElement::cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQue
     if (!subtree || m_content.isUndefined()) {
         return;
     }
-    auto* from = static_cast<DocumentFragment*>(payloadOfKnown(m_content.value));
+    auto* from = m_content.as<DocumentFragment>(this->heap());
     if (!from->firstChildNode()) {
         return;
     }
@@ -144,13 +141,12 @@ void HTMLTemplateElement::trace(Tracer& t) const {
 }
 
 void HTMLTemplateElement::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_content.clear(*this);
     HTMLElement::dispose();
 }
 
 String childTextContent(Cx* ctx, Node& node) {
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     for (size_t i = 0; i < node.childCount(); i++) {
         Node* child = node.childAt(i);
         if (child->type() == NodeType::Text) {
@@ -161,47 +157,47 @@ String childTextContent(Cx* ctx, Node& node) {
     return String::fromUTF16(ctx, out.data(), out.size());
 }
 
-static Document* documentIn(const Held& held) {
-    return held.isUndefined() ? nullptr : static_cast<Document*>(payloadOfKnown(held.value));
+static Document* documentIn(const PlatformObject& owner, const Held& held) {
+    return held.as<Document>(owner.heap());
 }
 
 Document* HTMLScriptElement::parserDocument() const {
-    return documentIn(m_parserDocument);
+    return documentIn(*this, m_parserDocument);
 }
 
 void HTMLScriptElement::setParserDocument(Cx* ctx, Document* document) {
-    m_parserDocument.set(*this, document ? JS_DupValue(wr::qjs::raw(ctx), document->object()) : JS_UNDEFINED);
+    m_parserDocument.set(*this, document ? document->object(ctx) : ctx->undefined());
 }
 
 Document* HTMLScriptElement::preparationTimeDocument() const {
-    return documentIn(m_preparationTimeDocument);
+    return documentIn(*this, m_preparationTimeDocument);
 }
 
 void HTMLScriptElement::setPreparationTimeDocument(Cx* ctx, Document& document) {
-    m_preparationTimeDocument.set(*this, JS_DupValue(wr::qjs::raw(ctx), document.object()));
+    m_preparationTimeDocument.set(*this, document.object(ctx));
 }
 
-void HTMLScriptElement::setNullResult(JSRuntime* rt) {
+void HTMLScriptElement::setNullResult() {
     m_source.clear(*this);
     m_sourceURL.clear(*this);
     m_result = Result::Null;
 }
 
 void HTMLScriptElement::setResult(Cx* ctx, const String& source, const String& url) {
-    m_source.set(*this, source.toJS(ctx));
-    m_sourceURL.set(*this, url.toJS(ctx));
+    m_source.set(*this, ctx->string(source));
+    m_sourceURL.set(*this, ctx->string(url));
     m_result = Result::Ready;
 }
 
 String HTMLScriptElement::resultSource(Cx* ctx) const {
-    return m_source.isUndefined() ? String() : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_source.value));
+    return m_source.isUndefined() ? String() : ctx->toString(m_source.get(ctx));
 }
 
 std::string HTMLScriptElement::resultURL(Cx* ctx) const {
     if (m_sourceURL.isUndefined()) {
         return std::string();
     }
-    String url = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_sourceURL.value));
+    String url = ctx->toString(m_sourceURL.get(ctx));
     return url.utf8();
 }
 
@@ -212,7 +208,7 @@ bool HTMLScriptElement::async(Cx* ctx) {
 
 void HTMLScriptElement::setAsync(Cx* ctx, bool value) {
     m_forceAsync = false;
-    JSAtom async = DOMState::of(ctx).name(Name::async);
+    AtomId async = DOMState::of(ctx).name(Name::async);
     if (value) {
         this->setAttributeValue(ctx, async, String::fromUTF8(ctx, ""));
     } else {
@@ -237,7 +233,6 @@ void HTMLScriptElement::trace(Tracer& t) const {
 }
 
 void HTMLScriptElement::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_parserDocument.clear(*this);
     m_preparationTimeDocument.clear(*this);
     m_source.clear(*this);

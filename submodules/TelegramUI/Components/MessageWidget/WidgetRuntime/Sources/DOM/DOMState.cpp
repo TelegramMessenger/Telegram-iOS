@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/DOMState.h"
 
 #include <utility>
@@ -91,51 +90,46 @@ bool ElementState::placeholderShown(Cx* ctx, Element& element) {
     return element.childCount() == 0;
 }
 
-DOMState::DOMState(Cx* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(wr::qjs::raw(ctx))) {
+DOMState::DOMState(Cx* ctx) : m_ctx(ctx), m_listenedTypes(memoryOf(ctx)) {
     for (size_t i = 0; i < size_t(Name::Count); i++) {
-        m_names[i] = JS_NewAtom(wr::qjs::raw(ctx), kNameStrings[i]);
+        m_names[i] = Atom::fromUTF8(ctx, kNameStrings[i]);
     }
     for (const auto& [name, iface] : kHTMLInterfaces) {
-        JSAtom a = JS_NewAtom(wr::qjs::raw(ctx), name);
-        m_htmlInterfaces[a] = iface;
-        m_heldAtoms.push_back(a);
+        Atom a = Atom::fromUTF8(ctx, name);
+        m_htmlInterfaces[a.id()] = iface;
+        m_heldAtoms.push_back(std::move(a));
     }
     for (const char* name : kKnownHTMLElements) {
-        JSAtom a = JS_NewAtom(wr::qjs::raw(ctx), name);
-        m_knownHTML[a] = true;
-        m_heldAtoms.push_back(a);
+        Atom a = Atom::fromUTF8(ctx, name);
+        m_knownHTML[a.id()] = true;
+        m_heldAtoms.push_back(std::move(a));
     }
     static const char* const kVoidElements[] = {"area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img",
                                                  "input", "keygen", "link", "meta", "param", "source", "track", "wbr"};
     static const char* const kRawTextElements[] = {"style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext"};
     for (const char* name : kVoidElements) {
-        JSAtom atom = JS_NewAtom(wr::qjs::raw(ctx), name);
-        m_heldAtoms.push_back(atom);
-        m_voidElements.insert(atom);
+        Atom atom = Atom::fromUTF8(ctx, name);
+        m_voidElements.insert(atom.id());
+        m_heldAtoms.push_back(std::move(atom));
     }
     for (const char* name : kRawTextElements) {
-        JSAtom atom = JS_NewAtom(wr::qjs::raw(ctx), name);
-        m_heldAtoms.push_back(atom);
-        m_rawTextElements.insert(atom);
+        Atom atom = Atom::fromUTF8(ctx, name);
+        m_rawTextElements.insert(atom.id());
+        m_heldAtoms.push_back(std::move(atom));
     }
 }
 
 DOMState::~DOMState() {
     m_documentValue.clear(Runtime::from(m_ctx).heap());
-    for (JSAtom a : m_names) {
-        JS_FreeAtom(wr::qjs::raw(m_ctx), a);
-    }
-    for (JSAtom a : m_heldAtoms) {
-        JS_FreeAtom(wr::qjs::raw(m_ctx), a);
-    }
+    // The atoms go with the members.
 }
 
-int DOMState::htmlInterface(JSAtom localName) const {
+int DOMState::htmlInterface(AtomId localName) const {
     auto it = m_htmlInterfaces.find(localName);
     return it == m_htmlInterfaces.end() ? -1 : int(it->second);
 }
 
-bool DOMState::isKnownHTMLElement(JSAtom localName) const {
+bool DOMState::isKnownHTMLElement(AtomId localName) const {
     return m_knownHTML.count(localName) != 0;
 }
 
@@ -147,7 +141,7 @@ Document& DOMState::document() const {
 }
 
 void DOMState::setDocument(Cx* ctx, Document& document) {
-    m_documentValue.set(Runtime::from(ctx).heap(), JS_DupValue(wr::qjs::raw(ctx), document.object()));
+    m_documentValue.set(Runtime::from(ctx).heap(), document.object(ctx));
     m_document = &document;
 }
 

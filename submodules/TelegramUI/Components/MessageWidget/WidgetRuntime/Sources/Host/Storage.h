@@ -3,7 +3,7 @@
 // (Host::storageArea) and gets it back at the end of a task that changed it (Host::storageCommit; Window::commitStorage).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,7 +41,7 @@ public:
     void commitIfChanged(Cx* ctx);
 
 private:
-    using Text = std::basic_string<char, std::char_traits<char>, JSAllocator<char>>;
+    using Text = std::basic_string<char, std::char_traits<char>, Allocator<char>>;
     struct Entry {
         Text key;
         Text value;

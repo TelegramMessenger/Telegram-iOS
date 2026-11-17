@@ -1,8 +1,10 @@
 // atob and btoa (V5a plan, Task 2; HTML §8.3 "Base64 utility methods").
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 

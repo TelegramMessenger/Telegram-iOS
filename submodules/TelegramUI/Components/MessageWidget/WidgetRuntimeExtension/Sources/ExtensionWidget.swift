@@ -90,7 +90,10 @@ final class ExtensionWidget {
         self.core = MessageWidgetCore(source: setup.source, stoppedLabel: setup.stoppedLabel, maxMessageLength: setup.maxMessageLength, locale: setup.locale,
                                       storage: setup.storage, context: setup.context, startsStopped: setup.startsStopped, commitSink: self.commits,
                                       timers: self.wakes, scale: setup.scale, limits: setup.limits, cpuLimits: setup.cpuLimits,
-                                      cpuClock: .uptime, pinnedPageClock: setup.pinnedPageClock)
+                                      cpuClock: .uptime, pinnedPageClock: setup.pinnedPageClock,
+                                      // The extension always runs QuickJS (spec D3; its CPU clocks read 0 on a device, which
+                                      // JSC's time limit reads), whatever the setup says.
+                                      engine: .quickJS)
         self.core.onPublish = { [weak self] session, rects in
             self?.encode(session, rects: rects)
         }

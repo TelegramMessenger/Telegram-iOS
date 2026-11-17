@@ -1,7 +1,6 @@
 // The HTML standard's Document members (https://html.spec.whatwg.org/#dom-tree-accessors). Every element in the HTML
 // namespace is an HTMLElement (createElementNode).
 // Not in M1a: the SVG document's title (a document whose element is an SVG svg element).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Generated/Bindings.h"
 #include "Sources/Host/HostState.h"
 #include "Sources/DOM/DOM.h"
@@ -15,7 +14,7 @@ static Element* htmlElementOf(Document& document, Cx* ctx) {
 }
 
 /// The first child of `parent` that is an HTML element named `a` or `b`.
-static Element* firstHTMLChild(Cx* ctx, Element* parent, JSAtom a, JSAtom b) {
+static Element* firstHTMLChild(Cx* ctx, Element* parent, AtomId a, AtomId b) {
     if (!parent) {
         return nullptr;
     }
@@ -29,7 +28,7 @@ static Element* firstHTMLChild(Cx* ctx, Element* parent, JSAtom a, JSAtom b) {
 }
 
 HTMLElement* Document::head(Cx* ctx) {
-    JSAtom head = DOMState::of(ctx).name(Name::head);
+    AtomId head = DOMState::of(ctx).name(Name::head);
     return static_cast<HTMLElement*>(firstHTMLChild(ctx, htmlElementOf(*this, ctx), head, head));
 }
 
@@ -73,7 +72,7 @@ void Document::setBody(Cx* ctx, OrNull<HTMLElement> value) {
 
 /// "the title element": the first HTML title element in tree order.
 static Element* titleElement(Document& document, Cx* ctx) {
-    JSAtom title = DOMState::of(ctx).name(Name::title);
+    AtomId title = DOMState::of(ctx).name(Name::title);
     for (Node* n = document.nextInTreeOrder(&document); n; n = n->nextInTreeOrder(&document)) {
         if (n->isElement() && static_cast<Element*>(n)->hasHTMLName(title)) {
             return static_cast<Element*>(n);
@@ -88,7 +87,7 @@ String Document::title(Cx* ctx) {
         return String();
     }
     // The title element's child text content: its Text children's data only.
-    Vector<char16_t> text{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> text{Allocator<char16_t>(ctx)};
     for (size_t i = 0; i < element->childCount(); i++) {
         Node* c = element->childAt(i);
         if (c->type() == NodeType::Text) {
@@ -114,7 +113,7 @@ void Document::setTitle(Cx* ctx, String value) {
         if (!head) {
             return;
         }
-        element = createElementNode(ctx, *this, Namespace::HTML, DOMState::of(ctx).name(Name::title), JS_ATOM_NULL, JS_ATOM_NULL);
+        element = createElementNode(ctx, *this, Namespace::HTML, DOMState::of(ctx).name(Name::title), kNullAtom, kNullAtom);
         preInsert(ctx, *element, *head, nullptr);
     }
     stringReplaceAll(ctx, value, *element);

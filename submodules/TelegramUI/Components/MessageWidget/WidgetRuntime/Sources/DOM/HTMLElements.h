@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <string>
 
 #include "Sources/DOM/Element.h"
@@ -121,7 +121,7 @@ public:
     Document* preparationTimeDocument() const;
     void setPreparationTimeDocument(Cx* ctx, Document& document);
     Result result() const { return m_result; }
-    void setNullResult(JSRuntime* rt);
+    void setNullResult();
     void setResult(Cx* ctx, const String& source, const String& url);
     String resultSource(Cx* ctx) const;
     /// The result's URL, converted to UTF-8.

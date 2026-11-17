@@ -2,8 +2,7 @@
 // (Sources/Host/CSSSupports.h). Hand-built, as Intl is: the generator skips WebIDL namespaces.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
-#include "quickjs.h"
+#include "Sources/Engine/Cx.h"
 
 namespace wr {
 

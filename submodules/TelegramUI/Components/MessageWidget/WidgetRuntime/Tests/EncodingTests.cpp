@@ -1,6 +1,5 @@
 // TextEncoder and TextDecoder (V5a plan, Task 3; the Encoding Standard, UTF-8 only): encode and encodeInto, decode with
 // the standard's error handling (one U+FFFD per maximal subpart, or a TypeError when fatal), the BOM, and streaming.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 
 #include "Tests/HostHarness.h"
@@ -94,5 +93,5 @@ WR_TEST(testADetachedBufferLeavesNoPendingException) {
     HostEnv env;
     CHECK_EQ(env.eval("const gone = new ArrayBuffer(4); gone.transfer(); JSON.stringify([new TextDecoder().decode(gone), new Blob([gone]).size])"),
              std::string("[\"\",0]"));
-    CHECK(!JS_HasException(wr::qjs::raw(env.ctx())));
+    CHECK(!env.ctx()->hasException());
 }

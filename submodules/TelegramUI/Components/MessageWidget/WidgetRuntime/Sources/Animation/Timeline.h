@@ -2,10 +2,13 @@
 // is the frame's timestamp (AnimationState::documentTime), never a clock: it moves only in the update step.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <optional>
 
-#include "Sources/Support/Bindings.h"
 
 namespace wr {
 

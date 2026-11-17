@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Mutation.h"
 
 #include "Generated/Bindings.h"
@@ -120,7 +119,7 @@ Node& preInsert(Cx* ctx, Node& node, Node& parent, Node* child) {
 
 /// Refs to `parent`'s children, in tree order.
 static Vector<Ref<Node>> childrenOf(Cx* ctx, Node& parent) {
-    Vector<Ref<Node>> children{JSAllocator<Ref<Node>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<Ref<Node>> children{Allocator<Ref<Node>>(ctx)};
     children.reserve(parent.childCount());
     for (size_t i = 0; i < parent.childCount(); i++) {
         children.push_back(Ref<Node>::retain(ctx, parent.childAt(i)));
@@ -146,7 +145,7 @@ static void removeAllChildNodes(Cx* ctx, Node& parent, Vector<Ref<Node>>& childr
 }
 
 void insertNode(Cx* ctx, Node& node, Node& parent, Node* child, bool suppressObservers) {
-    Vector<Ref<Node>> nodes{JSAllocator<Ref<Node>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<Ref<Node>> nodes{Allocator<Ref<Node>>(ctx)};
     if (node.type() == NodeType::DocumentFragment) {
         nodes = childrenOf(ctx, node);
         if (nodes.empty()) {
@@ -271,7 +270,7 @@ Node& preRemove(Cx* ctx, Node& child, Node& parent) {
 }
 
 Ref<Node> convertNodesIntoNode(Cx* ctx, std::vector<std::variant<Node*, String>>& nodes, Document& document) {
-    Vector<Ref<Node>> converted{JSAllocator<Ref<Node>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<Ref<Node>> converted{Allocator<Ref<Node>>(ctx)};
     converted.reserve(nodes.size());
     for (auto& item : nodes) {
         if (Node** node = std::get_if<Node*>(&item)) {
@@ -320,7 +319,7 @@ static void cloneDescendants(Cx* ctx, Node& root, Node& rootCopy, Document& chil
 
 Ref<Node> cloneNodeInto(Cx* ctx, Node& node, Document& document, bool subtree) {
     Ref<Node> copy = node.cloneShallow(ctx, document);
-    CloneQueue pending{JSAllocator<CloneQueue::value_type>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    CloneQueue pending{Allocator<CloneQueue::value_type>(ctx)};
     node.cloneSteps(ctx, *copy, subtree, pending);
     if (!subtree) {
         return copy;
@@ -339,7 +338,7 @@ Ref<Node> cloneNodeInto(Cx* ctx, Node& node, Document& document, bool subtree) {
 }
 
 void appendCodeUnits(Vector<char16_t>& out, const String& data) {
-    JSStringView v = data.view();
+    StringView v = data.view();
     if (v.latin1) {
         out.insert(out.end(), v.latin1, v.latin1 + v.length);
     } else if (v.utf16) {
@@ -348,7 +347,7 @@ void appendCodeUnits(Vector<char16_t>& out, const String& data) {
 }
 
 String descendantTextContent(Cx* ctx, Node& node) {
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     for (Node* n = node.nextInTreeOrder(&node); n; n = n->nextInTreeOrder(&node)) {
         if (n->type() == NodeType::Text) {
             appendCodeUnits(out, static_cast<CharacterData*>(n)->dataString(ctx));

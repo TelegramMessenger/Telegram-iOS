@@ -828,11 +828,37 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   state. A widget keeps the commit sink it was made with, so a recycled node cannot store its areas under the next
   message; the sink is per stable id and follows the message's id, because a sent or forwarded message renders under
   its local id first and its widget keeps running when the cloud id replaces it.
-- **The runtime is `WidgetRuntime`**: a C++ DOM built into our QuickJS fork (nodes are QuickJS objects, bindings
+- **The runtime is `WidgetRuntime`**: a C++ DOM over a JavaScript engine (nodes are the engine's objects, bindings
   generated from WebIDL by `build-system/WidgetIDL`), parsed by our gumbo fork (`third-party/gumbo`, changes 1–13),
   rendered by feeding litehtml the DOM and published as a `LayerTree`, plain data that outlives its document and the
   runtime. `MessageWidgetCore` drives it inside the widget's tasks. What SDK v1 still needs (the release checks, V6)
   is in the client spec's milestones. Its sharpest facts:
+  - **The engine is replaceable, and QuickJS stays in its backend.** The runtime reaches its engine only through the
+    engine layer, `WidgetRuntime/Sources/Engine/` (`Cx` and the value API, `Value`/`Local`/`Held`/`Root`, the
+    `MemoryAccount`, the runtime's own `String` and name table, `EngineHooks`); our QuickJS fork is the backend every
+    widget runs on, `Sources/Engine/QuickJS/` (Bazel: `WidgetRuntimeQuickJS`, the only target that depends on
+    quickjs-ng), and JavaScriptCore the second, `Sources/Engine/JSC/`, compiled into every build Make.py makes,
+    the uploaded ones too (`--define=wr_engine_jsc=1`: JSC ships, the user's decision of 2026-11-17;
+    `build-system/Make/JSCImportCheck.py` keeps its private imports weak and the debug-only one out of release builds),
+    each by `EngineKind` (`Engines.cpp`); its differences are `WidgetRuntime/Tests/JSC/Expectations.md`. **Which engine a widget
+    runs** (`MessageWidgetEngine`, any thread): in the app, JSC by default (the user, 2026-11-17), QuickJS when the app
+    configuration's `ios_widgets_engine` is `quickjs` for any live account (the server's override, so a rollback takes
+    effect; `jsc`, absent or unknown is the default) or Debug Settings ▸ "Widget engine" says QuickJS, and nothing else
+    changes it (the user): a widget on JSC where JSC cannot run (`WRSession.jscAvailable`: its private functions missing;
+    every iOS from 15.0 has them) fails to start, never runs QuickJS instead. Isolation decides first:
+    the extension always runs QuickJS (`ExtensionWidget` passes it whatever the setup says). The registry's key holds
+    the engine with the placement, so a flip re-boots each widget in the app once on the new engine and leaves those in
+    the extension alone; the bubble lays out again when its last pass's engine is not the current one (`laidOutEngine`).
+    `WidgetCoreSetup.engine` carries it to the core and `WRSession`'s `engine:`; a widget's stop and an in-app widget's
+    failed start reach the isolation log with it. Each account's vote comes from the one builder its tests use too
+    (`MessageWidgetAppConfiguration.Switches(lookup:)`). Tests: `EngineTests`, `WRSessionJSCTests` (every session case on
+    JSC, rejection tracking and a collection's lifetime among them) and the matrix, all manual:
+    `WidgetRuntimeIOS:WidgetRuntimeIOSTests_iOS<version>` for each installed iOS from 18.6,
+    `MessageWidget:MessageWidgetCorpusTests_JSC` (the corpus check on JSC, iOS 27.0: `WR_TEST_ENGINE=jsc`, budgets
+    printed, D12) and `MessageWidgetCorpusBootTests_JSC_iOS<version>` (its boot on the others). `build-system/Make/QuickJSImportCheck.py` fails, on every `Make.py build` and `test`,
+    any file under `MessageWidget/` outside `Sources/Engine/QuickJS/` and `Tests/QuickJS/` that includes QuickJS or
+    names its API (`JS_*`, `JSValue`, `qjs::`, …), with no allowlist; JavaScriptCore is held to `Sources/Engine/JSC/`
+    the same way. New runtime code and tests use `Cx`; the runtime record's "The engine layer" has the rest.
   - **gumbo's reconstruction re-clones attribute values**, so parse memory is bounded by attribute *bytes* (8 MiB);
     counting attributes alone lets a 256 KB document peak at 486 MB.
   - **A stop is final.** A CPU or layout-query stop, a count cap, out-of-memory or an internal failure latches the

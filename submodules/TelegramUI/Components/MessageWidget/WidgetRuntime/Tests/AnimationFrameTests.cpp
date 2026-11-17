@@ -1,5 +1,4 @@
 // Animation frames and page visibility (M1b plan, Task 11).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <string>
 
@@ -22,13 +21,10 @@ struct AnimationFramesTestAccess {
 namespace {
 
 /// globalThis.setNextFrameHandle(h): the handle the next requestAnimationFrame tries first, from inside a callback.
-JSValue setNextFrameHandle(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
-    uint32_t handle = 0;
-    if (JS_ToUint32(wr::qjs::raw(ctx), &handle, argv[0]) < 0) {
-        return JS_EXCEPTION;
-    }
+wr::Local setNextFrameHandle(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
+    const uint32_t handle = uint32_t(ctx->toInt64(args[0]));
     wr::AnimationFramesTestAccess::setNextHandle(wr::EventLoop::of(ctx).animationFrames(), handle);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 } // namespace
@@ -139,24 +135,24 @@ WR_TEST(testVisibilityChange) {
 // captured; a callback that waits holds it.
 WR_TEST(testFrameCallbacksReleaseWhatTheyHold) {
     wr_test::HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JS_RunGC(rt);
+    wr::Cx* gcCx = env.runtime().context();
+    gcCx->collectGarbage();
     size_t before = env.runtime().liveObjects();
     const char* tree = "const keep = document.createElement('div'); for (let i = 0; i < 100; i++) keep.appendChild(document.createElement('p'));";
     env.eval(std::string("(() => { ") + tree + " cancelAnimationFrame(requestAnimationFrame(() => keep.remove())); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " requestAnimationFrame(() => { keep.id = 'x'; }); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.frame(16);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " let b; requestAnimationFrame(() => cancelAnimationFrame(b)); b = requestAnimationFrame(() => { keep.id = 'y'; }); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.frame(16);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     CHECK_EQ(wr::EventLoop::of(env.ctx()).liveCallbackCount(), size_t(0));
 }
@@ -183,7 +179,7 @@ WR_TEST(testHandlesWrapPastUint32MaxAndSkipThoseInUse) {
 WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
-    env.runtime().setGlobal("setNextFrameHandle", JS_NewCFunction(wr::qjs::raw(ctx), setNextFrameHandle, "setNextFrameHandle", 1));
+    ctx->setGlobal("setNextFrameHandle", ctx->newFunction(setNextFrameHandle, "setNextFrameHandle", 1), false);
     env.eval("var log = [], b, c; setNextFrameHandle(10);"
              "var a = requestAnimationFrame(() => { log.push('a'); cancelAnimationFrame(b); setNextFrameHandle(b); c = requestAnimationFrame(() => log.push('c')); });"
              "b = requestAnimationFrame(() => log.push('b'));");
@@ -209,7 +205,7 @@ WR_TEST(testSetVisibleNeverThrowsToTheHost) {
         threw = true;
     }
     CHECK(!threw);
-    CHECK(!JS_HasException(wr::qjs::raw(ctx)));
+    CHECK(!ctx->hasException());
     CHECK(env.step() == wr::StepResult::Stopped);
     CHECK(!wr::DOMState::of(ctx).document().isHidden());
 }

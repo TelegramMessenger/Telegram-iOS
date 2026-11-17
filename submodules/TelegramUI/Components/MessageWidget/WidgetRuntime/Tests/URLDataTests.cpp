@@ -2,7 +2,6 @@
 // toascii.json case through new URL("https://" + input + "/x") and the host and hostname setters, compared with
 // url-data-expected-failures.txt. A failure not in the list fails the test, and so does a listed case that passes: the
 // list only shrinks, and what it holds is the parser's work list.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -57,9 +56,7 @@ std::set<std::string> failuresOf(const char* file, const char* script) {
     const std::string text = dataFile(file);
     CHECK(!text.empty());
     wr::Cx* ctx = env.ctx();
-    JSValue global = JS_GetGlobalObject(wr::qjs::raw(ctx));
-    JS_SetPropertyStr(wr::qjs::raw(ctx), global, "wptData", JS_NewStringLen(wr::qjs::raw(ctx), text.data(), text.size()));
-    JS_FreeValue(wr::qjs::raw(ctx), global);
+    ctx->set(ctx->globalObject(), "wptData", ctx->string(wr::String::fromUTF8(ctx, text)));
     const std::string result = env.eval(script);
     std::set<std::string> out;
     std::istringstream lines(result);

@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/IntersectionObserver.h"
 
 #include <algorithm>
@@ -80,19 +79,19 @@ bool isInclusiveAncestor(const Node* ancestor, const Node* node) {
 // MARK: IntersectionObserverEntry
 
 DOMRectReadOnly* IntersectionObserverEntry::rootBounds(Cx*) {
-    return m_rootBounds.isUndefined() ? nullptr : static_cast<DOMRectReadOnly*>(payloadOfKnown(m_rootBounds.value));
+    return m_rootBounds.isUndefined() ? nullptr : m_rootBounds.as<DOMRectReadOnly>(this->heap());
 }
 
 DOMRectReadOnly* IntersectionObserverEntry::boundingClientRect(Cx*) {
-    return static_cast<DOMRectReadOnly*>(payloadOfKnown(m_boundingClientRect.value));
+    return m_boundingClientRect.as<DOMRectReadOnly>(this->heap());
 }
 
 DOMRectReadOnly* IntersectionObserverEntry::intersectionRect(Cx*) {
-    return static_cast<DOMRectReadOnly*>(payloadOfKnown(m_intersectionRect.value));
+    return m_intersectionRect.as<DOMRectReadOnly>(this->heap());
 }
 
 Element* IntersectionObserverEntry::target(Cx*) {
-    return static_cast<Element*>(payloadOfKnown(m_target.value));
+    return m_target.as<Element>(this->heap());
 }
 
 void IntersectionObserverEntry::trace(Tracer& t) const {
@@ -103,7 +102,6 @@ void IntersectionObserverEntry::trace(Tracer& t) const {
 }
 
 void IntersectionObserverEntry::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_rootBounds.clear(*this);
     m_boundingClientRect.clear(*this);
     m_intersectionRect.clear(*this);
@@ -113,8 +111,8 @@ void IntersectionObserverEntry::dispose() {
 // MARK: IntersectionObserver
 
 IntersectionObserver::IntersectionObserver(Cx* ctx)
-    : m_thresholds(JSAllocator<double>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_observations(JSAllocator<Observation>(JS_GetRuntime(wr::qjs::raw(ctx)))),
-      m_queue(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    : m_thresholds(Allocator<double>(ctx)), m_observations(Allocator<Observation>(ctx)),
+      m_queue(Allocator<Held>(ctx)) {}
 
 Ref<IntersectionObserver> IntersectionObserver::construct(Cx* ctx, Callback callback, idl::IntersectionObserverInit options) {
     // rootMargin: one to four tokens, CSS margin order. Nothing longer than kMaxRootMarginBytes is one (the V3b
@@ -158,13 +156,10 @@ Ref<IntersectionObserver> IntersectionObserver::construct(Cx* ctx, Callback call
 
     // threshold: a number or an array of numbers (WebIDL's (double or sequence<double>), converted here), each checked
     // as it is converted: not a finite number is a TypeError (a restricted double), outside [0, 1] a RangeError.
-    Vector<double> thresholds{JSAllocator<double>(JS_GetRuntime(wr::qjs::raw(ctx)))};
-    JSValueConst thresholdValue = options.threshold ? options.threshold->get() : JS_UNDEFINED;
-    auto toNumber = [&](JSValueConst v) {
-        double d = 0;
-        if (JS_ToFloat64(wr::qjs::raw(ctx), &d, v) < 0) {
-            throw Thrown{};
-        }
+    Vector<double> thresholds{Allocator<double>(ctx)};
+    const Local thresholdValue = options.threshold ? Local(*options.threshold) : ctx->undefined();
+    auto toNumber = [&](const Local& v) {
+        const double d = ctx->toNumber(v);
         if (!std::isfinite(d)) {
             throw TypeError{"Threshold values must be finite numbers."};
         }
@@ -173,23 +168,12 @@ Ref<IntersectionObserver> IntersectionObserver::construct(Cx* ctx, Callback call
         }
         return d;
     };
-    if (JS_IsUndefined(thresholdValue)) {
+    if (ctx->isUndefined(thresholdValue)) {
         thresholds.push_back(0);
-    } else if (JS_IsArray(thresholdValue)) {
-        Value lengthValue = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), thresholdValue, "length"));
-        if (JS_IsException(lengthValue.get())) {
-            throw Thrown{};
-        }
-        double length = 0;
-        if (JS_ToFloat64(wr::qjs::raw(ctx), &length, lengthValue.get()) < 0) {
-            throw Thrown{};
-        }
+    } else if (ctx->isArray(thresholdValue)) {
+        const double length = ctx->toNumber(ctx->get(thresholdValue, "length"));
         for (uint32_t i = 0; double(i) < length; i++) {
-            Value item = Value::adopt(ctx, JS_GetPropertyUint32(wr::qjs::raw(ctx), thresholdValue, i));
-            if (JS_IsException(item.get())) {
-                throw Thrown{};
-            }
-            thresholds.push_back(toNumber(item.get()));
+            thresholds.push_back(toNumber(ctx->get(thresholdValue, i)));
         }
     } else {
         thresholds.push_back(toNumber(thresholdValue));
@@ -200,9 +184,9 @@ Ref<IntersectionObserver> IntersectionObserver::construct(Cx* ctx, Callback call
     std::sort(thresholds.begin(), thresholds.end());
 
     Ref<IntersectionObserver> observer = create<IntersectionObserver>(ctx, idl::kIntersectionObserver, ctx);
-    observer->m_callback.set(*observer, JS_DupValue(wr::qjs::raw(ctx), callback.get()));
+    observer->m_callback.set(*observer, callback);
     if (Element* root = options.root) {
-        observer->m_root.set(*observer, root->newRef(ctx));
+        observer->m_root.set(*observer, root->object(ctx));
     }
     observer->m_margin = parsed;
     observer->m_thresholds.assign(thresholds.begin(), thresholds.end());
@@ -210,7 +194,7 @@ Ref<IntersectionObserver> IntersectionObserver::construct(Cx* ctx, Callback call
 }
 
 Element* IntersectionObserver::root(Cx*) {
-    return m_root.isUndefined() ? nullptr : static_cast<Element*>(payloadOfKnown(m_root.value));
+    return m_root.isUndefined() ? nullptr : m_root.as<Element>(this->heap());
 }
 
 String IntersectionObserver::rootMargin(Cx* ctx) {
@@ -226,34 +210,25 @@ String IntersectionObserver::rootMargin(Cx* ctx) {
 
 Value IntersectionObserver::thresholds(Cx* ctx) {
     if (m_thresholdsArray.isUndefined()) {
-        JSValue array = JS_NewArray(wr::qjs::raw(ctx));
-        if (JS_IsException(array)) {
-            throw Thrown{};
-        }
+        Local array = ctx->newArray();
         for (size_t i = 0; i < m_thresholds.size(); i++) {
-            if (JS_SetPropertyUint32(wr::qjs::raw(ctx), array, uint32_t(i), JS_NewFloat64(wr::qjs::raw(ctx), m_thresholds[i])) < 0) {
-                JS_FreeValue(wr::qjs::raw(ctx), array);
-                throw Thrown{};
-            }
+            ctx->set(array, uint32_t(i), ctx->number(m_thresholds[i]));
         }
-        if (JS_FreezeObject(wr::qjs::raw(ctx), array) < 0) {
-            JS_FreeValue(wr::qjs::raw(ctx), array);
-            throw Thrown{};
-        }
-        m_thresholdsArray.set(*this, array);
+        ctx->freeze(array);
+        m_thresholdsArray.set(*this, std::move(array));
     }
-    return Value::dup(ctx, m_thresholdsArray.value);
+    return m_thresholdsArray.get(ctx);
 }
 
 void IntersectionObserver::observe(Cx* ctx, Element* target) {
     for (const Observation& observation : m_observations) {
-        if (payloadOfKnown(observation.target.value) == target) {
+        if (observation.target.as<Element>(this->heap()) == target) {
             return;
         }
     }
     const bool wasEmpty = m_observations.empty();
     Observation observation;
-    observation.target.value = target->newRef(ctx);
+    observation.target.set(*this, target->object(ctx));
     m_observations.push_back(observation);
     if (wasEmpty) {
         HostState::of(ctx).window().holdObserver(ctx, *this);
@@ -262,7 +237,7 @@ void IntersectionObserver::observe(Cx* ctx, Element* target) {
 
 void IntersectionObserver::unobserve(Cx* ctx, Element* target) {
     for (size_t i = 0; i < m_observations.size(); i++) {
-        if (payloadOfKnown(m_observations[i].target.value) == target) {
+        if (m_observations[i].target.as<Element>(this->heap()) == target) {
             m_observations[i].target.clear(*this);
             m_observations.erase(m_observations.begin() + ptrdiff_t(i));
             if (m_observations.empty()) {
@@ -285,23 +260,19 @@ void IntersectionObserver::disconnect(Cx* ctx) {
 }
 
 Value IntersectionObserver::queuedArray(Cx* ctx) {
-    JSValue array = JS_NewArray(wr::qjs::raw(ctx));
-    if (JS_IsException(array)) {
-        throw Thrown{};
-    }
-    Value held = Value::adopt(ctx, array);
+    Local held = ctx->newArray();
     uint32_t index = 0;
-    for (Held& entry : m_queue) {
-        // The array takes the queue's reference.
-        JSValue value = entry.value;
-        entry.value = JS_UNDEFINED;
-        if (JS_SetPropertyUint32(wr::qjs::raw(ctx), held.get(), index++, value) < 0) {
-            for (Held& rest : m_queue) {
-                rest.clear(*this);
-            }
-            m_queue.clear();
-            throw Thrown{};
+    try {
+        for (Held& entry : m_queue) {
+            ctx->set(held, index++, entry.get(ctx));
+            entry.clear(*this);
         }
+    } catch (...) {
+        for (Held& rest : m_queue) {
+            rest.clear(*this);
+        }
+        m_queue.clear();
+        throw;
     }
     m_queue.clear();
     return held;
@@ -332,7 +303,7 @@ bool IntersectionObserver::update(Cx* ctx, const RenderTree& render, double time
     }
     bool queued = false;
     for (Observation& observation : m_observations) {
-        Element& target = *static_cast<Element*>(payloadOfKnown(observation.target.value));
+        Element& target = *observation.target.as<Element>(this->heap());
         std::optional<RenderBox> targetRect = render.visualBorderBox(target);
         bool isIntersecting = false;
         RenderBox intersection;
@@ -370,14 +341,16 @@ bool IntersectionObserver::update(Cx* ctx, const RenderTree& render, double time
         Ref<IntersectionObserverEntry> entry = create<IntersectionObserverEntry>(ctx, idl::kIntersectionObserverEntry);
         entry->m_time = time;
         if (rootRect) {
-            entry->m_rootBounds.set(*entry, DOMRectReadOnly::make(ctx, rootBounds).release());
+            entry->m_rootBounds.set(*entry, DOMRectReadOnly::make(ctx, rootBounds)->object(ctx));
         }
-        entry->m_boundingClientRect.set(*entry, DOMRectReadOnly::make(ctx, targetRect.value_or(RenderBox{})).release());
-        entry->m_intersectionRect.set(*entry, DOMRectReadOnly::make(ctx, intersection).release());
-        entry->m_target.set(*entry, target.newRef(ctx));
+        entry->m_boundingClientRect.set(*entry, DOMRectReadOnly::make(ctx, targetRect.value_or(RenderBox{}))->object(ctx));
+        entry->m_intersectionRect.set(*entry, DOMRectReadOnly::make(ctx, intersection)->object(ctx));
+        entry->m_target.set(*entry, target.object(ctx));
         entry->m_isIntersecting = isIntersecting;
         entry->m_ratio = ratio;
-        m_queue.push_back(Held{entry.release()});
+        // The slot first (it can fail at the memory limit), then the reference.
+        m_queue.emplace_back();
+        m_queue.back().set(*this, entry->object(ctx));
         queued = true;
     }
     return queued;
@@ -388,10 +361,10 @@ void IntersectionObserver::notify(Cx* ctx) {
         return;
     }
     Value entries = this->queuedArray(ctx);
-    Value callback = Value::dup(ctx, m_callback.value);
-    Value self = Value::adopt(ctx, this->newRef(ctx));
-    JSValueConst argv[2] = {entries.get(), self.get()};
-    invokeWithReport(ctx, callback.get(), self.get(), 2, argv);
+    Local callback = m_callback.get(ctx);
+    Local self = this->object(ctx);
+    Local argv[2] = {Local(std::move(entries)), self};
+    invokeWithReport(ctx, callback, self, argv);
 }
 
 void IntersectionObserver::trace(Tracer& t) const {
@@ -407,7 +380,6 @@ void IntersectionObserver::trace(Tracer& t) const {
 }
 
 void IntersectionObserver::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_callback.clear(*this);
     m_root.clear(*this);
     m_thresholdsArray.clear(*this);

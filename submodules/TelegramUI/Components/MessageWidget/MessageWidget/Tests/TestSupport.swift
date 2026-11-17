@@ -72,13 +72,15 @@ class MessageWidgetTestCase: XCTestCase {
 
     /// Runs main's run loop until `condition` holds, for at most `timeout` seconds; whether it held.
     @discardableResult
-    func pump(until condition: () -> Bool, timeout: TimeInterval = 10.0) -> Bool {
+    /// `interval`: between checks. A check that evaluates script is a step its JS quota charges, so a test under a tiny
+    /// quota polls slowly or its own checks keep the widget throttled.
+    func pump(until condition: () -> Bool, timeout: TimeInterval = 10.0, interval: TimeInterval = 0.005) -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
         while !condition() {
             if Date() >= deadline {
                 return false
             }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: interval))
         }
         return true
     }

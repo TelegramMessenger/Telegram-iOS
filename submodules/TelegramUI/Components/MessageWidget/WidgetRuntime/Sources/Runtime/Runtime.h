@@ -1,11 +1,8 @@
-// One widget's QuickJS runtime and context, the classes of its interface table, and its interface objects, made on
-// first use (quickjs-ng changes 3 and 4). It also owns the widget's CPU slices, its counted caps and its stop latch,
-// and counts the calls into JS and the native frames on the stack (M1b plan, Global Constraints "Stops are final" and
-// Ruling 6).
+// One widget's runtime: its engine context (made by the engine's backend, which answers to the runtime through
+// EngineHooks), the widget's CPU slices, its counted caps and its stop latch, and the count of calls into JS and native
+// frames on the stack (M1b plan, Global Constraints "Stops are final" and Ruling 6).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
-#include "Sources/Engine/QuickJS/QuickJSHeap.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -16,18 +13,28 @@
 #include <unordered_set>
 #include <vector>
 
-#include "quickjs.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/AtomTable.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/Heap.h"
+#include "Sources/Engine/Hooks.h"
+#include "Sources/Engine/Interfaces.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Runtime/CpuLimits.h"
 #include "Sources/Runtime/Host.h"
 #include "Sources/Runtime/Limits.h"
-#include "Sources/Runtime/CpuLimits.h"
-#include "Sources/Support/Bindings.h"
 #include "Sources/Support/Callbacks.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
 /// Where a layer above the runtime keeps its per-runtime state: the DOM's (DOMState) and the host layer's (HostState:
 /// the Window and the event loop). Both are destroyed before the context, the host slot first.
-enum class ExtensionSlot : uint8_t { DOM = 0, Host = 1, Count = 2 };
+/// EngineBuiltins: the state of the built-ins an engine's realm lacks and the runtime supplies (QuickJS's Intl).
+/// EventLoop: HTML's event loop with its timers, frames and rejections (Sources/Host/EventLoop.h), which needs neither
+/// the DOM nor the window (G4).
+enum class ExtensionSlot : uint8_t { DOM = 0, Host = 1, EngineBuiltins = 2, EventLoop = 3, Count = 4 };
 
 /// Why a runtime stopped for good. The first reason latched wins. LayoutQuery: the layout queries of one task took
 /// more than 100 ms (widget-sandbox's "Layout query limit exceeded"). Limit: a counted cap of the strict policy
@@ -45,20 +52,12 @@ public:
     virtual void afterOutermostScript(Cx* ctx) {}
     /// HTML "report the exception", taking over `exception` (Task 9: an ErrorEvent at the window). Only the Host slot's
     /// extension is asked; this default logs it to the host. Throws Aborted.
-    virtual void reportException(Cx* ctx, JSValue exception);
+    virtual void reportException(Cx* ctx, Value exception);
     /// Called on the Host extension when the outermost native frame is left normally after
     /// Runtime::requestNativeExitWork (Ruling 6): HostState prepares the scripts mutations collected.
     virtual void afterOutermostNative(Cx*) {}
 };
 
-/// The tag of a host auto-init entry on the global that stands for a [Global] interface's operation
-/// (installGlobalMembers), as opposed to an interface object's entry, whose opaque is the interface index + 1 (below
-/// 2^15 + 1). The rest of the value is (iface << 16) | member.
-inline constexpr uintptr_t kGlobalMemberTag = uintptr_t(1) << 31;
-/// The tag of a host auto-init entry on the global that stands for a lazy global (Runtime::defineLazyGlobal); the rest
-/// of the value is its index.
-inline constexpr uintptr_t kLazyGlobalTag = uintptr_t(1) << 32;
-static_assert(sizeof(uintptr_t) == 8, "kLazyGlobalTag needs a 64-bit opaque");
 
 /// A layout query's question, by which upstream's shim caches the renderer's answer (sandbox/host.ts `query`, layout.ts):
 /// Box covers every offset, client and scroll metric of an element; ComputedStyle is getComputedStyle's whole answer for
@@ -81,18 +80,31 @@ struct QueryKeyHash {
     }
 };
 
-/// Registers the class of WebIDL pair iterator objects (Sources/Runtime/PairIterators.cpp) on `rt`, into `id`.
-void registerPairIteratorClass(JSRuntime* rt, JSClassID& id);
+/// What tracks promise rejections for the runtime (the host layer's PromiseRejections), told of each through
+/// EngineHooks::promiseRejection while it is set.
+class PromiseRejectionTracker {
+public:
+    virtual ~PromiseRejectionTracker() = default;
+    virtual void track(Cx* ctx, const Local& promise, const Local& reason, bool isHandled) noexcept = 0;
+};
 
-class Runtime {
+/// What reports a native job's failure the engine met in its own microtask run (the host layer's event loop), through
+/// EngineHooks::jobFailed while it is set.
+class JobFailureReporter {
+public:
+    virtual ~JobFailureReporter() = default;
+    virtual void reportJobFailure(Cx* ctx, const Local& exception) noexcept = 0;
+};
+
+class Runtime final : public EngineHooks {
 public:
     struct Options {
         const InterfaceTable* interfaces = nullptr;
-        /// QuickJS's memory limit. An allocation it refuses stops the widget (StopReason::Memory, quickjs-ng change 9).
+        /// The engine's memory limit. An allocation it refuses stops the widget (StopReason::Memory).
         size_t memoryLimitBytes = size_t(64) << 20;
-        /// QuickJS's stack limit. The pool threads that run widgets have 2 MB stacks (MessageWidgetPool).
+        /// The engine's stack limit. The pool threads that run widgets have 2 MB stacks (MessageWidgetPool).
         size_t maxStackBytes = size_t(1) << 20;
-        /// Math.random's seed (quickjs-ng change 7): the same seed gives the same sequence.
+        /// Math.random's seed: the same seed gives the same sequence.
         uint64_t randomSeed = 1;
         /// The embedder's clocks, log and loader. Not owned; it outlives the runtime. nullptr gives a host whose clocks
         /// read zero, that logs nothing and refuses every script source.
@@ -103,6 +115,10 @@ public:
         CpuLimits cpu;
         /// The widget thread's CPU clock and the backstop's wall clock (tests pass a fake).
         CpuClock clock = CpuClock::thread();
+        /// The engine the widget runs on.
+        EngineKind engine = EngineKind::QuickJS;
+        /// The glue it builds the interfaces from (Glue::ValueAPI needs the table's valueAPI glue).
+        Glue glue = Glue::Engine;
     };
 
     static std::unique_ptr<Runtime> create(const Options& options);
@@ -111,58 +127,26 @@ public:
     Runtime& operator=(const Runtime&) = delete;
 
     static Runtime& from(Cx* ctx) { return ctx->runtime(); }
-    static Runtime& from(JSContext* ctx) { return qjs::cx(ctx)->runtime(); }
 
-    /// The widget's engine context (the engine layer); QuickJS's own is qjs::raw(context()).
+    /// The widget's engine context.
     Cx* context() const { return m_cx.get(); }
     /// The engine's heap, which payloads release their edges through.
-    Heap& heap() const { return *m_heap; }
-    JSRuntime* jsRuntime() const { return m_rt; }
+    Heap& heap() const { return m_cx->heap(); }
+    /// Tests: the engine's memory limit from now on (Options::memoryLimitBytes at creation), and what its heap holds
+    /// (the memory account's usedBytes).
+    void setMemoryLimitForTesting(size_t bytes);
+    size_t memoryUsedForTesting() const { return this->heap().memory().usedBytes(); }
+    /// Tests: the account in the place of the engine's own (Heap::setMemoryForTesting; nullptr restores it).
+    void setMemoryAccountForTesting(MemoryAccount* account) { this->heap().setMemoryForTesting(account); }
     const InterfaceTable& interfaces() const { return *m_table; }
     Host& host() const { return *m_host; }
 
-    JSClassID classId(uint16_t iface) const { return m_firstClassId + iface; }
-    /// The interface index of a platform object of this runtime, or -1.
-    int interfaceOf(JSValueConst v) const;
     /// Whether interface `index` is `iface` or derives from it.
     bool implementsInterface(int index, uint16_t iface) const;
 
-    /// Made on first use; borrowed. Throws Thrown.
-    JSValueConst interfaceObject(uint16_t iface);
-    JSValueConst prototype(uint16_t iface);
-    size_t materializedCount() const { return m_materialized; }
-
     /// The table index of the [Global] interface, or -1. When there is one, the context's global object is an
-    /// instance of its class (quickjs-ng change 6), with no payload until createGlobal<T>.
+    /// instance of its class, with no payload until createGlobal<T>.
     int globalInterface() const { return m_globalInterface; }
-    /// WebIDL [Global]. Makes the global object's [[Prototype]] iface's prototype and defines iface's regular members
-    /// on it:
-    /// - operations as lazy data properties: an auto-init entry (quickjs-ng change 3) can only become a data property;
-    /// - attributes as accessors, made now;
-    /// - [LegacyUnforgeable] members non-configurable;
-    /// - then the ancestors' [LegacyUnforgeable] members.
-    /// An own property of the same name that the engine made (QuickJS's queueMicrotask, performance) gives way to the
-    /// IDL member. Call once, after createGlobal<T>. Throws Thrown, and std::logic_error when iface is not the
-    /// table's [Global] interface.
-    void installGlobalMembers(uint16_t iface);
-    /// Makes a global's value: a new reference, or the exception marker.
-    using LazyGlobal = JSValue (*)(Cx* ctx);
-    /// Defines `name` on the global object as a writable, configurable, non-enumerable data property whose value
-    /// `make` makes the first time the property is read or described (V5b plan, Task 1: `Intl`). Throws Thrown.
-    void defineLazyGlobal(const char* name, LazyGlobal make);
-    /// Whether iface or an ancestor has [LegacyUnforgeable] members.
-    bool hasUnforgeableMembers(uint16_t iface) const { return m_hasUnforgeable[iface]; }
-    /// Defines the [LegacyUnforgeable] members of iface and its ancestors as own properties of `object`. One function
-    /// per member serves every instance (WebIDL: the same getter for every object). Runs for every new instance.
-    /// Throws Thrown.
-    void defineUnforgeableMembers(JSValueConst object, uint16_t iface);
-
-    JSAtom reflectedAtom(uint16_t id) const { return m_reflectedAtoms[id]; }
-
-    /// Defines a global data property (writable, configurable), taking over `value`.
-    void setGlobal(const char* name, JSValue value);
-    /// Defines a non-writable, non-configurable global data property, taking over `value`.
-    void setFixedGlobal(const char* name, JSValue value);
 
     /// Evaluates a global script for a test: its completion value as a string, or "Name: message" with *threw set. It
     /// counts as a call into JS: the cleanup hook runs after it, and an Aborted the hook throws (a checkpoint whose
@@ -176,13 +160,16 @@ public:
     RuntimeExtension* extension(ExtensionSlot slot) const { return m_extensions[size_t(slot)].get(); }
 
     // The stop latch (Global Constraints, "Stops are final").
-    /// Latches `reason` unless a stop is latched already, and with the first one stops QuickJS's runtime (quickjs-ng
-    /// change 10): from then on no exception can be caught, whatever was thrown (bare null included). Allocates
-    /// nothing: the memory-limit hook calls it inside QuickJS's allocator, and the interrupt handler inside a poll.
+    /// Latches `reason` unless a stop is latched already, and with the first one stops the engine (Cx::setStopped; on
+    /// QuickJS, quickjs-ng change 10): from then on no exception can be caught, whatever was thrown (bare null
+    /// included). Allocates nothing: the memory-limit hook calls it inside the engine's allocator, and the check inside a
+    /// poll.
     void stop(StopReason reason) noexcept {
         if (m_stopReason == StopReason::None) {
             m_stopReason = reason;
-            JS_SetStopped(m_rt);
+            if (m_cx) {
+                m_cx->setStopped();
+            }
         }
     }
     StopReason stopReason() const { return m_stopReason; }
@@ -332,10 +319,13 @@ public:
     double flushMilliseconds() const { return m_flushMilliseconds; }
     void addFlushMilliseconds(double ms) { m_flushMilliseconds += ms; }
     /// The one public fatal-error check, for an exception that reached C++ other than through callFunction (a job's
-    /// failure, a failed JS_Eval or JS_ToCString). When the runtime has stopped, or `exception` is QuickJS's out-of-memory
-    /// error, or it is uncatchable, latches the runtime (Memory for out of memory, else Internal) and throws Aborted.
-    /// Otherwise returns: the exception is catchable and the caller reports it. Borrows `exception`.
-    void throwIfFatal(Cx* ctx, JSValueConst exception);
+    /// failure, a failed evaluation or conversion). When the runtime has stopped, or `exception` is the engine's
+    /// out-of-memory error, or it is uncatchable, latches the runtime (Memory for out of memory, else Internal) and
+    /// throws Aborted. Otherwise returns: the exception is catchable and the caller reports it. The idiom for native code
+    /// that catches Thrown and goes on: `catch (const Thrown&) { Local e = ctx->takeException(); runtime.throwIfFatal(ctx,
+    /// e); ... }`. On an engine whose host callbacks can only throw catchable exceptions (JSC), the latch makes the stop
+    /// fatal here all the same.
+    void throwIfFatal(Cx* ctx, const Local& exception);
     /// Throws Aborted when the runtime stopped. (Task 5 internal, like abortWithPendingException, enterScript and
     /// leaveScript: later tasks use throwIfFatal.)
     void throwIfStopped() const;
@@ -389,10 +379,13 @@ public:
     };
     /// Before a call into JS (wr::callFunction, wr::callInterface).
     void enterScript() { m_scriptDepth++; }
-    /// After it, with the call's result (taken over): an uncatchable error or out of memory aborts, and so does a call
-    /// that returned on a runtime it stopped (QuickJS turns some exceptions, a stop's included, into a promise
-    /// rejection); otherwise the value or the exception, after the cleanup hook ran if this was the outermost call.
-    CallResult leaveScript(Cx* ctx, JSValue result);
+    /// After it, with the call's value (it returned) or with its exception pending (it threw): an uncatchable error or
+    /// out of memory aborts, and so does a call that returned on a runtime it stopped (QuickJS turns some exceptions, a
+    /// stop's included, into a promise rejection); otherwise the value or the exception, after the cleanup hook ran if
+    /// this was the outermost call. Host code calls JS through callFunction and callInterface, which bracket the call
+    /// with these; Cx::call is for calls a binding makes while a script is already on the stack.
+    CallResult leaveScriptReturned(Cx* ctx, Value result);
+    CallResult leaveScriptThrew(Cx* ctx);
     /// HTML "run a classic script" (or "run a module script" when `isModule`, with no module loader: an `import` fails
     /// to link and throws): evaluates `source` at native depth 0 (ScriptBoundary), reports an exception it throws, or
     /// the reason a module's evaluation promise was rejected with by the time it returns (before the cleanup, as HTML
@@ -401,127 +394,68 @@ public:
     /// promise turned it into a rejection), and a C++ failure in the report or the cleanup, which latches Memory for
     /// bad_alloc and Internal otherwise.
     bool runScript(std::string_view source, const char* filename, bool isModule);
-    /// HTML "report the exception", taking over `exception`: to the Host slot's extension, or the default log.
-    void reportException(Cx* ctx, JSValue exception);
+    /// HTML "report the exception": to the Host slot's extension, or the default log.
+    void reportException(Cx* ctx, Value exception);
     /// The default report: "Uncaught <the exception as a string>" to the host's log, the string cut at 4,000 UTF-8
-    /// bytes (Ruling 14; only that much of it is converted). Takes over `exception`. Throws Aborted.
-    void logUncaughtException(Cx* ctx, JSValue exception);
+    /// bytes (Ruling 14; only that much of it is converted). Throws Aborted.
+    void logUncaughtException(Cx* ctx, Value exception);
 
-    /// The well-known @@iterator, taken when the runtime was made (a script cannot replace it). Borrowed.
-    JSAtom iteratorSymbol() const { return m_iterator; }
-    /// Built-in functions taken when the runtime was made, before any script ran: the host reads a DataView and walks a
-    /// Map or a Set through these, so a script that redefines DataView.prototype's accessors or replaces Map.prototype's
-    /// methods cannot change what it reads (V5a final review, C2 and C3). Number.prototype.valueOf, BigInt.prototype.valueOf
-    /// and Date.prototype.getTime are ECMA-402's thisNumberValue, thisBigIntValue and thisTimeValue (V5b).
-    enum class Intrinsic : uint8_t {
-        DataViewBuffer,
-        DataViewByteOffset,
-        DataViewByteLength,
-        MapConstructor,
-        MapEntries,
-        MapSet,
-        MapIteratorNext,
-        SetConstructor,
-        SetValues,
-        SetAdd,
-        SetIteratorNext,
-        NumberValueOf,
-        BigIntValueOf,
-        DateGetTime,
-        Count
-    };
-    /// Borrowed.
-    JSValueConst intrinsic(Intrinsic which) const { return m_intrinsics[size_t(which)]; }
     /// Platform objects created and not yet finalized (tests).
     size_t liveObjects() const { return m_liveObjects; }
     /// Imports the module normalize hook refused (refuseModule): every static import and import() (tests).
     uint64_t refusedImports() const { return m_refusedImports; }
+    /// The runtime's name table (Sources/Engine/AtomTable.h).
+    AtomTable& atoms() { return *m_atoms; }
+    /// The name of the interface table's reflected-name entry `id`, interned at first use and held for the runtime's life.
+    AtomId tableAtom(uint16_t id);
+    /// The tracker the engine's promise rejections go to (none: they are not tracked). Not owned.
+    void setPromiseRejectionTracker(PromiseRejectionTracker* tracker) { m_rejectionTracker = tracker; }
+    /// The reporter of jobs that failed inside the engine's own microtask run (none: the engine keeps them). Not owned.
+    void setJobFailureReporter(JobFailureReporter* reporter) { m_jobFailureReporter = reporter; }
     void noteObjectCreated() { m_liveObjects++; }
     void noteObjectFinalized() { m_liveObjects--; }
 
 private:
     explicit Runtime(const Options& options);
-    void materialize(uint16_t iface);
-    /// The function of member `member` of `iface`, made once and kept: the method, the getter, or (`setter`) the
-    /// setter, JS_UNDEFINED when the attribute has none. Borrowed. Throws Thrown.
-    JSValueConst memberFunction(uint16_t iface, uint16_t member, bool setter);
-    /// Defines member `member` of `iface` on `object` with `flags`: a method as a data property of its function, an
-    /// attribute as an accessor of its getter and setter. Throws Thrown.
-    void defineMember(JSValueConst object, uint16_t iface, uint16_t member, int flags);
-    /// WebIDL "define the iteration methods" for a pair iterator (Sources/Runtime/PairIterators.cpp): entries, keys, values
-    /// and forEach on `proto`, @@iterator the same function as entries, and the interface's iterator prototype
-    /// ("<name> Iterator", inheriting %IteratorPrototype%, with next). Throws Thrown.
-    void definePairIteration(uint16_t iface, JSValueConst proto);
-    static JSValue pairIteratorMethod(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic);
-    static JSValue pairForEach(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic);
-    static JSValue pairIteratorNext(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic);
-    static JSValue hostAutoInit(JSContext* jsctx, JSValueConst obj, JSAtom prop, void* opaque);
-    static JSValue classProtoInit(JSContext* jsctx, JSClassID classId);
-    static int interrupt(JSContext* jsctx, void* opaque);
-    /// QuickJS's hook for an allocation refused at the memory limit (quickjs-ng change 9): latches Memory, unless a stop
-    /// is latched already. Whatever the refusal throws (QuickJS's out-of-memory error, built with the limit lifted)
-    /// cannot be caught, and a promise propagates it rather than rejecting with it (change 10); the
-    /// next interrupt poll, which the refusal makes the very next one, stops the widget. It runs inside the allocator:
-    /// no allocation, no script.
-    static void memoryLimitRefused(JSRuntime* rt, void* opaque) noexcept;
-    /// QuickJS's module normalize hook, with no loader: there is no module loader (M1b), so every specifier of every
-    /// import (static, or import()) is refused here, and counted. QuickJS calls it first
-    /// (js_host_resolve_imported_module), before it looks the name up among the modules it keeps loaded. That lookup
-    /// would find an earlier module script by its URL. Throws QuickJS's own message, reading at most 200 bytes of the
-    /// name; allocates only that error, runs no script and opens nothing.
-    static char* refuseModule(JSContext* jsctx, const char* baseName, const char* name, void* opaque) noexcept;
-    /// QuickJS's wall clock (Date). noexcept: an embedder's throw from Host::wallClockNow terminates instead of
-    /// crossing into QuickJS.
-    static double wallClock(void* opaque) noexcept;
-    /// Whether `exception` is QuickJS's out-of-memory error. Reads its own `message` without running script or
-    /// allocating. An allocation refused at the limit has latched Memory already (memoryLimitRefused); this is for the
-    /// error QuickJS throws without a refusal (the backing allocator's own failure, a native's JS_ThrowOutOfMemory).
-    bool isOutOfMemory(Cx* ctx, JSValueConst exception) const;
+    // EngineHooks.
+    bool check() noexcept override;
+    void memoryLimitHit() noexcept override { this->stop(StopReason::Memory); }
+    double wallClockMs() noexcept override { return m_host->wallClockNow(); }
+    void moduleRefused() noexcept override { m_refusedImports++; }
+    void promiseRejection(Cx* ctx, const Local& promise, const Local& reason, bool isHandled) noexcept override {
+        if (m_rejectionTracker) {
+            m_rejectionTracker->track(ctx, promise, reason, isHandled);
+        }
+    }
+    bool jobFailed(Cx* ctx, const Local& exception) noexcept override {
+        if (!m_jobFailureReporter) {
+            return false;
+        }
+        m_jobFailureReporter->reportJobFailure(ctx, exception);
+        return true;
+    }
     /// The one classification of an exception that reached C++ (every path that latches on one asks it): None when it
     /// can be caught and the runtime runs; otherwise the reason the runtime stops: the one already latched (an
     /// allocation refused at the memory limit latched Memory, whatever it threw), Memory for QuickJS's out of memory,
     /// and Internal for any other uncatchable error. Bare null is never Memory by itself: a script can throw it.
     /// Borrows `exception`.
-    StopReason classifyFatal(Cx* ctx, JSValueConst exception) const;
+    StopReason classifyFatal(Cx* ctx, const Local& exception) const;
     /// The cleanup hook, when no call into JS is on the stack, none is running and the runtime has not stopped. A C++
     /// failure inside it latches and becomes Aborted (abortForCaughtException).
     void runCleanupIfOutermost(Cx* ctx);
 
     const InterfaceTable* m_table;
     Host* m_host;
-    JSRuntime* m_rt = nullptr;
-    JSContext* m_ctx = nullptr;
-    std::unique_ptr<QuickJSCx> m_cx;
-    std::unique_ptr<QuickJSHeap> m_heap;
-    JSClassID m_firstClassId = 0;
-    std::vector<JSValue> m_prototypes;
-    std::vector<JSValue> m_interfaceObjects;
-    std::vector<JSAtom> m_reflectedAtoms;
-    size_t m_materialized = 0;
-    JSAtom m_toStringTag = JS_ATOM_NULL;
-    JSAtom m_iterator = JS_ATOM_NULL;
-    JSAtom m_unscopables = JS_ATOM_NULL;
-    JSAtom m_message = JS_ATOM_NULL;
-    JSValue m_arrayValues = JS_UNDEFINED;
-    JSValue m_arrayKeys = JS_UNDEFINED;
-    JSValue m_arrayEntries = JS_UNDEFINED;
-    JSValue m_arrayForEach = JS_UNDEFINED;
-    std::array<JSValue, size_t(Intrinsic::Count)> m_intrinsics{};
-    /// %IteratorPrototype%, taken when the runtime was made; the class of pair iterator objects, and each pair-iterable
-    /// interface's iterator prototype (JS_UNDEFINED until materialized).
-    JSValue m_iteratorPrototype = JS_UNDEFINED;
-    JSClassID m_pairIteratorClass = 0;
-    std::vector<JSValue> m_pairIteratorPrototypes;
+    std::unique_ptr<Cx> m_cx;
+    int m_globalInterface = -1;
     std::array<std::unique_ptr<RuntimeExtension>, size_t(ExtensionSlot::Count)> m_extensions;
+    PromiseRejectionTracker* m_rejectionTracker = nullptr;
+    JobFailureReporter* m_jobFailureReporter = nullptr;
+    /// The name table (made with the engine, whose account holds it, and owned by it), and the reflected names interned.
+    AtomTable* m_atoms = nullptr;
+    std::vector<Atom> m_tableAtoms;
     size_t m_liveObjects = 0;
     uint64_t m_refusedImports = 0;
-    int m_globalInterface = -1;
-    std::vector<bool> m_hasUnforgeable;
-    /// The index of each interface's first member in m_memberFunctions / 2.
-    std::vector<uint32_t> m_memberBase;
-    /// Two slots per member (method or getter; setter), JS_UNDEFINED until made.
-    std::vector<JSValue> m_memberFunctions;
-    std::vector<LazyGlobal> m_lazyGlobals;
     CpuLimits m_cpu;
     CpuClock m_clock;
     bool m_sliceActive = false;
@@ -567,30 +501,20 @@ private:
 };
 
 /// Gives the context's global object a new T payload, which the global then owns: it is finalized with the context.
-/// The global is an instance of the table's [Global] interface's class (quickjs-ng change 6). Once per context.
-/// Throws Thrown, and std::logic_error when the table has no [Global] interface or the global already has a payload.
+/// The global is an instance of the table's [Global] interface's class. Once per context. Throws Thrown, and
+/// std::logic_error when the table has no [Global] interface or the global already has a payload.
 template <class T, class... A>
 T& createGlobal(Cx* ctx, A&&... args) {
     Runtime& runtime = Runtime::from(ctx);
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    if (runtime.globalInterface() < 0 || runtime.interfaceOf(global.get()) != runtime.globalInterface()) {
+    Local global = ctx->globalObject();
+    if (runtime.globalInterface() < 0 || ctx->interfaceOf(global) != runtime.globalInterface()) {
         throw std::logic_error("createGlobal: the table has no [Global] interface");
     }
-    if (payloadOfKnown(global.get())) {
+    if (ctx->payloadOf(global)) {
         throw std::logic_error("createGlobal: the global object already has a payload");
     }
-    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(T));
-    if (!memory) {
-        throw Thrown{};
-    }
-    T* payload;
-    try {
-        payload = new (memory) T(std::forward<A>(args)...);
-    } catch (...) {
-        js_free(wr::qjs::raw(ctx), memory);
-        throw;
-    }
-    attachPayload(ctx, global.get(), payload);
+    T* payload = constructPayload<T>(ctx, std::forward<A>(args)...);
+    ctx->attachGlobalPayload(payload);
     runtime.noteObjectCreated();
     return *payload;
 }

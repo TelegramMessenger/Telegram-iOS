@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/UserActions.h"
 
 #include <algorithm>
@@ -24,27 +23,27 @@ namespace {
 
 bool named(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
-    return element.hasHTMLName(atom.get());
+    return element.hasHTMLName(atom.id());
 }
 
 std::optional<String> attribute(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
-    return element.attributeValue(ctx, atom.get());
+    return element.attributeValue(ctx, atom.id());
 }
 
 bool hasAttribute(Cx* ctx, const Element& element, std::string_view name) {
     Atom atom = Atom::fromUTF8(ctx, name);
-    return element.hasAttributeAtom(ctx, atom.get());
+    return element.hasAttributeAtom(ctx, atom.id());
 }
 
 void setBooleanAttribute(Cx* ctx, Element& element, std::string_view name, bool on) {
     Atom atom = Atom::fromUTF8(ctx, name);
     if (on) {
-        if (!element.hasAttributeAtom(ctx, atom.get())) {
-            element.setAttributeValue(ctx, atom.get(), String::fromUTF8(ctx, ""));
+        if (!element.hasAttributeAtom(ctx, atom.id())) {
+            element.setAttributeValue(ctx, atom.id(), String::fromUTF8(ctx, ""));
         }
     } else {
-        element.removeAttributeAtom(ctx, atom.get());
+        element.removeAttributeAtom(ctx, atom.id());
     }
 }
 
@@ -166,7 +165,7 @@ void fireSimple(Cx* ctx, std::string_view type, EventTarget& target, bool bubble
                 bool cancelAfter = false) {
     Ref<Event> event = create<Event>(ctx, idl::kEvent, ctx);
     Atom atom = Atom::fromUTF8(ctx, type);
-    event->initialize(ctx, atom.get(), bubbles, cancelable);
+    event->initialize(ctx, atom.id(), bubbles, cancelable);
     event->setIsTrusted(true);
     Ref<EventTarget> held = Ref<EventTarget>::retain(ctx, &target);
     dispatch(ctx, *event, target);
@@ -179,7 +178,7 @@ void fireSimple(Cx* ctx, std::string_view type, EventTarget& target, bool bubble
 void clickControl(Cx* ctx, Element& control, bool trusted) {
     Ref<MouseEvent> event = create<MouseEvent>(ctx, idl::kMouseEvent, ctx);
     Atom atom = Atom::fromUTF8(ctx, "click");
-    event->initialize(ctx, atom.get(), true, true);
+    event->initialize(ctx, atom.id(), true, true);
     event->setComposed(true);
     event->setView(ctx, &HostState::of(ctx).window());
     event->setDetail(1);

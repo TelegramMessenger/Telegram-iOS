@@ -3,7 +3,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -21,6 +20,7 @@
 #include "third-party/twidget/LiteHTML/LHHostSupport.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
+#include "Sources/Engine/Engines.h"
 #include "Sources/Host/Boot.h"
 #include "Sources/Host/EventLoop.h"
 #include "Sources/Host/HostState.h"
@@ -315,6 +315,10 @@ static NSError* codecError(NSInteger code, const std::string& what) {
 }
 @end
 
+namespace {
+std::atomic<WREngine> gDefaultEngineForTesting{WREngineQuickJS};
+}
+
 @implementation WRSession {
     std::recursive_mutex _lock;
     std::unique_ptr<WRProductionHost> _host;
@@ -330,6 +334,7 @@ static NSError* codecError(NSInteger code, const std::string& what) {
     WRStopReason _latchedStop;
     NSString* _latchedDetail;
     NSUInteger _memoryLimitBytes;
+    WREngine _engine;
     uint64_t _refusedLoads;
     /// The last tree published, kept after the runtime goes, and the object that hands it out.
     std::shared_ptr<const wr::LayerTree> _lastTree;
@@ -409,6 +414,22 @@ struct Depth {
                      delegate:(id<WRSessionDelegate>)delegate
                        policy:(WRLimitPolicy)policy
                     cpuLimits:(WRCpuLimits*)cpuLimits {
+    return [self initWithWidth:width dark:dark themeParams:themeParams buttonTokens:tokens textTokens:text scale:scale delegate:delegate
+                        policy:policy
+                     cpuLimits:cpuLimits
+                        engine:WRSession.defaultEngineForTesting];
+}
+
+- (instancetype)initWithWidth:(CGFloat)width
+                         dark:(BOOL)dark
+                  themeParams:(NSDictionary<NSString*, NSString*>*)themeParams
+                 buttonTokens:(NSDictionary<NSString*, id>*)tokens
+                   textTokens:(NSDictionary<NSString*, id>*)text
+                        scale:(CGFloat)scale
+                     delegate:(id<WRSessionDelegate>)delegate
+                       policy:(WRLimitPolicy)policy
+                    cpuLimits:(WRCpuLimits*)cpuLimits
+                       engine:(WREngine)engine {
     if (!(self = [super init])) {
         return nil;
     }
@@ -435,9 +456,12 @@ struct Depth {
         if (SecRandomCopyBytes(kSecRandomDefault, sizeof(seed), &seed) != errSecSuccess) {
             seed = uint64_t(CACurrentMediaTime() * 1e6);
         }
+        // Math.random's seed on QuickJS; JSC's own Math.random ignores it (spec D5).
         options.randomSeed = seed;
+        options.engine = engine == WREngineJSC ? wr::EngineKind::JSC : wr::EngineKind::QuickJS;
         _runtime = wr::Runtime::create(options);
         wr::Cx* ctx = _runtime->context();
+        _engine = ctx->kind() == wr::EngineKind::JSC ? WREngineJSC : WREngineQuickJS;
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         // TelegramWidget.theme reads the host's theme, the scheme the render tree folds into the CSS its own.
         wr::installHost(ctx).setInitialTheme(dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
@@ -661,7 +685,9 @@ static WRStepResult stepOf(wr::StepResult result) {
     WR_GUARD(, {
         if (_runtime && _host) {
             _host->pinWallClock(epochMs);
-            JS_SetRandomSeed(wr::qjs::raw(_runtime->context()), seed);
+            // Date and Math.random as the host pins them, on either engine (JSC's are its own until pinned, D5).
+            _runtime->context()->pinHostClock();
+            _runtime->context()->setRandomSeed(seed);
             wr::HostState::of(_runtime->context()).rebaseTimeOriginForTesting();
         }
     });
@@ -956,6 +982,22 @@ static std::optional<std::string> bytesOf(NSData* data) {
     return stopOf(_runtime->stopReason());
 }
 
++ (BOOL)jscAvailable {
+    return wr::engineAvailable(wr::EngineKind::JSC);
+}
+
++ (WREngine)defaultEngineForTesting {
+    return gDefaultEngineForTesting.load();
+}
+
++ (void)setDefaultEngineForTesting:(WREngine)engine {
+    gDefaultEngineForTesting.store(engine);
+}
+
+- (WREngine)engine {
+    return _engine;
+}
+
 - (NSUInteger)memoryLimitBytes {
     return _memoryLimitBytes;
 }
@@ -970,9 +1012,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
         stats.maxBatchOps = _runtime->maxBatchOps();
         stats.layoutQueries = _runtime->layoutQueries();
         stats.flushMilliseconds = _runtime->flushMilliseconds();
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(_runtime->jsRuntime(), &usage);
-        stats.heapBytes = uint64_t(std::max<int64_t>(0, usage.malloc_size));
+        stats.heapBytes = _runtime->context()->heapBytes();
         // Statistics only: a walk the widget is never charged for.
         wr::Document& document = wr::DOMState::of(_runtime->context()).document();
         uint64_t nodes = 1;
@@ -1105,7 +1145,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             return nil;
         }
         wr::Cx* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        _runtime->context()->enterThread();
         std::optional<std::string> result;
         std::string source = code.UTF8String ?: "";
         // One event-kind step: the script runs on its CPU slice, as the widget's own events do.
@@ -1120,6 +1160,15 @@ static std::optional<std::string> bytesOf(NSData* data) {
         });
         [self noteTree];
         return result ? text(*result) : nil;
+    });
+}
+
+- (void)collectGarbageForTesting {
+    WR_GUARD(, {
+        if (_runtime) {
+            _runtime->context()->enterThread();
+            _runtime->context()->collectGarbage();
+        }
     });
 }
 
@@ -1160,7 +1209,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             return nil;
         }
         wr::Cx* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        _runtime->context()->enterThread();
         wr::Element* element = wr::DOMState::of(ctx).document().documentElementNode();
         if (!element) {
             return nil;
@@ -1177,7 +1226,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             return CGRectNull;
         }
         wr::Cx* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        _runtime->context()->enterThread();
         wr::HostState::of(ctx).flushRender(ctx);
         [self noteTree];
         if (!_runtime) {

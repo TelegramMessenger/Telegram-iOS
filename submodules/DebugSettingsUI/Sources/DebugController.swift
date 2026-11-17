@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import MessageWidget
 import MessageWidgetStress
 import Display
 import SwiftSignalKit
@@ -749,6 +750,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case showWidgetWalletWindow
     case widgetExtensionSelfTest
     case widgetsInExtension(Bool)
+    case widgetEngine(Int32)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -807,7 +809,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -997,6 +999,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 87
         case .widgetsInExtension:
             return 88
+        case .widgetEngine:
+            return 89
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1478,6 +1482,22 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.widgetsInExtension = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .widgetEngine(value):
+            // The message widget runtime's engine (replaceable-engine design §9) for widgets booted in the app from now
+            // on: the server's key (JSC by default), QuickJS, or JavaScriptCore. The engine chosen is the engine run: where
+            // JSC cannot run (its private functions missing) a widget on it fails to start, and the row says so.
+            // Widgets in the runtime extension always run QuickJS. A tap moves to the next.
+            let choices: Int32 = 3
+            let titles = ["Server", "QuickJS", MessageWidgetEngine.jscAvailable ? "JSC" : "JSC (unavailable here)"]
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Widget engine", label: titles[Int(max(0, min(2, value)))], sectionId: self.section, style: .blocks, action: {
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.widgetEngine = settings.widgetEngine + 1 < choices ? settings.widgetEngine + 1 : 0
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2361,6 +2381,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.widgetExtensionSelfTest)
         #endif
         entries.append(.widgetsInExtension(experimentalSettings.widgetsInExtension))
+        entries.append(.widgetEngine(experimentalSettings.widgetEngine))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

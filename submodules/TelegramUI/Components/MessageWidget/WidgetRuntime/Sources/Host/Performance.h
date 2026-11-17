@@ -1,7 +1,7 @@
 // HR-Time's Performance: now() and timeOrigin from the host's clocks, relative to the window's time origin.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Generated/Bindings.h"
 #include "Sources/Events/EventTarget.h"
 

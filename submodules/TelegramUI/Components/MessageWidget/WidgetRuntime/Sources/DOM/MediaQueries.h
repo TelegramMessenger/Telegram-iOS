@@ -3,7 +3,7 @@
 // features @media uses, so the two always agree.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string>
 
@@ -23,7 +23,7 @@ public:
     /// kMaxMatchMediaUnits as written) never matches.
     MediaQueryList(Cx* ctx, const std::string& media, bool matches, uint64_t report, uint64_t sequence,
                    bool overlong)
-        : m_media(media.begin(), media.end(), JSAllocator<char>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_lastMatches(matches),
+        : m_media(media.begin(), media.end(), Allocator<char>(ctx)), m_lastMatches(matches),
           m_lastReport(report), m_sequence(sequence), m_overlong(overlong) {}
 
     // MediaQueryList
@@ -41,7 +41,7 @@ protected:
 private:
     friend class Window;
     /// The query as `media` gives it (at most kMaxMediaQueryBytes), in counted memory.
-    std::basic_string<char, std::char_traits<char>, JSAllocator<char>> m_media;
+    std::basic_string<char, std::char_traits<char>, Allocator<char>> m_media;
     std::string query() const { return std::string(m_media.data(), m_media.size()); }
     /// The answer at the m_lastReport-th media report (RenderTree::mediaReports), what the next report compares with.
     bool m_lastMatches;

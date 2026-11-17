@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/Timeline.h"
 
 #include "Generated/Bindings.h"

@@ -1,7 +1,6 @@
 // The mutation journal and the flush (M1c plan, Task 6; Ruling 13): the parsed markup built in boot, a flush after
 // every task and animation frame, what the journal records and when it collapses, theme and width changes, a stop that
 // keeps the last flush (Review Focus 2) and a published tree that outlives the runtime (Review Focus 5).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <cstdio>
 #include <map>

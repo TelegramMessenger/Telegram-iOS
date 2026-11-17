@@ -1,17 +1,16 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/TokenList.h"
 
 #include "Sources/DOM/DOM.h"
 
 namespace wr {
 
-DOMTokenList::DOMTokenList(Cx* ctx, Element& element, JSAtom attribute)
-    : m_element(&element), m_tokens(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
-    m_elementRef.value = JS_DupValue(wr::qjs::raw(ctx), element.object());
-    m_attribute.atom = JS_DupAtom(wr::qjs::raw(ctx), attribute);
+DOMTokenList::DOMTokenList(Cx* ctx, Element& element, AtomId attribute)
+    : m_element(&element), m_tokens(Allocator<Held>(ctx)) {
+    m_elementRef.set(*this, element.object(ctx));
+    m_attribute = ctx->atom(attribute);
 }
 
-void DOMTokenList::clearTokens(JSRuntime* rt) {
+void DOMTokenList::clearTokens() {
     for (Held& t : m_tokens) {
         t.clear(*this);
     }
@@ -19,21 +18,20 @@ void DOMTokenList::clearTokens(JSRuntime* rt) {
 }
 
 void DOMTokenList::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_elementRef.clear(*this);
-    m_attribute.clear(*this);
-    m_parsedFrom.clear(*this);
-    this->clearTokens(rt);
+    m_attribute = Atom();
+    m_parsedFrom.reset();
+    this->clearTokens();
 }
 
-static char16_t unitAt(const JSStringView& v, uint32_t i) {
+static char16_t unitAt(const StringView& v, uint32_t i) {
     return v.latin1 ? char16_t(v.latin1[i]) : char16_t(v.utf16[i]);
 }
 
 /// Whether the string `token` is `v`'s code units [start, end).
-static bool tokenIs(Cx* ctx, JSValueConst token, const JSStringView& v, uint32_t start, uint32_t end) {
-    JSStringView t{nullptr, nullptr, 0};
-    JS_GetStringView(token, &t);
+static bool tokenIs(Cx* ctx, const Local& token, const StringView& v, uint32_t start, uint32_t end) {
+    const String s = ctx->toString(token);
+    const StringView t = s.view();
     if (t.length != end - start) {
         return false;
     }
@@ -48,7 +46,7 @@ static bool tokenIs(Cx* ctx, JSValueConst token, const JSStringView& v, uint32_t
 // The DOM's "ordered set parser": the tokens in order, each kept once. A token is cut out of the value only when it
 // is new, so a value repeating one token does not allocate per repeat.
 void DOMTokenList::parse(Cx* ctx, const String& value) {
-    JSStringView v = value.view();
+    StringView v = value.view();
     // Every unit is read once by the scan.
     uint32_t i = 0;
     while (i < v.length) {
@@ -64,7 +62,7 @@ void DOMTokenList::parse(Cx* ctx, const String& value) {
         }
         bool duplicate = false;
         for (const Held& t : m_tokens) {
-            if (tokenIs(ctx, t.value, v, start, i)) {
+            if (tokenIs(ctx, t.get(ctx), v, start, i)) {
                 duplicate = true;
                 break;
             }
@@ -72,26 +70,28 @@ void DOMTokenList::parse(Cx* ctx, const String& value) {
         if (!duplicate) {
             String token = value.substring(ctx, start, i);
             m_tokens.emplace_back();
-            m_tokens.back().value = token.toJS(ctx);
+            m_tokens.back().set(*this, ctx->string(token));
         }
     }
 }
 
 const Vector<Held>& DOMTokenList::tokens(Cx* ctx) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    int i = m_element->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, m_attribute.atom);
-    JSValueConst current = i < 0 ? JS_UNDEFINED : m_element->attributeAt(size_t(i)).value.value;
-    bool same = m_parsed && JS_VALUE_GET_TAG(current) == JS_VALUE_GET_TAG(m_parsedFrom.value) &&
-                (JS_IsUndefined(current) || JS_VALUE_GET_PTR(current) == JS_VALUE_GET_PTR(m_parsedFrom.value));
+    int i = m_element->findByNamespace(ctx, Namespace::None, kNullAtom, m_attribute.id());
+    std::optional<String> current;
+    if (i >= 0) {
+        current = m_element->attributeAt(size_t(i)).value;
+    }
+    // The same stored value as last parsed (attribute values are replaced, never edited in place).
+    const bool same = m_parsed && (!current ? !m_parsedFrom : m_parsedFrom && current->sharesBuffer(*m_parsedFrom));
     if (same) {
         return m_tokens;
     }
     // Not parsed until the parse below is complete: a parse the memory limit stops is redone on the next read.
     m_parsed = false;
-    this->clearTokens(rt);
-    m_parsedFrom.set(*this, JS_DupValue(wr::qjs::raw(ctx), current));
-    if (!JS_IsUndefined(current)) {
-        this->parse(ctx, String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), current)));
+    this->clearTokens();
+    m_parsedFrom = current;
+    if (current) {
+        this->parse(ctx, *current);
     }
     m_parsed = true;
     return m_tokens;
@@ -102,7 +102,7 @@ std::optional<String> DOMTokenList::item(Cx* ctx, uint32_t index) {
     if (index >= t.size()) {
         return std::nullopt;
     }
-    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), t[index].value));
+    return ctx->toString(t[index].get(ctx));
 }
 
 /// The DOM's "validation" of a token argument: SyntaxError when empty, InvalidCharacterError with ASCII whitespace.
@@ -113,7 +113,7 @@ static void checkNotEmpty(const String& token) {
 }
 
 static void checkNoWhitespace(Cx* ctx, const String& token) {
-    JSStringView v = token.view();
+    StringView v = token.view();
     for (uint32_t i = 0; i < v.length; i++) {
         if (isASCIIWhitespace(unitAt(v, i))) {
             throw DOMError{"InvalidCharacterError", "The token contains ASCII whitespace."};
@@ -138,19 +138,19 @@ static int indexOf(Cx* ctx, const Vector<String>& set, const String& token) {
 
 Vector<String> DOMTokenList::copyOfTokens(Cx* ctx) {
     const Vector<Held>& tokens = this->tokens(ctx);
-    Vector<String> set{JSAllocator<String>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<String> set{Allocator<String>(ctx)};
     set.reserve(tokens.size());
     for (const Held& t : tokens) {
-        set.push_back(String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), t.value)));
+        set.push_back(ctx->toString(t.get(ctx)));
     }
     return set;
 }
 
 bool DOMTokenList::contains(Cx* ctx, String token) {
     const Vector<Held>& tokens = this->tokens(ctx);
-    JSStringView v = token.view();
+    StringView v = token.view();
     for (const Held& t : tokens) {
-        if (tokenIs(ctx, t.value, v, 0, v.length)) {
+        if (tokenIs(ctx, t.get(ctx), v, 0, v.length)) {
             return true;
         }
     }
@@ -158,13 +158,13 @@ bool DOMTokenList::contains(Cx* ctx, String token) {
 }
 
 void DOMTokenList::update(Cx* ctx, const Vector<String>& set) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     // No attribute and an empty set leave it absent.
-    if (set.empty() && !m_element->hasAttributeAtom(ctx, m_attribute.atom)) {
+    if (set.empty() && !m_element->hasAttributeAtom(ctx, m_attribute.id())) {
         return;
     }
     // The ordered set serializer.
-    Vector<char16_t> serialized{JSAllocator<char16_t>(rt)};
+    Vector<char16_t> serialized{Allocator<char16_t>(memory)};
     for (size_t i = 0; i < set.size(); i++) {
         if (i) {
             serialized.push_back(u' ');
@@ -172,19 +172,19 @@ void DOMTokenList::update(Cx* ctx, const Vector<String>& set) {
         appendCodeUnits(serialized, set[i]);
     }
     String value = String::fromUTF16(ctx, serialized.data(), serialized.size());
-    m_element->setAttributeValue(ctx, m_attribute.atom, value);
+    m_element->setAttributeValue(ctx, m_attribute.id(), value);
     // The attribute holds `value` itself (a reference to the same string), and its tokens are `set`: no other value
     // can match it, so the next read finds this set without parsing it back.
-    Vector<Held> tokens{JSAllocator<Held>(rt)};
+    Vector<Held> tokens{Allocator<Held>(memory)};
     tokens.reserve(set.size());
     m_parsed = false;
     for (const String& token : set) {
         tokens.emplace_back();
-        tokens.back().value = token.toJS(ctx);
+        tokens.back().set(*this, ctx->string(token));
     }
-    this->clearTokens(rt);
+    this->clearTokens();
     m_tokens = std::move(tokens);
-    m_parsedFrom.set(*this, value.toJS(ctx));
+    m_parsedFrom = value;
     m_parsed = true;
 }
 
@@ -245,7 +245,7 @@ bool DOMTokenList::replace(Cx* ctx, String token, String newToken) {
         return false;
     }
     // Infra's "replace" within an ordered set: the first instance of either becomes newToken, every other goes.
-    Vector<String> replaced{JSAllocator<String>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<String> replaced{Allocator<String>(ctx)};
     replaced.reserve(set.size());
     bool placed = false;
     for (String& t : set) {
@@ -267,11 +267,11 @@ bool DOMTokenList::supports(Cx*, String) {
 }
 
 String DOMTokenList::value(Cx* ctx) {
-    return m_element->attributeValue(ctx, m_attribute.atom).value_or(String());
+    return m_element->attributeValue(ctx, m_attribute.id()).value_or(String());
 }
 
 void DOMTokenList::setValue(Cx* ctx, String value) {
-    m_element->setAttributeValue(ctx, m_attribute.atom, value);
+    m_element->setAttributeValue(ctx, m_attribute.id(), value);
 }
 
 } // namespace wr

@@ -2,8 +2,7 @@
 // with spaces and logs the line to the host at its level.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
-#include "quickjs.h"
+#include "Sources/Engine/Cx.h"
 
 namespace wr {
 

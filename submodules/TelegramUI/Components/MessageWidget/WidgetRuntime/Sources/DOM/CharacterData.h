@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Node.h"
 
 namespace wr {
@@ -27,7 +27,7 @@ public:
 
     String data(Cx* ctx) { return this->dataString(ctx); }
     void setData(Cx* ctx, LegacyNullToEmptyString value) { this->setDataString(ctx, std::move(value)); }
-    uint32_t length(Cx*) { return JS_GetStringLength(m_data.value); }
+    uint32_t length(Cx*) { return m_data.length(); }
     String substringData(Cx* ctx, uint32_t offset, uint32_t count);
     void appendData(Cx* ctx, String data) { this->replaceData(ctx, this->length(ctx), 0, std::move(data)); }
     void insertData(Cx* ctx, uint32_t offset, String data) { this->replaceData(ctx, offset, 0, std::move(data)); }
@@ -38,12 +38,13 @@ public:
         return this->dataString(ctx).equals(ctx, static_cast<CharacterData&>(other).dataString(ctx));
     }
     void dispose() override {
-        m_data.clear(*this);
+        m_data = String();
         Node::dispose();
     }
 
 private:
-    Held m_data;
+    /// The data, in the runtime's storage (spec §6; on QuickJS a String made from script's string views it).
+    String m_data;
     /// The batch of the data's last counted change (countDataChange).
     uint64_t m_dataOpBatch = 0;
 };

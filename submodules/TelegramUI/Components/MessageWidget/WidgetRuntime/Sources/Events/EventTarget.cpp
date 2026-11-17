@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/EventTarget.h"
 
 #include <memory>
@@ -14,12 +13,13 @@ namespace wr {
 
 namespace {
 
-bool sameObject(JSValueConst a, JSValueConst b) {
-    return JS_IsObject(a) && JS_IsObject(b) && JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
+/// The same object: a callback is always one (the converters require it), so equal bits of an object are the object.
+bool sameObject(Cx* ctx, const ValueBits& held, const Local& callback) {
+    return held == callback.bits() && ctx->isObject(callback);
 }
 
-bool matches(const EventListener& l, JSAtom type, JSValueConst callback, bool capture) {
-    return l.type.atom == type && l.capture == capture && sameObject(l.callback.get(), callback);
+bool matches(Cx* ctx, const EventListener& l, AtomId type, const Local& callback, bool capture) {
+    return l.type.id() == type && l.capture == capture && sameObject(ctx, l.callback.bits(), callback);
 }
 
 } // namespace
@@ -29,11 +29,10 @@ ListenerRef::~ListenerRef() {
         return;
     }
     // A removed listener a dispatch still holds is no longer its target's edge: the hold is a root until here.
-    Heap& heap = qjs::heapOf(m_rt);
-    m_listener->type.clear(heap);
+    Heap& heap = *m_heap;
+    m_listener->type = Atom();
     m_listener->callback.clear(heap);
-    m_listener->~EventListener();
-    js_free_rt(m_rt, m_listener);
+    destroyInAccount(heap.memory(), m_listener);
 }
 
 Ref<EventTarget> EventTarget::construct(Cx* ctx) {
@@ -42,22 +41,14 @@ Ref<EventTarget> EventTarget::construct(Cx* ctx) {
 
 Vector<ListenerRef>& EventTarget::ensureListeners(Cx* ctx) {
     if (!m_listeners) {
-        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<ListenerRef>));
-        if (!memory) {
-            throw Thrown{};
-        }
-        m_listeners = new (memory) Vector<ListenerRef>(JSAllocator<ListenerRef>(JS_GetRuntime(wr::qjs::raw(ctx))));
+        m_listeners = makeInAccount<Vector<ListenerRef>>(memoryOf(ctx), Allocator<ListenerRef>(ctx));
     }
     return *m_listeners;
 }
 
 EventHandlerMap& EventTarget::ensureEventHandlers(Cx* ctx) {
     if (!m_eventHandlers) {
-        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(EventHandlerMap));
-        if (!memory) {
-            throw Thrown{};
-        }
-        m_eventHandlers = new (memory) EventHandlerMap(JS_GetRuntime(wr::qjs::raw(ctx)));
+        m_eventHandlers = makeInAccount<EventHandlerMap>(memoryOf(ctx), memoryOf(ctx));
     }
     return *m_eventHandlers;
 }
@@ -79,7 +70,7 @@ void EventTarget::addEventListener(Cx* ctx, String type, std::optional<CallbackI
         return;
     }
     Atom atom = Atom::fromString(ctx, type);
-    this->addListener(ctx, atom.get(), callback->get(), capture, passive, once);
+    this->addListener(ctx, atom.id(), *callback, capture, passive, once);
 }
 
 void EventTarget::removeEventListener(Cx* ctx, String type, std::optional<CallbackInterface> callback, std::variant<idl::EventListenerOptions, bool> options) {
@@ -88,14 +79,14 @@ void EventTarget::removeEventListener(Cx* ctx, String type, std::optional<Callba
         return;
     }
     Atom atom = Atom::fromString(ctx, type);
-    this->removeListener(ctx, atom.get(), callback->get(), capture);
+    this->removeListener(ctx, atom.id(), *callback, capture);
 }
 
-void EventTarget::addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture, std::optional<bool> passive, bool once) {
+void EventTarget::addListener(Cx* ctx, AtomId type, const Local& callback, bool capture, std::optional<bool> passive, bool once) {
     bool isPassive = passive ? *passive : this->defaultPassive(ctx, type);
     Vector<ListenerRef>& list = this->ensureListeners(ctx);
     for (const ListenerRef& l : list) {
-        if (matches(*l, type, callback, capture)) {
+        if (matches(ctx, *l, type, callback, capture)) {
             return;
         }
     }
@@ -104,14 +95,9 @@ void EventTarget::addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool 
     if (DOMState* dom = DOMState::find(ctx)) {
         dom->listenedTypes().note(ctx, type);
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(EventListener));
-    if (!memory) {
-        throw Thrown{};
-    }
-    ListenerRef ref(rt, new (memory) EventListener());
-    ref->type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
-    ref->callback.set(*this, JS_DupValue(wr::qjs::raw(ctx), callback));
+    ListenerRef ref(ctx->heap(), makeInAccount<EventListener>(memoryOf(ctx)));
+    ref->type = ctx->atom(type);
+    ref->callback.set(*this, callback);
     ref->capture = capture;
     ref->passive = isPassive;
     ref->once = once;
@@ -119,12 +105,12 @@ void EventTarget::addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool 
     this->listenersChanged(ctx);
 }
 
-void EventTarget::removeListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture) {
+void EventTarget::removeListener(Cx* ctx, AtomId type, const Local& callback, bool capture) {
     if (!m_listeners) {
         return;
     }
     for (size_t i = 0; i < m_listeners->size(); i++) {
-        if (matches(*(*m_listeners)[i], type, callback, capture)) {
+        if (matches(ctx, *(*m_listeners)[i], type, callback, capture)) {
             this->removeListenerEntry(ctx, *(*m_listeners)[i]);
             return;
         }
@@ -154,12 +140,12 @@ bool EventTarget::dispatchEvent(Cx* ctx, Event* event) {
     return dispatch(ctx, *event, *this);
 }
 
-bool EventTarget::hasListenersFor(Cx* ctx, JSAtom type) const {
+bool EventTarget::hasListenersFor(Cx* ctx, AtomId type) const {
     if (!m_listeners) {
         return false;
     }
     for (const ListenerRef& l : *m_listeners) {
-        if (l->type.atom == type) {
+        if (l->type.id() == type) {
             return true;
         }
     }
@@ -178,16 +164,13 @@ void EventTarget::trace(Tracer& t) const {
 }
 
 void EventTarget::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     if (m_listeners) {
-        std::destroy_at(m_listeners);
-        js_free_rt(rt, m_listeners);
+        destroyInAccount(this->heap().memory(), m_listeners);
         m_listeners = nullptr;
     }
     if (m_eventHandlers) {
         m_eventHandlers->dispose(*this);
-        std::destroy_at(m_eventHandlers);
-        js_free_rt(rt, m_eventHandlers);
+        destroyInAccount(this->heap().memory(), m_eventHandlers);
         m_eventHandlers = nullptr;
     }
 }

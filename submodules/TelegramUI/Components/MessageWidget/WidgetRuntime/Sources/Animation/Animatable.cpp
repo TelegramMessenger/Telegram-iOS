@@ -1,5 +1,4 @@
 // Web Animations' Animatable on Element, and Document's timeline and getAnimations (V5e plan, Task 3).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Generated/Bindings.h"
 #include "Sources/Animation/Animation.h"
 #include "Sources/Animation/AnimationState.h"
@@ -46,8 +45,8 @@ Ref<Animation> Element::animate(Cx* ctx, std::optional<Object> keyframes, std::v
     } else {
         forEffect = std::get<Unrestricted>(options);
     }
-    std::optional<Value> keyframeValue = keyframes ? Value(*keyframes) : Value::adopt(ctx, JS_NULL);
-    Ref<KeyframeEffect> effect = KeyframeEffect::construct(ctx, Value::dup(ctx, this->object()), std::move(keyframeValue), std::move(forEffect));
+    std::optional<Value> keyframeValue = keyframes ? Value(*keyframes) : Value(ctx->null());
+    Ref<KeyframeEffect> effect = KeyframeEffect::construct(ctx, this->object(ctx), std::move(keyframeValue), std::move(forEffect));
     Ref<Animation> animation = Animation::make(ctx, effect.get(), timeline);
     if (id) {
         animation->setId(ctx, *id);

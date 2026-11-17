@@ -21,6 +21,8 @@ struct Case {
     void (*run)();
     /// "" for none.
     const char* category;
+    /// Runs on QuickJS only (WR_QUICKJS_ONLY): a run on another engine (WR_TEST_ENGINE) skips it.
+    bool quickjsOnly = false;
 };
 
 inline std::vector<Case>& cases() {
@@ -34,7 +36,9 @@ inline int& failures() {
 }
 
 struct Register {
-    Register(const char* name, void (*run)(), const char* category = "") { cases().push_back({name, run, category}); }
+    Register(const char* name, void (*run)(), const char* category = "", bool quickjsOnly = false) {
+        cases().push_back({name, run, category, quickjsOnly});
+    }
 };
 
 inline int runAll(int argc, char** argv) {
@@ -50,7 +54,10 @@ inline int runAll(int argc, char** argv) {
             std::fclose(f);
         }
     }
+    const char* engine = std::getenv("WR_TEST_ENGINE");
+    const bool quickjs = !engine || std::strcmp(engine, "jsc") != 0;
     int ran = 0;
+    int skipped = 0;
     int selected = 0;
     for (const Case& c : cases()) {
         if (filter && !std::strstr(c.name, filter)) {
@@ -60,6 +67,12 @@ inline int runAll(int argc, char** argv) {
             continue;
         }
         if (selected++ % shards != shard) {
+            continue;
+        }
+        if (c.quickjsOnly && !quickjs) {
+            // Selected as on QuickJS, so the shards hold the same cases on every engine.
+            skipped++;
+            std::printf("SKIP %s (QuickJS only)\n", c.name);
             continue;
         }
         int before = failures();
@@ -74,9 +87,9 @@ inline int runAll(int argc, char** argv) {
         std::printf("%s %s\n", failures() == before ? "PASS" : "FAIL", c.name);
         std::fflush(stdout);
     }
-    std::printf("%d cases, %d failed checks\n", ran, failures());
+    std::printf("%d cases, %d failed checks%s\n", ran, failures(), skipped ? (", " + std::to_string(skipped) + " QuickJS-only skipped").c_str() : "");
     // A shard may get no case; an unsharded run must get some.
-    return failures() == 0 && (ran > 0 || shards > 1) ? 0 : 1;
+    return failures() == 0 && (ran > 0 || shards > 1 || skipped > 0) ? 0 : 1;
 }
 
 } // namespace wr_test
@@ -84,6 +97,13 @@ inline int runAll(int argc, char** argv) {
 #define WR_TEST(name) \
     static void name(); \
     static wr_test::Register name##_registration(#name, name); \
+    static void name()
+
+/// A case that runs on QuickJS only: what it tests is QuickJS's (its JS heap's memory limit, its fake-clock polls), and
+/// Tests/JSC/Expectations.md says why JSC differs. A run on another engine (WR_TEST_ENGINE=jsc) skips it.
+#define WR_QUICKJS_ONLY(name) \
+    static void name(); \
+    static wr_test::Register name##_registration(#name, name, "", true); \
     static void name()
 
 /// A case of `category` (an identifier: timing, randomEdits), which WR_TEST_CATEGORY selects.

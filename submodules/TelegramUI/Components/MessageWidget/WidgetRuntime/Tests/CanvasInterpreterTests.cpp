@@ -5,7 +5,7 @@
 #include <string>
 
 #include "Sources/Canvas/CanvasInterpreter.h"
-#include "quickjs.h"
+#include "Sources/Engine/Memory.h"
 #include "Sources/Render/RenderHost.h"
 #include "Tests/wr_test.h"
 
@@ -24,10 +24,12 @@ public:
 
 bool near(double a, double b) { return std::fabs(a - b) < 1e-4; }
 
-/// A JS heap for the retained paths, clips and saved states; declared before the interpreter, so it goes after it.
-struct Heap {
-    JSRuntime* rt = JS_NewRuntime();
-    ~Heap() { JS_FreeRuntime(rt); }
+/// The memory for the retained paths, clips and saved states; declared before the interpreter, so it goes after it.
+struct Heap final : wr::MemoryAccount {
+    void* allocate(size_t bytes) override { return std::malloc(bytes); }
+    void deallocate(void* p, size_t) override { std::free(p); }
+    size_t usedBytes() const override { return 0; }
+    void reportExternalBytes(ptrdiff_t) override {}
 };
 
 std::string verbs(GeometryView g) {
@@ -58,7 +60,7 @@ Bounds bounds(GeometryView g) {
 WR_TEST(testTransformsCompose) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     c.scale(2, 2);
     c.translate(10, 0);
     c.rotate(M_PI / 2);
@@ -82,7 +84,7 @@ WR_TEST(testTransformsCompose) {
 WR_TEST(testRectsBecomeOps) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     c.setSize(160, 120);
     c.scale(2, 2);
     std::vector<CanvasOp> out;
@@ -109,7 +111,7 @@ WR_TEST(testRectsBecomeOps) {
 WR_TEST(testPathsAndArcs) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     std::vector<CanvasOp> out;
     path::arc(c.currentPath(), c.matrix(), 20, 20, 14, 0, M_PI * 1.5, false);
     path::lineTo(c.currentPath(), c.matrix(), 20, 20);
@@ -137,10 +139,10 @@ WR_TEST(testPathsAndArcs) {
     path::lineTo(c.currentPath(), c.matrix(), 5, 5);
     CHECK_EQ(verbs(c.currentPath().geometry.view()), std::string("ML"));
     // SVG path data, as Path2D(d) takes it.
-    PathData svg(heap.rt);
+    PathData svg(heap);
     path::appendSVG(svg, "M10 50 L40 8 L70 50 Z");
     CHECK_EQ(verbs(svg.geometry.view()), std::string("MLLZ"));
-    PathData relative(heap.rt);
+    PathData relative(heap);
     path::appendSVG(relative, "m10,10 h5 v5 a2 2 0 0 1 4 0 x 9");
     CHECK_EQ(verbs(relative.geometry.view()).substr(0, 3), std::string("MLL"));
 }
@@ -148,7 +150,7 @@ WR_TEST(testPathsAndArcs) {
 WR_TEST(testHitTests) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     path::rect(c.currentPath(), c.matrix(), 5, 5, 10, 10);
     CHECK(c.isPointInPath(nullptr, 10, 10, false));
     CHECK(!c.isPointInPath(nullptr, 30, 10, false));
@@ -157,7 +159,7 @@ WR_TEST(testHitTests) {
     CHECK(!c.isPointInStroke(nullptr, 10, 10));
     CHECK(!c.isPointInPath(nullptr, NAN, 10, false));
     // A donut: two squares the same way round are inside by nonzero and outside by even-odd in the middle.
-    PathData donut(heap.rt);
+    PathData donut(heap);
     path::rect(donut, Matrix(), 0, 0, 30, 30);
     path::rect(donut, Matrix(), 10, 10, 10, 10);
     CHECK(c.isPointInPath(&donut, 15, 15, false));
@@ -171,7 +173,7 @@ WR_TEST(testHitTests) {
 WR_TEST(testLineDash) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     const double odd[] = {1, 2, 3};
     CHECK(c.setLineDash(odd));
     CHECK_EQ(c.lineDash().size(), size_t(6));
@@ -193,9 +195,9 @@ WR_TEST(testLineDash) {
 WR_TEST(testGradients) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     std::vector<CanvasOp> out;
-    auto g = std::make_shared<GradientData>(heap.rt);
+    auto g = std::make_shared<GradientData>(heap);
     g->kind = GradientData::Kind::Linear;
     g->args[2] = 80;
     c.setFillGradient(g);
@@ -209,20 +211,20 @@ WR_TEST(testGradients) {
     CHECK_EQ(out.back().paint.stops.size(), size_t(2));
     CHECK(out.back().paint.stops[0].color.r == 255 && near(out.back().paint.args[2], 80));
     // No length: nothing.
-    auto flat = std::make_shared<GradientData>(heap.rt);
+    auto flat = std::make_shared<GradientData>(heap);
     flat->kind = GradientData::Kind::Linear;
     flat->addStop(0, Color{255, 0, 0, 255});
     c.setFillGradient(flat);
     c.fillRect(0, 0, 10, 10, out);
     CHECK(out.back().paint.color.a == 0 && out.back().paint.kind == Paint::Kind::Solid);
     // A conic gradient or a pattern (profile 1: out) paints nothing.
-    auto conic = std::make_shared<GradientData>(heap.rt);
+    auto conic = std::make_shared<GradientData>(heap);
     conic->addStop(0, Color{255, 0, 0, 255});
     c.setFillGradient(conic);
     c.fillRect(0, 0, 10, 10, out);
     CHECK(out.back().paint.color.a == 0);
     // Radial.
-    auto radial = std::make_shared<GradientData>(heap.rt);
+    auto radial = std::make_shared<GradientData>(heap);
     radial->kind = GradientData::Kind::Radial;
     const double args[] = {40, 44, 2, 40, 44, 16};
     std::copy(std::begin(args), std::end(args), radial->args);
@@ -235,7 +237,7 @@ WR_TEST(testGradients) {
 WR_TEST(testText) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     std::vector<CanvasOp> out;
     c.setTextAlign(TextAlign::Center);
     c.fillText("Ag", 40, 30, std::nullopt, out);
@@ -269,7 +271,7 @@ WR_TEST(testText) {
 WR_TEST(testDrawImageClipsTheSourceRect) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     std::vector<CanvasOp> out;
     // The source rect half outside a 20×20 source: clipped, and the destination with it.
     c.drawImage(nullptr, 20, 20, 10, 0, 20, 20, 0, 0, 40, 40, out);
@@ -287,7 +289,7 @@ WR_TEST(testDrawImageClipsTheSourceRect) {
 WR_TEST(testThePathPointCap) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     path::moveTo(c.currentPath(), c.matrix(), 0, 0);
     for (size_t i = 0; i < path::kMaxPathPoints + 10; i++) {
         path::lineTo(c.currentPath(), c.matrix(), double(i % 7), 1);
@@ -299,7 +301,7 @@ WR_TEST(testThePathPointCap) {
 WR_TEST(testTheStackIsCapped) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     for (int i = 0; i < 100000; i++) {
         c.save();
     }
@@ -313,7 +315,7 @@ WR_TEST(testTheStackIsCapped) {
 WR_TEST(testAZeroSizedCanvasDrawsNothing) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     c.setSize(0, 10);
     std::vector<CanvasOp> out;
     c.fillRect(0, 0, 10, 10, out);
@@ -330,7 +332,7 @@ WR_TEST(testAZeroSizedCanvasDrawsNothing) {
 WR_TEST(testClipsAccumulate) {
     FakeCanvasHost host;
     Heap heap;
-    CanvasInterpreter c(host, heap.rt);
+    CanvasInterpreter c(host, heap);
     std::vector<CanvasOp> out;
     path::arc(c.currentPath(), c.matrix(), 40, 30, 22, 0, M_PI * 2, false);
     c.clip(nullptr, false);

@@ -1,7 +1,8 @@
 # Message widgets: the native runtime (`WidgetRuntime`)
 
-A native runtime for message widgets on iOS. It is a C++ DOM built into our QuickJS fork, parsed by our gumbo fork,
-and rendered by feeding litehtml the DOM directly, with no JavaScript sandbox, no JavaScript validator and no HTML
+A native runtime for message widgets on iOS. It is a C++ DOM over a JavaScript engine that it reaches only through
+its engine layer ("The engine layer", below; QuickJS, our fork, is the backend), parsed by our gumbo fork, and rendered
+by feeding litehtml the DOM directly, with no JavaScript sandbox, no JavaScript validator and no HTML
 in between. Its design was approved 2026-10-16 and amended 2026-10-17 (there is no validator, and the runtime owns
 litehtml's container and outputs a layer tree) and 2026-10-18 (no comparison harness against the old runtime, and the
 switch in M1d with no flag); this document is its record. It was built in milestones M1a–M1d, then the widgets v0.1.0
@@ -76,7 +77,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 
 | Path | What |
 |---|---|
-| `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime` | The runtime. `Sources/Support` (values, errors, `JSAllocator`), `Sources/Runtime` (the runtime, its counted caps, its CPU limits and clocks: `Limits.h`, `CpuLimits.h`), `Sources/DOM`, `IDL/` (the WebIDL it binds), `Tests/` |
+| `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime` | The runtime. `Sources/Engine` (the engine layer) and `Sources/Engine/QuickJS` (its QuickJS backend), `Sources/Support` (errors, callbacks, platform objects, promises, `Allocator`), `Sources/Runtime` (the runtime, its counted caps, its CPU limits and clocks: `Limits.h`, `CpuLimits.h`), `Sources/DOM`, `IDL/` (the WebIDL it binds), `Tests/` (`Tests/QuickJS/`: the backend's own) |
 | `build-system/WidgetIDL` | The WebIDL → C++ binding generator (Swift), run by a Bazel genrule |
 | `third-party/quickjs-ng` | QuickJS fork, changes 1–12 in `VENDOR.md`; since 2026-10-30 change 1 (the interrupt poll every 100 operations) is reverted to the stock 10,000, and changes 2 (the work counter) and 11 (charged loaded-module walks) are removed. M1a added change 3 (host auto-init), change 4 (class prototype on first use) and change 5 (string access). M1b added change 6 (a host-class global), 7 (host time and randomness), 8–10 (the final stop: a `Promise` executor, the memory-limit hook, nothing catchable once stopped), 11 (charged loaded-module walks, since removed) and 12 (no dumps unless asked for, so every build configuration counts memory the same) |
 | `third-party/gumbo` | gumbo fork (moved out of twidget's litehtml in M1a; litehtml links it). Changes 1–13 in `VENDOR.md` |
@@ -90,7 +91,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 | `…/WidgetRuntime/Sources/Host/TelegramWidget.*`, `IDL/telegram.webidl` | The SDK (V2a, widget-sandbox v0.1.0 sdk-v1.md): `TelegramWidget` v1, `HapticFeedback`, `navigator` (`language`, the clipboard and sharing refused) |
 | `…/WidgetRuntime/Sources/Host/{Links,ThemeParams,Storage,Inert}.*` | V2a: the link rules and routes, the theme palette, Web Storage, and the network and dialog APIs that do nothing |
 | `…/WidgetRuntime/Sources/Host/{Crypto,Base64,Encoding,StructuredClone,URL,URLParser,Abort,Blob,Sequences}.*`, `IDL/builtins.webidl` | V5a: the built-ins, each against its own standard |
-| `…/WidgetRuntime/Sources/Host/{Intl.h,IntlCore.cpp,IntlNumberFormat.cpp,IntlDateTimeFormat.cpp,IntlText.cpp}`, `third-party/widget-sandbox/ios/` | V5b: Intl over widget-sandbox's `intl` capability (`Host::intl`), answered in the app by widget-sandbox's iOS glue |
+| `…/WidgetRuntime/Sources/Engine/QuickJS/Intl/{Intl.h,IntlCore.cpp,IntlNumberFormat.cpp,IntlDateTimeFormat.cpp,IntlText.cpp}`, `third-party/widget-sandbox/ios/` | V5b: Intl over widget-sandbox's `intl` capability (`Host::intl`), answered in the app by widget-sandbox's iOS glue. The QuickJS backend's: the built-ins QuickJS lacks (`installQuickJSBuiltins`, the `EngineBuiltins` extension) |
 | `…/WidgetRuntime/Sources/Host/ICU.h`, `…/Sources/Render/Bidi.{h,cpp}` | The system ICU's public part (character properties, case mapping, IDNA) and UAX #9 over it |
 | `…/WidgetRuntime/Sources/Canvas/`, `…/WidgetRuntimeIOS/Sources/CanvasBitmap.{h,mm}` | V5d: Canvas 2D (the interpreter, the context and its objects, the canvas and img elements) and the iOS bitmap |
 | `…/WidgetRuntime/Sources/Animation/`, `IDL/web-animations.webidl`, `Sources/Support/Promises.*`, `third-party/wpt/web-animations` | V5e: Web Animations (the objects, easing, interpolation and timing, the per-runtime `AnimationState` with the update step and the sampler) and its WPT; `Sources/Animation/PROVENANCE.md` lists what is ported from where |
@@ -105,10 +106,128 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 | `…/MessageWidget/MessageWidget/Sources` | The app's widget: `MessageWidgetCore` (on `WRSession` since M1d), `MessageWidgetInstance`, the pool, handshake, registry and view; `WidgetFrame.swift` holds the tile drawer (`WidgetTileDrawer`) |
 | `…/MessageWidget/MessageWidgetRendering/Sources/WidgetTreeRenderer.swift` | M1d: a session's published tree, its height and changed rects, and the frozen badge |
 
+## The engine layer
+
+The runtime reaches its JavaScript engine only through `WidgetRuntime/Sources/Engine/` (the design:
+`docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md`), so a backend is added or
+replaced without touching the DOM, the host or the renderer. JavaScriptCore (`Sources/Engine/JSC/`, below) is the default
+for widgets in the app, compiled into every build; QuickJS (`Sources/Engine/QuickJS/`) runs where the server's
+`ios_widgets_engine` or Debug Settings says so, and in the runtime extension; nothing else picks an engine (a JSC
+widget where JSC cannot run fails to start: `MessageWidgetEngine`; the rules are in
+`submodules/TelegramUI/Components/MessageWidget/CLAUDE.md`).
+
+- **Where things are.** `Sources/Engine/`: `Cx.h` (one widget's context and the value API), `Value.h` (`Value`,
+  `Local`, `Held`, `Root`), `Heap.h`, `Tracer.h`, `Memory.h` (the memory account), `String.h`, `Atom.h` and
+  `AtomTable.h` (the name table), `Interfaces.h` (the interface table every engine's glue shares), `Convert.h`,
+  `Hooks.h` (what a backend asks the runtime), `Engine.h` (`EngineKind`, `ValueBits`) and `Engines.h` (each backend's
+  factory and `createContext`, the one dispatch by kind). `Sources/Engine/QuickJS/`: `QuickJSCx` (the context, its
+  value API in `QuickJSCxValueAPI.cpp`), `QuickJSHeap` (counted references and edges), `QuickJSEngine.cpp` (the engine's
+  setup, hooks and teardown), `Glue.h` (what the generated QuickJS glue calls), `QuickJSValues` (between the neutral
+  types and QuickJS's), `QuickJSErrors`, `QuickJSInterfaces.cpp`, `Bindings/QuickJSConversions.cpp` (`Convert.h`'s
+  definitions) and `Intl/`.
+- **Bazel.** `WidgetRuntimeEngine` is `Sources/{Engine,Runtime,Support}/`, with no engine's headers (the engine
+  layer's headers include `Runtime.h`, so they are one layer); `WidgetRuntimeQuickJS` is the backend's core, the only
+  target that depends on `//third-party/quickjs-ng:quickjs`; `WidgetRuntimeSupport` is `Engines.cpp` over both. The
+  backend's parts over the DOM (`Bindings/`, `Intl/`) and the generated QuickJS glue (`Generated/QuickJSBindings.*`)
+  build with `WidgetRuntime`, whose headers they use.
+- **`Cx`.** Every method that can fail throws `Thrown` with the engine's exception pending; a stop is an exception no
+  script catches. It covers entering the thread (`enterThread`), collection and the heap's counts (`collectGarbage`,
+  `heapStatistics`), evaluation, the value API (making, testing and converting values; properties by name, index or
+  `Atom`; functions and native constructors; arrays, typed arrays and buffers; promises and jobs; exceptions) and the
+  intrinsics the runtime reads. `Runtime::from(ctx)` is its runtime, `ctx->kind()` its engine.
+- **Values** (spec D14). A `Local` is a call's parameter, return or temporary, on the stack only; a `Value` a counted
+  reference for code running in a call; a `Held` an edge a payload holds, set with its owner and reported in its
+  `trace` (`Tracer`); a `Root` a value the runtime itself holds (host state), never traced. None names an engine type:
+  each is a context or heap and `ValueBits` only the backend reads.
+- **Memory** (D15). Payloads and the containers inside them allocate through the context's `MemoryAccount`
+  (`wr::Allocator`, `create<T>`), so the DOM counts toward the widget's memory limit on any engine. On QuickJS the
+  account is QuickJS's allocator and `reportExternalBytes` does nothing.
+- **Strings** (spec §6). `wr::String` is the runtime's string type (latin1 or UTF-16 units, reference-counted, charged
+  to the account); the DOM keeps its text data and attribute values as Strings. A String C++ makes has a buffer of its
+  own, and the engine string it becomes when it first crosses is kept as its twin, so it crosses as that one string
+  from then on. On QuickJS, whose heap is the account, a String made from a QuickJS string views that string's
+  characters and holds a counted reference to it (`String::borrow`): text script and the DOM share is one string,
+  counted once, and converting a script's string costs no copy (so a text past a cap still stops with the cap's
+  reason, not Memory: `StrictLimitsTests.testAHugeTextStopsWithTheTextLimitNotMemory`). QuickJS appends in place only
+  to a string nothing else references, so a borrowed view never changes. An engine whose heap is not the account (JSC)
+  copies at the boundary. A caller that keeps only a prefix (a diagnostic) converts with `Cx::toStringPrefix`.
+- **Names.** Every name the DOM or the host keeps is an `Atom` of the `AtomTable` (one counted entry per name, its text
+  charged to the account), which the engine owns (`Cx::attachAtomTable`); each backend keeps its own key per entry
+  (QuickJS: a `JSAtom`), and QuickJS shuts the table down before `JS_FreeRuntime` (`QuickJSEngine.cpp`), whose last
+  finalizers release names. The interface table's reflected and event-handler names are interned at first use
+  (`Runtime::tableAtom`). Keys a script chooses (an object `structuredClone` copies, a record, a wallet call's objects)
+  never become names: `Cx::forEachOwnKey` hands them over as engine strings from the engine's own snapshot, and `get`
+  and `defineData` take them as they are.
+- **Bindings.** WidgetIDL emits a neutral half (`Generated/Bindings.*`) and each engine's glue
+  (`Generated/QuickJSBindings.*`), indexed alike (`Interfaces.h`). A hand-written member that converts `any` itself
+  calls `convert<T>` (`Convert.h`), whose definitions are each backend's; a type no backend defines is a link error.
+- **Hooks** (§7). The backend calls the runtime through `EngineHooks`: the periodic check (QuickJS's interrupt
+  handler), the memory-limit refusal (inside the allocator: it allocates nothing and never throws), the wall clock, a
+  refused module and a promise rejection. Built-ins an engine lacks are its `EngineBuiltins` extension (QuickJS's Intl).
+- **The check.** `build-system/Make/QuickJSImportCheck.py` (before every `Make.py build` and `test`) fails any file
+  under `submodules/TelegramUI/Components/MessageWidget/` outside `Sources/Engine/QuickJS/` and `Tests/QuickJS/` that
+  includes a QuickJS header or names its API or the backend's own (`qjs::`); comments and strings do not count. There
+  is no allowlist. JavaScriptCore is held to `Sources/Engine/JSC/` and `Tests/JSC/` the same way.
+- **Tests.** The runtime's suites reach the engine through `Cx` and `Runtime` (the leak checks compare
+  `Cx::heapStatistics`); what tests QuickJS itself (its Intl, the generated glue, its own fatal errors) is in
+  `Tests/QuickJS/` (`:WidgetRuntimeQuickJSTests`, `:WidgetRuntimeBindingTests`).
+
+### The JSC backend
+
+- **What it is.** `Sources/Engine/JSC/` (Bazel `WidgetRuntimeJSC`): JavaScriptCore's C API, the value-API glue
+  (`ctx->glue() == Glue::ValueAPI`: the generated bindings through `Cx`), and the private functions that have no
+  public equivalent, declared in `JSCPrivate.h`, weak-imported and called directly: the time limit, unhandled
+  rejections, and in debug builds only a synchronous collection for tests (spec D7, D9). With any missing,
+  `jscAvailable()` is false and making a JSC context throws: the widget fails to start (no fallback to QuickJS but the
+  server's or Debug Settings'). JSC's built-ins win (D5: its Date, Math.random, Intl), with WebAssembly removed (the sandbox leaves it
+  out). Each widget is a context group of its own; a payload's edges are a Map in a private field of its object
+  (`JSCRealm.cpp`'s `EdgesStamp`; a WeakMap of Maps cost a collection quadratic in nesting depth); a native's arguments
+  are stack `Local`s that JSC's conservative stack scan keeps (D14); the DOM's bytes reach its collector as
+  public no-copy ArrayBuffers over address space nothing touches, one for each 256 KiB the account allocates (one per
+  allocation made 40,000 style writes pass a slice), which JSC counts as allocated
+  (`JSCMemoryAccount::reportExternalBytes`, D15). Stops ride JSC's execution time limit, checked every 5 ms of the thread's CPU and
+  again as each outermost entry returns (its limit restarts per entry), on the thread that runs it; after a stop the
+  host's own realm calls get that period, so the host still builds. JSC drains microtasks as each outermost API call
+  returns: a promise the host resolves with no script on the stack is resolved at the checkpoint.
+- **The switch** (D11). `--define=wr_engine_jsc=1`, which Make.py sets for every configuration, the release ones CI
+  uploads included: JSC ships, as the default engine (the user, 2026-11-17), which the server's key can override
+  (`build-system/Make/JSCImportCheck.py`'s `SWITCH_CONFIGURATIONS`; macOS host builds always have it).
+  `JSCImportCheck.py`, after every `Make.py build`, fails a build whose .ipa imports a private function strongly, a
+  release build that imports the debug-only one (`JSSynchronousGarbageCollectForDebugging`, compiled out under
+  NDEBUG), and a build without the switch that imports anything from JavaScriptCore.
+- **Differences from QuickJS**, each with its cause: `Tests/JSC/Expectations.md` (D10). The shared suite runs on JSC
+  (`:WidgetRuntimeJSCSuiteTests`, `WR_TEST_ENGINE=jsc`; cases that test QuickJS itself are `WR_QUICKJS_ONLY`), as do
+  the generated glue's tests (`:WidgetRuntimeJSCBindingTests`), WPT (`:WidgetRuntimeJSCWPTTests` against
+  `wpt-expectations-jsc.txt`) and the JSC backend's own cases (`:WidgetRuntimeJSCTests`). The corpus runs alike on both
+  engines (`testTheCorpusRunsAlikeOnQuickJSAndJSC`, with Intl and `Math.pow` made the same). Tests on JSC pin Date and
+  Math.random to the host's (`Cx::pinHostClock`, `setRandomSeed`: QuickJS's xorshift64*).
+- **Measured** (2026-11-17, Apple M5 Max, macOS 27.0, `-c opt`; spec D12: recorded, the user decides at M3). Turning
+  JSC's JIT off (`JSC_useJIT=false`) changed none of these numbers; an iOS app gets no JIT.
+  - The corpus boot (`:WidgetRuntimeCorpusBootTests`, 279 documents, `WR_TEST_ENGINE` per engine): a boot's CPU median
+    1.86 ms on QuickJS and 3.54 on JSC (JSC / QuickJS per document: median 1.93, p90 3.0, max 4.5), p90 5.7 and 8.6,
+    max 24.1 and 36.8 (`showcase/3d/03-orbits`, the one past main's 20 ms wait on both); the first flush alike (median
+    0.68 and 0.65 ms); the virtual second's CPU alike (max 181 and 188 ms), its JS at most 10.9 and 21.0 ms. No document
+    stopped, throttled or past the corpus check's budgets on either; the same 3 have a step past the 10 ms demotion
+    line on both; each reports the same failures on both. Memory after the boot is the account's: QuickJS's heap and
+    the DOM (median 445 KB) against the DOM alone on JSC (125 KB), whose own heap is uncounted.
+  - The engines side by side (`:WidgetRuntimeEngineBenchTests`, manual; JSC / QuickJS): a context with its DOM and
+    Window 1.1–1.4 ms against 0.2–0.4 (4–7×); pure JS 0.22–1.7× (a numeric loop 1.55×, 200k objects sorted 0.22×,
+    strings joined 1.7×); global reads 3.5× (the global is a class-callback object; a local read is 0.5×); bindings
+    2.3–8×: 20k elements made and appended 5–7×, an `id` set and read 5.3×, `style.width` set 2.4×, a 1 KB
+    `textContent` set and read 8× (each crossing copies the string), `querySelectorAll` 1.8×, an event dispatched to a
+    listener 7.5×.
+  - A builtin that does not poll (a generic join of 2^27 holes): QuickJS holds the thread 760–770 ms and never stops
+    (the script ends before its next poll); JSC stops it at its slice, 502 ms.
+  - On the iOS 27.0 simulator (`MessageWidgetCorpusTests_JSC`, the app's corpus check with taps and timers on JSC):
+    every widget behaves as on QuickJS; past a budget only the two QuickJS's check exempts too (the throttling demo,
+    `11-live-scripts/16-pixel-bare`, and `12-motion-lab/09-mo-bare`'s queries under the tap grid); none demoted by its
+    boot, no tap past its time. Its boot passes on iOS 18.6, 26.0, 26.5 and 27.1.
+
 ## How it works
 
-- **Nodes are QuickJS objects** whose payload is a C++ object. Interfaces are engine built-ins: static generated
-  tables, an auto-init global entry per interface name, and each class's prototype made the first time it is used.
+- **Nodes are engine objects** whose payload is a C++ object (a platform object). On QuickJS, interfaces are engine
+  built-ins: static generated tables, an auto-init global entry per interface name, and each class's prototype made
+  the first time it is used.
   A widget pays only for the interfaces it touches.
 - **Bindings come from WebIDL.** `IDL/*.webidl` are hand-kept subsets of the vendored WPT IDL. The generator emits
   the glue and the C++ classes implement the members. Indexed interfaces get `@@iterator` =
@@ -358,8 +477,8 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 - **Stack.** No recursion grows with input size. Cloning, `isEqualNode`, serialization and gumbo's destroy are
   iterative. The parse builder, the selector matcher and litehtml's componentizer recurse only to fixed caps (see
   Limits). Tests run deep inputs on 512 KiB stacks.
-- **Memory.** DOM allocations go through QuickJS's allocator (`js_malloc*`, `wr::JSAllocator`), so they count
-  against the widget's memory limit. The documented exceptions are two transient parse structures on the system
+- **Memory.** DOM allocations go through the context's memory account (`MemoryAccount`, `wr::Allocator`, `create<T>`;
+  on QuickJS its allocator), so they count against the widget's memory limit. The documented exceptions are two transient parse structures on the system
   heap:
   - gumbo's tree;
   - litehtml's selector tokens.
@@ -775,7 +894,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
     names reach listeners when nothing listens to the standard name.
   - *Not in V5f:* the reversing shortening factor (a transition reversed mid-way takes its full duration back),
     `transition-behavior: allow-discrete`, `@starting-style`, animations of `::before`/`::after` and computed values.
-- **Intl** (V5b, ECMA-402 2024, `Sources/Host/Intl*.cpp`) over widget-sandbox's `intl` capability: `NumberFormat`,
+- **Intl** (V5b, ECMA-402 2024, `Sources/Engine/QuickJS/Intl/Intl*.cpp`, the QuickJS backend's) over widget-sandbox's `intl` capability: `NumberFormat`,
   `DateTimeFormat`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Collator` and `getCanonicalLocales`, with
   `formatToParts` for the first two and `resolvedOptions` and `supportedLocalesOf` for all six; `Number`/`BigInt`/
   `Date.prototype.toLocale*String` and `String.prototype.localeCompare` go through the same code, and
@@ -1862,6 +1981,7 @@ Host tests, from the repo root:
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTimingTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeRandomEditsTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBindingTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeQuickJSTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeIntlCasesTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBidiTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeNoWorkUnitsScanTests \

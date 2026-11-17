@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/StyleDeclaration.h"
 
 #include <algorithm>
@@ -293,7 +292,7 @@ void CSSStyleDeclaration::write(Cx* ctx, const std::vector<Declaration>& declara
 }
 
 bool CSSStyleDeclaration::styleSentBefore(Cx* ctx) {
-    const int index = m_element->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, DOMState::of(ctx).name(Name::style));
+    const int index = m_element->findByNamespace(ctx, Namespace::None, kNullAtom, DOMState::of(ctx).name(Name::style));
     return index >= 0 && m_element->attributeAt(size_t(index)).addedBatch != Runtime::from(ctx).batchSerial();
 }
 
@@ -403,8 +402,8 @@ String CSSStyleDeclaration::item(Cx* ctx, uint32_t index) {
     return index < list.size() ? String::fromUTF8(ctx, list[index].name) : String();
 }
 
-JSValue CSSStyleDeclaration::indexedValue(Cx* ctx, uint32_t index) {
-    return this->item(ctx, index).toJS(ctx);
+Value CSSStyleDeclaration::indexedValue(Cx* ctx, uint32_t index) {
+    return ctx->string(this->item(ctx, index));
 }
 
 String CSSStyleDeclaration::getPropertyValue(Cx* ctx, String property) {
@@ -470,13 +469,13 @@ void CSSStyleDeclaration::setCssFloat(Cx* ctx, LegacyNullToEmptyString value) {
     this->setProperty(ctx, String::fromUTF8(ctx, "float"), std::move(value), LegacyNullToEmptyString());
 }
 
-String CSSStyleDeclaration::propertyValue(Cx* ctx, JSAtom property) {
-    return this->getPropertyValue(ctx, String::fromAtom(ctx, property));
+String CSSStyleDeclaration::propertyValue(Cx* ctx, AtomId property) {
+    return this->getPropertyValue(ctx, ctx->atomToString(property));
 }
 
-void CSSStyleDeclaration::setPropertyValue(Cx* ctx, JSAtom property, LegacyNullToEmptyString value) {
+void CSSStyleDeclaration::setPropertyValue(Cx* ctx, AtomId property, LegacyNullToEmptyString value) {
     // CSSOM: the attribute's setter is setProperty(property, value) with no priority.
-    this->setProperty(ctx, String::fromAtom(ctx, property), std::move(value), LegacyNullToEmptyString());
+    this->setProperty(ctx, ctx->atomToString(property), std::move(value), LegacyNullToEmptyString());
 }
 
 Ref<CSSStyleDeclaration> Window::getComputedStyle(Cx* ctx, Element* element, std::optional<String> pseudoElt) {

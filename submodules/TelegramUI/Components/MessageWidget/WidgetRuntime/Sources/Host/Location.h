@@ -2,12 +2,15 @@
 // WHATWG one): enough for about:srcdoc and the WPT runner's http: URLs.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <string>
 #include <string_view>
 
 #include "Generated/Bindings.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 

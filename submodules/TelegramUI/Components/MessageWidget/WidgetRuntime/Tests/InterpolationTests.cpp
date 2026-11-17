@@ -1,7 +1,6 @@
 // Value interpolation and the keyframe-effect sampler (V5e plan, Task 1; twidget's `interpolate`, `web_add`,
 // `web_scaled` and `web_value`): numbers and lengths, colours, transforms, discrete values, add and accumulate, and the
 // interval a progress falls in, with implicit frames that take the underlying value.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <optional>
 #include <string>

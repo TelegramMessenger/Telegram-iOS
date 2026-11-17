@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/RenderHarness.h"
 
 #include <algorithm>

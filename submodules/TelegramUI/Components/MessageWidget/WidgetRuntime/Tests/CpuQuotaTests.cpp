@@ -305,7 +305,7 @@ WR_TEST(testAHostChangeRecordsItsScriptAtItsTime) {
 
 /// The flush's operations are a batch of their own (limit.batch), as a task's are: 6,000 right after a step's 6,000 run
 /// (the step alone, as the core's drain ends at its last step; the harness's drain asks once more, which starts a batch).
-WR_TEST(testAHostChangesOperationsAreABatchOfTheirOwn) {
+WR_QUICKJS_ONLY(testAHostChangesOperationsAreABatchOfTheirOwn) {
     wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
@@ -336,7 +336,7 @@ WR_TEST(testAHostChangesFollowUpIsOfItsKind) {
 
 /// What the flush costs the host reaches the main-thread window, as a step's does (its queries' time and its operations'
 /// modelled cost: 5 ms and 4,002 × 0.025 ms), and the loop's totals: a timer waits for the window.
-WR_TEST(testAHostChangesCostIsCountedAsAStepsIs) {
+WR_QUICKJS_ONLY(testAHostChangesCostIsCountedAsAStepsIs) {
     wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);

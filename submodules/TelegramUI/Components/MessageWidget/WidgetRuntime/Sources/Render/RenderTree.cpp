@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Render/RenderTree.h"
 #include "Sources/Animation/AnimationState.h"
 #include "Sources/Animation/Animation.h"
@@ -1221,7 +1220,7 @@ bool inDocument(Node& node, const Node* document) {
 /// The nodes of `root`'s inclusive subtree a build counts against kMaxRenderNodes (Builder.cpp's countNodes and
 /// countUnbuilt): all but a `<script>`'s descendants.
 size_t nodesForTheCap(Cx* ctx, Node& root) {
-    const JSAtom script = DOMState::of(ctx).name(Name::script);
+    const AtomId script = DOMState::of(ctx).name(Name::script);
     auto isScript = [&](Node& n) { return n.isElement() && static_cast<Element&>(n).hasHTMLName(script); };
     size_t count = 0;
     for (Node* node = &root; node;) {
@@ -1316,7 +1315,7 @@ RenderTree::PatchResult RenderTree::flushPatch(Cx* ctx, const std::unordered_map
         ~Flushing() { flag = false; }
     } flushing{m_flushing};
     litehtml::document& document = *m_current.document;
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     const bool keepInput = m_container.options().keepRenderInput;
 
     std::vector<TextPlan> plans;
@@ -1325,7 +1324,7 @@ RenderTree::PatchResult RenderTree::flushPatch(Cx* ctx, const std::unordered_map
     std::vector<InputPatch> patches;
     // The swapped Texts' old roots: released when the flush returns, never inside the commit.
     std::vector<Ref<Node>> retired;
-    RenderString newInput{JSAllocator<char>(rt)};
+    RenderString newInput{Allocator<char>(memory)};
     std::vector<RenderElementMap::node_type> pool;
     int64_t stepLimit = 0;
     // The session's limit and the steps it performed.
@@ -1881,7 +1880,7 @@ bool RenderTree::ownHeadAndBodyStay(Cx* ctx, litehtml::document& document) const
 
 RenderTree::PatchResult RenderTree::flushRoot(Cx* ctx, litehtml::document& document) {
     constexpr std::string_view kDoctype = "<!doctype html>";
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     const bool keepInput = m_container.options().keepRenderInput;
     RenderBuild staging(ctx);
     RenderSubtreeTotals totals;
@@ -1891,7 +1890,7 @@ RenderTree::PatchResult RenderTree::flushRoot(Cx* ctx, litehtml::document& docum
     std::unordered_set<Node*> released;
     std::vector<RenderNodeMap::node_type> nodeGraveyard;
     std::vector<RenderElementMap::node_type> elementGraveyard;
-    RenderString newInput{JSAllocator<char>(rt)};
+    RenderString newInput{Allocator<char>(memory)};
     // The filter loop's bound, the session's limit and the steps it performed.
     int64_t stepLimit = 0;
     int64_t sessionLimit = 0;
@@ -2042,7 +2041,7 @@ RenderTree::PatchResult RenderTree::flushStructure(Cx* ctx, bool walk) {
     } flushing{m_flushing};
     litehtml::document& document = *m_current.document;
     // The walk, paid for first.
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     const bool keepInput = m_container.options().keepRenderInput;
     DOMState& state = DOMState::of(ctx);
 
@@ -2056,7 +2055,7 @@ RenderTree::PatchResult RenderTree::flushStructure(Cx* ctx, bool walk) {
     std::vector<StructurePatch> patches;
     std::vector<ptrdiff_t> before;
     std::vector<const StructurePatch*> landing;
-    RenderString newInput{JSAllocator<char>(rt)};
+    RenderString newInput{Allocator<char>(memory)};
     // Twidget edit 110: each parent whose children moved within it, with its kept children's litehtml elements and
     // pieces in DOM order, and the room its render input's content takes while it is put in that order.
     struct Reorder {
@@ -2065,7 +2064,7 @@ RenderTree::PatchResult RenderTree::flushStructure(Cx* ctx, bool walk) {
         std::vector<litehtml::element::ptr> order;
     };
     std::vector<Reorder> reorders;
-    RenderString permuted{JSAllocator<char>(rt)};
+    RenderString permuted{Allocator<char>(memory)};
     std::vector<RenderNodeMap::node_type> nodeGraveyard;
     std::vector<RenderElementMap::node_type> elementGraveyard;
     RenderSubtreeTotals totals;
@@ -3702,7 +3701,7 @@ void RenderTree::childrenChanged(Node& parent) {
     }
 }
 
-void RenderTree::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
+void RenderTree::attributeChanged(Element& element, AtomId localName, Namespace ns) {
     // An animated element's underlying values come from its inline style (final review M8): a change of it samples the
     // element again at the next flush, whatever the journal does.
     if (ns == Namespace::None && localName == DOMState::of(m_ctx).name(Name::style)) {
@@ -3756,14 +3755,14 @@ void RenderTree::noteAutoDirection(Node* from) {
             if (!element.isHTMLElement()) {
                 continue;
             }
-            const JSAtom local = element.localNameAtom();
+            const AtomId local = element.localNameAtom();
             if (local == state.name(Name::script) || local == state.name(Name::style) || local == state.name(Name::textarea)) {
                 return;
             }
             // Compared, never copied: a value or a name of any length costs what a short one does (final review C1).
             const std::optional<String> dir = element.attributeValue(m_ctx, state.name(Name::dir));
             if (!dir) {
-                if (String::fromAtom(m_ctx, local).equalsASCII("bdi")) {
+                if (m_ctx->atomToString(local).equalsASCII("bdi")) {
                     return;
                 }
                 continue;

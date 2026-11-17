@@ -280,7 +280,8 @@ subsystem from elsewhere.
 - **Message widgets** (incl. `ChatMessageWidgetBubbleContentNode`):
   `submodules/TelegramUI/Components/MessageWidget/CLAUDE.md`,
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
-  [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md).
+  [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
+  `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
 - **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
   `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:

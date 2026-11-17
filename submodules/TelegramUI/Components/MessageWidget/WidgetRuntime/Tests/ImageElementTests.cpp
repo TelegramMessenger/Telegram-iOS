@@ -129,7 +129,7 @@ uint64_t footprint() {
 
 /// V5d fix-wave review, C-A: an image keeps no copy of its src (the attribute is a JS string, counted once however many
 /// elements share it).
-WR_TEST(testAnImageKeepsNoCopyOfItsSource) {
+WR_QUICKJS_ONLY(testAnImageKeepsNoCopyOfItsSource) {
     RenderEnv env(page(""));
     env.env().eval("var big = 'data:image/png;base64,' + 'A'.repeat(1000000) + '#'; var keep = []; 1");
     const uint64_t before = footprint();

@@ -2,7 +2,10 @@
 // gumbo's tree: what html5lib's .dat files expect.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <string>
 
 #include "Sources/DOM/DOM.h"

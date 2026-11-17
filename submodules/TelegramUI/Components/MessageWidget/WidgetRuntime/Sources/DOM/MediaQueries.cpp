@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/MediaQueries.h"
 
 #include <algorithm>
@@ -69,7 +68,7 @@ void MediaQueryList::addListener(Cx* ctx, std::optional<CallbackInterface> callb
         return;
     }
     Atom type = Atom::fromUTF8(ctx, "change");
-    EventTarget::addListener(ctx, type.get(), callback->get(), false, std::nullopt, false);
+    EventTarget::addListener(ctx, type.id(), *callback, false, std::nullopt, false);
 }
 
 void MediaQueryList::removeListener(Cx* ctx, std::optional<CallbackInterface> callback) {
@@ -77,12 +76,12 @@ void MediaQueryList::removeListener(Cx* ctx, std::optional<CallbackInterface> ca
         return;
     }
     Atom type = Atom::fromUTF8(ctx, "change");
-    EventTarget::removeListener(ctx, type.get(), callback->get(), false);
+    EventTarget::removeListener(ctx, type.id(), *callback, false);
 }
 
 void MediaQueryList::listenersChanged(Cx* ctx) {
     Atom type = Atom::fromUTF8(ctx, "change");
-    const bool wanted = this->hasListenersFor(ctx, type.get());
+    const bool wanted = this->hasListenersFor(ctx, type.id());
     if (wanted == m_held) {
         return;
     }
@@ -110,13 +109,13 @@ void MediaQueryList::listenersChanged(Cx* ctx) {
 Ref<MediaQueryListEvent> MediaQueryListEvent::construct(Cx* ctx, String type, idl::MediaQueryListEventInit init) {
     Ref<MediaQueryListEvent> event = create<MediaQueryListEvent>(ctx, idl::kMediaQueryListEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
-    event->m_media.set(*event, init.media.toJS(ctx));
+    event->m_media.set(*event, ctx->string(init.media));
     event->m_matches = init.matches;
     return event;
 }
 
 String MediaQueryListEvent::media(Cx* ctx) {
-    return m_media.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_media.value));
+    return m_media.isUndefined() ? String::fromUTF8(ctx, "") : ctx->toString(m_media.get(ctx));
 }
 
 void MediaQueryListEvent::trace(Tracer& t) const {
@@ -125,7 +124,6 @@ void MediaQueryListEvent::trace(Tracer& t) const {
 }
 
 void MediaQueryListEvent::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_media.clear(*this);
     Event::dispose();
 }
@@ -148,13 +146,11 @@ Ref<MediaQueryList> Window::matchMedia(Cx* ctx, String query) {
 
 void Window::holdMediaQueryList(Cx* ctx, MediaQueryList& list) {
     if (!m_heldMediaQueryLists) {
-        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<Held>));
-        if (!memory) {
-            throw Thrown{};
-        }
-        m_heldMediaQueryLists = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx))));
+        m_heldMediaQueryLists = makeInAccount<Vector<Held>>(memoryOf(ctx), Allocator<Held>(ctx));
     }
-    m_heldMediaQueryLists->push_back(Held{list.newRef(ctx)});
+    // The slot first (it can fail at the memory limit), then the reference.
+    m_heldMediaQueryLists->emplace_back();
+    m_heldMediaQueryLists->back().set(*this, list.object(ctx));
 }
 
 void Window::releaseMediaQueryList(Cx* ctx, MediaQueryList& list) {
@@ -162,7 +158,7 @@ void Window::releaseMediaQueryList(Cx* ctx, MediaQueryList& list) {
         return;
     }
     for (size_t i = 0; i < m_heldMediaQueryLists->size(); i++) {
-        if (payloadOfKnown((*m_heldMediaQueryLists)[i].value) == &list) {
+        if ((*m_heldMediaQueryLists)[i].as<MediaQueryList>(this->heap()) == &list) {
             Held held = (*m_heldMediaQueryLists)[i];
             m_heldMediaQueryLists->erase(m_heldMediaQueryLists->begin() + ptrdiff_t(i));
             held.clear(*this);
@@ -180,7 +176,7 @@ void Window::reportMediaChanges(Cx* ctx) {
     std::vector<Ref<MediaQueryList>> lists;
     if (m_heldMediaQueryLists) {
         for (const Held& held : *m_heldMediaQueryLists) {
-            lists.push_back(Ref<MediaQueryList>::retain(ctx, static_cast<MediaQueryList*>(payloadOfKnown(held.value))));
+            lists.push_back(Ref<MediaQueryList>::retain(ctx, held.as<MediaQueryList>(this->heap())));
         }
     }
     std::sort(lists.begin(), lists.end(), [](const Ref<MediaQueryList>& a, const Ref<MediaQueryList>& b) {

@@ -4,7 +4,10 @@
 // task; the parsed images' fire at the window's load, those a script took out of the document included.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <optional>
 #include <string>
 

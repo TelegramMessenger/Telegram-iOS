@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/Animation.h"
 
 #include <algorithm>
@@ -30,8 +29,8 @@ Ref<Animation> Animation::construct(Cx* ctx, OrNull<AnimationEffect> effect, std
     AnimationTimeline* chosen = nullptr;
     if (!timeline) {
         chosen = &AnimationState::of(ctx).documentTimeline(ctx);
-    } else if (!JS_IsNull(timeline->get())) {
-        chosen = convert<AnimationTimeline*>(ctx, timeline->get(), ArgInfo{"Animation", "constructor", 1});
+    } else if (!ctx->isNull(*timeline)) {
+        chosen = convertInterface<AnimationTimeline>(ctx, *timeline, idl::kAnimationTimeline, ArgInfo{"Animation", "constructor", 1});
     }
     return make(ctx, effect.ptr, chosen);
 }
@@ -44,10 +43,10 @@ Ref<Animation> Animation::make(Cx* ctx, AnimationEffect* effect, AnimationTimeli
 
 void Animation::initialize(Cx* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
     if (timeline) {
-        m_timeline.set(*this, timeline->newRef(ctx));
+        m_timeline.set(*this, timeline->object(ctx));
         m_timelinePayload = timeline;
     }
-    makeResolved(ctx, *this, m_ready, this->object());
+    makeResolved(ctx, *this, m_ready, this->object(ctx));
     makePending(ctx, *this, m_finished, true);
     if (effect) {
         this->setEffect(ctx, OrNull<AnimationEffect>{effect});
@@ -65,7 +64,6 @@ void Animation::trace(Tracer& t) const {
 }
 
 void Animation::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     // The effect may be gone already (a garbage cycle): only what this payload holds is released.
     m_effectPayload = nullptr;
     m_timelinePayload = nullptr;
@@ -78,10 +76,10 @@ void Animation::dispose() {
 }
 
 String Animation::id(Cx* ctx) const {
-    return m_id.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_id.value));
+    return m_id.isUndefined() ? String::fromUTF8(ctx, "") : ctx->toString(m_id.get(ctx));
 }
 
-void Animation::setId(Cx* ctx, String id) { m_id.set(*this, id.toJS(ctx)); }
+void Animation::setId(Cx* ctx, String id) { m_id.set(*this, ctx->string(id)); }
 
 KeyframeEffect* Animation::keyframeEffect() const {
     return m_effectPayload ? dynamic_cast<KeyframeEffect*>(m_effectPayload) : nullptr;
@@ -189,7 +187,7 @@ void Animation::applyPendingPlaybackRate() {
 void Animation::resolveReady(Cx* ctx) {
     // Level 1 resolves the ready promise synchronously (the pending task's last steps, or the setter's), and finished
     // after it: a queued resolution would let finished's reactions run first.
-    resolveNow(ctx, m_ready, this->object());
+    resolveNow(ctx, m_ready, this->object(ctx));
 }
 
 // ── Level 1 §4.4 ──
@@ -200,7 +198,7 @@ void Animation::setTimeline(Cx* ctx, OrNull<AnimationTimeline> timeline) {
     if (timeline.ptr == m_timelinePayload) {
         return;
     }
-    m_timeline.set(*this, timeline.ptr ? timeline.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_timeline.set(*this, timeline.ptr ? timeline.ptr->object(ctx) : ctx->undefined());
     m_timelinePayload = timeline.ptr;
     if (m_startTime) {
         m_holdTime.reset();
@@ -225,7 +223,7 @@ void Animation::setEffect(Cx* ctx, OrNull<AnimationEffect> effect) {
             previous->setEffect(ctx, OrNull<AnimationEffect>{});
         }
     }
-    m_effect.set(*this, effect.ptr ? effect.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_effect.set(*this, effect.ptr ? effect.ptr->object(ctx) : ctx->undefined());
     m_effectPayload = effect.ptr;
     if (effect.ptr) {
         effect.ptr->setAnimation(ctx, this);
@@ -448,10 +446,8 @@ void Animation::updateFinishedState(Cx* ctx, bool didSeek, bool synchronouslyNot
         if (synchronouslyNotify) {
             this->finishNotification(ctx);
         } else if (!m_finishNotificationQueued) {
-            JSValueConst argv[1] = {this->object()};
-            if (JS_EnqueueJob(wr::qjs::raw(ctx), finishNotificationJob, 1, argv) < 0) {
-                throw Thrown{};
-            }
+            const Local args[1] = {this->object(ctx)};
+            ctx->enqueueJob(finishNotificationJob, args);
             m_finishNotificationQueued = true;
         }
     }
@@ -460,13 +456,10 @@ void Animation::updateFinishedState(Cx* ctx, bool didSeek, bool synchronouslyNot
     }
 }
 
-JSValue Animation::finishNotificationJob(JSContext* jsctx, int, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
-    return glue(ctx, [&]() -> JSValue {
-        if (auto* animation = dynamic_cast<Animation*>(payloadOf(ctx, argv[0]))) {
-            animation->finishNotification(ctx);
-        }
-        return JS_UNDEFINED;
-    });
+void Animation::finishNotificationJob(Cx* ctx, std::span<const Local> args) {
+    if (auto* animation = dynamic_cast<Animation*>(ctx->payloadOf(args[0]))) {
+        animation->finishNotification(ctx);
+    }
 }
 
 void Animation::finishNotification(Cx* ctx) {
@@ -484,7 +477,7 @@ void Animation::finishNotification(Cx* ctx) {
     const std::optional<double> ct = this->currentTime();
     // The event is queued before the resolution, whose `then` read may run script that changes this animation.
     AnimationState::of(ctx).queueEvent(ctx, *this, "finish", ct, tt, scheduled);
-    resolveNow(ctx, m_finished, this->object());
+    resolveNow(ctx, m_finished, this->object(ctx));
 }
 
 void Animation::finish(Cx* ctx) {
@@ -519,7 +512,7 @@ void Animation::cancel(Cx* ctx) {
             m_pendingTask = PendingTask::None;
             this->applyPendingPlaybackRate();
             queueRejectWithDOMException(ctx, m_ready, "AbortError", kAbortMessage);
-            makeResolved(ctx, *this, m_ready, this->object());
+            makeResolved(ctx, *this, m_ready, this->object(ctx));
         }
         queueRejectWithDOMException(ctx, m_finished, "AbortError", kAbortMessage);
         makePending(ctx, *this, m_finished, true);

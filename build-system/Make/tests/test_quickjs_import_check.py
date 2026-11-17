@@ -13,14 +13,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 
 import QuickJSImportCheck  # noqa: E402
 
-ALLOWLIST = QuickJSImportCheck.ALLOWLIST_PATH
 ROOT = 'submodules/TelegramUI/Components/MessageWidget/'
 
 
 class TreeTestCase(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
-        self.allow()
 
     def tearDown(self):
         shutil.rmtree(self.root)
@@ -30,9 +28,6 @@ class TreeTestCase(unittest.TestCase):
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, 'w', encoding='utf-8', newline='') as f:
             f.write(text)
-
-    def allow(self, *paths):
-        self.write(ALLOWLIST, '# Files that may still reference QuickJS.\n\n' + ''.join(path + '\n' for path in paths))
 
     def errors(self):
         return QuickJSImportCheck.check(self.root, use_git=False)
@@ -45,23 +40,18 @@ class CheckTests(TreeTestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn('WidgetRuntime/Sources/DOM/Node.cpp:1', errors[0])
 
-    def test_listed_reference_passes(self):
+    def test_no_allowlist_any_reference_fails(self):
+        # The runtime is off QuickJS: there is no list of exceptions, and the old one's file, if it comes back, allows
+        # nothing.
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp', 'void f(void* c) { JS_NewObject(c); }\n')
-        self.allow(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp')
-        self.assertEqual(self.errors(), [])
+        self.write(ROOT + 'WidgetRuntime/QuickJSAllowed.txt', ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp\n')
+        errors = self.errors()
+        self.assertEqual(len(errors), 1)
+        self.assertIn('WidgetRuntime/Sources/DOM/Node.cpp:1', errors[0])
 
-    def test_listed_clean_file_fails(self):
+    def test_clean_tree_passes(self):
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp', 'int f() { return 1; }\n')
-        self.allow(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp')
-        errors = self.errors()
-        self.assertEqual(len(errors), 1)
-        self.assertIn('no longer references QuickJS', errors[0])
-
-    def test_listed_missing_file_fails(self):
-        self.allow(ROOT + 'WidgetRuntime/Sources/DOM/Gone.cpp')
-        errors = self.errors()
-        self.assertEqual(len(errors), 1)
-        self.assertIn('no longer exists', errors[0])
+        self.assertEqual(self.errors(), [])
 
     def test_comment_and_string_do_not_count(self):
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp',
@@ -99,23 +89,53 @@ class CheckTests(TreeTestCase):
         self.assertEqual(self.errors(), [])
 
     def test_identifier_prefix_not_matched(self):
+        # JavaScriptCore's names are not QuickJS's (they are the JavaScriptCore rule's: JavaScriptCoreTests).
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp', 'int MY_JS_X = 0;\nJSValueRef r; JSContextRef c; JSObjectMake(c);\n')
-        self.assertEqual(self.errors(), [])
+        self.assertEqual([e for e in self.errors() if 'references QuickJS' in e], [])
 
     def test_out_of_scope_ignored(self):
         self.write('submodules/Other/Sources/X.cpp', 'JSValue v = JS_UNDEFINED;\n')
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/notes.txt', 'JSValue\n')
         self.assertEqual(self.errors(), [])
 
-    def test_unsorted_list_fails(self):
-        self.write(ROOT + 'A.cpp', 'JSValue v;\n')
-        self.write(ROOT + 'B.cpp', 'JSValue v;\n')
-        self.allow(ROOT + 'B.cpp', ROOT + 'A.cpp')
-        self.assertTrue(any('out of order' in e for e in self.errors()))
+class JavaScriptCoreTests(TreeTestCase):
+    """JavaScriptCore belongs in WidgetRuntime/Sources/Engine/JSC/ (spec §8): no allowlist, nothing else may use it."""
 
-    def test_missing_allowlist_fails(self):
-        os.remove(os.path.join(self.root, ALLOWLIST))
-        self.assertTrue(any('missing' in e for e in self.errors()))
+    def test_include_outside_backend_fails(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/A.cpp', '#include <JavaScriptCore/JavaScriptCore.h>\n')
+        errors = self.errors()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('A.cpp:1: references JavaScriptCore', errors[0])
+
+    def test_c_api_outside_backend_fails(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/A.cpp', 'void f(JSContextRef c) {}\n')
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/B.cpp', 'void g() {}\nvoid h() { JSObjectMake(0, 0, 0); }\n')
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/C.cpp', 'void k() { JSContextGroupSetExecutionTimeLimit(0, 0, 0, 0); }\n')
+        errors = self.errors()
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(any('B.cpp:2: references JavaScriptCore' in e for e in errors), errors)
+
+    def test_objc_and_swift_imports_fail(self):
+        self.write(ROOT + 'WidgetRuntimeIOS/Sources/A.mm', '@import JavaScriptCore;\n')
+        self.write(ROOT + 'MessageWidget/Sources/B.swift', 'import JavaScriptCore\n')
+        self.assertEqual(len(self.errors()), 2, self.errors())
+
+    def test_backend_and_its_tests_exempt(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/Engine/JSC/JSCCx.cpp', '#include <JavaScriptCore/JavaScriptCore.h>\nJSValueRef v;\n')
+        self.write(ROOT + 'WidgetRuntime/Tests/JSC/T.cpp', 'JSGlobalContextRef g;\n')
+        self.assertEqual(self.errors(), [])
+
+    def test_quickjs_names_are_not_javascriptcore(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/Engine/QuickJS/Q.cpp', 'JSValue a; JSValueConst b; JSContext* c; JSRuntime* d;\n')
+        self.assertEqual(self.errors(), [])
+
+    def test_quickjs_backend_may_not_use_javascriptcore(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/Engine/QuickJS/Q.cpp', 'JSStringRef s;\n')
+        self.assertTrue(any('references JavaScriptCore' in e for e in self.errors()), self.errors())
+
+    def test_comments_and_strings_do_not_count(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/A.cpp', '// JSValueRef in a comment\nconst char* s = "JSObjectMake";\n')
+        self.assertEqual(self.errors(), [])
 
 
 if __name__ == '__main__':

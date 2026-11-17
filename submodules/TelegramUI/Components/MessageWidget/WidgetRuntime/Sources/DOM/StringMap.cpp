@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/StringMap.h"
 
 #include "Sources/DOM/DOM.h"
@@ -47,8 +46,8 @@ static bool pairName(Cx* ctx, const Vector<char16_t>& qualified, Vector<char16_t
 
 /// "fooBar" -> "data-foo-bar": the setter's and deleter's mapping.
 static String attributeNameFor(Cx* ctx, const String& name) {
-    Vector<char16_t> out(kDataPrefix, kDataPrefix + kDataPrefixLength, JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx))));
-    JSStringView v = name.view();
+    Vector<char16_t> out(kDataPrefix, kDataPrefix + kDataPrefixLength, Allocator<char16_t>(ctx));
+    StringView v = name.view();
     for (uint32_t i = 0; i < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
         if (isASCIIUpper(c)) {
@@ -63,7 +62,7 @@ static String attributeNameFor(Cx* ctx, const String& name) {
 
 /// Whether `name` has a '-' followed by an ASCII lower alpha: no pair has such a name, and the setter refuses it.
 static bool hasHyphenBeforeLower(Cx* ctx, const String& name) {
-    JSStringView v = name.view();
+    StringView v = name.view();
     for (uint32_t i = 0; i + 1 < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
         char16_t next = v.latin1 ? v.latin1[i + 1] : v.utf16[i + 1];
@@ -75,19 +74,19 @@ static bool hasHyphenBeforeLower(Cx* ctx, const String& name) {
 }
 
 std::vector<String> DOMStringMap::supportedNames(Cx* ctx) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
+    MemoryAccount& memory = memoryOf(ctx);
     std::vector<String> names;
-    Vector<char16_t> qualified{JSAllocator<char16_t>(rt)};
-    Vector<char16_t> name{JSAllocator<char16_t>(rt)};
+    Vector<char16_t> qualified{Allocator<char16_t>(memory)};
+    Vector<char16_t> name{Allocator<char16_t>(memory)};
     for (size_t i = 0; i < m_element->attributeCount(); i++) {
         const Attribute& a = m_element->attributeAt(i);
         // The buffers are reused, so after the first name the copies allocate nothing.
         qualified.clear();
-        if (a.prefix.atom != JS_ATOM_NULL) {
-            appendCodeUnits(qualified, String::fromAtom(ctx, a.prefix.atom));
+        if (a.prefix.id() != kNullAtom) {
+            appendCodeUnits(qualified, ctx->atomToString(a.prefix.id()));
             qualified.push_back(u':');
         }
-        appendCodeUnits(qualified, String::fromAtom(ctx, a.localName.atom));
+        appendCodeUnits(qualified, ctx->atomToString(a.localName.id()));
         if (!pairName(ctx, qualified, name)) {
             continue;
         }
@@ -122,7 +121,7 @@ std::optional<String> DOMStringMap::namedValue(Cx* ctx, const String& name) {
     if (i < 0) {
         return std::nullopt;
     }
-    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_element->attributeAt(size_t(i)).value.value));
+    return m_element->attributeAt(size_t(i)).value;
 }
 
 void DOMStringMap::setNamed(Cx* ctx, const String& name, const String& value) {
@@ -134,7 +133,7 @@ void DOMStringMap::setNamed(Cx* ctx, const String& name, const String& value) {
         throw DOMError{"InvalidCharacterError", "'" + quotedForMessage(attribute) + "' is not a valid attribute name."};
     }
     Atom atom = Atom::fromString(ctx, attribute);
-    m_element->setAttributeValue(ctx, atom.get(), value);
+    m_element->setAttributeValue(ctx, atom.id(), value);
 }
 
 bool DOMStringMap::deleteNamed(Cx* ctx, const String& name) {

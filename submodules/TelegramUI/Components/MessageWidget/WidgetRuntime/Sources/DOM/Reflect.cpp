@@ -1,6 +1,5 @@
 // HTML's reflection of content attributes, for [Reflect] IDL attributes: the generated glue calls these with the
 // table's reflected-name index (https://html.spec.whatwg.org/#reflecting-content-attributes-in-idl-attributes).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <climits>
 #include <string>
 
@@ -8,8 +7,8 @@
 
 namespace wr::reflect {
 
-static JSAtom nameOf(Cx* ctx, uint16_t id) {
-    return Runtime::from(ctx).reflectedAtom(id);
+static AtomId nameOf(Cx* ctx, uint16_t id) {
+    return ctx->tableAtom(id);
 }
 
 String getString(Cx* ctx, Element& element, uint16_t id) {
@@ -35,7 +34,7 @@ void setBoolean(Cx* ctx, Element& element, uint16_t id, bool value) {
 /// HTML's "rules for parsing integers" (a value past 2^32 fails: no reflected range reaches it). The leading whitespace
 /// is the one unbounded scan (the digits stop past ten).
 static std::optional<int64_t> parseInteger(Cx* ctx, const String& s) {
-    JSStringView v = s.view();
+    StringView v = s.view();
     auto at = [&](uint32_t i) -> char16_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
     uint32_t i = 0;
     while (i < v.length && isASCIIWhitespace(at(i))) {

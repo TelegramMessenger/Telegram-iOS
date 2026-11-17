@@ -11,7 +11,6 @@
 // kMaxScriptMarkupUnits (1,048,576) UTF-16 units is a NotSupportedError. Browsers have no such limit; it bounds the
 // transient gumbo heap, which is system heap outside the widget's memory limit (transientHeapBound in Parser.cpp
 // states the bound, pinned by ParserTests). The boot document (parseDocumentInto, 256 KiB-source-capped) is unaffected.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
 #include "Sources/DOM/ParserInternal.h"
@@ -62,7 +61,7 @@ Node* insertAdjacent(Cx* ctx, Element& element, Where where, Node& node) {
 
 /// A new <body> in `document`, the context markup parses in when there is no better element.
 Ref<Element> bodyContext(Cx* ctx, Document& document) {
-    return createElementNode(ctx, document, Namespace::HTML, DOMState::of(ctx).name(Name::body), JS_ATOM_NULL, JS_ATOM_NULL);
+    return createElementNode(ctx, document, Namespace::HTML, DOMState::of(ctx).name(Name::body), kNullAtom, kNullAtom);
 }
 
 /// HTML's "fragment parsing algorithm steps", for an HTML document only (the divergence above).

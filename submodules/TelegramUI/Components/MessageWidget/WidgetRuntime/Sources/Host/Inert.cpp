@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Inert.h"
 
 #include "Sources/DOM/DOM.h"
@@ -8,21 +7,16 @@
 namespace wr {
 
 Value rejectedWithDOMException(Cx* ctx, const char* name, const char* message) {
-    JS_ThrowDOMException(wr::qjs::raw(ctx), name, "%s", message);
-    Value error = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
-    JSValue resolving[2];
-    Value promise = Value::adopt(ctx, JS_NewPromiseCapability(wr::qjs::raw(ctx), resolving));
-    if (JS_IsException(promise.get())) {
-        throw Thrown{};
+    Local error;
+    try {
+        ctx->throwDOMException(name, message);
+    } catch (const Thrown&) {
+        error = ctx->takeException();
     }
-    Value resolve = Value::adopt(ctx, resolving[0]);
-    Value reject = Value::adopt(ctx, resolving[1]);
-    JSValueConst argv[1] = {error.get()};
-    Value result = Value::adopt(ctx, JS_Call(wr::qjs::raw(ctx), reject.get(), JS_UNDEFINED, 1, argv));
-    if (JS_IsException(result.get())) {
-        throw Thrown{};
-    }
-    return promise;
+    PromiseCapability capability = ctx->newPromise();
+    const Local argv[1] = {error};
+    ctx->call(capability.reject, ctx->undefined(), argv);
+    return capability.promise;
 }
 
 void throwNetworkDisabled() {

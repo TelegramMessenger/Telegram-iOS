@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Element.h"
 
 #include "Generated/Bindings.h"
@@ -6,28 +5,28 @@
 
 namespace wr {
 
-Element::Element(Cx* ctx, Document& document, Namespace ns, JSAtom localName, JSAtom prefix, JSAtom otherNamespace)
-    : Node(ctx, NodeType::Element, &document), m_ns(ns), m_attributes(JSAllocator<Attribute>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
-    m_localName.atom = JS_DupAtom(wr::qjs::raw(ctx), localName);
-    if (prefix != JS_ATOM_NULL) {
-        m_prefix.atom = JS_DupAtom(wr::qjs::raw(ctx), prefix);
+Element::Element(Cx* ctx, Document& document, Namespace ns, AtomId localName, AtomId prefix, AtomId otherNamespace)
+    : Node(ctx, NodeType::Element, &document), m_ns(ns), m_attributes(Allocator<Attribute>(ctx)) {
+    m_localName = ctx->atom(localName);
+    if (prefix != kNullAtom) {
+        m_prefix = ctx->atom(prefix);
     }
-    if (otherNamespace != JS_ATOM_NULL) {
-        m_otherNamespace.atom = JS_DupAtom(wr::qjs::raw(ctx), otherNamespace);
+    if (otherNamespace != kNullAtom) {
+        m_otherNamespace = ctx->atom(otherNamespace);
     }
 }
 
 std::optional<String> Element::prefix(Cx* ctx) {
-    if (m_prefix.atom == JS_ATOM_NULL) {
+    if (m_prefix.id() == kNullAtom) {
         return std::nullopt;
     }
-    return String::fromAtom(ctx, m_prefix.atom);
+    return ctx->atomToString(m_prefix.id());
 }
 
 String Element::tagName(Cx* ctx) {
-    String qualified = String::fromAtom(ctx, m_localName.atom);
-    if (m_prefix.atom != JS_ATOM_NULL) {
-        qualified = String::fromAtom(ctx, m_prefix.atom).concat(ctx, String::fromUTF8(ctx, ":")).concat(ctx, qualified);
+    String qualified = ctx->atomToString(m_localName.id());
+    if (m_prefix.id() != kNullAtom) {
+        qualified = ctx->atomToString(m_prefix.id()).concat(ctx, String::fromUTF8(ctx, ":")).concat(ctx, qualified);
     }
     if (m_ns == Namespace::HTML && this->nodeDocument().isHTMLDocument()) {
         return asciiUppercase(ctx, qualified);
@@ -37,26 +36,22 @@ String Element::tagName(Cx* ctx) {
 
 // The DOM's attribute algorithms (https://dom.spec.whatwg.org/#concept-element-attributes).
 
-static String valueOf(Cx* ctx, const Held& value) {
-    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), value.value));
-}
-
-static Attr* attrOf(const Attribute& a) {
-    return a.node.isUndefined() ? nullptr : static_cast<Attr*>(payloadOfKnown(a.node.value));
+static Attr* attrOf(const Element& owner, const Attribute& a) {
+    return a.node.as<Attr>(owner.heap());
 }
 
 /// `owner` is the element whose attribute this is.
 static void releaseAttribute(PlatformObject& owner, Attribute& a) {
-    a.localName.clear(owner);
-    a.otherNamespace.clear(owner);
-    a.prefix.clear(owner);
-    a.value.clear(owner);
+    a.localName = Atom();
+    a.otherNamespace = Atom();
+    a.prefix = Atom();
+    a.value = String();
     a.node.clear(owner);
 }
 
 /// DOM "handle attribute changes": the document's listeners (M1b's mutation records, M1c's render tree), then the DOM
 /// state's attribute listeners, which hear every document's (HTML's event handler content attributes).
-static void noteAttributeChange(Cx* ctx, Element& element, JSAtom localName, Namespace ns, uint64_t& stamp) {
+static void noteAttributeChange(Cx* ctx, Element& element, AtomId localName, Namespace ns, uint64_t& stamp) {
     // limit.batch (widget-sandbox v0.3.0): one operation per attribute per batch once the element was inserted in an
     // earlier one (Node::countsChange); before, its attributes travel with its making, as upstream's shim sends them.
     Runtime& runtime = Runtime::from(ctx);
@@ -69,10 +64,10 @@ static void noteAttributeChange(Cx* ctx, Element& element, JSAtom localName, Nam
     DOMState::of(ctx).forEachAttributeListener([&](MutationListener& listener) { listener.attributeChanged(element, localName, ns); });
 }
 
-int Element::findByNamespace(Cx* ctx, Namespace ns, JSAtom otherNamespace, JSAtom localName) const {
+int Element::findByNamespace(Cx* ctx, Namespace ns, AtomId otherNamespace, AtomId localName) const {
     for (size_t i = 0; i < m_attributes.size(); i++) {
         const Attribute& a = m_attributes[i];
-        if (a.localName.atom == localName && a.ns == ns && (ns != Namespace::Other || a.otherNamespace.atom == otherNamespace)) {
+        if (a.localName.id() == localName && a.ns == ns && (ns != Namespace::Other || a.otherNamespace.id() == otherNamespace)) {
             return int(i);
         }
     }
@@ -82,7 +77,7 @@ int Element::findByNamespace(Cx* ctx, Namespace ns, JSAtom otherNamespace, JSAto
 int Element::findQualified(Cx* ctx, const String& qualifiedName) const {
     Atom asAtom = Atom::fromString(ctx, qualifiedName);
     // Only a name with a colon can be a prefixed attribute's qualified name.
-    JSStringView v = qualifiedName.view();
+    StringView v = qualifiedName.view();
     uint32_t scanned = 0;
     while (scanned < v.length && (v.latin1 ? v.latin1[scanned] : v.utf16[scanned]) != ':') {
         scanned++;
@@ -90,7 +85,7 @@ int Element::findQualified(Cx* ctx, const String& qualifiedName) const {
     bool hasColon = scanned < v.length;
     for (size_t i = 0; i < m_attributes.size(); i++) {
         const Attribute& a = m_attributes[i];
-        if (a.prefix.atom == JS_ATOM_NULL ? a.localName.atom == asAtom.get() : hasColon && qualifiedNameIs(ctx, a.prefix.atom, a.localName.atom, qualifiedName)) {
+        if (a.prefix.id() == kNullAtom ? a.localName.id() == asAtom.id() : hasColon && qualifiedNameIs(ctx, a.prefix.id(), a.localName.id(), qualifiedName)) {
             return int(i);
         }
     }
@@ -110,47 +105,47 @@ int Element::indexOfAttr(Cx* ctx, const Attr& attr) const {
         return -1;
     }
     for (size_t i = 0; i < m_attributes.size(); i++) {
-        if (attrOf(m_attributes[i]) == &attr) {
+        if (attrOf(*this, m_attributes[i]) == &attr) {
             return int(i);
         }
     }
     return -1;
 }
 
-std::optional<String> Element::attributeValue(Cx* ctx, JSAtom localName) const {
-    int i = this->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, localName);
+std::optional<String> Element::attributeValue(Cx* ctx, AtomId localName) const {
+    int i = this->findByNamespace(ctx, Namespace::None, kNullAtom, localName);
     if (i < 0) {
         return std::nullopt;
     }
-    return valueOf(ctx, m_attributes[size_t(i)].value);
+    return m_attributes[size_t(i)].value;
 }
 
 void Element::noteRendererCall(Cx* ctx) {
     Runtime::from(ctx).addRendererCall(this->isConnected(ctx));
 }
 
-void Element::setAttributeValue(Cx* ctx, JSAtom localName, const String& value) {
-    int i = this->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, localName);
+void Element::setAttributeValue(Cx* ctx, AtomId localName, const String& value) {
+    int i = this->findByNamespace(ctx, Namespace::None, kNullAtom, localName);
     if (i < 0) {
-        this->appendAttribute(ctx, Namespace::None, JS_ATOM_NULL, JS_ATOM_NULL, localName, value, nullptr);
+        this->appendAttribute(ctx, Namespace::None, kNullAtom, kNullAtom, localName, value, nullptr);
     } else {
         this->changeAttribute(ctx, size_t(i), value);
     }
 }
 
-void Element::removeAttributeAtom(Cx* ctx, JSAtom localName) {
-    int i = this->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, localName);
+void Element::removeAttributeAtom(Cx* ctx, AtomId localName) {
+    int i = this->findByNamespace(ctx, Namespace::None, kNullAtom, localName);
     if (i >= 0) {
         this->removeAttributeAt(ctx, size_t(i));
     }
 }
 
 String Element::qualifiedNameOf(Cx* ctx, const Attribute& attribute) const {
-    String local = String::fromAtom(ctx, attribute.localName.atom);
-    if (attribute.prefix.atom == JS_ATOM_NULL) {
+    String local = ctx->atomToString(attribute.localName.id());
+    if (attribute.prefix.id() == kNullAtom) {
         return local;
     }
-    return String::fromAtom(ctx, attribute.prefix.atom).concat(ctx, String::fromUTF8(ctx, ":")).concat(ctx, local);
+    return ctx->atomToString(attribute.prefix.id()).concat(ctx, String::fromUTF8(ctx, ":")).concat(ctx, local);
 }
 
 Attr* Element::attrAt(Cx* ctx, size_t index) {
@@ -158,35 +153,35 @@ Attr* Element::attrAt(Cx* ctx, size_t index) {
         const Attribute& a = m_attributes[index];
         // Its value stays in the entry (attachTo). Nothing that runs meanwhile edits this list: creating allocates,
         // and a collection that starts only releases.
-        Ref<Attr> attr = create<Attr>(ctx, idl::kAttr, ctx, this->nodeDocument(), a.ns, a.otherNamespace.atom, a.prefix.atom, a.localName.atom, String());
+        Ref<Attr> attr = create<Attr>(ctx, idl::kAttr, ctx, this->nodeDocument(), a.ns, a.otherNamespace.id(), a.prefix.id(), a.localName.id(), String());
         attr->attachTo(ctx, *this);
-        m_attributes[index].node.value = attr.release();
+        m_attributes[index].node.set(*this, attr->object(ctx));
     }
-    return attrOf(m_attributes[index]);
+    return attrOf(*this, m_attributes[index]);
 }
 
 void Element::changeAttribute(Cx* ctx, size_t index, const String& value) {
-    m_attributes[index].value.set(*this, value.toJS(ctx));
-    noteAttributeChange(ctx, *this, m_attributes[index].localName.atom, m_attributes[index].ns, m_attributes[index].opBatch);
+    m_attributes[index].value = value;
+    noteAttributeChange(ctx, *this, m_attributes[index].localName.id(), m_attributes[index].ns, m_attributes[index].opBatch);
 }
 
-void Element::appendAttribute(Cx* ctx, Namespace ns, JSAtom otherNamespace, JSAtom prefix, JSAtom localName, const String& value, Attr* node) {
-    // The entry first: growing the list can fail at the memory limit (JSAllocator throws bad_alloc), and then nothing
+void Element::appendAttribute(Cx* ctx, Namespace ns, AtomId otherNamespace, AtomId prefix, AtomId localName, const String& value, Attr* node) {
+    // The entry first: growing the list can fail at the memory limit (Allocator throws bad_alloc), and then nothing
     // is held yet. The references are taken once it is in.
     m_attributes.emplace_back();
     Attribute& a = m_attributes.back();
-    a.localName.atom = JS_DupAtom(wr::qjs::raw(ctx), localName);
+    a.localName = ctx->atom(localName);
     a.ns = ns;
-    if (otherNamespace != JS_ATOM_NULL) {
-        a.otherNamespace.atom = JS_DupAtom(wr::qjs::raw(ctx), otherNamespace);
+    if (otherNamespace != kNullAtom) {
+        a.otherNamespace = ctx->atom(otherNamespace);
     }
-    if (prefix != JS_ATOM_NULL) {
-        a.prefix.atom = JS_DupAtom(wr::qjs::raw(ctx), prefix);
+    if (prefix != kNullAtom) {
+        a.prefix = ctx->atom(prefix);
     }
-    a.value.value = value.toJS(ctx);
+    a.value = value;
     a.addedBatch = Runtime::from(ctx).batchSerial();
     if (node) {
-        a.node.value = JS_DupValue(wr::qjs::raw(ctx), node->object());
+        a.node.set(*this, node->object(ctx));
         node->attachTo(ctx, *this);
     }
     noteAttributeChange(ctx, *this, localName, ns, a.opBatch);
@@ -204,33 +199,29 @@ struct RemovedAttribute {
 } // namespace
 
 void Element::removeAttributeAt(Cx* ctx, size_t index) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // The later entries move up one.
     RemovedAttribute removed{*this, m_attributes[index]};
     m_attributes.erase(m_attributes.begin() + ptrdiff_t(index));
-    if (Attr* attr = attrOf(removed.entry)) {
-        // The Attr takes the value over; the entry's reference to the Attr goes with the entry.
-        attr->detach(rt, removed.entry.value.value);
-        removed.entry.value.value = JS_UNDEFINED;
+    if (Attr* attr = attrOf(*this, removed.entry)) {
+        // The Attr takes the value; the entry's references (to the value and to the Attr) go with the entry.
+        attr->detach(removed.entry.value);
     }
-    noteAttributeChange(ctx, *this, removed.entry.localName.atom, removed.entry.ns, removed.entry.opBatch);
+    noteAttributeChange(ctx, *this, removed.entry.localName.id(), removed.entry.ns, removed.entry.opBatch);
 }
 
 void Element::replaceAttributeAt(Cx* ctx, size_t index, Attr& attr) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Attribute& a = m_attributes[index];
-    JSValue value = attr.currentValue(ctx).toJS(ctx);
-    if (Attr* old = attrOf(a)) {
-        old->detach(rt, a.value.value);
-    } else {
-        JS_FreeValueRT(rt, a.value.value);
+    String value = attr.currentValue(ctx);
+    if (Attr* old = attrOf(*this, a)) {
+        old->detach(a.value);
     }
-    a.value.value = value;
-    a.prefix.set(*this, attr.prefixAtom() == JS_ATOM_NULL ? JS_ATOM_NULL : JS_DupAtom(wr::qjs::raw(ctx), attr.prefixAtom()));
+    // Releases the entry's old value (the old Attr holds its own reference now).
+    a.value = std::move(value);
+    a.prefix = attr.prefixAtom() == kNullAtom ? Atom() : ctx->atom(attr.prefixAtom());
     // Releases the old Attr: the caller holds it.
-    a.node.set(*this, JS_DupValue(wr::qjs::raw(ctx), attr.object()));
+    a.node.set(*this, attr.object(ctx));
     attr.attachTo(ctx, *this);
-    noteAttributeChange(ctx, *this, a.localName.atom, a.ns, a.opBatch);
+    noteAttributeChange(ctx, *this, a.localName.id(), a.ns, a.opBatch);
 }
 
 void Element::trace(Tracer& t) const {
@@ -245,7 +236,6 @@ void Element::trace(Tracer& t) const {
 }
 
 void Element::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Attribute& a : m_attributes) {
         releaseAttribute(*this, a);
     }
@@ -254,15 +244,15 @@ void Element::dispose() {
     m_attributeMap.clear(*this);
     m_dataset.clear(*this);
     m_style.clear(*this);
-    m_localName.clear(*this);
-    m_prefix.clear(*this);
-    m_otherNamespace.clear(*this);
+    m_localName = Atom();
+    m_prefix = Atom();
+    m_otherNamespace = Atom();
     Node::dispose();
 }
 
 void Element::adoptedInto(Cx* ctx, Document& document) {
     for (Attribute& a : m_attributes) {
-        if (Attr* attr = attrOf(a)) {
+        if (Attr* attr = attrOf(*this, a)) {
             attr->setNodeDocument(ctx, document);
         }
     }
@@ -270,21 +260,21 @@ void Element::adoptedInto(Cx* ctx, Document& document) {
 }
 
 Ref<Node> Element::cloneShallow(Cx* ctx, Document& document) {
-    Ref<Element> copy = createElementNode(ctx, document, m_ns, m_localName.atom, m_prefix.atom, m_otherNamespace.atom);
+    Ref<Element> copy = createElementNode(ctx, document, m_ns, m_localName.id(), m_prefix.id(), m_otherNamespace.id());
     for (const Attribute& a : m_attributes) {
-        copy->appendAttribute(ctx, a.ns, a.otherNamespace.atom, a.prefix.atom, a.localName.atom, valueOf(ctx, a.value), nullptr);
+        copy->appendAttribute(ctx, a.ns, a.otherNamespace.id(), a.prefix.id(), a.localName.id(), a.value, nullptr);
     }
     return copy;
 }
 
 bool Element::equalsShallow(Cx* ctx, Node& other) {
     auto& o = static_cast<Element&>(other);
-    if (m_ns != o.m_ns || m_localName.atom != o.m_localName.atom || m_prefix.atom != o.m_prefix.atom || m_otherNamespace.atom != o.m_otherNamespace.atom || m_attributes.size() != o.m_attributes.size()) {
+    if (m_ns != o.m_ns || m_localName.id() != o.m_localName.id() || m_prefix.id() != o.m_prefix.id() || m_otherNamespace.id() != o.m_otherNamespace.id() || m_attributes.size() != o.m_attributes.size()) {
         return false;
     }
     for (const Attribute& a : m_attributes) {
-        int j = o.findByNamespace(ctx, a.ns, a.otherNamespace.atom, a.localName.atom);
-        if (j < 0 || !valueOf(ctx, a.value).equals(ctx, valueOf(ctx, o.m_attributes[size_t(j)].value))) {
+        int j = o.findByNamespace(ctx, a.ns, a.otherNamespace.id(), a.localName.id());
+        if (j < 0 || !a.value.equals(ctx, o.m_attributes[size_t(j)].value)) {
             return false;
         }
     }
@@ -319,30 +309,30 @@ void Element::setSlot(Cx* ctx, String value) {
 
 DOMTokenList* Element::classList(Cx* ctx) {
     if (m_classList.isUndefined()) {
-        m_classList.value = create<DOMTokenList>(ctx, idl::kDOMTokenList, ctx, *this, DOMState::of(ctx).name(Name::class_)).release();
+        m_classList.set(*this, create<DOMTokenList>(ctx, idl::kDOMTokenList, ctx, *this, DOMState::of(ctx).name(Name::class_))->object(ctx));
     }
-    return static_cast<DOMTokenList*>(payloadOfKnown(m_classList.value));
+    return m_classList.as<DOMTokenList>(this->heap());
 }
 
 NamedNodeMap* Element::attributes(Cx* ctx) {
     if (m_attributeMap.isUndefined()) {
-        m_attributeMap.value = create<NamedNodeMap>(ctx, idl::kNamedNodeMap, ctx, *this).release();
+        m_attributeMap.set(*this, create<NamedNodeMap>(ctx, idl::kNamedNodeMap, ctx, *this)->object(ctx));
     }
-    return static_cast<NamedNodeMap*>(payloadOfKnown(m_attributeMap.value));
+    return m_attributeMap.as<NamedNodeMap>(this->heap());
 }
 
 DOMStringMap* Element::dataset(Cx* ctx) {
     if (m_dataset.isUndefined()) {
-        m_dataset.value = create<DOMStringMap>(ctx, idl::kDOMStringMap, ctx, *this).release();
+        m_dataset.set(*this, create<DOMStringMap>(ctx, idl::kDOMStringMap, ctx, *this)->object(ctx));
     }
-    return static_cast<DOMStringMap*>(payloadOfKnown(m_dataset.value));
+    return m_dataset.as<DOMStringMap>(this->heap());
 }
 
 CSSStyleDeclaration* Element::style(Cx* ctx) {
     if (m_style.isUndefined()) {
-        m_style.value = create<CSSStyleDeclaration>(ctx, idl::kCSSStyleDeclaration, ctx, *this).release();
+        m_style.set(*this, create<CSSStyleDeclaration>(ctx, idl::kCSSStyleDeclaration, ctx, *this)->object(ctx));
     }
-    return static_cast<CSSStyleDeclaration*>(payloadOfKnown(m_style.value));
+    return m_style.as<CSSStyleDeclaration>(this->heap());
 }
 
 std::vector<String> Element::getAttributeNames(Cx* ctx) {
@@ -359,7 +349,7 @@ std::optional<String> Element::getAttribute(Cx* ctx, String qualifiedName) {
     if (i < 0) {
         return std::nullopt;
     }
-    return valueOf(ctx, m_attributes[size_t(i)].value);
+    return m_attributes[size_t(i)].value;
 }
 
 /// The atom of an Other namespace's URI (none for the namespaces the enum names).
@@ -372,7 +362,7 @@ static int findByNamespaceURI(Cx* ctx, const Element& element, const std::option
     Namespace ns = namespaceOf(uri);
     Atom other = otherNamespaceAtom(ctx, ns, uri);
     Atom local = Atom::fromString(ctx, localName);
-    return element.findByNamespace(ctx, ns, other.get(), local.get());
+    return element.findByNamespace(ctx, ns, other.id(), local.id());
 }
 
 std::optional<String> Element::getAttributeNS(Cx* ctx, std::optional<String> uri, String localName) {
@@ -380,7 +370,7 @@ std::optional<String> Element::getAttributeNS(Cx* ctx, std::optional<String> uri
     if (i < 0) {
         return std::nullopt;
     }
-    return valueOf(ctx, m_attributes[size_t(i)].value);
+    return m_attributes[size_t(i)].value;
 }
 
 [[noreturn]] static void invalidAttributeName(const String& name) {
@@ -395,7 +385,7 @@ void Element::setAttribute(Cx* ctx, String qualifiedName, String value) {
     int i = this->findQualified(ctx, name);
     if (i < 0) {
         Atom local = Atom::fromString(ctx, name);
-        this->appendAttribute(ctx, Namespace::None, JS_ATOM_NULL, JS_ATOM_NULL, local.get(), value, nullptr);
+        this->appendAttribute(ctx, Namespace::None, kNullAtom, kNullAtom, local.id(), value, nullptr);
     } else {
         this->changeAttribute(ctx, size_t(i), value);
     }
@@ -441,9 +431,9 @@ AttributeName validateAndExtractAttributeName(Cx* ctx, const std::optional<Strin
 
 void Element::setAttributeNS(Cx* ctx, std::optional<String> uri, String qualifiedName, String value) {
     AttributeName name = validateAndExtractAttributeName(ctx, uri, qualifiedName);
-    int i = this->findByNamespace(ctx, name.ns, name.otherNamespace.get(), name.localName.get());
+    int i = this->findByNamespace(ctx, name.ns, name.otherNamespace.id(), name.localName.id());
     if (i < 0) {
-        this->appendAttribute(ctx, name.ns, name.otherNamespace.get(), name.prefix.get(), name.localName.get(), value, nullptr);
+        this->appendAttribute(ctx, name.ns, name.otherNamespace.id(), name.prefix.id(), name.localName.id(), value, nullptr);
     } else {
         this->changeAttribute(ctx, size_t(i), value);
     }
@@ -472,7 +462,7 @@ bool Element::toggleAttribute(Cx* ctx, String qualifiedName, std::optional<bool>
     if (i < 0) {
         if (!force || *force) {
             Atom local = Atom::fromString(ctx, name);
-            this->appendAttribute(ctx, Namespace::None, JS_ATOM_NULL, JS_ATOM_NULL, local.get(), String(), nullptr);
+            this->appendAttribute(ctx, Namespace::None, kNullAtom, kNullAtom, local.id(), String(), nullptr);
             return true;
         }
         return false;
@@ -504,7 +494,7 @@ Ref<Attr> Element::setAttributeNode(Cx* ctx, Attr* attr) {
         throw DOMError{"InUseAttributeError", "The attribute is in use by another element."};
     }
     int i = this->findByNamespace(ctx, attr->ns(), attr->otherNamespaceAtom(), attr->localNameAtom());
-    if (i >= 0 && attrOf(m_attributes[size_t(i)]) == attr) {
+    if (i >= 0 && attrOf(*this, m_attributes[size_t(i)]) == attr) {
         return Ref<Attr>::retain(ctx, attr);
     }
     if (i >= 0) {

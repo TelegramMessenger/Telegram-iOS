@@ -1,15 +1,14 @@
-// Every node is a QuickJS object; this is its payload. Links between nodes are counted references reported by trace():
-// QuickJS's collector owns DOM memory (spec section 4, M1a plan "Global Constraints").
+// Every node is an engine object; this is its payload. Links between nodes are counted references reported by trace():
+// the engine's collector owns DOM memory (spec section 4, M1a plan "Global Constraints").
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
 #include "Sources/Events/EventTarget.h"
 
 namespace wr {
@@ -53,7 +52,7 @@ public:
     // Views: valid while this node is alive and the tree is unchanged.
     Node* parent() const { return m_parent; }
     size_t childCount() const { return m_children.size(); }
-    Node* childAt(size_t index) const { return static_cast<Node*>(payloadOfKnown(m_children[index].value)); }
+    Node* childAt(size_t index) const { return m_children[index].as<Node>(this->heap()); }
     Node* firstChildNode() const { return m_children.empty() ? nullptr : this->childAt(0); }
     Node* lastChildNode() const { return m_children.empty() ? nullptr : this->childAt(m_children.size() - 1); }
     Node* previousSiblingNode() const { return m_parent && m_index > 0 ? m_parent->childAt(m_index - 1) : nullptr; }
@@ -180,7 +179,7 @@ public:
     /// After this node moved to `document` (attribute nodes follow their element: Task 11).
     virtual void adoptedInto(Cx* ctx, Document& document) {}
     /// DOM "default passive value": touch and wheel listeners on a document, its document element or its body.
-    bool defaultPassive(Cx* ctx, JSAtom type) override;
+    bool defaultPassive(Cx* ctx, AtomId type) override;
     /// DOM: a node's parent is the next target in an event path (no slots in the profile).
     EventTarget* getTheParent(Cx*, Event&) override { return m_parent; }
 
@@ -208,6 +207,6 @@ private:
 };
 
 /// The Node payload of a value known to be a node of this runtime, or nullptr.
-Node* nodeOf(Cx* ctx, JSValueConst v);
+Node* nodeOf(Cx* ctx, const Local& v);
 
 } // namespace wr

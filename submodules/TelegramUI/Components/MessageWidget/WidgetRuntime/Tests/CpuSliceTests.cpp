@@ -187,7 +187,7 @@ bool startsWith(const std::string& text, const std::string& prefix) {
 /// A class change in a timer starts a CSS animation, whose ready promise the style-change step of a later flush settles:
 /// the `then` getter that never ends stops at the slice of the step that flushes, with upstream's message, as the step's
 /// own script would. The step's render time stays out of the slice: only the getter's runs against it.
-WR_TEST(testScriptInsideTheStyleStepStopsAtTheSlice) {
+WR_QUICKJS_ONLY(testScriptInsideTheStyleStepStopsAtTheSlice) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env(styleStepPage(".a{animation:k 1s}"));
     const double wallBefore = slices.clock->wall;

@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -552,20 +551,30 @@ WR_TEST(testLoneSurrogatesBecomeOneReplacement) {
 }
 
 /// Whether running `action` a second time, after a warm-up run, leaves nothing once a full GC has collected what it
-/// dropped: counters, not JS_FreeRuntime's assert.
+/// dropped: counters, not the engine's own leak check at teardown.
 template <class F>
 static bool nothingLeftAfter(DOMEnv& env, F&& action) {
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
     action();
-    JS_RunGC(rt);
-    JSMemoryUsage before;
-    JS_ComputeMemoryUsage(rt, &before);
+    wr_test::clobberStack();
+    ctx->collectGarbage();
+    const wr::HeapStatistics before = ctx->heapStatistics();
     size_t live = env.runtime().liveObjects();
     action();
-    JS_RunGC(rt);
-    JSMemoryUsage after;
-    JS_ComputeMemoryUsage(rt, &after);
-    return after.obj_count == before.obj_count && after.malloc_count == before.malloc_count && after.malloc_size == before.malloc_size &&
+    wr_test::clobberStack();
+    ctx->collectGarbage();
+    const wr::HeapStatistics after = ctx->heapStatistics();
+    if (ctx->kind() != wr::EngineKind::QuickJS) {
+        // JSC: the counts within its collector's slack (a stale slot of a live frame may keep a few: Tests/JSC/
+        // Expectations.md); its heap statistics are the account's, whose bytes such an object holds too.
+        const bool matched = wr_test::countsMatch(ctx, after.objects, before.objects) && wr_test::countsMatch(ctx, env.runtime().liveObjects(), live);
+        if (!matched) {
+            std::printf("  objects %zu (before %zu), live %zu (before %zu)\n", size_t(after.objects), size_t(before.objects),
+                        env.runtime().liveObjects(), live);
+        }
+        return matched;
+    }
+    return after.objects == before.objects && after.allocations == before.allocations && after.bytes == before.bytes &&
            env.runtime().liveObjects() == live;
 }
 
@@ -607,7 +616,7 @@ static double secondsToParse(const std::string& html) {
         }
         // A tree is a cycle (node to document and back), freed only by the collector: run it, or three
         // 100,000-node documents meet the test runtime's 64 MB limit.
-        JS_RunGC(JS_GetRuntime(wr::qjs::raw(ctx)));
+        ctx->collectGarbage();
     }
     return best;
 }

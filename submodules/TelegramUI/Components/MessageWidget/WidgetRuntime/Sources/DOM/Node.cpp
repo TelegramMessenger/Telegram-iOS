@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Node.h"
 
 #include <algorithm>
@@ -10,10 +9,10 @@
 namespace wr {
 
 Node::Node(Cx* ctx, NodeType type, Document* document)
-    : m_type(type), m_children(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+    : m_type(type), m_children(Allocator<Held>(ctx)) {
     if (document) {
         m_document = document;
-        m_documentRef.value = JS_DupValue(wr::qjs::raw(ctx), document->object());
+        m_documentRef.set(*this, document->object(ctx));
     }
 }
 
@@ -97,11 +96,11 @@ void Node::insertChildAt(Cx* ctx, size_t index, Node& child) {
     if (child.m_announcedBatch == 0) {
         child.m_announcedBatch = batch;
     }
-    // The insert can fail at the memory limit (JSAllocator throws bad_alloc): the reference is taken once it is in.
+    // The insert can fail at the memory limit (Allocator throws bad_alloc): the reference is taken once it is in.
     m_children.insert(m_children.begin() + ptrdiff_t(index), Held{});
-    m_children[index].set(*this, JS_DupValue(wr::qjs::raw(ctx), child.object()));
+    m_children[index].set(*this, child.object(ctx));
     child.m_parent = this;
-    child.m_parentRef.set(child, JS_DupValue(wr::qjs::raw(ctx), this->object()));
+    child.m_parentRef.set(child, this->object(ctx));
     for (size_t i = index; i < m_children.size(); i++) {
         this->childAt(i)->m_index = i;
     }
@@ -137,7 +136,6 @@ void Node::removeChildAt(Cx* ctx, size_t index) {
 }
 
 void Node::removeAllChildren(Cx* ctx) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Runtime& runtime = Runtime::from(ctx);
     const bool fromDocument = !m_children.empty() && this->connected(ctx);
     runtime.addOps(fromDocument ? m_children.size() : 0);
@@ -145,7 +143,7 @@ void Node::removeAllChildren(Cx* ctx) {
         this->childAt(i)->m_removedBatch = runtime.batchSerial();
     }
     // The children's references to this node may be all that holds it: keep it alive until the end.
-    JSValue self = JS_DupValue(wr::qjs::raw(ctx), this->object());
+    const Local self = this->object(ctx);
     // Each child's own fields first, in tree order, as removeChildAt does them. Nothing else runs meanwhile: nothing is
     // allocated, and the only references released are to this node, which `self` holds. So for this loop alone the
     // list may hold children that are already detached.
@@ -166,7 +164,6 @@ void Node::removeAllChildren(Cx* ctx) {
     for (Held& child : released) {
         child.clear(*this);
     }
-    JS_FreeValueRT(rt, self);
 }
 
 void Node::setNodeDocument(Cx* ctx, Document& document) {
@@ -174,7 +171,7 @@ void Node::setNodeDocument(Cx* ctx, Document& document) {
         return;
     }
     m_document = &document;
-    m_documentRef.set(*this, JS_DupValue(wr::qjs::raw(ctx), document.object()));
+    m_documentRef.set(*this, document.object(ctx));
     // A tree moving in changes the document: a collection whose root went to another document, changed there and came
     // back must not find the version it recorded (Collections.h, LiveElements).
     document.noteMutation();
@@ -200,7 +197,6 @@ void Node::trace(Tracer& t) const {
 }
 
 void Node::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_parentRef.clear(*this);
     m_documentRef.clear(*this);
     for (Held& child : m_children) {
@@ -212,7 +208,7 @@ void Node::dispose() {
     EventTarget::dispose();
 }
 
-bool Node::defaultPassive(Cx* ctx, JSAtom type) {
+bool Node::defaultPassive(Cx* ctx, AtomId type) {
     DOMState& state = DOMState::of(ctx);
     if (type != state.name(Name::touchstart) && type != state.name(Name::touchmove) && type != state.name(Name::wheel) &&
         type != state.name(Name::mousewheel)) {
@@ -227,16 +223,16 @@ bool Node::defaultPassive(Cx* ctx, JSAtom type) {
 
 NodeList* Node::childNodes(Cx* ctx) {
     if (m_childNodes.isUndefined()) {
-        m_childNodes.value = create<ChildNodeList>(ctx, idl::kNodeList, ctx, *this).release();
+        m_childNodes.set(*this, create<ChildNodeList>(ctx, idl::kNodeList, ctx, *this)->object(ctx));
     }
-    return static_cast<NodeList*>(payloadOfKnown(m_childNodes.value));
+    return m_childNodes.as<NodeList>(this->heap());
 }
 
 HTMLCollection* Node::children(Cx* ctx) {
     if (m_childElements.isUndefined()) {
-        m_childElements.value = create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::Children).release();
+        m_childElements.set(*this, create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::Children)->object(ctx));
     }
-    return static_cast<HTMLCollection*>(payloadOfKnown(m_childElements.value));
+    return m_childElements.as<HTMLCollection>(this->heap());
 }
 
 Element* Node::getElementById(Cx* ctx, String elementId) {
@@ -244,7 +240,7 @@ Element* Node::getElementById(Cx* ctx, String elementId) {
     if (elementId.empty()) {
         return nullptr;
     }
-    JSAtom id = DOMState::of(ctx).name(Name::id);
+    AtomId id = DOMState::of(ctx).name(Name::id);
     for (Node* n = this->nextInTreeOrder(this); n; n = n->nextInTreeOrder(this)) {
         if (n->isElement()) {
             std::optional<String> value = static_cast<Element*>(n)->attributeValue(ctx, id);
@@ -342,8 +338,8 @@ static bool isExclusiveText(const Node* n) {
 }
 
 void Node::normalize(Cx* ctx) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    Vector<Ref<Node>> texts{JSAllocator<Ref<Node>>(rt)};
+    MemoryAccount& memory = memoryOf(ctx);
+    Vector<Ref<Node>> texts{Allocator<Ref<Node>>(memory)};
     for (Node* n = this->nextInTreeOrder(this); n; n = n->nextInTreeOrder(this)) {
         if (n->type() == NodeType::Text) {
             texts.push_back(Ref<Node>::retain(ctx, n));
@@ -360,7 +356,7 @@ void Node::normalize(Cx* ctx) {
             continue;
         }
         String data = text.dataString(ctx);
-        Vector<Ref<Node>> following{JSAllocator<Ref<Node>>(rt)};
+        Vector<Ref<Node>> following{Allocator<Ref<Node>>(memory)};
         for (Node* next = node.nextSiblingNode(); isExclusiveText(next); next = next->nextSiblingNode()) {
             following.push_back(Ref<Node>::retain(ctx, next));
             data = data.concat(ctx, static_cast<CharacterData*>(next)->dataString(ctx));
@@ -408,7 +404,7 @@ bool Node::isEqualNode(Cx* ctx, OrNull<Node> other) {
 }
 
 static Vector<const Node*> ancestorChain(Cx* ctx, const Node* n) {
-    Vector<const Node*> chain{JSAllocator<const Node*>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<const Node*> chain{Allocator<const Node*>(ctx)};
     for (; n; n = n->parent()) {
         chain.push_back(n);
     }
@@ -438,7 +434,7 @@ uint16_t Node::compareDocumentPosition(Cx* ctx, Node* other) {
             auto* element = static_cast<Element*>(node2);
             for (size_t i = 0; i < element->attributeCount(); i++) {
                 const Attribute& a = element->attributeAt(i);
-                PlatformObject* p = a.node.isUndefined() ? nullptr : payloadOfKnown(a.node.value);
+                PlatformObject* p = a.node.as<Attr>(element->heap());
                 if (p == attr1) {
                     return kImplementationSpecific | kPreceding;
                 }
@@ -546,7 +542,7 @@ static Node* viableSibling(Cx* ctx, Node& self, Node& parent, const std::vector<
     size_t available = following ? parent.childCount() - at - 1 : at;
     size_t span = std::min(available, nodes.size());
     // listed[d - 1]: the sibling at distance d is in `nodes`.
-    Vector<uint8_t> listed(span, 0, JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx))));
+    Vector<uint8_t> listed(span, 0, Allocator<uint8_t>(ctx));
     for (const auto& item : nodes) {
         Node* const* p = std::get_if<Node*>(&item);
         if (!p || (*p)->parent() != &parent) {
@@ -612,7 +608,7 @@ void Node::replaceWith(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) 
     }
 }
 
-Node* nodeOf(Cx* ctx, JSValueConst v) {
+Node* nodeOf(Cx* ctx, const Local& v) {
     return static_cast<Node*>(payloadImplementing(ctx, v, idl::kNode));
 }
 

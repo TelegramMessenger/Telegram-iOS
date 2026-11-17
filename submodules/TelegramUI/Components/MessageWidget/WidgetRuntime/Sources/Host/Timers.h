@@ -3,15 +3,16 @@
 // so timers due together run in (deadline, sequence) order (M1b plan, Ruling 7).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <variant>
 #include <vector>
 
-#include "quickjs.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Support/Allocator.h"
 #include "Sources/Support/Callbacks.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -41,7 +42,7 @@ private:
     friend struct TimersTestAccess;
 
     struct ActiveTimer {
-        explicit ActiveTimer(JSRuntime* rt) : arguments(JSAllocator<Root>(rt)) {}
+        explicit ActiveTimer(MemoryAccount& memory) : arguments(Allocator<Root>(memory)) {}
         int32_t id = 0;
         uint64_t handle = 0;
         bool repeat = false;
@@ -65,7 +66,8 @@ private:
     void removeAt(size_t index);
     void release(ActiveTimer& timer);
 
-    JSRuntime* m_rt;
+    Heap* m_heap;
+    MemoryAccount* m_memory;
     Vector<ActiveTimer> m_active;
     /// The next id takeId tries.
     int32_t m_nextId = 1;

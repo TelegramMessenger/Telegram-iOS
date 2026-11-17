@@ -1,7 +1,6 @@
 // AnimationEffect and KeyframeEffect (V5e plan, Task 2; Web Animations Level 1 §4.8–4.11 and §5, Level 2's time
 // members): timing input and its read-back, the timing model, keyframe processing in both forms, the property-name
 // rules, the reference's limits, and script running while keyframes are read.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -217,10 +216,7 @@ WR_TEST(testKeyframeMemory) {
              "   getOwnPropertyDescriptor: () => ({ value: big, enumerable: true, configurable: true }),"
              "   get: (target, key) => names.includes(key) ? big : undefined });"
              " window.frames = { [Symbol.iterator]: function* () { for (let i = 0; i < 10000; i++) yield frame; } }; 1");
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + (16 << 20));
+    env.runtime().setMemoryLimitForTesting(env.runtime().memoryUsedForTesting() + (16 << 20));
     checkEval(env, "new KeyframeEffect(null, frames); 1", "ABORTED");
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
 }

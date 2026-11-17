@@ -2,7 +2,10 @@
 // (M1b plan, the header's harness contract), and HostEnv, a runtime with the DOM and the Window installed.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <functional>
 #include <map>
 #include <memory>

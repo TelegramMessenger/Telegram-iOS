@@ -34,14 +34,11 @@ WR_TEST(testCreateObjectURL) {
 
 /// The final review's I1: a Blob's type is kept in the JS heap, under the memory limit (it was a C++-heap copy per Blob,
 /// which the limit never saw).
-WR_TEST(testABlobTypeIsInTheJSHeap) {
+WR_QUICKJS_ONLY(testABlobTypeIsInTheJSHeap) {
     HostEnv env;
     env.eval("window.t = 'A'.repeat(1 << 20); window.keep = []; 1");
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JSMemoryUsage before, after;
-    JS_ComputeMemoryUsage(rt, &before);
+    const size_t before = env.runtime().memoryUsedForTesting();
     CHECK_EQ(env.eval("for (let i = 0; i < 16; i++) keep.push(new Blob([], { type: t })); [keep[15].type.length, keep[15].type[0]].join()"),
              std::string("1048576,a"));
-    JS_ComputeMemoryUsage(rt, &after);
-    CHECK(after.malloc_size - before.malloc_size >= 16 * (1 << 20));
+    CHECK(env.runtime().memoryUsedForTesting() - before >= 16 * (1 << 20));
 }

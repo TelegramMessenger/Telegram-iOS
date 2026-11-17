@@ -1,4 +1,4 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/ImageElement.h"
 
 #include <cmath>
@@ -61,7 +61,7 @@ void fireImageEvent(Cx* ctx, HTMLImageElement& image) {
     if (state == HTMLImageElement::State::Unavailable) {
         return;
     }
-    fireEvent(ctx, image, Atom::fromUTF8(ctx, state == HTMLImageElement::State::Available ? "load" : "error").get());
+    fireEvent(ctx, image, (Atom::fromUTF8(ctx, state == HTMLImageElement::State::Available ? "load" : "error")).id());
 }
 
 } // namespace
@@ -150,48 +150,41 @@ String HTMLImageElement::currentSrc(Cx* ctx) const {
 
 namespace {
 
-JSValue constructImage(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
-    return glue(ctx, [&]() -> JSValue {
-        if (JS_IsUndefined(newTarget)) {
-            throw TypeError{"Image: the constructor must be called with new."};
-        }
-        // WebIDL: the arguments convert before the element is made.
-        std::optional<uint32_t> width, height;
-        if (argc > 0 && !JS_IsUndefined(argv[0])) {
-            width = convert<uint32_t>(ctx, argv[0], ArgInfo{"Image", "constructor", 0});
-        }
-        if (argc > 1 && !JS_IsUndefined(argv[1])) {
-            height = convert<uint32_t>(ctx, argv[1], ArgInfo{"Image", "constructor", 1});
-        }
-        DOMState& state = DOMState::of(ctx);
-        Ref<Element> made = createElementNode(ctx, state.document(), Namespace::HTML, state.name(Name::img), JS_ATOM_NULL, JS_ATOM_NULL);
-        auto* image = static_cast<HTMLImageElement*>(made.get());
-        if (width) {
-            image->setWidth(ctx, *width);
-        }
-        if (height) {
-            image->setHeight(ctx, *height);
-        }
-        return made->newRef(ctx);
-    });
+Local constructImage(Cx* ctx, const Local& newTarget, std::span<const Local> args) {
+    if (ctx->isUndefined(newTarget)) {
+        throw TypeError{"Image: the constructor must be called with new."};
+    }
+    // WebIDL: the arguments convert before the element is made.
+    std::optional<uint32_t> width, height;
+    if (args.size() > 0 && !ctx->isUndefined(args[0])) {
+        width = convert<uint32_t>(ctx, args[0], ArgInfo{"Image", "constructor", 0});
+    }
+    if (args.size() > 1 && !ctx->isUndefined(args[1])) {
+        height = convert<uint32_t>(ctx, args[1], ArgInfo{"Image", "constructor", 1});
+    }
+    DOMState& state = DOMState::of(ctx);
+    Ref<Element> made = createElementNode(ctx, state.document(), Namespace::HTML, state.name(Name::img), kNullAtom, kNullAtom);
+    auto* image = static_cast<HTMLImageElement*>(made.get());
+    if (width) {
+        image->setWidth(ctx, *width);
+    }
+    if (height) {
+        image->setHeight(ctx, *height);
+    }
+    return made->object(ctx);
 }
 
-JSValue makeImageConstructor(Cx* ctx) {
-    try {
-        Value fn = Value::adopt(ctx, checked(ctx, JS_NewCFunction2(wr::qjs::raw(ctx), constructImage, "Image", 0, JS_CFUNC_constructor, 0)));
-        // A legacy factory function's prototype: the interface's, not writable, enumerable or configurable.
-        Value prototype = Value::dup(ctx, Runtime::from(ctx).prototype(idl::kHTMLImageElement));
-        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), fn.get(), "prototype", prototype.release(), 0));
-        return fn.release();
-    } catch (...) {
-        return rethrowAsJS(ctx);
-    }
+Local makeImageConstructor(Cx* ctx) {
+    Local fn = ctx->newConstructor(constructImage, "Image", 0);
+    // A legacy factory function's prototype: the interface's, not writable, enumerable or configurable.
+    ctx->defineConstructorPrototype(fn, ctx->prototype(idl::kHTMLImageElement));
+    return fn;
 }
 
 } // namespace
 
 void installImageConstructor(Cx* ctx) {
-    Runtime::from(ctx).defineLazyGlobal("Image", makeImageConstructor);
+    ctx->defineLazyGlobal("Image", [](Cx* ctx, uintptr_t) -> Local { return makeImageConstructor(ctx); });
 }
 
 void imageCreated(Cx* ctx) {
@@ -238,7 +231,7 @@ void fireParsedImageEvents(Cx* ctx) {
         Ref<HTMLImageElement> image;
         uint32_t generation;
     };
-    Vector<Collected> pending{JSAllocator<Collected>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<Collected> pending{Allocator<Collected>(ctx)};
     Document& document = DOMState::of(ctx).document();
     Node* node = &document;
     while (node) {

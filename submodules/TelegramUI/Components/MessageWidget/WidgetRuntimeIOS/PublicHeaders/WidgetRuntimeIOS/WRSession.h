@@ -227,7 +227,19 @@ typedef struct {
 @property (nonatomic, readonly) double largestStepMilliseconds;
 @end
 
+/// The JavaScript engine a session runs (spec M3, §9): QuickJS, or JavaScriptCore where it is available.
+typedef NS_ENUM(NSInteger, WREngine) {
+    WREngineQuickJS = 0,
+    WREngineJSC = 1,
+};
+
 @interface WRSession : NSObject
+
+/// Whether a session made with WREngineJSC runs JSC: a build with it (`--define=wr_engine_jsc=1`) on a system whose
+/// JavaScriptCore has the private functions the backend calls. The client's iOS floor is the caller's (D16).
+@property (class, nonatomic, readonly) BOOL jscAvailable;
+/// Tests only: the engine of sessions made with the initializers that take none (QuickJS).
+@property (class, nonatomic) WREngine defaultEngineForTesting;
 
 /// The runtime (memory as its policy says, a 1 MiB stack), its host and its render tree, laid out at `width` CSS px in the
 /// light or dark theme and recorded for drawing at `scale`. nil when it cannot be made.
@@ -266,8 +278,22 @@ typedef struct {
                               delegate:(id<WRSessionDelegate>)delegate
                                 policy:(WRLimitPolicy)policy
                              cpuLimits:(WRCpuLimits *)cpuLimits;
+/// The same on `engine` (the others on QuickJS). nil where `engine` cannot run (JSC without `jscAvailable`): never
+/// another engine.
+- (nullable instancetype)initWithWidth:(CGFloat)width
+                                  dark:(BOOL)dark
+                           themeParams:(NSDictionary<NSString *, NSString *> *)themeParams
+                          buttonTokens:(NSDictionary<NSString *, id> *)buttonTokens
+                            textTokens:(NSDictionary<NSString *, id> *)textTokens
+                                 scale:(CGFloat)scale
+                              delegate:(id<WRSessionDelegate>)delegate
+                                policy:(WRLimitPolicy)policy
+                             cpuLimits:(WRCpuLimits *)cpuLimits
+                                engine:(WREngine)engine;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// The engine the session runs.
+@property (nonatomic, readonly) WREngine engine;
 /// The QuickJS heap limit the session's policy gives it.
 @property (nonatomic, readonly) NSUInteger memoryLimitBytes;
 /// The stress kit's statistics now; nil without a runtime.
@@ -404,6 +430,8 @@ typedef struct {
 /// Tests only: `code` as a global script in one event-kind step (its CPU slice, its times recorded), then its
 /// microtasks and a flush; its completion value as a string, or nil when there is no runtime or the script stopped it.
 - (nullable NSString *)evaluateForTesting:(NSString *)code;
+/// Tests only: a full collection of the engine's heap, its finalized payloads disposed.
+- (void)collectGarbageForTesting;
 /// Tests only: the border box (CSS px) of the first element `selector` matches, at the current layout; CGRectNull when
 /// nothing matches, the selector does not parse, or the element has no box. Public, as evaluateForTesting: is, because
 /// MessageWidget's test support reaches it through MessageWidgetCore across the module boundary.

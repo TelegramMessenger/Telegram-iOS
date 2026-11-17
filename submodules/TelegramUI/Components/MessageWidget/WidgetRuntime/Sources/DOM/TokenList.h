@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <vector>
 
 #include "Sources/DOM/Element.h"
@@ -14,11 +14,11 @@ namespace wr {
 class DOMTokenList : public PlatformObject {
 public:
     /// `attribute` is borrowed.
-    DOMTokenList(Cx* ctx, Element& element, JSAtom attribute);
+    DOMTokenList(Cx* ctx, Element& element, AtomId attribute);
     uint32_t length(Cx* ctx) { return uint32_t(this->tokens(ctx).size()); }
     std::optional<String> item(Cx* ctx, uint32_t index);
     /// For IndexedExotic: `index` is below length().
-    JSValue indexedValue(Cx* ctx, uint32_t index) { return JS_DupValue(wr::qjs::raw(ctx), this->tokens(ctx)[index].value); }
+    Value indexedValue(Cx* ctx, uint32_t index) { return this->tokens(ctx)[index].get(ctx); }
     bool contains(Cx* ctx, String token);
     void add(Cx* ctx, std::vector<String> tokens);
     void remove(Cx* ctx, std::vector<String> tokens);
@@ -34,7 +34,7 @@ private:
     /// The token set of the attribute's current value.
     const Vector<Held>& tokens(Cx* ctx);
     void parse(Cx* ctx, const String& value);
-    void clearTokens(JSRuntime* rt);
+    void clearTokens();
     /// The token set as Strings, to edit.
     Vector<String> copyOfTokens(Cx* ctx);
     /// The DOM's "update steps": the attribute becomes `set` serialized, and `set` the token set of that value.
@@ -42,9 +42,10 @@ private:
 
     Element* m_element;
     Held m_elementRef;
-    HeldAtom m_attribute;
-    /// The value the tokens were parsed from (undefined for no attribute), while m_parsed.
-    Held m_parsedFrom;
+    Atom m_attribute;
+    /// The value the tokens were parsed from (nullopt for no attribute), while m_parsed: the attribute's own String, so
+    /// the same stored value shares its buffer.
+    std::optional<String> m_parsedFrom;
     bool m_parsed = false;
     Vector<Held> m_tokens;
 };

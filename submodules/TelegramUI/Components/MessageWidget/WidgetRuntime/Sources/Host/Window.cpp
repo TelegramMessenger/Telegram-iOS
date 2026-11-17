@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Window.h"
 #include "Sources/Host/TelegramWidget.h"
 
@@ -20,8 +19,9 @@ namespace {
 /// The job queueMicrotask queues. HTML invokes the callback with this undefined (QuickJS's own queueMicrotask, which
 /// installGlobalMembers deleted, passes the global object). What it throws is the job's exception: the checkpoint
 /// reports it.
-JSValue microtaskJob(JSContext* jsctx, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
-    return JS_Call(wr::qjs::raw(ctx), argv[0], JS_UNDEFINED, 0, nullptr);
+/// args: the callback. What it throws is reported by the checkpoint.
+void microtaskJob(Cx* ctx, std::span<const Local> args) {
+    ctx->call(args[0], ctx->undefined(), {});
 }
 
 } // namespace
@@ -32,23 +32,23 @@ Document* Window::document(Cx* ctx) {
 
 Location* Window::location(Cx* ctx) {
     if (m_location.isUndefined()) {
-        m_location.set(*this, create<Location>(ctx, idl::kLocation).release());
+        m_location.set(*this, create<Location>(ctx, idl::kLocation)->object(ctx));
     }
-    return static_cast<Location*>(payloadOfKnown(m_location.value));
+    return m_location.as<Location>(this->heap());
 }
 
 wr::TelegramWidget* Window::TelegramWidget(Cx* ctx) {
     if (m_telegramWidget.isUndefined()) {
-        m_telegramWidget.set(*this, create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx).release());
+        m_telegramWidget.set(*this, create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx)->object(ctx));
     }
-    return static_cast<wr::TelegramWidget*>(payloadOfKnown(m_telegramWidget.value));
+    return m_telegramWidget.as<wr::TelegramWidget>(this->heap());
 }
 
 Navigator* Window::navigator(Cx* ctx) {
     if (m_navigator.isUndefined()) {
-        m_navigator.set(*this, create<Navigator>(ctx, idl::kNavigator).release());
+        m_navigator.set(*this, create<Navigator>(ctx, idl::kNavigator)->object(ctx));
     }
-    return static_cast<Navigator*>(payloadOfKnown(m_navigator.value));
+    return m_navigator.as<Navigator>(this->heap());
 }
 
 Value Window::open(Cx* ctx, String url, String, String) {
@@ -56,24 +56,19 @@ Value Window::open(Cx* ctx, String url, String, String) {
     if (!url.empty()) {
         followLink(ctx, url);
     }
-    return Value::adopt(ctx, JS_NULL);
+    return ctx->null();
 }
 
 Value Window::structuredClone(Cx* ctx, Value value, std::optional<Value> options) {
-    if (options && JS_IsObject(options->get())) {
-        Value transfer = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), options->get(), "transfer"));
-        if (JS_IsException(transfer.get())) {
-            throw Thrown{};
-        }
-        int64_t length = 0;
-        if (!JS_IsUndefined(transfer.get()) && (JS_GetLength(wr::qjs::raw(ctx), transfer.get(), &length) < 0)) {
-            throw Thrown{};
-        }
+    if (options && ctx->isObject(*options)) {
+        const Local transfer = ctx->get(*options, "transfer");
+        // ToLength(transfer.length).
+        const int64_t length = ctx->isUndefined(transfer) ? 0 : ctx->toLength(ctx->get(transfer, "length"));
         if (length > 0) {
             throw DOMError{"DataCloneError", "structuredClone: transferring is not supported."};
         }
     }
-    return structuredCloneValue(ctx, value.get());
+    return structuredCloneValue(ctx, value);
 }
 
 String Window::btoa(Cx* ctx, String data) {
@@ -86,26 +81,26 @@ String Window::atob(Cx* ctx, String data) {
 
 Crypto* Window::crypto(Cx* ctx) {
     if (m_crypto.isUndefined()) {
-        m_crypto.set(*this, create<Crypto>(ctx, idl::kCrypto).release());
+        m_crypto.set(*this, create<Crypto>(ctx, idl::kCrypto)->object(ctx));
     }
-    return static_cast<Crypto*>(payloadOfKnown(m_crypto.value));
+    return m_crypto.as<Crypto>(this->heap());
 }
 
 Performance* Window::performance(Cx* ctx) {
     if (m_performance.isUndefined()) {
-        m_performance.set(*this, create<Performance>(ctx, idl::kPerformance).release());
+        m_performance.set(*this, create<Performance>(ctx, idl::kPerformance)->object(ctx));
     }
-    return static_cast<Performance*>(payloadOfKnown(m_performance.value));
+    return m_performance.as<Performance>(this->heap());
 }
 
 void Window::queueMicrotask(Cx* ctx, Callback callback) {
     // The job holds its own reference to the callback until it has run.
-    JSValueConst fn = callback.get();
-    check(ctx, JS_EnqueueJob(wr::qjs::raw(ctx), &microtaskJob, 1, &fn));
+    const Local args[1] = {callback};
+    ctx->enqueueJob(microtaskJob, args);
 }
 
 void Window::reportError(Cx* ctx, Value e) {
-    reportTheException(ctx, e.release());
+    reportTheException(ctx, std::move(e));
 }
 
 int32_t Window::setTimeout(Cx* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments) {
@@ -132,7 +127,7 @@ void Window::cancelAnimationFrame(Cx* ctx, uint32_t handle) {
     EventLoop::of(ctx).animationFrames().cancel(ctx, handle);
 }
 
-bool Window::defaultPassive(Cx* ctx, JSAtom type) {
+bool Window::defaultPassive(Cx* ctx, AtomId type) {
     DOMState& state = DOMState::of(ctx);
     return type == state.name(Name::touchstart) || type == state.name(Name::touchmove) || type == state.name(Name::wheel) ||
            type == state.name(Name::mousewheel);
@@ -160,7 +155,6 @@ void Window::trace(Tracer& t) const {
 }
 
 void Window::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_location.clear(*this);
     m_telegramWidget.clear(*this);
     m_navigator.clear(*this);
@@ -172,16 +166,14 @@ void Window::dispose() {
         for (Held& held : *m_heldMediaQueryLists) {
             held.clear(*this);
         }
-        std::destroy_at(m_heldMediaQueryLists);
-        js_free_rt(rt, m_heldMediaQueryLists);
+        destroyInAccount(this->heap().memory(), m_heldMediaQueryLists);
         m_heldMediaQueryLists = nullptr;
     }
     if (m_observers) {
         for (Held& held : *m_observers) {
             held.clear(*this);
         }
-        std::destroy_at(m_observers);
-        js_free_rt(rt, m_observers);
+        destroyInAccount(this->heap().memory(), m_observers);
         m_observers = nullptr;
     }
     EventTarget::dispose();
@@ -189,13 +181,11 @@ void Window::dispose() {
 
 void Window::holdObserver(Cx* ctx, PlatformObject& observer) {
     if (!m_observers) {
-        void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Vector<Held>));
-        if (!memory) {
-            throw Thrown{};
-        }
-        m_observers = new (memory) Vector<Held>(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx))));
+        m_observers = makeInAccount<Vector<Held>>(memoryOf(ctx), Allocator<Held>(ctx));
     }
-    m_observers->push_back(Held{observer.newRef(ctx)});
+    // The slot first (it can fail at the memory limit), then the reference.
+    m_observers->emplace_back();
+    m_observers->back().set(*this, observer.object(ctx));
 }
 
 void Window::releaseObserver(Cx* ctx, PlatformObject& observer) {
@@ -203,7 +193,7 @@ void Window::releaseObserver(Cx* ctx, PlatformObject& observer) {
         return;
     }
     for (size_t i = 0; i < m_observers->size(); i++) {
-        if (payloadOfKnown((*m_observers)[i].value) == &observer) {
+        if ((*m_observers)[i].as<PlatformObject>(this->heap()) == &observer) {
             Held held = (*m_observers)[i];
             m_observers->erase(m_observers->begin() + ptrdiff_t(i));
             // Possibly the observer's last reference: nothing touches it after this.

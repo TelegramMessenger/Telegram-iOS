@@ -2,15 +2,17 @@
 // place in an event path.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Events/ListenedTypes.h"
 #include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/PlatformObject.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -63,16 +65,16 @@ public:
     bool hasDocument() const { return m_document != nullptr; }
     void setDocument(Cx* ctx, Document& document);
 
-    JSAtom name(Name n) const { return m_names[size_t(n)]; }
+    AtomId name(Name n) const { return m_names[size_t(n)].id(); }
     /// The interface of an HTML element by local name (atom), or -1 when the element has no interface of its own here.
-    int htmlInterface(JSAtom localName) const;
-    bool isKnownHTMLElement(JSAtom localName) const;
+    int htmlInterface(AtomId localName) const;
+    bool isKnownHTMLElement(AtomId localName) const;
     /// HTML's void elements, as "serializes as void" lists them: serialized without children or an end tag.
-    bool isVoidHTMLElement(JSAtom localName) const { return m_voidElements.count(localName) > 0; }
+    bool isVoidHTMLElement(AtomId localName) const { return m_voidElements.count(localName) > 0; }
     /// Elements whose Text children serialize unescaped (style, script, xmp, iframe, noembed, noframes, plaintext).
     /// Not noscript: gumbo parses as with scripting off, so a noscript's content is markup, and serializing its
     /// text unescaped would not survive a round trip.
-    bool hasRawTextChildren(JSAtom localName) const { return m_rawTextElements.count(localName) > 0; }
+    bool hasRawTextChildren(AtomId localName) const { return m_rawTextElements.count(localName) > 0; }
 
     ElementState* elementState() const { return m_elementState; }
     void setElementState(ElementState* state) { m_elementState = state ? state : &m_defaultState; }
@@ -124,13 +126,13 @@ private:
     /// Not counted: the window is the global object, alive for the context's life, which outlives this state.
     EventTarget* m_windowTarget = nullptr;
     std::vector<MutationListener*> m_attributeListeners;
-    JSAtom m_names[size_t(Name::Count)];
-    std::unordered_map<JSAtom, uint16_t> m_htmlInterfaces;
-    std::unordered_map<JSAtom, bool> m_knownHTML;
-    std::unordered_set<JSAtom> m_voidElements;
-    std::unordered_set<JSAtom> m_rawTextElements;
+    Atom m_names[size_t(Name::Count)];
+    std::unordered_map<AtomId, uint16_t> m_htmlInterfaces;
+    std::unordered_map<AtomId, bool> m_knownHTML;
+    std::unordered_set<AtomId> m_voidElements;
+    std::unordered_set<AtomId> m_rawTextElements;
     /// The references behind the map keys: an atom stays a key only while it is held.
-    std::vector<JSAtom> m_heldAtoms;
+    std::vector<Atom> m_heldAtoms;
     ElementState m_defaultState;
     ElementState* m_elementState = &m_defaultState;
 };

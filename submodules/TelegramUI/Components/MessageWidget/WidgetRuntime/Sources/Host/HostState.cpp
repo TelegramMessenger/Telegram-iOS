@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/HostState.h"
 #include "Sources/Host/TelegramWidget.h"
 
@@ -14,7 +13,7 @@
 #include "Sources/Events/Dispatch.h"
 #include "Sources/Host/CSSNamespace.h"
 #include "Sources/Host/Console.h"
-#include "Sources/Host/Intl.h"
+#include "Sources/Engine/Engines.h"
 #include "Sources/Host/Links.h"
 #include "Sources/Host/Scripts.h"
 #include "Sources/Host/Task.h"
@@ -26,8 +25,7 @@ namespace wr {
 namespace {
 
 Window& globalWindow(Cx* ctx) {
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    PlatformObject* payload = payloadImplementing(ctx, global.get(), idl::kWindow);
+    PlatformObject* payload = payloadImplementing(ctx, ctx->globalObject(), idl::kWindow);
     if (!payload) {
         throw std::logic_error("HostState: the global object has no Window payload (createGlobal<Window> first)");
     }
@@ -43,8 +41,7 @@ void HostState::rebaseTimeOriginForTesting() {
 
 HostState::HostState(Cx* ctx)
     : m_ctx(ctx), m_window(&globalWindow(ctx)), m_timeOrigin(Runtime::from(ctx).host().monotonicNow()),
-      m_wallTimeOrigin(Runtime::from(ctx).host().wallClockNow()), m_loop(ctx), m_eventHandlerAttributes(ctx) {
-    m_intl = std::make_unique<intl::IntlState>(JS_GetRuntime(wr::qjs::raw(ctx)));
+      m_wallTimeOrigin(Runtime::from(ctx).host().wallClockNow()), m_loop(installEventLoop(ctx)), m_eventHandlerAttributes(ctx) {
     // HTML: a document's visibility state starts "hidden"; the main document is the one the host shows.
     DOMState::of(ctx).document().setHidden(false);
     m_scripts = std::make_unique<ScriptElements>(ctx, DOMState::of(ctx).document());
@@ -87,7 +84,7 @@ void HostState::setVisible(Cx* ctx, bool visible) {
                 }
             }
             Atom type = Atom::fromUTF8(ctx, "visibilitychange");
-            fireEvent(ctx, document, type.get(), true, false);
+            fireEvent(ctx, document, type.id(), true, false);
             // SDK v1 §2.7: isActive and activated / deactivated follow, after visibilitychange.
             HostState::of(ctx).window().TelegramWidget(ctx)->runEvent(
                 ctx, visible ? TelegramWidget::Event::Activated : TelegramWidget::Event::Deactivated);
@@ -479,7 +476,7 @@ void HostState::flushRender(Cx* ctx) {
         return;
     }
     // A host entry, as a step is: it may run on another thread than the one that made the runtime.
-    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(ctx)));
+    ctx->enterThread();
     try {
         m_render->flush(ctx);
     } catch (...) {
@@ -501,11 +498,14 @@ HostState& installHost(Cx* ctx) {
     // interface. installGlobalMembers then sets Window.prototype and defines Window's members, deleting QuickJS's own
     // performance and queueMicrotask by name.
     Window& window = createGlobal<Window>(ctx);
-    runtime.installGlobalMembers(idl::kWindow);
+    ctx->installGlobalMembers(idl::kWindow);
     installConsole(ctx);
     runtime.setExtension(ExtensionSlot::Host, std::make_unique<HostState>(ctx));
     DOMState::of(ctx).setWindowTarget(&window);
-    intl::installIntl(ctx);
+    // The built-ins the engine's realm lacks: on QuickJS, Intl and the locale-sensitive methods over Host::intl.
+    if (ctx->kind() == EngineKind::QuickJS) {
+        installQuickJSBuiltins(ctx);
+    }
     installCSSNamespace(ctx);
     installImageConstructor(ctx);
     return HostState::of(ctx);

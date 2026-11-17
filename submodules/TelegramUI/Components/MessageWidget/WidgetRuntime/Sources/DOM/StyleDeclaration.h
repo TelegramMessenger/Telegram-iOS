@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -29,8 +29,8 @@ public:
     };
 
     CSSStyleDeclaration(Cx* ctx, Element& element)
-        : m_element(&element), m_opsCounted(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(), JSAllocator<uint64_t>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
-        m_elementRef.value = JS_DupValue(wr::qjs::raw(ctx), element.object());
+        : m_element(&element), m_opsCounted(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(), Allocator<uint64_t>(ctx)) {
+        m_elementRef.set(*this, element.object(ctx));
     }
     /// getComputedStyle's declaration (V3 plan, Task 4): read-only (every write throws NoModificationAllowedError, its
     /// cssText is ""), its values those litehtml computed for the element or its `pseudo`-element, read after a layout
@@ -55,16 +55,15 @@ public:
     String cssFloat(Cx* ctx);
     void setCssFloat(Cx* ctx, LegacyNullToEmptyString value);
     // CSSStyleProperties' attributes ([CSSProperty]), by the property's name.
-    String propertyValue(Cx* ctx, JSAtom property);
-    void setPropertyValue(Cx* ctx, JSAtom property, LegacyNullToEmptyString value);
+    String propertyValue(Cx* ctx, AtomId property);
+    void setPropertyValue(Cx* ctx, AtomId property, LegacyNullToEmptyString value);
     // The IndexedExotic contract.
-    JSValue indexedValue(Cx* ctx, uint32_t index);
+    Value indexedValue(Cx* ctx, uint32_t index);
 
     void trace(Tracer& t) const override { m_elementRef.mark(t); }
     void dispose() override {
-        [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
         m_elementRef.clear(*this);
-        OpsCounted(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(), JSAllocator<uint64_t>(rt)).swap(m_opsCounted);
+        OpsCounted(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(), Allocator<uint64_t>(heap().memory())).swap(m_opsCounted);
     }
 
     /// CSS Syntax's declaration list for a style attribute: `name: value` up to each `;` outside strings, comments and
@@ -101,7 +100,7 @@ private:
     PseudoElement m_pseudo = PseudoElement::None;
     /// The batch m_opsCounted is for, and the hashes of the property names counted in it: on the JS heap, so the
     /// widget's memory cap bounds them; cleared when a later batch counts.
-    using OpsCounted = std::unordered_set<uint64_t, std::hash<uint64_t>, std::equal_to<uint64_t>, JSAllocator<uint64_t>>;
+    using OpsCounted = std::unordered_set<uint64_t, std::hash<uint64_t>, std::equal_to<uint64_t>, Allocator<uint64_t>>;
     uint64_t m_opsBatch = 0;
     OpsCounted m_opsCounted;
 };

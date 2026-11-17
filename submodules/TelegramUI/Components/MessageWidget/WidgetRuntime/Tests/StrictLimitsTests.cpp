@@ -432,3 +432,18 @@ WR_TEST(testCompatKeepsTheOldTextCapsAndDrops) {
     CHECK_EQ(env.env().eval("h('a')"), std::string("0"));
     CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
 }
+
+/// A text far past the cap on a tight heap still stops with the text Limit at the flush, never Memory: the DOM's hold on
+/// the script's 5 MB string costs nothing more on QuickJS, where the heap is the account and a String made from an
+/// engine string views it (spec §6, the M1 final review's I2). The heap gets 2 MiB of room over what holds the string
+/// (a fixed limit is not exact: QuickJS charges a block's usable size, which the allocator's history changes).
+WR_QUICKJS_ONLY(testAHugeTextStopsWithTheTextLimitNotMemory) {
+    for (const char* set : {"$('a').firstChild.data = big; 1", "$('a').textContent = big; 1"}) {
+        RenderEnv env(page("", "<div id=a>x</div>"));
+        CHECK_EQ(env.env().eval("globalThis.big = 'a'.repeat(5000000); 1"), std::string("1"));
+        env.env().runtime().setMemoryLimitForTesting(env.env().runtime().memoryUsedForTesting() + (size_t(2) << 20));
+        CHECK_EQ(env.env().eval(set), std::string("1"));
+        CHECK(flushStops(env));
+        CHECK(stoppedWith(env, "Text limit exceeded: a text value of 5000000 characters (max 32768)"));
+    }
+}

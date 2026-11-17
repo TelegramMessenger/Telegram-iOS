@@ -2,7 +2,10 @@
 // the `animation-*` / `transition-*` declarations of an element as lists of specs. Ported from twidget (PROVENANCE.md).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -12,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "quickjs.h"
 #include "Sources/Animation/Easing.h"
 #include "Sources/Animation/KeyframeEffect.h"
 #include "Sources/Animation/Timing.h"
@@ -36,7 +38,7 @@ inline constexpr std::string_view kWatchedProperties[] = {
 
 /// One keyframe of an `@keyframes` rule. Its text lives in the JS heap.
 struct CSSKeyframe {
-    explicit CSSKeyframe(JSRuntime* rt) : values(JSAllocator<std::pair<SharedText, SharedText>>(rt)) {}
+    explicit CSSKeyframe(MemoryAccount& memory) : values(Allocator<std::pair<SharedText, SharedText>>(memory)) {}
     double offset = 0;
     /// The keyframe's own `animation-timing-function`; null: the animation's.
     std::shared_ptr<const Easing> easing;

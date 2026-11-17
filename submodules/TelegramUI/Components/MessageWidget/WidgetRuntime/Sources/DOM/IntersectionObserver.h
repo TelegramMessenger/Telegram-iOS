@@ -6,7 +6,7 @@
 // first time) and delivered in a task. An observer with observations is held by the window; it holds its targets.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <array>
 
 #include "Generated/Bindings.h"

@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Canvas/CanvasState.h"
 
 #include <algorithm>
@@ -144,7 +143,7 @@ std::optional<DecodedImage> CanvasState::snapshot(uint64_t serial) const {
     return DecodedImage{std::move(image), double(width), double(height)};
 }
 
-void CanvasState::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
+void CanvasState::attributeChanged(Element& element, AtomId localName, Namespace ns) {
     if (ns != Namespace::None || element.ns() != Namespace::HTML) {
         return;
     }

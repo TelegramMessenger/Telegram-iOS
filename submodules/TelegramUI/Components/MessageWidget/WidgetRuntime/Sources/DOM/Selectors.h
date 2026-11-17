@@ -9,7 +9,7 @@
 // litehtml's componentizer (a frame per bracket).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <vector>
 

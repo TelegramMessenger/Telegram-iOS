@@ -2,7 +2,10 @@
 // timeline and its time, the animations the update step visits, and the events it dispatches.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -13,11 +16,9 @@
 #include <utility>
 #include <vector>
 
-#include "quickjs.h"
 #include "Sources/Render/PaintPolicy.h"
 #include "Sources/Support/Allocator.h"
 #include "Sources/Support/PlatformObject.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -142,8 +143,8 @@ public:
     void collectRenderChanges(Cx* ctx, RenderTree& render);
     /// The declarations last handed out for `element` (`name: value; …`), or nullptr: what the builder puts in
     /// litehtml's animated_style_attribute.
-    const JSText* animatedStyle(const Element& element) const;
-    static const JSText* animatedStyleOf(Cx* ctx, const Element& element);
+    const HeapText* animatedStyle(const Element& element) const;
+    static const HeapText* animatedStyleOf(Cx* ctx, const Element& element);
     /// The values the animations up to and including `animation` (composite order) give `element` now, for the
     /// properties `animation` animates, in the order they first appear: what commitStyles writes.
     std::vector<std::pair<std::string, std::string>> valuesUpTo(Cx* ctx, Element& element, const Animation& animation);
@@ -191,7 +192,7 @@ private:
     bool m_notedAnimationLimit = false;
     struct Styled {
         Ref<Element> element;
-        JSText text;
+        HeapText text;
     };
     /// What each animated element was last handed (counted references keep the keys alive).
     std::unordered_map<const Element*, Styled> m_styles;

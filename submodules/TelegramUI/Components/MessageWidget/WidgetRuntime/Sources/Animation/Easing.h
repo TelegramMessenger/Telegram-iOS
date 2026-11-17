@@ -2,14 +2,16 @@
 // evaluation, ported (PROVENANCE.md). An Easing is immutable and lives in the JS heap: keyframes and effects share it.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 
-#include "quickjs.h"
 #include "Sources/Support/Allocator.h"
 
 namespace wr::animation {
@@ -22,7 +24,7 @@ struct Easing {
     /// A steps() position: start and jump-start are both Start (the canonical text keeps which was written).
     enum class Jump : uint8_t { End, Start, Both, None };
 
-    explicit Easing(JSRuntime* rt) : points(JSAllocator<std::pair<double, double>>(rt)), canonical(JSAllocator<char>(rt)) {}
+    explicit Easing(MemoryAccount& memory) : points(Allocator<std::pair<double, double>>(memory)), canonical(Allocator<char>(memory)) {}
 
     Kind kind = Kind::Linear;
     Jump jump = Jump::End;
@@ -31,7 +33,7 @@ struct Easing {
     /// linear(): (input, output), inputs non-decreasing, at least two.
     Vector<std::pair<double, double>> points;
     /// What getTiming().easing and getKeyframes() read back.
-    JSText canonical;
+    HeapText canonical;
 
     /// CSS animations' form (Kind::Steps clamped to [0, 1], a bézier clamped at its ends); kept for V5f.
     double css(double x) const;

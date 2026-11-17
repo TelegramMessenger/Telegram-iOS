@@ -104,6 +104,13 @@ public struct WidgetCoreTouch: Equatable {
     }
 }
 
+/// The JavaScript engine a widget's core runs (spec M3, §9): QuickJS, or JavaScriptCore where the session finds it
+/// available (`WRSession.jscAvailable`). The extension's cores always run QuickJS (D3).
+public enum MessageWidgetEngineKind: String, Codable, Equatable {
+    case quickJS = "quickjs"
+    case jsc
+}
+
 /// What a widget's core is made with, fixed for its life.
 public struct WidgetCoreSetup {
     public var source: String
@@ -122,8 +129,11 @@ public struct WidgetCoreSetup {
     /// Tests only: the page clock (Date.now) and Math.random's seed, fixed (`-[WRSession pinClockForSelfTest:seed:]`), so
     /// that two runs of a widget compare equal.
     public var pinnedPageClock: WidgetPinnedClock?
+    /// The engine an in-app core runs (MessageWidgetEngine decides it); the extension ignores it (D3). Optional so the
+    /// setup the app sends the extension decodes without it (nil is QuickJS), as before it existed.
+    public var engine: MessageWidgetEngineKind?
 
-    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String, storage: MessageWidgetStorage, context: MessageWidgetContext, startsStopped: Bool, scale: CGFloat, limits: MessageWidgetLimitPolicy, cpuLimits: MessageWidgetCpuLimits, pinnedPageClock: WidgetPinnedClock? = nil) {
+    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String, storage: MessageWidgetStorage, context: MessageWidgetContext, startsStopped: Bool, scale: CGFloat, limits: MessageWidgetLimitPolicy, cpuLimits: MessageWidgetCpuLimits, pinnedPageClock: WidgetPinnedClock? = nil, engine: MessageWidgetEngineKind = .quickJS) {
         self.source = source
         self.stoppedLabel = stoppedLabel
         self.maxMessageLength = maxMessageLength
@@ -135,6 +145,7 @@ public struct WidgetCoreSetup {
         self.limits = limits
         self.cpuLimits = cpuLimits
         self.pinnedPageClock = pinnedPageClock
+        self.engine = engine
     }
 }
 

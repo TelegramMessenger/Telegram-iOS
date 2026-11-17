@@ -12,7 +12,10 @@
 // std::bad_alloc at the widget's memory limit.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -108,7 +111,7 @@ public:
 
 private:
     using Index = std::unordered_map<Node*, size_t, std::hash<Node*>, std::equal_to<Node*>,
-                                     JSAllocator<std::pair<Node* const, size_t>>>;
+                                     Allocator<std::pair<Node* const, size_t>>>;
 
     Vector<JournalEntry> m_entries;
     /// Node → its entry's position: safe to key by pointer, since every key's entry holds its node.

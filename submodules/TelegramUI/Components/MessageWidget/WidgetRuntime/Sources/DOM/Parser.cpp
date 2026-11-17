@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Parser.h"
 
 #include <algorithm>
@@ -129,7 +128,7 @@ private:
         const GumboElement& e = node.v.element;
         Namespace ns = e.tag_namespace == GUMBO_NAMESPACE_SVG ? Namespace::SVG : e.tag_namespace == GUMBO_NAMESPACE_MATHML ? Namespace::MathML : Namespace::HTML;
         Atom name = Atom::fromUTF8(m_ctx, this->elementName(e, ns));
-        Ref<Element> element = createElementNode(m_ctx, m_document, ns, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+        Ref<Element> element = createElementNode(m_ctx, m_document, ns, name.id(), kNullAtom, kNullAtom);
         for (unsigned int i = 0; i < e.attributes.length; i++) {
             const auto* a = static_cast<const GumboAttribute*>(e.attributes.data[i]);
             Namespace attributeNamespace = Namespace::None;
@@ -153,7 +152,7 @@ private:
             }
             Atom local = Atom::fromUTF8(m_ctx, a->name);
             Atom prefixAtom = prefix ? Atom::fromUTF8(m_ctx, prefix) : Atom();
-            element->appendAttribute(m_ctx, attributeNamespace, JS_ATOM_NULL, prefixAtom.get(), local.get(), String::fromUTF8(m_ctx, a->value), nullptr);
+            element->appendAttribute(m_ctx, attributeNamespace, kNullAtom, prefixAtom.id(), local.id(), String::fromUTF8(m_ctx, a->value), nullptr);
         }
         if (ns == Namespace::HTML && element->hasHTMLName(DOMState::of(m_ctx).name(Name::script))) {
             // HTML's tree builder sets force async false for every script it makes, and the fragment parser marks each
@@ -204,9 +203,9 @@ size_t longestGumboTagName() {
 /// gumbo's tag for an element's local name. Only an ASCII name no longer than gumbo's longest can be one of its tags,
 /// so any other is unknown without being read past that length: a local name can be megabytes long (Task 18, fix
 /// round 1).
-GumboTag tagOfLocalName(Cx* ctx, JSAtom localName) {
-    String name = String::fromAtom(ctx, localName);
-    JSStringView v = name.view();
+GumboTag tagOfLocalName(Cx* ctx, AtomId localName) {
+    String name = ctx->atomToString(localName);
+    StringView v = name.view();
     char ascii[32];
     if (v.length > longestGumboTagName() || v.length > sizeof(ascii)) {
         return GUMBO_TAG_UNKNOWN;

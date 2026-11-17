@@ -3,12 +3,11 @@
 // in queued jobs (Sources/Support/Promises.h); finish and cancel events are queued for the update step.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <optional>
 
 #include "Sources/Events/EventTarget.h"
-#include "Sources/Support/Bindings.h"
 #include "Sources/Support/Promises.h"
 
 namespace wr {
@@ -47,8 +46,8 @@ public:
     String playState(Cx* ctx) const;
     String replaceState(Cx* ctx) const;
     bool pending(Cx*) const { return m_pendingTask != PendingTask::None; }
-    Value ready(Cx* ctx) const { return Value::dup(ctx, m_ready.promise.value); }
-    Value finished(Cx* ctx) const { return Value::dup(ctx, m_finished.promise.value); }
+    Value ready(Cx* ctx) const { return m_ready.promise.get(ctx); }
+    Value finished(Cx* ctx) const { return m_finished.promise.get(ctx); }
     /// Virtual: a CSS animation or transition also queues its cancel event (V5f).
     virtual void cancel(Cx* ctx);
     void finish(Cx* ctx);
@@ -117,7 +116,7 @@ private:
     void resolveReady(Cx* ctx);
     /// Level 1's finish notification steps.
     void finishNotification(Cx* ctx);
-    static JSValue finishNotificationJob(JSContext* jsctx, int argc, JSValueConst* argv);
+    static void finishNotificationJob(Cx* ctx, std::span<const Local> args);
     /// A state change: the frames are looked at again in the next update.
     void noteChange();
 

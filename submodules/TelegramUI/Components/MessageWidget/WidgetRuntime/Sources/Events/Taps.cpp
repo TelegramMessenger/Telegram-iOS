@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/Taps.h"
 
 #include <algorithm>
@@ -62,7 +61,7 @@ bool insideDisabledControl(Cx* ctx, EventTarget& target) {
         }
         for (std::string_view name : kControls) {
             Atom atom = Atom::fromUTF8(ctx, name);
-            if (element->hasHTMLName(atom.get()) && element->hasAttributeAtom(ctx, disabled.get())) {
+            if (element->hasHTMLName(atom.id()) && element->hasAttributeAtom(ctx, disabled.id())) {
                 return true;
             }
         }
@@ -101,7 +100,7 @@ bool handlesPress(Cx* ctx, EventTarget& target) {
                                      Atom::fromUTF8(ctx, kTypes[6])};
     const auto listens = [&](EventTarget& t) {
         for (const Atom& atom : atoms) {
-            if (t.hasListenersFor(ctx, atom.get())) {
+            if (t.hasListenersFor(ctx, atom.id())) {
                 return true;
             }
         }
@@ -122,7 +121,7 @@ bool fire(Cx* ctx, uint16_t iface, std::string_view type, EventTarget& target, b
           const std::function<void(E&)>& fill) {
     Ref<E> event = create<E>(ctx, iface, ctx);
     Atom atom = Atom::fromUTF8(ctx, type);
-    event->initialize(ctx, atom.get(), true, cancelable);
+    event->initialize(ctx, atom.id(), true, cancelable);
     event->setComposed(true);
     event->setView(ctx, &HostState::of(ctx).window());
     fill(*event);
@@ -200,7 +199,7 @@ void TapState::pointer(Cx* ctx, PointerPhase phase, double x, double y, int32_t 
             bool wanted = false;
             for (std::string_view type : {"pointermove", "touchmove", "mousemove"}) {
                 Atom atom = Atom::fromUTF8(ctx, type);
-                wanted = wanted || listened.contains(atom.get());
+                wanted = wanted || listened.contains(atom.id());
             }
             if (!wanted) {
                 // The arbiter still hears the primary's first move past the slop: it is a drag, no hold.

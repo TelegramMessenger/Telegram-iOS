@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <pthread.h>
 
 #include <algorithm>
@@ -139,12 +138,9 @@ WR_TEST(testVoidElementsAndTemplateChildren) {
     CHECK_JS_EQ(env, "bareMarkup", "|<template></template>");
     {
         wr::Cx* ctx = env.ctx();
-        JSValue global = JS_GetGlobalObject(wr::qjs::raw(ctx));
-        JSValue bare = JS_GetPropertyStr(wr::qjs::raw(ctx), global, "bare");
+        const wr::Local bare = ctx->get(ctx->globalObject(), "bare");
         wr::Node* node = wr::nodeOf(ctx, bare);
         CHECK(node && !node->hostsContents());
-        JS_FreeValue(wr::qjs::raw(ctx), bare);
-        JS_FreeValue(wr::qjs::raw(ctx), global);
     }
     // Text right inside the contents has a fragment for its parent: escaped, whatever the template's name.
     env.eval("bare.content.appendChild(document.createTextNode('<&>'))");

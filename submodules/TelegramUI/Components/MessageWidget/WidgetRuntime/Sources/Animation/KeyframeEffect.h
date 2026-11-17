@@ -2,7 +2,11 @@
 // members and iterationComposite), with the reference's keyframe limits and property-name rules.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -16,7 +20,6 @@
 #include "Sources/Animation/Interpolation.h"
 #include "Sources/Animation/Timing.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
 
 namespace wr {
 
@@ -45,7 +48,7 @@ std::string keyframePropertyKey(std::string_view cssName);
 
 /// One keyframe: what getKeyframes() reads back and the sampler interpolates. Its text lives in the JS heap.
 struct Keyframe {
-    explicit Keyframe(JSRuntime* rt) : values(JSAllocator<std::pair<SharedText, SharedText>>(rt)) {}
+    explicit Keyframe(MemoryAccount& memory) : values(Allocator<std::pair<SharedText, SharedText>>(memory)) {}
     std::optional<double> offset;
     double computedOffset = 0;
     /// null: linear.
@@ -91,7 +94,7 @@ protected:
 
 class KeyframeEffect final : public AnimationEffect {
 public:
-    KeyframeEffect(JSRuntime* rt, animation::EffectTiming timing) : AnimationEffect(std::move(timing)), m_keyframes(JSAllocator<animation::Keyframe>(rt)) {}
+    KeyframeEffect(MemoryAccount& memory, animation::EffectTiming timing) : AnimationEffect(std::move(timing)), m_keyframes(Allocator<animation::Keyframe>(memory)) {}
     /// `new KeyframeEffect(target, keyframes, options)`, or `new KeyframeEffect(source)` when `target` is a
     /// KeyframeEffect and `keyframes` is absent (Level 1's two constructors, resolved here: the generator has no
     /// overloads).

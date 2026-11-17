@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Namespaces.h"
 #include "Sources/DOM/Node.h"
 
@@ -13,25 +13,25 @@ class Element;
 class Attr : public Node {
 public:
     /// The atoms are borrowed; the Attr keeps its own references.
-    Attr(Cx* ctx, Document& document, Namespace ns, JSAtom otherNamespace, JSAtom prefix, JSAtom localName, String value);
+    Attr(Cx* ctx, Document& document, Namespace ns, AtomId otherNamespace, AtomId prefix, AtomId localName, String value);
 
     Namespace ns() const { return m_ns; }
-    JSAtom localNameAtom() const { return m_localName.atom; }
-    JSAtom prefixAtom() const { return m_prefix.atom; }
-    JSAtom otherNamespaceAtom() const { return m_otherNamespace.atom; }
+    AtomId localNameAtom() const { return m_localName.id(); }
+    AtomId prefixAtom() const { return m_prefix.id(); }
+    AtomId otherNamespaceAtom() const { return m_otherNamespace.id(); }
     /// The element whose attribute it is (a view: the Attr holds the reference).
     Element* owner() const { return m_owner; }
     /// It is `element`'s from now on, in `element`'s document: its value lives in the element's entry.
     void attachTo(Cx* ctx, Element& element);
-    /// Its element let it go: it takes over `value`, a reference the caller gives up. Releases nothing but the
-    /// element, so the element may call it at any point of an edit.
-    void detach(JSRuntime* rt, JSValue value);
+    /// Its element let it go: it holds `value` (its own reference). Releases nothing but the element, so the element
+    /// may call it at any point of an edit.
+    void detach(String value);
     String currentValue(Cx* ctx) const;
 
     // Attr
-    std::optional<String> namespaceURI(Cx* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.atom); }
+    std::optional<String> namespaceURI(Cx* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.id()); }
     std::optional<String> prefix(Cx* ctx);
-    String localName(Cx* ctx) { return String::fromAtom(ctx, m_localName.atom); }
+    String localName(Cx* ctx) { return ctx->atomToString(m_localName.id()); }
     String name(Cx* ctx);
     String value(Cx* ctx) { return this->currentValue(ctx); }
     /// DOM "set an existing attribute value".
@@ -47,11 +47,11 @@ public:
 
 private:
     Namespace m_ns;
-    HeldAtom m_localName;
-    HeldAtom m_prefix;
-    HeldAtom m_otherNamespace;
+    Atom m_localName;
+    Atom m_prefix;
+    Atom m_otherNamespace;
     /// The value while it has no element (undefined while it has one).
-    Held m_value;
+    String m_value;
     Element* m_owner = nullptr;
     Held m_ownerRef;
 };

@@ -4,7 +4,7 @@
 // included, and saves and restores it with the interpreter's state.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,7 +13,10 @@
 #include "Sources/Canvas/CanvasInterpreter.h"
 #include "Sources/Canvas/CanvasState.h"
 #include "Sources/Canvas/CanvasStyle.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -27,7 +30,7 @@ class CanvasRenderingContext2D : public PlatformObject, public canvas::CanvasHos
 public:
     /// measureText reads at most this much of its text (widget-sandbox v0.1.0's `maxCanvasString`; V5d final review, C1).
     static constexpr size_t kMaxMeasuredBytes = 65536;
-    CanvasRenderingContext2D(Cx* ctx, HTMLCanvasElement& canvas, JSValueConst canvasObject);
+    CanvasRenderingContext2D(Cx* ctx, HTMLCanvasElement& canvas, const Local& canvasObject);
 
     HTMLCanvasElement* canvas(Cx*) const { return m_element; }
 
@@ -133,7 +136,7 @@ public:
     /// Capped at 256 bytes (a BCP 47 tag is far shorter), so a saved state stays small (V5d final review, C4).
     void setLang(Cx* ctx, String value) {
         if (this->command(ctx)) {
-            m_state.lang = makeSharedText(JS_GetRuntime(wr::qjs::raw(ctx)), value.utf8Prefix(256, nullptr));
+            m_state.lang = makeSharedText(ctx, value.utf8Prefix(256, nullptr));
         }
     }
     String font(Cx* ctx) const { return String::fromUTF8(ctx, textOr(m_state.font, canvas::kDefaultFont)); }
@@ -244,7 +247,7 @@ private:
     void setStyle(Cx* ctx, const Value& value, bool fill);
     /// Copies `from` into `to`, the objects with a reference each (`to` released first).
     void copyState(Cx* ctx, State& to, const State& from);
-    void clearState(JSRuntime* rt, State& state);
+    void clearState(State& state);
     /// Back to the defaults: the readback state, its stack and the interpreter.
     void resetState(Cx* ctx, bool clearBitmap);
     /// Reports a dash list an op dropped (`canvas-dashes`), allocates the bitmap on the first op, and runs the ops.
@@ -260,11 +263,11 @@ private:
     HTMLCanvasElement* m_element;
     /// The canvas element's object, which keeps m_element alive.
     Held m_canvasObject;
-    canvas::CanvasInterpreter m_interpreter{*this, JS_GetRuntime(wr::qjs::raw(m_ctx))};
+    canvas::CanvasInterpreter m_interpreter{*this, memoryOf(m_ctx)};
     std::unique_ptr<canvas::Bitmap> m_bitmap;
     State m_state;
     /// In the JS heap (V5d final review, C2); its strings are capped.
-    Vector<State> m_stack{JSAllocator<State>(JS_GetRuntime(wr::qjs::raw(m_ctx)))};
+    Vector<State> m_stack{Allocator<State>(m_ctx)};
     /// Saves past the interpreter's stack: each pops nothing (CanvasInterpreter::save).
     size_t m_overflowedSaves = 0;
     /// The current font's parse, for measureText and the interpreter's font lookups.

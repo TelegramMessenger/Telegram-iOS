@@ -2,13 +2,15 @@
 // validator keeps the declaration as written"), over CSS Syntax's component values (Sources/DOM/CSSComponents.h).
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <span>
 #include <string_view>
 
 #include <litehtml/css_tokenizer.h>
 
-#include "Sources/Support/Values.h"
 
 namespace wr::css {
 

@@ -3,7 +3,6 @@
 // listener removed mid-dispatch is seen as removed (DOM "removed").
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -11,7 +10,7 @@
 
 #include "Generated/Bindings.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 #include "Sources/Support/Callbacks.h"
 
 namespace wr {
@@ -27,7 +26,7 @@ struct EventListener {
     EventListener& operator=(const EventListener&) = delete;
 
     uint32_t refs = 1;
-    HeldAtom type;
+    Atom type;
     /// The callback interface value (a function, or an object whose handleEvent is read at each call). Counted; the
     /// owning target's trace reports it while the listener is in its list.
     HeldCallback callback;
@@ -41,16 +40,16 @@ struct EventListener {
 class ListenerRef {
 public:
     ListenerRef() = default;
-    /// Takes over the listener's first reference.
-    ListenerRef(JSRuntime* rt, EventListener* adopted) : m_rt(rt), m_listener(adopted) {}
-    ListenerRef(const ListenerRef& other) : m_rt(other.m_rt), m_listener(other.m_listener) {
+    /// Takes over the listener's first reference; it lives in `heap`'s memory account.
+    ListenerRef(Heap& heap, EventListener* adopted) : m_heap(&heap), m_listener(adopted) {}
+    ListenerRef(const ListenerRef& other) : m_heap(other.m_heap), m_listener(other.m_listener) {
         if (m_listener) {
             m_listener->refs++;
         }
     }
-    ListenerRef(ListenerRef&& other) noexcept : m_rt(other.m_rt), m_listener(other.m_listener) { other.m_listener = nullptr; }
+    ListenerRef(ListenerRef&& other) noexcept : m_heap(other.m_heap), m_listener(other.m_listener) { other.m_listener = nullptr; }
     ListenerRef& operator=(ListenerRef other) noexcept {
-        std::swap(m_rt, other.m_rt);
+        std::swap(m_heap, other.m_heap);
         std::swap(m_listener, other.m_listener);
         return *this;
     }
@@ -60,7 +59,7 @@ public:
     EventListener& operator*() const { return *m_listener; }
 
 private:
-    JSRuntime* m_rt = nullptr;
+    Heap* m_heap = nullptr;
     EventListener* m_listener = nullptr;
 };
 
@@ -80,17 +79,17 @@ public:
     /// DOM "add an event listener", options flattened: nothing when an equal listener (type, callback, capture) is
     /// there. A missing `passive` takes the default passive value. A new listener's type is noted in the DOM's
     /// ListenedTypes before the listener is made.
-    void addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture, std::optional<bool> passive, bool once);
+    void addListener(Cx* ctx, AtomId type, const Local& callback, bool capture, std::optional<bool> passive, bool once);
     /// Removes the listener equal to (type, callback, capture), if any.
-    void removeListener(Cx* ctx, JSAtom type, JSValueConst callback, bool capture);
+    void removeListener(Cx* ctx, AtomId type, const Local& callback, bool capture);
     /// DOM "remove an event listener": the removed flag, and out of the list.
     void removeListenerEntry(Cx* ctx, EventListener& listener);
     /// The listener list, or nullptr before the first add. Dispatch clones it.
     const Vector<ListenerRef>* listeners() const { return m_listeners; }
     /// Whether a listener of `type` is in the list.
-    bool hasListenersFor(Cx* ctx, JSAtom type) const;
+    bool hasListenersFor(Cx* ctx, AtomId type) const;
     /// DOM "default passive value" for a listener of `type` on this target (Node and Window override).
-    virtual bool defaultPassive(Cx* ctx, JSAtom type) { return false; }
+    virtual bool defaultPassive(Cx* ctx, AtomId type) { return false; }
     /// DOM "get the parent": the next target in an event path (Node: its parent; Document: the window, see there).
     /// Runs no script and does constant work.
     virtual EventTarget* getTheParent(Cx* ctx, Event& event) { return nullptr; }

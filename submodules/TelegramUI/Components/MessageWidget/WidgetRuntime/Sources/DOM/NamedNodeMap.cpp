@@ -1,12 +1,11 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/NamedNodeMap.h"
 
 #include "Sources/DOM/DOM.h"
 
 namespace wr {
 
-JSValue NamedNodeMap::indexedValue(Cx* ctx, uint32_t index) {
-    return JS_DupValue(wr::qjs::raw(ctx), m_element->attrAt(ctx, index)->object());
+Value NamedNodeMap::indexedValue(Cx* ctx, uint32_t index) {
+    return m_element->attrAt(ctx, index)->object(ctx);
 }
 
 Ref<Attr> NamedNodeMap::removeNamedItem(Cx* ctx, String qualifiedName) {

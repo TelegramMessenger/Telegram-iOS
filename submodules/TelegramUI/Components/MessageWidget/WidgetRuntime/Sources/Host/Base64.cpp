@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Base64.h"
 
 #include "Sources/Support/Allocator.h"
@@ -42,7 +41,7 @@ bool isASCIIWhitespace(char16_t c) {
 
 String base64Encode(Cx* ctx, const String& data) {
     const uint32_t n = data.length();
-    Vector<char> out{JSAllocator<char>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char> out{Allocator<char>(ctx)};
     out.reserve(size_t(n + 2) / 3 * 4);
     uint32_t group = 0;
     int bits = 0;
@@ -79,7 +78,7 @@ String base64Encode(Cx* ctx, const String& data) {
 String forgivingBase64Decode(Cx* ctx, const String& data) {
     const uint32_t n = data.length();
     // Step 1: the code units without ASCII whitespace.
-    Vector<char16_t> units{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> units{Allocator<char16_t>(ctx)};
     units.reserve(n);
     for (uint32_t i = 0; i < n; i++) {
         const char16_t c = data.at(i);
@@ -98,7 +97,7 @@ String forgivingBase64Decode(Cx* ctx, const String& data) {
     if (length % 4 == 1) {
         invalidCharacter("atob: the string is not correctly encoded.");
     }
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     out.reserve(length / 4 * 3 + 2);
     uint32_t buffer = 0;
     int bits = 0;

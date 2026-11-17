@@ -1,7 +1,6 @@
 // What stops a widget besides its CPU limits, held through the removal of the work-unit accounting (the CPU-clock limits
 // plan, Task 7; its Review Focus 5): the memory limit, the uncatchable stop, a widget-sandbox v0.3.0 count cap and the
 // parse's count limits still stop what they stopped.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 
 #include "Sources/Host/Boot.h"
@@ -20,24 +19,16 @@ namespace {
 /// A global's int32 value (-1 when it is not a number), read without running script.
 int32_t globalInt(wr::Runtime& runtime, const char* name) {
     wr::Cx* ctx = runtime.context();
-    JS_SetMemoryLimit(runtime.jsRuntime(), wr::Runtime::Options().memoryLimitBytes);
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    wr::Value value = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name));
-    int32_t n = -1;
-    if (JS_IsNumber(value.get())) {
-        JS_ToInt32(wr::qjs::raw(ctx), &n, value.get());
-    }
-    return n;
+    runtime.setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
+    const wr::Local value = ctx->get(ctx->globalObject(), name);
+    return ctx->isNumber(value) ? int32_t(ctx->toInt64(value)) : -1;
 }
 
 } // namespace
 
-WR_TEST(testTheMemoryLimitStillStops) {
+WR_QUICKJS_ONLY(testTheMemoryLimitStillStops) {
     HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + (8 << 20));
+    env.runtime().setMemoryLimitForTesting(env.runtime().memoryUsedForTesting() + (8 << 20));
     CHECK_EQ(env.eval("const a = []; for (;;) a.push(new Float64Array(1 << 16)); 1"), std::string("ABORTED"));
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
 }

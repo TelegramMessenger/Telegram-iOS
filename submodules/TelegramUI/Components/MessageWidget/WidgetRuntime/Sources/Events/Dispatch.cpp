@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/Dispatch.h"
 
 #include "Generated/Bindings.h"
@@ -15,12 +14,12 @@ namespace {
 
 enum class ListenerPhase { Capturing, Bubbling };
 
-/// DOM's legacy fallback for trusted events nobody listens to: the WebKit-prefixed type, or JS_ATOM_NULL (also in a
+/// DOM's legacy fallback for trusted events nobody listens to: the WebKit-prefixed type, or kNullAtom (also in a
 /// runtime without the DOM).
-JSAtom legacyTypeOf(Cx* ctx, JSAtom type) {
+AtomId legacyTypeOf(Cx* ctx, AtomId type) {
     const DOMState* state = DOMState::find(ctx);
     if (!state) {
-        return JS_ATOM_NULL;
+        return kNullAtom;
     }
     if (type == state->name(Name::animationend)) {
         return state->name(Name::webkitAnimationEnd);
@@ -34,7 +33,7 @@ JSAtom legacyTypeOf(Cx* ctx, JSAtom type) {
     if (type == state->name(Name::transitionend)) {
         return state->name(Name::webkitTransitionEnd);
     }
-    return JS_ATOM_NULL;
+    return kNullAtom;
 }
 
 /// DOM "inner invoke" step 12, on every way out of a listener's call: Aborted unwinds through it too.
@@ -48,7 +47,7 @@ struct OriginalTypeScope {
     Cx* ctx;
     Event& event;
     Atom original;
-    ~OriginalTypeScope() { event.setTypeAtom(ctx, original.get()); }
+    ~OriginalTypeScope() { event.setTypeAtom(ctx, original.id()); }
 };
 
 /// DOM "inner invoke": the listeners of `current`, from the clone `listeners` taken before any of them ran. Both are
@@ -57,7 +56,7 @@ bool innerInvoke(Cx* ctx, Event& event, EventTarget& current, const Vector<Liste
     bool found = false;
     for (const ListenerRef& ref : listeners) {
         EventListener& listener = *ref;
-        if (listener.removed || listener.type.atom != event.typeAtom()) {
+        if (listener.removed || listener.type.id() != event.typeAtom()) {
             continue;
         }
         found = true;
@@ -73,15 +72,15 @@ bool innerInvoke(Cx* ctx, Event& event, EventTarget& current, const Vector<Liste
         {
             // Owned for the whole call: a listener that removes itself or clears its holder cannot free the running
             // function.
-            Value callback = Value::dup(ctx, listener.callback.get());
+            Value callback = listener.callback.get(ctx);
             PassiveListenerScope passive{event};
             if (listener.passive) {
                 event.setInPassiveListener(true);
             }
-            JSValueConst argv[1] = {event.object()};
-            CallResult result = callInterface(ctx, callback.get(), "handleEvent", current.object(), 1, argv);
+            Local argv[1] = {event.object(ctx)};
+            CallResult result = callInterface(ctx, callback, "handleEvent", current.object(ctx), argv);
             if (result.status == CallStatus::Threw) {
-                Runtime::from(ctx).reportException(ctx, result.value.release());
+                Runtime::from(ctx).reportException(ctx, std::move(result.value));
             }
         }
         if (event.stopImmediatePropagationFlag()) {
@@ -110,11 +109,11 @@ void invoke(Cx* ctx, Event& event, size_t index, ListenerPhase phase) {
     if (found || !event.isTrusted(ctx)) {
         return;
     }
-    JSAtom legacy = legacyTypeOf(ctx, event.typeAtom());
-    if (legacy == JS_ATOM_NULL) {
+    AtomId legacy = legacyTypeOf(ctx, event.typeAtom());
+    if (legacy == kNullAtom) {
         return;
     }
-    OriginalTypeScope restore{ctx, event, Atom::dup(ctx, event.typeAtom())};
+    OriginalTypeScope restore{ctx, event, ctx->atom(event.typeAtom())};
     event.setTypeAtom(ctx, legacy);
     innerInvoke(ctx, event, *current, listeners, phase);
 }
@@ -196,7 +195,7 @@ bool dispatch(Cx* ctx, Event& event, EventTarget& target, bool legacyTargetOverr
     return !event.canceledFlag();
 }
 
-bool fireEvent(Cx* ctx, EventTarget& target, JSAtom type, bool bubbles, bool cancelable, bool legacyTargetOverride) {
+bool fireEvent(Cx* ctx, EventTarget& target, AtomId type, bool bubbles, bool cancelable, bool legacyTargetOverride) {
     Ref<Event> event = create<Event>(ctx, idl::kEvent, ctx);
     event->initialize(ctx, type, bubbles, cancelable);
     event->setIsTrusted(true);

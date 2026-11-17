@@ -3,7 +3,7 @@
 // releasing a parent's reference can free a child nobody else holds.
 #pragma once
 
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Cx.h"
 #include <variant>
 #include <vector>
 

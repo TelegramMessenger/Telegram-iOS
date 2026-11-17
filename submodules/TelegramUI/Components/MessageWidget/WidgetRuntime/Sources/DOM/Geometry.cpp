@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Geometry.h"
 
 #include <algorithm>
@@ -167,13 +166,13 @@ double DOMRectReadOnly::left(Cx*) const {
 }
 
 Object DOMRectReadOnly::toJSON(Cx* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
+    Local object = ctx->newObject();
     const std::pair<const char*, double> fields[] = {
         {"x", this->x(ctx)}, {"y", this->y(ctx)}, {"width", this->width(ctx)}, {"height", this->height(ctx)},
         {"top", this->top(ctx)}, {"right", this->right(ctx)}, {"bottom", this->bottom(ctx)}, {"left", this->left(ctx)},
     };
     for (const auto& field : fields) {
-        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), field.first, JS_NewFloat64(wr::qjs::raw(ctx), field.second), JS_PROP_C_W_E));
+        ctx->defineData(object, field.first, ctx->number(field.second), Writable | Enumerable | Configurable);
     }
     return Object(std::move(object));
 }
@@ -185,10 +184,10 @@ Ref<DOMRect> DOMRectReadOnly::make(Cx* ctx, const RenderBox& box) {
 // MARK: DOMPointReadOnly
 
 Object DOMPointReadOnly::toJSON(Cx* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
+    Local object = ctx->newObject();
     const std::pair<const char*, double> fields[] = {{"x", m_x}, {"y", m_y}, {"z", 0}, {"w", 1}};
     for (const auto& field : fields) {
-        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), field.first, JS_NewFloat64(wr::qjs::raw(ctx), field.second), JS_PROP_C_W_E));
+        ctx->defineData(object, field.first, ctx->number(field.second), Writable | Enumerable | Configurable);
     }
     return Object(std::move(object));
 }
@@ -205,17 +204,18 @@ Ref<DOMRectList> DOMRectList::make(Cx* ctx, const std::vector<RenderBox>& boxes)
     list->m_items.reserve(boxes.size());
     for (const RenderBox& box : boxes) {
         Ref<DOMRect> rect = DOMRectReadOnly::make(ctx, box);
-        list->m_items.push_back(Held{rect.release()});
+        list->m_items.emplace_back();
+        list->m_items.back().set(*list, rect->object(ctx));
     }
     return list;
 }
 
 DOMRect* DOMRectList::item(Cx*, uint32_t index) {
-    return index < m_items.size() ? static_cast<DOMRect*>(payloadOfKnown(m_items[index].value)) : nullptr;
+    return index < m_items.size() ? m_items[index].as<DOMRect>(this->heap()) : nullptr;
 }
 
-JSValue DOMRectList::indexedValue(Cx* ctx, uint32_t index) {
-    return index < m_items.size() ? JS_DupValue(wr::qjs::raw(ctx), m_items[index].value) : JS_UNDEFINED;
+Value DOMRectList::indexedValue(Cx* ctx, uint32_t index) {
+    return index < m_items.size() ? m_items[index].get(ctx) : ctx->undefined();
 }
 
 void DOMRectList::trace(Tracer& t) const {
@@ -225,7 +225,6 @@ void DOMRectList::trace(Tracer& t) const {
 }
 
 void DOMRectList::dispose() {
-    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Held& h : m_items) {
         h.clear(*this);
     }

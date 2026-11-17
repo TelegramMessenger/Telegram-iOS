@@ -1,6 +1,5 @@
 // Script elements (M1b Task 13): HTML's "prepare the script element" and "execute the script element", the host's
 // loader, and the triggers for scripts that script inserts, fills or gives a src, at mutation depth 0 (Ruling 6).
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <string>
 
@@ -35,9 +34,8 @@ bool hasDiagnostic(wr_test::HostEnv& env, const std::string& kind, const std::st
 
 wr::HTMLScriptElement* globalScript(wr_test::HostEnv& env, const char* name) {
     wr::Cx* ctx = env.ctx();
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name));
-    return static_cast<wr::HTMLScriptElement*>(wr::payloadImplementing(ctx, v.get(), wr::idl::kHTMLScriptElement));
+    const wr::Local v = ctx->get(ctx->globalObject(), name);
+    return static_cast<wr::HTMLScriptElement*>(wr::payloadImplementing(ctx, v, wr::idl::kHTMLScriptElement));
 }
 
 } // namespace
@@ -223,7 +221,7 @@ WR_TEST(testNoModuleSkipsClassicScriptsOnly) {
     CHECK_JS_EQ(env, "log.join()", "module");
 }
 
-WR_TEST(testModuleScriptsRunWithoutAModuleLoader) {
+WR_QUICKJS_ONLY(testModuleScriptsRunWithoutAModuleLoader) {
     wr_test::HostEnv env;
     env.eval("var log = [], errors = [], rejections = 0;"
              "window.addEventListener('error', e => errors.push(e.message)); window.addEventListener('unhandledrejection', () => rejections++);"
@@ -358,7 +356,7 @@ WR_TEST(testAScriptMovedIntoAnotherDocumentDoesNotRun) {
 // Fix round 1, I1: there is no module loader, so every import fails, an earlier module script's name included. QuickJS
 // would otherwise find it among the modules it keeps (a module script's module stays loaded for the context's life,
 // named by its URL: the loader's for an external one, the document's for an inline one).
-WR_TEST(testAnImportOfAnEarlierModuleScriptFails) {
+WR_QUICKJS_ONLY(testAnImportOfAnEarlierModuleScriptFails) {
     wr_test::HostEnv env;
     wr_test::MapScriptLoader loader;
     loader.sources["lib.mjs"] = "window.libRuns = (window.libRuns || 0) + 1; export const v = 1;";
@@ -379,7 +377,7 @@ WR_TEST(testAnImportOfAnEarlierModuleScriptFails) {
 }
 
 // An inline module script is named by the document's URL, as every inline one is: a later one cannot import it.
-WR_TEST(testAnInlineModuleCannotImportTheDocumentURL) {
+WR_QUICKJS_ONLY(testAnInlineModuleCannotImportTheDocumentURL) {
     wr_test::HostEnv env;
     env.eval("var errors = []; window.addEventListener('error', e => errors.push(e.message));"
              "function module(text) { var s = document.createElement('script'); s.type = 'module'; s.textContent = text; document.body.appendChild(s); }"
@@ -407,7 +405,7 @@ void runModuleScripts(wr_test::HostEnv& env, int count) {
 // hook is called at :31207, a refusal returns at :31210 (`if (!cname) return NULL;`), and the lookup,
 // js_find_loaded_module, is at :31220. After 2,000 module scripts, 100 import() calls and 50 module scripts with
 // a static import are 150 refusals: 150 imports that did not walk the list. Without the hook none is counted.
-WR_TEST(testEveryImportIsRefusedBeforeTheLoadedModuleLookup) {
+WR_QUICKJS_ONLY(testEveryImportIsRefusedBeforeTheLoadedModuleLookup) {
     wr_test::HostEnv env;
     runModuleScripts(env, 2000);
     uint64_t before = env.runtime().refusedImports();
@@ -452,7 +450,7 @@ WR_TEST(testAnUnreadableScriptTypeIsDiagnosedInWords) {
 
 // Fix round 1, M4 (coverage). Ruling R4's accepted divergence: a module whose evaluation is still pending when its
 // script returns (top-level await) and rejects later is an unhandled rejection, not a reported exception.
-WR_TEST(testAModuleThatRejectsLaterIsAnUnhandledRejection) {
+WR_QUICKJS_ONLY(testAModuleThatRejectsLaterIsAnUnhandledRejection) {
     wr_test::HostEnv env;
     env.eval("var rejections = [], errors = [];"
              "window.addEventListener('unhandledrejection', e => rejections.push(e.reason.message)); window.addEventListener('error', e => errors.push(e.message));"

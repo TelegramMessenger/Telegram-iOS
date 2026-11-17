@@ -1,4 +1,3 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Boot.h"
 
 #include <optional>
@@ -27,7 +26,7 @@ using Scripts = Vector<Ref<HTMLScriptElement>>;
 /// step, returning when the readiness is unchanged, never applies: the boot sets each value once, in order.)
 void updateReadiness(Cx* ctx, Document& document, DocumentReadiness readiness) {
     document.setReadiness(readiness);
-    fireEvent(ctx, document, Atom::fromUTF8(ctx, "readystatechange").get());
+    fireEvent(ctx, document, (Atom::fromUTF8(ctx, "readystatechange")).id());
 }
 
 /// The boot's tasks (Ruling 9), one chain of them. The step numbers are those of HTML's "the end".
@@ -53,14 +52,14 @@ struct Link {
 };
 
 Link phaseLink(Cx* ctx, Phase phase) {
-    return Link{phase, Scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))}, 0};
+    return Link{phase, Scripts{Allocator<Ref<HTMLScriptElement>>(ctx)}, 0};
 }
 
 /// Step 9's work after the readiness: load, then "fire a page transition event named pageshow at window with false",
 /// a PageTransitionEvent, bubbling and cancelable, with the legacy target override.
 void loadAndShow(Cx* ctx) {
     Window& window = HostState::of(ctx).window();
-    fireEvent(ctx, window, Atom::fromUTF8(ctx, "load").get(), false, false, true);
+    fireEvent(ctx, window, (Atom::fromUTF8(ctx, "load")).id(), false, false, true);
     idl::PageTransitionEventInit init;
     init.bubbles = true;
     init.cancelable = true;
@@ -83,7 +82,7 @@ void runLink(Cx* ctx, Link& link) {
         HostState::of(ctx).scripts().execute(ctx, *link.scripts[link.index]);
         return;
     case Phase::ContentLoaded:
-        fireEvent(ctx, DOMState::of(ctx).document(), Atom::fromUTF8(ctx, "DOMContentLoaded").get(), true, false);
+        fireEvent(ctx, DOMState::of(ctx).document(), (Atom::fromUTF8(ctx, "DOMContentLoaded")).id(), true, false);
         return;
     case Phase::Load:
         // The host's inputs that waited for the load (state changes, the content safe area) run after it, in order
@@ -187,7 +186,7 @@ ParseOutcome boot(Cx* ctx, const BootOptions& options) {
     if (runtime.stopReason() != StopReason::None) {
         return outcome;
     }
-    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(ctx)));
+    ctx->enterThread();
     try {
         Document& document = DOMState::of(ctx).document();
         if (document.firstChildNode()) {
@@ -209,8 +208,8 @@ ParseOutcome boot(Cx* ctx, const BootOptions& options) {
         }
         // The parse's scripts in tree order, held before any runs: scripts change the tree. Template contents live in
         // another document, so their scripts are not here.
-        Scripts scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
-        JSAtom script = DOMState::of(ctx).name(Name::script);
+        Scripts scripts{Allocator<Ref<HTMLScriptElement>>(ctx)};
+        AtomId script = DOMState::of(ctx).name(Name::script);
         for (Node* n = document.firstChildNode(); n; n = n->nextInTreeOrder(&document)) {
             if (n->isElement() && static_cast<Element*>(n)->hasHTMLName(script) && static_cast<HTMLScriptElement*>(n)->parserInserted()) {
                 scripts.push_back(Ref<HTMLScriptElement>::retain(ctx, static_cast<HTMLScriptElement*>(n)));

@@ -1,6 +1,5 @@
 // The Window global (M1b plan, Task 8): the global object is the Window, its members follow their IDL (unforgeable,
 // replaceable), events reach it, and Location, Performance and console read the document and the host.
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <memory>
 #include <string>
 
@@ -18,9 +17,7 @@ WR_TEST(testTheGlobalIsTheWindow) {
     CHECK_JS(env, "window instanceof Window && window instanceof EventTarget");
     CHECK_JS(env, "String(window) === '[object Window]'");
     CHECK_THROWS(env, "new Window()", "TypeError");
-    JSValue g = JS_GetGlobalObject(wr::qjs::raw(env.ctx()));
-    CHECK(env.runtime().interfaceOf(g) == wr::idl::kWindow);
-    JS_FreeValue(wr::qjs::raw(env.ctx()), g);
+    CHECK(env.ctx()->interfaceOf(env.ctx()->globalObject()) == wr::idl::kWindow);
 }
 
 WR_TEST(testWindowMembersFollowTheirIDL) {

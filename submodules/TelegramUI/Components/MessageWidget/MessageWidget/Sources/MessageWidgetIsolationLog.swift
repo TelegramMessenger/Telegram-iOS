@@ -1,7 +1,9 @@
 import Foundation
 
 /// The runtime extension path's events (deaths and their verdicts, hangs, held boots, evictions, failed starts, the app's
-/// refusals) in the app's log, so a problem with isolation shows while it is on (the design's "Rollout"). AccountContextImpl
+/// refusals) in the app's log, so a problem with isolation shows while it is on (the design's "Rollout"), and every
+/// widget's stop and an in-app widget's failed start with the engine it ran (the replaceable-engine design's §9), so a
+/// JSC rollout shows too. AccountContextImpl
 /// sets the sink to the app's `Logger` while the app configuration carries `ios_widgets_isolation_log`; without one nothing
 /// is formatted. Any thread.
 public enum MessageWidgetIsolationLog {

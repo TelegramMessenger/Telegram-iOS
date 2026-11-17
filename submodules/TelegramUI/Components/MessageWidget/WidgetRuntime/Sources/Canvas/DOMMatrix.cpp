@@ -1,4 +1,4 @@
-#include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/DOMMatrix.h"
 
 #include "Generated/Bindings.h"
@@ -14,13 +14,13 @@ Ref<DOMMatrix> DOMMatrix::construct(Cx* ctx, std::optional<Value> init) {
     }
     // A string (a CSS transform list) needs the CSS parser on a window: not supported.
     std::optional<std::vector<Value>> items =
-        JS_IsObject(init->get()) ? sequenceValues(ctx, init->get(), "DOMMatrix", 17) : std::nullopt;
+        ctx->isObject(*init) ? sequenceValues(ctx, *init, "DOMMatrix", 17) : std::nullopt;
     if (!items || (items->size() != 6 && items->size() != 16)) {
         throw TypeError{"DOMMatrix: the init is not a sequence of 6 or 16 numbers."};
     }
     std::vector<double> v;
     for (const Value& item : *items) {
-        v.push_back(convert<Unrestricted>(ctx, item.get(), ArgInfo{"DOMMatrix", "constructor", 0}).value);
+        v.push_back(convert<Unrestricted>(ctx, item, ArgInfo{"DOMMatrix", "constructor", 0}).value);
     }
     if (v.size() == 6) {
         made->m[0] = v[0];
