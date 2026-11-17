@@ -22,6 +22,12 @@ widget harness hosts the chat's own list. Two implementations:
   `ListViewImpl` unless Debug Settings `coreListChatBackend` forces it on. Read the choice from
   `ChatHistoryListNodeImpl.usesCoreListBackend`; don't re-derive the policy.
 
+**A chat's look is one rule**: `resolveChatLook` (TelegramPresentationData's `ChatLook.swift`), which covers chat themes,
+the chat's own wallpaper, the bubble-free mode, forced values and the theme picker's previews. The chat screen and
+Profile v2's chat tabs both call it. An embedded chat can show a wallpaper its host owns
+(`ChatControllerParams.externalWallpaper`). It then never inserts, lays out, retints, fades or animates that node
+(`ChatControllerNode.ownsBackgroundNode`): bubble and service backgrounds are its only use of it.
+
 Its architecture, the identity-rotation invariant and its open items (per-item animation selectivity,
 `stationaryItemRange` bounds; topic-header stacking is implemented but not runtime-verified) are in
 [`docs/chat/corelist-chat-history-backend.md`](../../../docs/chat/corelist-chat-history-backend.md).

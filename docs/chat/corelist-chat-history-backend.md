@@ -43,6 +43,15 @@ The Saved and Polls tabs link the history's engine (`ChatHistoryListViewBackend.
 - **The chain's top is the newest message, only when it is loaded**: the list's first row is the newest LOADED message,
   so `chainTopIsFinal` is `laterId == nil && !holeLater` of each applied view. Otherwise the history bounces on its
   loaded top (newer messages load as it nears it) and the chain does not cross into the page.
+- **The wallpaper is the profile's** (`ProfileScreen/CLAUDE.md`, "The chat tabs' wallpaper"). Profile v2 hands both
+  tabs one `WallpaperBackgroundNode` and the look to show (`ChatControllerParams.externalWallpaper`,
+  `ChatExternalWallpaper`). The chat makes its bubble and service backgrounds from that node and takes its theme and
+  wallpaper from the look, but never inserts, lays out, retints, fades or animates the node (`ChatControllerNode`'s
+  `ownsBackgroundNode`), nor takes its one `contentStatsUpdated` callback. The chat spans its whole pane, and its
+  history's top inset is the pane's (the bar and the tab strip), so messages pass under the strip as other tabs'
+  content does. At rest at its top, the first message sits at the inset and `visibleContentOffset()` is `.known(0)`
+  (`CoreListChatHistoryTopInsetTests`). Today's profile screen passes no wallpaper: its chats draw their own, cut
+  below the strip.
 
 ## Scroll trace
 

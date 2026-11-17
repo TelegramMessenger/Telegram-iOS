@@ -178,4 +178,12 @@ final class PeerInfoNavigationRowCountTests: XCTestCase {
         XCTAssertEqual(self.titleRowCount(iconsInSideColumn: true, { $0.isSettings = true }), 1)
         XCTAssertEqual(self.titleRowCount(iconsInSideColumn: true, { $0.canEdit = true; $0.paneKey = .savedMessagesChats }), 1)
     }
+
+    /// The slot (one button for More, Search and Sort) shows a set's first right key that uses it: the profile gives it
+    /// that key and the bar's colour before the set is shown, so a slot coming back (a posts tab, which has none, to a
+    /// chat tab's Search) does not show the colour it left with first (the user, 2026-11-17).
+    func test_theSlotKeyIsTheFirstRightKeyThatUsesIt() {
+        XCTAssertEqual(PeerInfoNavigationButtonSet(left: [], right: [.edit, .search, .more]).slotKey, .search)
+        XCTAssertNil(PeerInfoNavigationButtonSet(left: [], right: [.edit]).slotKey)
+    }
 }

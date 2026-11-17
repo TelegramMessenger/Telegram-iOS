@@ -116,6 +116,50 @@ Plan 3's final review (fix pass, 2026-11-16):
   newest messages are loaded (`chainTopIsFinal`). No velocity hand-off (`transferVelocity` is a no-op): the chain
   carries the motion.
 
+## The chat tabs' wallpaper (2026-11-17)
+
+- **One wallpaper, the profile chat's own, owned by the profile.**
+  - `ProfileChatWallpaper` holds the wallpaper for Saved and Polls, Saved too. The look comes from `profileChatLook`:
+    the chat screen's rule `resolveChatLook` (TelegramPresentationData), without its previews.
+  - It sits under the backdrop, at the screen's size, while a chat pane exists (`loadedPaneKeys`). The pane container
+    asks for it when it makes a chat pane (`chatExternalWallpaper`); with no chat pane left, the next layout removes it.
+  - Only the profile sets its wallpaper, bubble theme and layout. The chats take bubble backgrounds and their theme
+    from it (`ChatControllerParams.externalWallpaper`) and pass under the strip
+    (`docs/chat/corelist-chat-history-backend.md`).
+  - Below the pin each chat tab shows the wallpaper clipped below the strip, as before (the user, 2026-11-17).
+    - It is a portal of the profile's one wallpaper (`makeContentPortal`; the wallpaper lives inside a
+      `PortalSourceView`), at the pane's origin, so it moves and slides with the tab (`peerInfoChatPaneLayout`).
+    - Pinned, the pane's origin is the screen's top, so the portal lines up with the full-screen wallpaper (checked on
+      K2: no seam at the clip line). The pin's fade reveals only the top, behind the bar and the strip.
+    - Portals ignore their source's alpha, so the expansion's hold on the full-screen wallpaper leaves the tab's copy.
+    - The Saved search's field sits below the bar, so the history starts below the taller of the strip's inset and the
+      bar's content.
+- **The reveal** (`profileChatWallpaperReveal`, ProfileModel):
+  - Only with the tabs pinned on a chat tab does the backdrop fade, over the pin's 0.3 s look switch.
+  - The pocket's colour fades as the reveal rises (its `update(alpha:)`), giving way to an edge drawn from the wallpaper.
+    That edge lives inside the pocket, so it moves, fades and animates with it.
+  - The islands' corner masks fade too, and the status bar follows the wallpaper's `contentStats`.
+  - The view's own background colour is left: it draws under every subview, the wallpaper included.
+- **The standard look on a pinned chat tab** (`profileShownLook`, the user's decision of 2026-11-17): a coloured profile
+  switches too. This is the one exception to "a coloured profile keeps its look when pinned".
+- **Tab changes.**
+  - A swipe toward a tab across the chat tabs drives the reveal at once; a swipe that settles back eases it back.
+  - A tab change across the chat tabs while pinned runs the look switch (`runLookSwitch`).
+  - Trap: the look and the reveal read `shownPaneIsChat`, which follows the open tab only inside that switch. A layout
+    between the tab change and its dispatched switch (the tabs' own update) read the new tab, and the wallpaper vanished
+    in one frame on K2. `syncChatTab` notes the change, from the tab callback and from the layout.
+  - Trap, the same gap: a swipe let go across the chat tabs. That layout computed the old tab's reveal with the swipe
+    already reset, and snapped the backdrop back before the switch animated from there (the user's report).
+    `ProfileChatRevealLatch` holds the reveal on screen while a switch (a tab change or the pin) is pending. Its
+    `motion` decides how a layout moves the reveal: with the finger during a swipe, eased over 0.3 s otherwise (a swipe
+    let go on its own tab).
+- **The bar's slot (More, Search, Sort) takes its key and colour before the set shows it** (`ProfileBarKeys.update`).
+  A hidden slot keeps the colour it left with, so coming back (Posts to a chat tab's Search) it blinked with that colour
+  first.
+- **The wallpaper fades with the page's backgrounds in the chat's expansion** (`backgroundViews`). It is laid out with
+  the layout's size (`pageLayoutSize`), not the view's bounds, which change only after the update returns. The peer's
+  theme and wallpaper are de-duplicated before they re-theme the tabs.
+
 ## Traps found
 
 - **The pane container locks the tab under the page's own drag.** Below the pin it sets `isScrollingLockedAtTop` from

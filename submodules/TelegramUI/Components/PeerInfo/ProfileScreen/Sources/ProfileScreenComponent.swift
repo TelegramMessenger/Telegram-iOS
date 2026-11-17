@@ -17,6 +17,7 @@ import EncryptionKeyVisualization
 import PeerInfoData
 import PeerInfoPaneNode
 import PeerInfoPanes
+import WallpaperBackgroundNode
 import AsyncDisplayKit
 import NavigationExpansionTransition
 import EdgeEffect
@@ -529,6 +530,28 @@ final class ProfileScreenComponent: Component {
             return self.appliedNavigationContentNode != nil
         }
         private let backdropView: ProfileBackdropView
+        /// The chat tabs' wallpaper (Saved, Polls; `ProfileChatWallpaper`), under the
+        /// backdrop while a chat pane exists (`ensureChatWallpaper`).
+        private var chatWallpaper: ProfileChatWallpaper?
+        /// The edge under the bar on a pinned chat tab, drawn from the chat tabs' wallpaper as the chat screen's is. It
+        /// lives inside the pocket, so it moves, fades and animates with it; the pocket's own colour gives way to it as
+        /// the wallpaper is revealed.
+        private var chatWallpaperEdge: WallpaperEdgeEffectNode?
+        /// How far the backdrop has faded to reveal the chat tabs' wallpaper (`profileChatWallpaperReveal`), and the look
+        /// switch dispatched for it: until that runs, layouts keep the reveal on screen (`ProfileChatRevealLatch`).
+        private var chatRevealLatch = ProfileChatRevealLatch()
+        /// Whether the open tab is a chat tab, as the last tab change left it.
+        private var appliedPaneIsChat = false
+        /// Whether the page shows a chat tab's look and reveal: follows `appliedPaneIsChat` through the look switch, so a
+        /// layout between a tab change and its switch (the tabs' own update) does not jump to the new tab's.
+        private var shownPaneIsChat = false
+        /// The pocket's colour and band from the layout: the reveal re-applies its alpha.
+        private var pocketContent: (color: UIColor, rect: CGRect)?
+        /// The islands' corner masks' colour from the layout: the reveal fades it.
+        private var islandMaskBaseColor: UIColor?
+        /// The page's size in its last layout: the view's bounds take a new size only after the update returns (a
+        /// rotation, a fold), so the wallpaper and its edge are laid out with this (the final review's I4).
+        private var pageLayoutSize: CGSize?
         private let headerView: ProfileHeaderView
         private let buttonsView: ProfileActionButtonsView
         private let infoCardView: ProfileInfoCardView
@@ -1005,7 +1028,10 @@ final class ProfileScreenComponent: Component {
             // The profile's own look at all times (a coloured profile stays coloured with its tabs pinned: the user,
             // 2026-11-16). The page's colour: the grouped background, or the plain one while a standard profile's tabs are
             // pinned, so the bar over them is white as today's pinned header (2026-11-12).
-            let look = self.snapshot?.look ?? .standard
+            // On a pinned chat tab the page shows the standard look over the chat's wallpaper, a coloured profile's too
+            // (`profileShownLook`, the user's decision of 2026-11-17); a tab change this layout sees first runs its switch.
+            self.syncChatTab()
+            let look = profileShownLook(self.snapshot?.look ?? .standard, tabsPinned: self.areTabsPinned, onChatTab: self.shownPaneIsChat)
             let pageIsPlain = profilePageIsPlain(look: look, tabsPinned: self.areTabsPinned)
             let pageColor = pageIsPlain ? theme.list.plainBackgroundColor : theme.list.blocksBackgroundColor
             let gradient: ProfileGradient?
@@ -1515,7 +1541,9 @@ final class ProfileScreenComponent: Component {
                     // The container made in this layout missed the look's block above (a no-op when it already has it).
                     paneContainer.updateIslandBackgroundSource(self.islandSourceView, transition: .immediate)
                     // The islands' corner masks paint the page's colour: plain while a standard profile's tabs are pinned.
-                    paneContainer.updateIslandMaskColor(pageIsPlain ? theme.list.plainBackgroundColor : nil, transition: self.isSwitchingLook ? transition.containedViewLayoutTransition : .immediate)
+                    // They fade with the backdrop as a chat tab's wallpaper is revealed (`applyChatWallpaperReveal`).
+                    self.islandMaskBaseColor = pageIsPlain ? theme.list.plainBackgroundColor : nil
+                    paneContainer.updateIslandMaskColor(self.islandMaskBaseColor.map { $0.withMultipliedAlpha(1.0 - self.currentChatWallpaperReveal()) }, transition: self.isSwitchingLook ? transition.containedViewLayoutTransition : .immediate)
                     let paneFrame = CGRect(x: 0.0, y: contentBottom, width: availableSize.width, height: max(0.0, availableSize.height - environment.navigationHeight))
                     // The host sits at the content's origin and spans the container, which keeps its page coordinates.
                     self.paneHostNode.frame = CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: paneFrame.maxY)
@@ -1590,9 +1618,28 @@ final class ProfileScreenComponent: Component {
             // R − 14, half at R + 22, clear by R + 58; the page's top colour at 85 %.
             self.pocketHeight = rowCenterY + 58.0
             self.navigationHeight = environment.navigationHeight
-            self.pocketView.update(content: gradient.flatMap { UIColor($0.top) } ?? pageColor, blur: true, alpha: 0.85, rect: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: self.pocketHeight)), edge: .top, edgeSize: 72.0, transition: self.isSwitchingLook ? transition : .immediate)
+            // Applied with the reveal below (`applyChatWallpaperReveal`), which fades it on a pinned chat tab.
+            self.pageLayoutSize = availableSize
+            self.pocketContent = (gradient.flatMap { UIColor($0.top) } ?? pageColor, CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: self.pocketHeight)))
             transition.setFrame(view: self.backdropView, frame: CGRect(origin: CGPoint(), size: availableSize))
             self.backdropView.update(size: availableSize, look: look, pageColor: pageColor, transition: self.isSwitchingLook ? transition : .immediate)
+            // The chat tabs' wallpaper covers the screen under the backdrop while a chat pane exists, ready or loading (one
+            // animating out is still loaded); with none left it goes, and the next chat pane makes a new one.
+            if let chatWallpaper = self.chatWallpaper {
+                if let paneContainer = self.paneContainer, paneContainer.loadedPaneKeys.contains(where: { $0.isChat }) {
+                    transition.setFrame(view: chatWallpaper.view, frame: CGRect(origin: CGPoint(), size: availableSize))
+                    chatWallpaper.update(size: availableSize, transition: transition.containedViewLayoutTransition)
+                } else {
+                    chatWallpaper.view.removeFromSuperview()
+                    self.chatWallpaperEdge?.view.removeFromSuperview()
+                    self.chatWallpaperEdge = nil
+                    self.chatWallpaper = nil
+                }
+            }
+            // The page's backdrop and everything painted in its colour give way to the chat tabs' wallpaper on a pinned
+            // chat tab: over the pin's switch (0.3 s), at once while a swipe drives it.
+            let reveal = self.currentChatWallpaperReveal()
+            self.applyChatWallpaperReveal(reveal, transition: self.isSwitchingLook ? transition : self.chatRevealTransition(to: reveal))
 
             self.hasGradient = gradient != nil
             self.shownGradient = gradient
@@ -4850,6 +4897,126 @@ final class ProfileScreenComponent: Component {
             self.pageScroller.scroll(to: 0.0)
         }
 
+        /// A tab change or a swipe between tabs. Crossing the chat tabs with the tabs pinned changes the reveal and, on a
+        /// coloured profile, the look (`profileTabChangeSwitchesLook`): the pin's switch runs, over 0.3 s. A swipe drives
+        /// the reveal at once; one that settles back on its tab eases it back.
+        private func chatTabMayHaveChanged() {
+            if self.syncChatTab() {
+                return
+            }
+            let reveal = self.currentChatWallpaperReveal()
+            if abs(reveal - self.chatRevealLatch.applied) > 0.001 {
+                self.applyChatWallpaperReveal(reveal, transition: self.chatRevealTransition(to: reveal))
+            }
+        }
+
+        /// How the reveal moves to `reveal` outside the look switch (`ProfileChatRevealLatch.motion`): a swipe under way
+        /// follows the finger at once; any other change (a swipe let go on its own tab, the wallpaper arriving under a
+        /// pinned chat tab) eases over the switch's duration once the screen has appeared.
+        private func chatRevealTransition(to reveal: CGFloat) -> ComponentTransition {
+            let isSwiping = self.paneContainer?.tabSwipe != nil
+            switch self.chatRevealLatch.motion(computed: reveal, isSwiping: isSwiping) {
+            case .ease where self.controller?.didAppear ?? false:
+                return ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut))
+            default:
+                return .immediate
+            }
+        }
+
+        /// Notes a change of the open tab across the chat tabs; returns whether it runs the look switch (dispatched: this
+        /// can run inside the page's update). Unpinned, nothing on screen changes, and the shown tab follows at once.
+        @discardableResult
+        private func syncChatTab() -> Bool {
+            let isChat = self.isOnChatTab
+            guard isChat != self.appliedPaneIsChat else {
+                return false
+            }
+            let wasChat = self.appliedPaneIsChat
+            self.appliedPaneIsChat = isChat
+            let look = self.snapshot?.look ?? .standard
+            let revealChanges = profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: wasChat, swipeFraction: 0.0, swipeNeighbourIsChat: false) != profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: isChat, swipeFraction: 0.0, swipeNeighbourIsChat: false)
+            guard revealChanges || profileTabChangeSwitchesLook(look: look, tabsPinned: self.areTabsPinned, fromChatTab: wasChat, toChatTab: isChat) else {
+                self.shownPaneIsChat = isChat
+                return false
+            }
+            let animated = self.controller?.didAppear ?? false
+            let generation = self.chatRevealLatch.beginSwitch()
+            Queue.mainQueue().justDispatch { [weak self] in
+                // A newer change stands this one down (it runs its own switch).
+                guard let self, self.chatRevealLatch.endSwitch(generation) else {
+                    return
+                }
+                self.shownPaneIsChat = isChat
+                self.runLookSwitch(animated: animated, animatesLayout: true, appliesContentAlpha: false)
+            }
+            return true
+        }
+
+        /// The open tab is a chat tab (Saved, Polls).
+        private var isOnChatTab: Bool {
+            return self.paneContainer?.currentPaneKey?.isChat == true
+        }
+
+        /// How far the backdrop fades to reveal the chat tabs' wallpaper now: the pin, the open tab and a swipe under way.
+        private func currentChatWallpaperReveal() -> CGFloat {
+            let computed: CGFloat
+            if self.chatWallpaper != nil, let paneContainer = self.paneContainer {
+                let swipe = paneContainer.tabSwipe
+                computed = profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: self.shownPaneIsChat, swipeFraction: swipe?.fraction ?? 0.0, swipeNeighbourIsChat: swipe?.neighbour.isChat ?? false)
+            } else {
+                computed = 0.0
+            }
+            // Between a tab change (a swipe let go) or the pin and their dispatched switch, the reveal on screen stays: the
+            // swipe's fraction is already gone, and the switch animates on from where it left off.
+            return self.chatRevealLatch.reveal(computed: computed)
+        }
+
+        /// The reveal applied: the backdrop's alpha, the pocket's colour giving way to the wallpaper's edge, the islands'
+        /// masks, the status bar. At 0 the page is as it was before the chat tabs' wallpaper.
+        private func applyChatWallpaperReveal(_ reveal: CGFloat, transition: ComponentTransition) {
+            self.chatRevealLatch.apply(reveal)
+            transition.setAlpha(view: self.backdropView, alpha: 1.0 - reveal)
+            if let pocketContent = self.pocketContent {
+                self.pocketView.update(content: pocketContent.color, blur: true, alpha: 0.85 * (1.0 - reveal), rect: pocketContent.rect, edge: .top, edgeSize: 72.0, transition: transition)
+                if let chatWallpaper = self.chatWallpaper, let edge = self.chatWallpaperEdge {
+                    edge.frame = CGRect(origin: CGPoint(), size: pocketContent.rect.size)
+                    edge.update(rect: pocketContent.rect, edge: WallpaperEdgeEffectEdge(edge: .top, size: 72.0), alpha: chatWallpaper.edgeEffectAlpha, blur: true, containerSize: self.pageLayoutSize ?? self.bounds.size, transition: transition.containedViewLayoutTransition)
+                    transition.setAlpha(view: edge.view, alpha: reveal)
+                }
+            }
+            self.paneContainer?.updateIslandMaskColor(self.islandMaskBaseColor.map { $0.withMultipliedAlpha(1.0 - reveal) }, transition: transition.containedViewLayoutTransition)
+            self.updateStatusBarStyle()
+        }
+
+        /// The chat tabs' wallpaper, made by the first chat pane and laid out over the screen under the backdrop.
+        private func ensureChatWallpaper() -> ProfileChatWallpaper? {
+            if let chatWallpaper = self.chatWallpaper {
+                return chatWallpaper
+            }
+            guard let component = self.component else {
+                return nil
+            }
+            let chatWallpaper = ProfileChatWallpaper(context: component.context, peerId: component.peerId)
+            self.insertSubview(chatWallpaper.view, belowSubview: self.backdropView)
+            if let edge = chatWallpaper.node.makeEdgeEffectNode() {
+                edge.isUserInteractionEnabled = false
+                edge.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                edge.alpha = 0.0
+                self.pocketView.addSubview(edge.view)
+                self.chatWallpaperEdge = edge
+            }
+            // Over a chat tab's wallpaper the status bar follows the wallpaper, as the chat screen's does.
+            chatWallpaper.node.contentStatsUpdated = { [weak self] in
+                self?.updateStatusBarStyle()
+            }
+            if let size = self.pageLayoutSize ?? (self.bounds.isEmpty ? nil : self.bounds.size) {
+                chatWallpaper.view.frame = CGRect(origin: CGPoint(), size: size)
+                chatWallpaper.update(size: size, transition: .immediate)
+            }
+            self.chatWallpaper = chatWallpaper
+            return chatWallpaper
+        }
+
         private func ensurePaneContainer(component: ProfileScreenComponent, controller: ProfileScreen) -> PeerInfoPaneContainerNode {
             if let paneContainer = self.paneContainer {
                 return paneContainer
@@ -4898,6 +5065,10 @@ final class ProfileScreenComponent: Component {
                 }
                 return controller.coloredPaneUpdatedPresentationData
             }
+            // The chat tabs show the profile chat's wallpaper, which the profile owns (`ProfileChatWallpaper`).
+            paneContainer.chatExternalWallpaper = { [weak self] in
+                return self?.ensureChatWallpaper()?.external
+            }
             paneContainer.presentationDataForPane = { [weak self] key, presentationData in
                 guard !profilePaneUsesProfileColor(key), let component = self?.component else {
                     return presentationData
@@ -4926,6 +5097,7 @@ final class ProfileScreenComponent: Component {
                     self.pageScroller.haltMotion()
                     self.pageScroller.scroll(to: pinnedOffset)
                 }
+                self.chatTabMayHaveChanged()
             }
             paneContainer.requestExpandTabs = { [weak self] in
                 guard let self, let pinnedOffset = self.pinnedOffset() else {
@@ -5215,25 +5387,35 @@ final class ProfileScreenComponent: Component {
             // Before the screen has appeared, or from the pin to an initial pane, the switch applies at once: nothing
             // fades on opening.
             let animated = !atOnce && (self.controller?.didAppear ?? false)
+            let generation = self.chatRevealLatch.beginSwitch()
             Queue.mainQueue().justDispatch { [weak self] in
                 guard let self else {
                     return
                 }
-                let switchTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut)) : .immediate
-                // Any profile: the content the bar now covers fades out, so the bar shows nothing through it (the user's
-                // decision of 2026-11-12); back as the tabs unpin.
-                self.applyPinnedContentAlpha(transition: switchTransition)
-                // An animated theme update: every colour on the page animates as a property through the layout's transition
-                // (the look switch's plan: the info card, the section stack, the leading and chat cards, the strip, the
-                // panes' rows). Nothing cross-fades or is snapshotted (the user's rule, 2026-11-14).
-                // A standard profile's page turns plain while pinned (`profilePageIsPlain`), as an animated update. A
-                // coloured profile keeps its look: its layout is immediate, as an animated one eased the cards' fills from
-                // the colours they had off the screen while pinned (brighter for 0.3 s as a fling carried into the page).
+                let _ = self.chatRevealLatch.endSwitch(generation)
+                // A standard profile's page turns plain while pinned (`profilePageIsPlain`), as an animated update; on a
+                // chat tab any profile's does, revealing the chat's wallpaper (`profileShownLook`). Elsewhere a coloured
+                // profile keeps its look: its layout is immediate, as an animated one eased the cards' fills from the
+                // colours they had off the screen while pinned (brighter for 0.3 s as a fling carried into the page).
                 let look = self.snapshot?.look ?? .standard
-                self.isSwitchingLook = true
-                self.state?.updated(transition: profilePinSwitchesLook(look: look) ? switchTransition : .immediate)
-                self.isSwitchingLook = false
+                self.runLookSwitch(animated: animated, animatesLayout: profilePinSwitchesLook(look: look, onChatTab: self.shownPaneIsChat), appliesContentAlpha: true)
             }
+        }
+
+        /// The look switch (0.3 s when `animated`): an animated theme update in which every colour on the page animates as
+        /// a property through the layout's transition (the look switch's plan: the info card, the section stack, the
+        /// leading and chat cards, the strip, the panes' rows), and the chat tabs' wallpaper is revealed or covered.
+        /// Nothing cross-fades or is snapshotted (the user's rule, 2026-11-14). `appliesContentAlpha` (the pin): the
+        /// content the bar now covers fades out, so the bar shows nothing through it (the user's decision of 2026-11-12);
+        /// back as the tabs unpin.
+        private func runLookSwitch(animated: Bool, animatesLayout: Bool, appliesContentAlpha: Bool) {
+            let switchTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut)) : .immediate
+            if appliesContentAlpha {
+                self.applyPinnedContentAlpha(transition: switchTransition)
+            }
+            self.isSwitchingLook = true
+            self.state?.updated(transition: animatesLayout ? switchTransition : .immediate)
+            self.isSwitchingLook = false
         }
 
         /// The page's content above the tabs (the buttons' row and the cards): hidden while the tabs are pinned under the
@@ -5318,7 +5500,12 @@ final class ProfileScreenComponent: Component {
                 panesMinY = paneContainer.view.frame.minY - self.pageContentView.bounds.minY - self.pageScroller.offset
             }
             let statusBlocks = controller.validLayout?.reservedCornerRects ?? []
-            controller.updateStatusBar(isLight: profileStatusBarIsLight(hasGradient: self.hasGradient, isSearching: controller.search.isActive, panesMinY: panesMinY, statusBlocks: statusBlocks, isOverPhoto: self.isOverPhoto))
+            var isLight = profileStatusBarIsLight(hasGradient: self.hasGradient, isSearching: controller.search.isActive, panesMinY: panesMinY, statusBlocks: statusBlocks, isOverPhoto: self.isOverPhoto)
+            if self.chatRevealLatch.applied >= 0.5, !controller.search.isActive, let contentStats = self.chatWallpaper?.node.contentStats {
+                // Over a chat tab's wallpaper, as the chat screen's (`ChatControllerImpl.updateStatusBarPresentation`).
+                isLight = contentStats.isDark
+            }
+            controller.updateStatusBar(isLight: isLight)
         }
 
         /// Today's: a released glide that ends at the tabs' pin continues in the open tab, with the page's velocity over
@@ -5549,7 +5736,9 @@ final class ProfileScreenComponent: Component {
                 carriedEdge: statusFrame.midY + ProfileScreenComponent.carriedEdgeBelowStatus,
                 appearingViews: buttons,
                 appearingCompanions: buttonLabels.map { [$0] },
-                backgroundViews: [background, self.backdropView],
+                // The chat tabs' wallpaper too, under the backdrop: inside the card it would show at full strength over
+                // the chat (the final review's I2).
+                backgroundViews: [background, self.backdropView] + (self.chatWallpaper.map { [$0.view as UIView] } ?? []),
                 listViews: listViews,
                 pageViews: pageViews,
                 // The gifts on orbits (slice 8a, P §3.1): held still while the page comes in and landing with it, fading

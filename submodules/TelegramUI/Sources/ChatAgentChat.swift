@@ -1,5 +1,6 @@
 import Foundation
 import TelegramCore
+import TelegramPresentationData
 import AccountContext
 
 /// Whether the chat with `peerId` is an agent's: one of the server's `agent_bot_ids` (`isAgentBotPeer`), or the bot this

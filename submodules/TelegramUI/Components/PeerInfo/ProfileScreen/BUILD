@@ -158,6 +158,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerReportScreen",
         "//submodules/GalleryUI",
         "//submodules/TelegramUIPreferences",
+        "//submodules/WallpaperBackgroundNode",
         "//submodules/TextFormat",
         "//submodules/TelegramUI/Components/TextFieldComponent",
         "//submodules/TelegramUI/Components/MediaEditor",

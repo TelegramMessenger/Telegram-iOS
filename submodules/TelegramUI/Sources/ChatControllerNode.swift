@@ -235,6 +235,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let contentContainerNode: ChatNodeContainer
     let contentDimNode: ASDisplayNode
     let backgroundNode: WallpaperBackgroundNode
+    /// False for a wallpaper its host owns (`ChatExternalWallpaper`, a profile's chat tabs): the chat only reads it
+    /// (bubble and service backgrounds, content stats) and never inserts, lays out, retints, fades or animates it.
+    private let ownsBackgroundNode: Bool
     var historyNode: ChatHistoryListNodeImpl
     var blurredHistoryNode: ASImageNode?
     let historyNodeContainer: HistoryNodeContainer
@@ -528,7 +531,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     } else {
                         loadingPlaceholderNode = ChatLoadingPlaceholderNode(context: self.context, theme: self.chatPresentationInterfaceState.theme, chatWallpaper: self.chatPresentationInterfaceState.chatWallpaper, bubbleCorners: self.chatPresentationInterfaceState.bubbleCorners, backgroundNode: self.backgroundNode)
                         loadingPlaceholderNode.updatePresentationInterfaceState(renderedPeer: self.chatPresentationInterfaceState.renderedPeer.flatMap(EngineRenderedPeer.init), chatLocation: self.chatLocation)
-                        self.backgroundNode.supernode?.insertSubnode(loadingPlaceholderNode, aboveSubnode: self.backgroundNode)
+                        if self.ownsBackgroundNode {
+                            self.backgroundNode.supernode?.insertSubnode(loadingPlaceholderNode, aboveSubnode: self.backgroundNode)
+                        } else {
+                            self.contentContainerNode.contentNode.insertSubnode(loadingPlaceholderNode, belowSubnode: self.historyNodeContainer)
+                        }
                         
                         self.loadingPlaceholderNode = loadingPlaceholderNode
                      
@@ -689,7 +696,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var onLayoutCompletions: [(ContainedViewLayoutTransition) -> Void] = []
 
-    init(context: AccountContext, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, subject: ChatControllerSubject?, controllerInteraction: ChatControllerInteraction, chatPresentationInterfaceState: ChatPresentationInterfaceState, automaticMediaDownloadSettings: MediaAutoDownloadSettings, navigationBar: NavigationBar?, statusBar: StatusBar?, backgroundNode: WallpaperBackgroundNode, controller: ChatControllerImpl?) {
+    init(context: AccountContext, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, subject: ChatControllerSubject?, controllerInteraction: ChatControllerInteraction, chatPresentationInterfaceState: ChatPresentationInterfaceState, automaticMediaDownloadSettings: MediaAutoDownloadSettings, navigationBar: NavigationBar?, statusBar: StatusBar?, backgroundNode: WallpaperBackgroundNode, ownsBackgroundNode: Bool = true, controller: ChatControllerImpl?) {
         self.context = context
         self.chatLocation = chatLocation
         self.chatLocationContextHolder = chatLocationContextHolder
@@ -701,6 +708,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.controller = controller
         
         self.backgroundNode = backgroundNode
+        self.ownsBackgroundNode = ownsBackgroundNode
         if case .standard(.embedded) = chatPresentationInterfaceState.mode {
             // A history embedded in a profile pane (Saved): the wallpaper is decoration there. The chat screen itself is
             // left as it is (its own pass).
@@ -1076,7 +1084,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             if strongSelf.context.sharedContext.energyUsageSettings.fullTranslucency {
-                strongSelf.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                if strongSelf.ownsBackgroundNode {
+                    strongSelf.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                }
             }
         }
 
@@ -1130,7 +1140,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         // the top of the screen, so ASDK's frame-sorted collector reads the navigation bar after the history. Keep
         // UIKit's own order here until the chat screen gets its own VoiceOver pass.
         self.contentContainerNode.accessibilityUsesViewElements = true
-        self.contentContainerNode.contentNode.addSubnode(self.backgroundNode)
+        if self.ownsBackgroundNode {
+            self.contentContainerNode.contentNode.addSubnode(self.backgroundNode)
+        }
         self.contentContainerNode.contentNode.addSubnode(self.historyNodeContainer)
         
         self.contentContainerNode.contentNode.addSubnode(self.messageTransitionNode)
@@ -1670,7 +1682,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 let containerNode = ASDisplayNode()
                 containerNode.clipsToBounds = true
                 containerNode.cornerRadius = 26.0
-                containerNode.addSubnode(self.backgroundNode)
+                if self.ownsBackgroundNode {
+                    containerNode.addSubnode(self.backgroundNode)
+                }
                 containerNode.addSubnode(self.historyNodeContainer)
                 self.contentContainerNode.isHidden = true
                 if let restrictedNode = self.restrictedNode {
@@ -1709,8 +1723,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if let containerNode = self.containerNode {
                 self.containerNode = nil
                 containerNode.removeFromSupernode()
-                self.contentContainerNode.contentNode.insertSubnode(self.backgroundNode, at: 0)
-                self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, aboveSubnode: self.backgroundNode)
+                if self.ownsBackgroundNode {
+                    self.contentContainerNode.contentNode.insertSubnode(self.backgroundNode, at: 0)
+                    self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, aboveSubnode: self.backgroundNode)
+                } else {
+                    self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, at: 0)
+                }
                 if let restrictedNode = self.restrictedNode {
                     self.contentContainerNode.contentNode.insertSubnode(restrictedNode, aboveSubnode: self.historyNodeContainer)
                 }
@@ -2440,25 +2458,27 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         let wallpaperBounds = CGRect(x: 0.0, y: 0.0, width: layout.size.width - wrappingInsets.left - wrappingInsets.right, height: layout.size.height)
         
-        transition.updateFrame(node: self.backgroundNode, frame: wallpaperBounds)
+        if self.ownsBackgroundNode {
+            transition.updateFrame(node: self.backgroundNode, frame: wallpaperBounds)
 
-        // Outside the chat screen (a profile pane, hashtag search, an overlay) the history covers only part of the
-        // window, and a context menu lifts a message preview out of it: past a portal source the size of the
-        // wallpaper, the bubble has no background. The sources reach over the whole screen around it instead.
-        let bubbleBackgroundSourceOutsets: UIEdgeInsets
-        if case .standard(.default) = self.chatPresentationInterfaceState.mode {
-            bubbleBackgroundSourceOutsets = UIEdgeInsets()
-        } else {
-            let screenExtent = max(mainWindowScreenBounds.width, mainWindowScreenBounds.height)
-            bubbleBackgroundSourceOutsets = UIEdgeInsets(top: screenExtent, left: screenExtent, bottom: screenExtent, right: screenExtent)
-        }
-        self.backgroundNode.updateBubbleBackgroundSourceOutsets(bubbleBackgroundSourceOutsets, transition: transition)
+            // Outside the chat screen (a profile pane, hashtag search, an overlay) the history covers only part of the
+            // window, and a context menu lifts a message preview out of it: past a portal source the size of the
+            // wallpaper, the bubble has no background. The sources reach over the whole screen around it instead.
+            let bubbleBackgroundSourceOutsets: UIEdgeInsets
+            if case .standard(.default) = self.chatPresentationInterfaceState.mode {
+                bubbleBackgroundSourceOutsets = UIEdgeInsets()
+            } else {
+                let screenExtent = max(mainWindowScreenBounds.width, mainWindowScreenBounds.height)
+                bubbleBackgroundSourceOutsets = UIEdgeInsets(top: screenExtent, left: screenExtent, bottom: screenExtent, right: screenExtent)
+            }
+            self.backgroundNode.updateBubbleBackgroundSourceOutsets(bubbleBackgroundSourceOutsets, transition: transition)
 
-        var displayMode: WallpaperDisplayMode = .aspectFill
-        if case .regular = layout.metrics.widthClass, let windowSize = layout.metrics.windowSize, windowSize.width > windowSize.height, layout.size.height == windowSize.height {
-            displayMode = .aspectFit
+            var displayMode: WallpaperDisplayMode = .aspectFill
+            if case .regular = layout.metrics.widthClass, let windowSize = layout.metrics.windowSize, windowSize.width > windowSize.height, layout.size.height == windowSize.height {
+                displayMode = .aspectFit
+            }
+            self.backgroundNode.updateLayout(size: wallpaperBounds.size, displayMode: displayMode, transition: transition)
         }
-        self.backgroundNode.updateLayout(size: wallpaperBounds.size, displayMode: displayMode, transition: transition)
 
         transition.updateBounds(node: self.historyNodeContainer, bounds: contentBounds)
         transition.updatePosition(node: self.historyNodeContainer, position: contentBounds.center)
@@ -2512,7 +2532,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     return
                 }
                 if self.context.sharedContext.energyUsageSettings.fullTranslucency {
-                    self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    if self.ownsBackgroundNode {
+                        self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    }
                 }
             })
             
@@ -2927,6 +2949,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         listInsets.bottom += floatingTopicsPanelInsets.top
         
         childContentInsets.top = listInsets.bottom
+        if !self.ownsBackgroundNode && !self.historyNode.rotated {
+            // A profile's chat tab spans its pane, under the bar and the tab strip: the search results shown as a list
+            // start below them, as the history does (the final review's I5).
+            childContentInsets.top += insets.top
+        }
         
         var emptyNodeInsets = insets
         emptyNodeInsets.bottom += inputPanelsHeight
@@ -3968,10 +3995,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             if self.alwaysShowSearchResultsAsList {
                 transition.updateAlpha(node: self.historyNode, alpha: 0.0)
-                transition.updateAlpha(node: self.backgroundNode, alpha: 0.0)
+                if self.ownsBackgroundNode {
+                    transition.updateAlpha(node: self.backgroundNode, alpha: 0.0)
+                }
             } else {
                 transition.updateAlpha(node: self.historyNode, alpha: 1.0)
-                transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+                if self.ownsBackgroundNode {
+                    transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+                }
             }
         } else {
             if let inlineSearchResults = self.inlineSearchResults {
@@ -3996,7 +4027,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.inlineSearchResultsReady = false
             
             transition.updateAlpha(node: self.historyNode, alpha: 1.0)
-            transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+            if self.ownsBackgroundNode {
+                transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+            }
         }
         
         transition.updateAlpha(node: self.navigateButtons, alpha: showNavigateButtons ? 1.0 : 0.0)
@@ -4025,7 +4058,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 // carries the >80pt jump. Tap-to-dismiss and keyboard-open still animate.
                 let isSwipeDismissal = self.historyNode.usesCoreListBackend && dismissedInputByDragging
                 if self.context.sharedContext.energyUsageSettings.fullTranslucency && !isSwipeDismissal {
-                    self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    if self.ownsBackgroundNode {
+                        self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    }
                 }
             }
             //self.historyNode.didScrollWithOffset?(listBottomInset - previousListBottomInset, transition, nil)
@@ -4143,7 +4178,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             let themeUpdated = presentationReadyUpdated || (self.chatPresentationInterfaceState.theme !== chatPresentationInterfaceState.theme)
             
-            self.backgroundNode.update(wallpaper: chatPresentationInterfaceState.chatWallpaper, starGift: chatPresentationInterfaceState.theme.starGift, animated: true)
+            if self.ownsBackgroundNode {
+                self.backgroundNode.update(wallpaper: chatPresentationInterfaceState.chatWallpaper, starGift: chatPresentationInterfaceState.theme.starGift, animated: true)
+            }
             
             self.historyNode.verticalScrollIndicatorColor = UIColor(white: 0.5, alpha: 0.8)
             if self.pendingSwitchToChatLocation == nil {
@@ -4188,7 +4225,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 
                 self.updatePlainInputSeparator(transition: .immediate)
 
-                self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
+                if self.ownsBackgroundNode {
+                    self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
+                }
                 self.loadingNode.updatePresentation(context: self.context, theme: chatPresentationInterfaceState.theme, chatWallpaper: chatPresentationInterfaceState.chatWallpaper)
             }
             

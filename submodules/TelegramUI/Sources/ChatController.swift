@@ -349,6 +349,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let galleryPresentationContext = PresentationContext()
 
     let chatBackgroundNode: WallpaperBackgroundNode
+    /// A wallpaper its host owns (a profile's chat tabs): `chatBackgroundNode` is its node, which the chat only reads
+    /// (bubble and service backgrounds, content stats), and its look replaces the chat's own.
+    let externalWallpaper: ChatExternalWallpaper?
     public private(set) var controllerInteraction: ChatControllerInteraction?
     var interfaceInteraction: ChatPanelInterfaceInteraction?
     
@@ -764,7 +767,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         default:
             break
         }
-        self.chatBackgroundNode = createWallpaperBackgroundNode(context: context, forChatDisplay: true, useSharedAnimationPhase: useSharedAnimationPhase)
+        if let externalWallpaper = params?.externalWallpaper, let backgroundNode = externalWallpaper.backgroundNode as? WallpaperBackgroundNode {
+            self.chatBackgroundNode = backgroundNode
+            self.externalWallpaper = externalWallpaper
+        } else {
+            self.chatBackgroundNode = createWallpaperBackgroundNode(context: context, forChatDisplay: true, useSharedAnimationPhase: useSharedAnimationPhase)
+            self.externalWallpaper = nil
+        }
         self.wallpaperReady.set(self.chatBackgroundNode.isReady)
         
         var presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -827,28 +836,32 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
         
         self.ready.set(.never())
-        
-        self.chatBackgroundNode.contentStatsUpdated = { [weak self] in
-            guard let self else {
-                return
-            }
-            self.updateStatusBarPresentation(animated: false)
-            
-            var preferredGlassType: ChatPresentationInterfaceState.GlassType = self.chatBackgroundNode.contentStats?.isSaturated == true ? .clear : .default
-            if !self.presentationData.theme.overallDarkAppearance {
-                preferredGlassType = .default
-            }
-            if self.context.sharedContext.immediateExperimentalUISettings.forceClearGlass {
-                preferredGlassType = .clear
-            }
-            if self.presentationInterfaceState.preferredGlassType != preferredGlassType {
-                self.updateChatPresentationInterfaceState(transition: .immediate, interactive: false, { state in
-                    return state.updatedPreferredGlassType(preferredGlassType)
-                })
-                self.updateNavigationBarPresentation()
+
+        // The node's one stats callback belongs to its owner: a chat showing an outside wallpaper (several can share it)
+        // reads its stats when it needs them instead.
+        if self.externalWallpaper == nil {
+            self.chatBackgroundNode.contentStatsUpdated = { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.updateStatusBarPresentation(animated: false)
+
+                var preferredGlassType: ChatPresentationInterfaceState.GlassType = self.chatBackgroundNode.contentStats?.isSaturated == true ? .clear : .default
+                if !self.presentationData.theme.overallDarkAppearance {
+                    preferredGlassType = .default
+                }
+                if self.context.sharedContext.immediateExperimentalUISettings.forceClearGlass {
+                    preferredGlassType = .clear
+                }
+                if self.presentationInterfaceState.preferredGlassType != preferredGlassType {
+                    self.updateChatPresentationInterfaceState(transition: .immediate, interactive: false, { state in
+                        return state.updatedPreferredGlassType(preferredGlassType)
+                    })
+                    self.updateNavigationBarPresentation()
+                }
             }
         }
-        
+
         self.scrollToTop = { [weak self] in
             guard let strongSelf = self, strongSelf.isNodeLoaded else {
                 return
@@ -6831,9 +6844,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         let accountManager = context.sharedContext.accountManager
         let currentChatTheme = Atomic<(ChatTheme?, Bool)?>(value: nil)
-        // A chat forced into the bubble-free mode builds the mode's theme once per settings and appearance, so an update
-        // that changes neither keeps the same theme object (a new one re-themes the whole chat).
-        let forcedBubbleFreeModeTheme = Atomic<(settings: PresentationThemeSettings, autoNightModeTriggered: Bool, theme: PresentationTheme)?>(value: nil)
+        // The forced bubble-free mode's theme, kept per settings and appearance (`ChatLookCache`).
+        let chatLookCache = ChatLookCache()
+        // A host's wallpaper brings the look the chat shows (`ChatExternalWallpaper`); the chat waits for its first one.
+        let externalLook: Signal<ChatLook?, NoError>
+        if let externalWallpaper = self.externalWallpaper {
+            externalLook = externalWallpaper.look |> map(Optional.init)
+        } else {
+            externalLook = .single(nil)
+        }
         self.presentationDataDisposable = combineLatest(
             queue: Queue.mainQueue(),
             context.sharedContext.presentationData,
@@ -6841,198 +6860,34 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             context.engine.themes.getChatThemes(accountManager: accountManager, onlyCached: true),
             chatTheme,
             self.chatThemeAndDarkAppearancePreviewPromise.get(),
-            chatWallpaper
-        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper in
+            chatWallpaper,
+            externalLook
+        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper, externalLook in
             if let strongSelf = self {
                 let (chatThemePreview, darkAppearancePreview) = chatThemeAndDarkAppearance
-                
-                var chatWallpaper = chatWallpaper
-                
+
                 let previousTheme = strongSelf.presentationData.theme
                 let previousStrings = strongSelf.presentationData.strings
                 let previousChatWallpaper = strongSelf.presentationData.chatWallpaper
-                
-                var chatTheme = chatTheme
-                if let chatThemePreview {
-                    if !chatThemePreview.isEmpty {
-                        if chatTheme?.id != chatThemePreview.id {
-                            chatWallpaper = nil
-                            chatTheme = chatThemePreview
-                        }
-                    } else {
-                        chatTheme = nil
-                    }
-                }
-                if strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
-                    chatTheme = nil
-                }
-                                
-                var presentationData = presentationData
-                var themeSettings = themeSettings
-                if strongSelf.forcesBubbleFreeMode && presentationData.chatBubbleCorners.bubbleMode {
-                    // As with Bubble Mode off: the mode's own theme choice, the same auto-night trigger.
-                    themeSettings.chatBubbleSettings.bubbleMode = false
-                    let autoNightModeTriggered = presentationData.autoNightModeTriggered
-                    let theme: PresentationTheme
-                    if let cached = forcedBubbleFreeModeTheme.with({ $0 }), cached.settings == themeSettings, cached.autoNightModeTriggered == autoNightModeTriggered {
-                        theme = cached.theme
-                    } else {
-                        theme = makeBubblelessPresentationTheme(mediaBox: accountManager.mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
-                        let _ = forcedBubbleFreeModeTheme.swap((settings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, theme: theme))
-                    }
-                    presentationData = bubbleFreeModePresentationData(presentationData, theme: theme)
-                }
-                let modeTheme = presentationData.theme
-                var useDarkAppearance = presentationData.theme.overallDarkAppearance
 
-                if let forcedTheme = strongSelf.forcedTheme {
-                    presentationData = presentationData.withUpdated(theme: forcedTheme)
-                } else {
-                    if let wallpaper = chatWallpaper, case let .emoticon(wallpaperEmoticon) = wallpaper, let theme = chatThemes.first(where: { $0.emoticon?.strippedEmoji == wallpaperEmoticon.strippedEmoji }) {
-                        let themeSettings: TelegramThemeSettings?
-                        if let matching = theme.settings?.first(where: { $0.baseTheme == presentationData.theme.referenceTheme.baseTheme }) {
-                            themeSettings = matching
-                        } else {
-                            themeSettings = theme.settings?.first
-                        }
-                        if let themeWallpaper = themeSettings?.wallpaper {
-                            chatWallpaper = themeWallpaper
-                        }
-                    }
-                    if let chatTheme {
-                        switch chatTheme {
-                        case let .emoticon(emoticon):
-                            if let theme = chatThemes.first(where: { $0.emoticon?.strippedEmoji == emoticon.strippedEmoji }) {
-                                if let darkAppearancePreview = darkAppearancePreview {
-                                    useDarkAppearance = darkAppearancePreview
-                                }
-                                if let theme = makePresentationTheme(cloudTheme: theme, dark: useDarkAppearance) {
-                                    theme.forceSync = true
-                                    presentationData = presentationData.withUpdated(theme: theme).withUpdated(chatWallpaper: theme.chat.defaultWallpaper)
-                                    
-                                    Queue.mainQueue().after(1.0, {
-                                        theme.forceSync = false
-                                    })
-                                }
-                            }
-                        case .gift:
-                            if let darkAppearancePreview = darkAppearancePreview {
-                                useDarkAppearance = darkAppearancePreview
-                            }
-                            if let theme = makePresentationTheme(chatTheme: chatTheme, dark: useDarkAppearance) {
-                                theme.forceSync = true
-                                presentationData = presentationData.withUpdated(theme: theme).withUpdated(chatWallpaper: theme.chat.defaultWallpaper)
-                                
-                                Queue.mainQueue().after(1.0, {
-                                    theme.forceSync = false
-                                })
-                            }
-                        }
-                    } else if let darkAppearancePreview = darkAppearancePreview, !presentationData.chatBubbleCorners.bubbleMode {
-                        // Without bubbles the preview is the bubble-free theme of the other appearance, already
-                        // recoloured; its page is set below.
-                        useDarkAppearance = darkAppearancePreview
-                        let previewTheme = makeBubblelessPresentationTheme(mediaBox: accountManager.mediaBox, themeSettings: themeSettings, autoNightModeTriggered: darkAppearancePreview)
-                        previewTheme.forceSync = true
-                        Queue.mainQueue().after(1.0, {
-                            previewTheme.forceSync = false
-                        })
-                        presentationData = presentationData.withUpdated(theme: previewTheme)
-                    } else if let darkAppearancePreview = darkAppearancePreview {
-                        useDarkAppearance = darkAppearancePreview
-                        let lightTheme: PresentationTheme
-                        let lightWallpaper: TelegramWallpaper
-                        
-                        let darkTheme: PresentationTheme
-                        let darkWallpaper: TelegramWallpaper
-                        
-                        if presentationData.autoNightModeTriggered {
-                            darkTheme = presentationData.theme
-                            darkWallpaper = presentationData.chatWallpaper
-                            
-                            var currentColors = themeSettings.themeSpecificAccentColors[themeSettings.theme.index]
-                            if let colors = currentColors, colors.baseColor == .theme {
-                                currentColors = nil
-                            }
-                            
-                            let themeSpecificWallpaper = (themeSettings.themeSpecificChatWallpapers[coloredThemeIndex(reference: themeSettings.theme, accentColor: currentColors)] ?? themeSettings.themeSpecificChatWallpapers[themeSettings.theme.index])
-                            
-                            if let themeSpecificWallpaper = themeSpecificWallpaper {
-                                lightWallpaper = themeSpecificWallpaper
-                            } else {
-                                let theme = makePresentationTheme(mediaBox: accountManager.mediaBox, themeReference: themeSettings.theme, accentColor: currentColors?.color, bubbleColors: currentColors?.customBubbleColors ?? [], wallpaper: currentColors?.wallpaper, baseColor: currentColors?.baseColor, preview: true) ?? defaultPresentationTheme
-                                lightWallpaper = theme.chat.defaultWallpaper
-                            }
-                            
-                            var preferredBaseTheme: TelegramBaseTheme?
-                            if let baseTheme = themeSettings.themePreferredBaseTheme[themeSettings.theme.index], [.classic, .day].contains(baseTheme) {
-                                preferredBaseTheme = baseTheme
-                            }
-                            
-                            lightTheme = makePresentationTheme(mediaBox: accountManager.mediaBox, themeReference: themeSettings.theme, baseTheme: preferredBaseTheme, accentColor: currentColors?.color, bubbleColors: currentColors?.customBubbleColors ?? [], wallpaper: currentColors?.wallpaper, baseColor: currentColors?.baseColor, serviceBackgroundColor: defaultServiceBackgroundColor) ?? defaultPresentationTheme
-                        } else {
-                            lightTheme = presentationData.theme
-                            lightWallpaper = presentationData.chatWallpaper
-                            
-                            let automaticTheme = themeSettings.automaticThemeSwitchSetting.theme
-                            let effectiveColors = themeSettings.themeSpecificAccentColors[automaticTheme.index]
-                            let themeSpecificWallpaper = (themeSettings.themeSpecificChatWallpapers[coloredThemeIndex(reference: automaticTheme, accentColor: effectiveColors)] ?? themeSettings.themeSpecificChatWallpapers[automaticTheme.index])
-                            
-                            var preferredBaseTheme: TelegramBaseTheme?
-                            if let baseTheme = themeSettings.themePreferredBaseTheme[automaticTheme.index], [.night, .tinted].contains(baseTheme) {
-                                preferredBaseTheme = baseTheme
-                            } else {
-                                preferredBaseTheme = .night
-                            }
-                            
-                            darkTheme = makePresentationTheme(mediaBox: accountManager.mediaBox, themeReference: automaticTheme, baseTheme: preferredBaseTheme, accentColor: effectiveColors?.color, bubbleColors: effectiveColors?.customBubbleColors ?? [], wallpaper: effectiveColors?.wallpaper, baseColor: effectiveColors?.baseColor, serviceBackgroundColor: defaultServiceBackgroundColor) ?? defaultPresentationTheme
-                            
-                            if let themeSpecificWallpaper = themeSpecificWallpaper {
-                                darkWallpaper = themeSpecificWallpaper
-                            } else {
-                                switch lightWallpaper {
-                                case .builtin, .color, .gradient:
-                                    darkWallpaper = darkTheme.chat.defaultWallpaper
-                                case .file:
-                                    if lightWallpaper.isPattern {
-                                        darkWallpaper = darkTheme.chat.defaultWallpaper
-                                    } else {
-                                        darkWallpaper = lightWallpaper
-                                    }
-                                default:
-                                    darkWallpaper = lightWallpaper
-                                }
-                            }
-                        }
-                        
-                        if darkAppearancePreview {
-                            darkTheme.forceSync = true
-                            Queue.mainQueue().after(1.0, {
-                                darkTheme.forceSync = false
-                            })
-                            presentationData = presentationData.withUpdated(theme: darkTheme).withUpdated(chatWallpaper: darkWallpaper)
-                        } else {
-                            lightTheme.forceSync = true
-                            Queue.mainQueue().after(1.0, {
-                                lightTheme.forceSync = false
-                            })
-                            presentationData = presentationData.withUpdated(theme: lightTheme).withUpdated(chatWallpaper: lightWallpaper)
-                        }
-                    }
-                }
-                
-                if let forcedWallpaper = strongSelf.forcedWallpaper {
-                    presentationData = presentationData.withUpdated(chatWallpaper: forcedWallpaper)
-                } else if !presentationData.chatBubbleCorners.bubbleMode {
-                    // Without bubbles a chat's own wallpaper gives way to the plain page, and a chat theme is
-                    // recoloured for it (the mode's own theme already is; recolouring twice would shift its accent).
-                    if chatTheme != nil && presentationData.theme !== modeTheme {
-                        presentationData = presentationData.withUpdated(theme: bubblelessPresentationTheme(presentationData.theme))
-                    }
-                    presentationData = presentationData.withUpdated(chatWallpaper: bubblelessChatWallpaper(theme: presentationData.theme))
-                } else if let chatWallpaper {
-                    presentationData = presentationData.withUpdated(chatWallpaper: chatWallpaper)
-                }
+                // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
+                let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
+                    base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
+                    autoNightModeTriggered: presentationData.autoNightModeTriggered,
+                    themeSettings: themeSettings,
+                    chatThemes: chatThemes,
+                    chatTheme: chatTheme,
+                    chatWallpaper: chatWallpaper,
+                    chatThemePreview: chatThemePreview,
+                    darkAppearancePreview: darkAppearancePreview,
+                    isAccountPeer: strongSelf.chatLocation.peerId == strongSelf.context.account.peerId,
+                    forcesBubbleFreeMode: strongSelf.forcesBubbleFreeMode,
+                    forcedTheme: strongSelf.forcedTheme,
+                    forcedWallpaper: strongSelf.forcedWallpaper
+                ), resources: ChatLookThemeResources(mediaBox: accountManager.mediaBox), cache: chatLookCache)
+                let chatTheme = resolution.chatTheme
+                let useDarkAppearance = resolution.useDarkAppearance
+                let presentationData = presentationData.withUpdated(theme: resolution.look.theme).withUpdated(chatWallpaper: resolution.look.wallpaper).withChatBubbleCorners(resolution.look.bubbleCorners)
                 
                 let isFirstTime = !strongSelf.didSetPresentationData
                 strongSelf.presentationData = presentationData
