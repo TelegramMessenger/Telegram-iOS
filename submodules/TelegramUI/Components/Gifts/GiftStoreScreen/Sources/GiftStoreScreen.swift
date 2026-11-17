@@ -975,7 +975,9 @@ public final class GiftStoreContentComponent: Component {
                     let previousItems = self.starGiftsState?.gifts
                     self.starGiftsState = state
                     
-                    if case .loading = state.dataState, case let .ready(_, nextOffset) = previousDataState, nextOffset != nil {
+                    // Loading the next page keeps the list on screen, so no shimmer. A currency filter change goes
+                    // straight to `.loading` too, from a state that still has an offset, but with the list emptied.
+                    if case .loading = state.dataState, case let .ready(_, nextOffset) = previousDataState, nextOffset != nil, !state.gifts.isEmpty {
                         self.showLoading = false
                     }
                     
