@@ -15745,6 +15745,7 @@ Error: %8$@";
 "Gift.WearPreview.LearnMore" = "Learn more about wearing Telegram Gifts >";
 
 "Notification.StarGift.Sold" = "sold";
+"Notification.StarGift.Bought" = "bought";
 "Notification.StarGiftOffer.Offer" = "**%1$@** offered you **%2$@** for your gift **%3$@**.";
 "Notification.StarGiftOffer.OfferYou" = "You offered **%1$@** **%2$@** for their gift **%3$@**.";
 "Notification.StarGiftOffer.Offer.Stars_1" = "%@ Star";
