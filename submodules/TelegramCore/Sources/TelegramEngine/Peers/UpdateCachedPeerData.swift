@@ -286,240 +286,231 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                 }
                             }
                             
-                            switch fullUser {
-                            case let .userFull(userFullData):
-                                let userFullNotifySettings = userFullData.notifySettings
-                                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                                transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: userFullNotifySettings)])
-                            }
+                            let userFullData = fullUser.currentFields
+                            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                            transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: userFullData.notifySettings)])
                             transaction.updatePeerCachedData(peerIds: [peerId], update: { peerId, current in
-                                let previous: CachedUserData
-                                if let current = current as? CachedUserData {
-                                    previous = current
+                                var previous = current as? CachedUserData ?? CachedUserData()
+                                if case let .legacyUserFullWithBotProfileWidget(legacy) = fullUser {
+                                    previous = previous.withUpdatedBotProfileWidget(legacy.botProfileWidget.map(BotProfileWidget.init(apiWidget:)))
+                                }
+                                let (userFullFlags, userFullFlags2, userFullAbout, userFullSettings, apiPersonalPhoto, profilePhoto, apiFallbackPhoto, userFullBotInfo, userFullPinnedMsgId, userFullCommonChatsCount, userFullTtlPeriod, userFullChatTheme, groupAdminRights, channelAdminRights, userWallpaper, businessWorkHours, businessLocation, greetingMessage, awayMessage, businessIntro, birthday, personalChannelId, personalChannelMessage, starGiftsCount, starRefProgram, apiVerification, apiSendPaidMessageStars, disallowedStarGifts, starsRating, starsMyPendingRating, starsMyPendingRatingDate, mainTab, savedMusic, note, botManagerId) = (userFullData.flags, userFullData.flags2, userFullData.about, userFullData.settings, userFullData.personalPhoto, userFullData.profilePhoto, userFullData.fallbackPhoto, userFullData.botInfo, userFullData.pinnedMsgId, userFullData.commonChatsCount, userFullData.ttlPeriod, userFullData.theme, userFullData.botGroupAdminRights, userFullData.botBroadcastAdminRights, userFullData.wallpaper, userFullData.businessWorkHours, userFullData.businessLocation, userFullData.businessGreetingMessage, userFullData.businessAwayMessage, userFullData.businessIntro, userFullData.birthday, userFullData.personalChannelId, userFullData.personalChannelMessage, userFullData.stargiftsCount, userFullData.starrefProgram, userFullData.botVerification, userFullData.sendPaidMessagesStars, userFullData.disallowedGifts, userFullData.starsRating, userFullData.starsMyPendingRating, userFullData.starsMyPendingRatingDate, userFullData.mainTab, userFullData.savedMusic, userFullData.note, userFullData.botManagerId)
+                                let botInfo = userFullBotInfo.flatMap(BotInfo.init(apiBotInfo:))
+                                let isBlocked = (userFullFlags & (1 << 0)) != 0
+                                let voiceCallsAvailable = (userFullFlags & (1 << 4)) != 0
+                                let videoCallsAvailable = (userFullFlags & (1 << 13)) != 0
+                                let voiceMessagesAvailable = (userFullFlags & (1 << 20)) == 0
+                                let readDatesPrivate = (userFullFlags & (1 << 30)) != 0
+                                let premiumRequired = (userFullFlags & (1 << 29)) != 0
+                                let translationsDisabled = (userFullFlags & (1 << 23)) != 0
+                                let adsEnabled = (userFullFlags2 & (1 << 7)) != 0
+                                let canViewRevenue = (userFullFlags2 & (1 << 9)) != 0
+                                let botCanManageEmojiStatus = (userFullFlags2 & (1 << 10)) != 0
+                                let displayGiftButton = (userFullFlags2 & (1 << 16)) != 0
+                                let myCopyProtectionEnabled = (userFullFlags2 & (1 << 23)) != 0
+                                let copyProtectionEnabled = (userFullFlags2 & (1 << 24)) != 0
+                                let unofficialSecurityRisk = (userFullFlags2 & (1 << 26)) != 0
+
+                                var flags: CachedUserFlags = previous.flags
+                                if premiumRequired && peerId != accountPeerId {
+                                    flags.insert(.premiumRequired)
                                 } else {
-                                    previous = CachedUserData()
+                                    flags.remove(.premiumRequired)
                                 }
-                                switch fullUser {
-                                    case let .userFull(userFullData):
-                                        let (userFullFlags, userFullFlags2, userFullAbout, userFullSettings, apiPersonalPhoto, profilePhoto, apiFallbackPhoto, userFullBotInfo, userFullPinnedMsgId, userFullCommonChatsCount, userFullTtlPeriod, userFullChatTheme, groupAdminRights, channelAdminRights, userWallpaper, businessWorkHours, businessLocation, greetingMessage, awayMessage, businessIntro, birthday, personalChannelId, personalChannelMessage, starGiftsCount, starRefProgram, apiVerification, apiSendPaidMessageStars, disallowedStarGifts, starsRating, starsMyPendingRating, starsMyPendingRatingDate, mainTab, savedMusic, note, botManagerId) = (userFullData.flags, userFullData.flags2, userFullData.about, userFullData.settings, userFullData.personalPhoto, userFullData.profilePhoto, userFullData.fallbackPhoto, userFullData.botInfo, userFullData.pinnedMsgId, userFullData.commonChatsCount, userFullData.ttlPeriod, userFullData.theme, userFullData.botGroupAdminRights, userFullData.botBroadcastAdminRights, userFullData.wallpaper, userFullData.businessWorkHours, userFullData.businessLocation, userFullData.businessGreetingMessage, userFullData.businessAwayMessage, userFullData.businessIntro, userFullData.birthday, userFullData.personalChannelId, userFullData.personalChannelMessage, userFullData.stargiftsCount, userFullData.starrefProgram, userFullData.botVerification, userFullData.sendPaidMessagesStars, userFullData.disallowedGifts, userFullData.starsRating, userFullData.starsMyPendingRating, userFullData.starsMyPendingRatingDate, userFullData.mainTab, userFullData.savedMusic, userFullData.note, userFullData.botManagerId)
-                                        let botInfo = userFullBotInfo.flatMap(BotInfo.init(apiBotInfo:))
-                                        let isBlocked = (userFullFlags & (1 << 0)) != 0
-                                        let voiceCallsAvailable = (userFullFlags & (1 << 4)) != 0
-                                        let videoCallsAvailable = (userFullFlags & (1 << 13)) != 0
-                                        let voiceMessagesAvailable = (userFullFlags & (1 << 20)) == 0
-                                        let readDatesPrivate = (userFullFlags & (1 << 30)) != 0
-                                        let premiumRequired = (userFullFlags & (1 << 29)) != 0
-                                        let translationsDisabled = (userFullFlags & (1 << 23)) != 0
-                                        let adsEnabled = (userFullFlags2 & (1 << 7)) != 0
-                                        let canViewRevenue = (userFullFlags2 & (1 << 9)) != 0
-                                        let botCanManageEmojiStatus = (userFullFlags2 & (1 << 10)) != 0
-                                        let displayGiftButton = (userFullFlags2 & (1 << 16)) != 0
-                                        let myCopyProtectionEnabled = (userFullFlags2 & (1 << 23)) != 0
-                                        let copyProtectionEnabled = (userFullFlags2 & (1 << 24)) != 0
-                                        let unofficialSecurityRisk = (userFullFlags2 & (1 << 26)) != 0
-                                    
-                                        var flags: CachedUserFlags = previous.flags
-                                        if premiumRequired && peerId != accountPeerId {
-                                            flags.insert(.premiumRequired)
-                                        } else {
-                                            flags.remove(.premiumRequired)
-                                        }
-                                        if readDatesPrivate {
-                                            flags.insert(.readDatesPrivate)
-                                        } else {
-                                            flags.remove(.readDatesPrivate)
-                                        }
-                                        if translationsDisabled {
-                                            flags.insert(.translationHidden)
-                                        } else {
-                                            flags.remove(.translationHidden)
-                                        }
-                                        if adsEnabled {
-                                            flags.insert(.adsEnabled)
-                                        } else {
-                                            flags.remove(.adsEnabled)
-                                        }
-                                        if canViewRevenue {
-                                            flags.insert(.canViewRevenue)
-                                        } else {
-                                            flags.remove(.canViewRevenue)
-                                        }
-                                        if botCanManageEmojiStatus {
-                                            flags.insert(.botCanManageEmojiStatus)
-                                        } else {
-                                            flags.remove(.botCanManageEmojiStatus)
-                                        }
-                                        if displayGiftButton {
-                                            flags.insert(.displayGiftButton)
-                                        } else {
-                                            flags.remove(.displayGiftButton)
-                                        }
-                                        if myCopyProtectionEnabled {
-                                            flags.insert(.myCopyProtectionEnabled)
-                                        } else {
-                                            flags.remove(.myCopyProtectionEnabled)
-                                        }
-                                        if copyProtectionEnabled {
-                                            flags.insert(.copyProtectionEnabled)
-                                        } else {
-                                            flags.remove(.copyProtectionEnabled)
-                                        }
-                                        if unofficialSecurityRisk {
-                                            flags.insert(.unofficialSecurityRisk)
-                                        } else {
-                                            flags.remove(.unofficialSecurityRisk)
-                                        }
-                                    
-                                        let callsPrivate = (userFullFlags & (1 << 5)) != 0
-                                        let canPinMessages = (userFullFlags & (1 << 7)) != 0
-                                        let pinnedMessageId = userFullPinnedMsgId.flatMap({ MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) })
-                                    
-                                        let peerStatusSettings = PeerStatusSettings(apiSettings: userFullSettings)
-                                        
-                                        let hasScheduledMessages = (userFullFlags & 1 << 12) != 0
-                                        
-                                        let autoremoveTimeout: CachedPeerAutoremoveTimeout = .known(CachedPeerAutoremoveTimeout.Value(userFullTtlPeriod))
-                                    
-                                        let personalPhoto = apiPersonalPhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
-                                        let photo = profilePhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
-                                        let fallbackPhoto = apiFallbackPhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
-                                                                        
-                                        let wallpaper = userWallpaper.flatMap { TelegramWallpaper(apiWallpaper: $0) }
-                                    
-                                        var mappedBusinessHours: TelegramBusinessHours?
-                                        if let businessWorkHours {
-                                            mappedBusinessHours = TelegramBusinessHours(apiWorkingHours: businessWorkHours)
-                                        }
-                                        
-                                        var mappedBusinessLocation: TelegramBusinessLocation?
-                                        if let businessLocation {
-                                            mappedBusinessLocation = TelegramBusinessLocation(apiLocation: businessLocation)
-                                        }
-                                    
-                                        var mappedGreetingMessage: TelegramBusinessGreetingMessage?
-                                        if let greetingMessage {
-                                            mappedGreetingMessage = TelegramBusinessGreetingMessage(apiGreetingMessage: greetingMessage)
-                                        }
-                                    
-                                        var mappedAwayMessage: TelegramBusinessAwayMessage?
-                                        if let awayMessage {
-                                            mappedAwayMessage = TelegramBusinessAwayMessage(apiAwayMessage: awayMessage)
-                                        }
-                                    
-                                        var mappedBusinessIntro: TelegramBusinessIntro?
-                                        if let businessIntro {
-                                            mappedBusinessIntro = TelegramBusinessIntro(apiBusinessIntro: businessIntro)
-                                        }
-                                    
-                                        var mappedBirthday: TelegramBirthday?
-                                        if let birthday {
-                                            mappedBirthday = TelegramBirthday(apiBirthday: birthday)
-                                        }
-                                    
-                                        var personalChannel: TelegramPersonalChannel?
-                                        if let personalChannelId {
-                                            let channelPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(personalChannelId))
-                                            
-                                            var subscriberCount: Int32?
-                                            for chat in chats {
-                                                if chat.peerId == channelPeerId {
-                                                    if case let .channel(channelData) = chat {
-                                                        let participantsCount = channelData.participantsCount
-                                                        subscriberCount = participantsCount
-                                                    }
-                                                }
-                                            }
-                                            
-                                            personalChannel = TelegramPersonalChannel(
-                                                peerId: channelPeerId,
-                                                subscriberCount: subscriberCount,
-                                                topMessageId: personalChannelMessage
-                                            )
-                                        }
-                                    
-                                        var mappedStarRefProgram: TelegramStarRefProgram?
-                                        if let starRefProgram {
-                                            mappedStarRefProgram = TelegramStarRefProgram(apiStarRefProgram: starRefProgram)
-                                        }
-                                    
-                                        let verification = apiVerification.flatMap { PeerVerification(apiBotVerification: $0) }
-                                        
-                                        let sendPaidMessageStars = apiSendPaidMessageStars.flatMap { StarsAmount(value: $0, nanos: 0) }
-                                    
-                                        let disallowedGifts = TelegramDisallowedGifts(apiDisallowedGifts: disallowedStarGifts)
-                                    
-                                        let botGroupAdminRights = groupAdminRights.flatMap { TelegramChatAdminRights(apiAdminRights: $0) }
-                                        let botChannelAdminRights = channelAdminRights.flatMap { TelegramChatAdminRights(apiAdminRights: $0) }
-                                    
-                                        let mappedStarRating = starsRating.flatMap(TelegramStarRating.init(apiRating:))
-                                        var pendingRating: TelegramStarPendingRating?
-                                        if let starsMyPendingRating, let starsMyPendingRatingDate {
-                                            pendingRating = TelegramStarPendingRating(
-                                                rating: TelegramStarRating(apiRating: starsMyPendingRating),
-                                                timestamp: starsMyPendingRatingDate
-                                            )
-                                        }
-                                    
-                                        let mappedMainProfileTab = mainTab.flatMap { TelegramProfileTab(apiTab: $0) }
-                                        let mappedSavedMusic = savedMusic.flatMap { telegramMediaFileFromApiDocument($0, altDocuments: nil) }
-                                    
-                                        let mappedChatTheme: ChatTheme? = userFullChatTheme.flatMap { ChatTheme(apiChatTheme: $0) }
-                                    
-                                        var mappedNote: CachedUserData.Note?
-                                        if let note {
-                                            switch note {
-                                            case let .textWithEntities(textWithEntitiesData):
-                                                let (text, entities) = (textWithEntitiesData.text, textWithEntitiesData.entities)
-                                                mappedNote = CachedUserData.Note(text: text, entities: messageTextEntitiesFromApiEntities(entities))
+                                if readDatesPrivate {
+                                    flags.insert(.readDatesPrivate)
+                                } else {
+                                    flags.remove(.readDatesPrivate)
+                                }
+                                if translationsDisabled {
+                                    flags.insert(.translationHidden)
+                                } else {
+                                    flags.remove(.translationHidden)
+                                }
+                                if adsEnabled {
+                                    flags.insert(.adsEnabled)
+                                } else {
+                                    flags.remove(.adsEnabled)
+                                }
+                                if canViewRevenue {
+                                    flags.insert(.canViewRevenue)
+                                } else {
+                                    flags.remove(.canViewRevenue)
+                                }
+                                if botCanManageEmojiStatus {
+                                    flags.insert(.botCanManageEmojiStatus)
+                                } else {
+                                    flags.remove(.botCanManageEmojiStatus)
+                                }
+                                if displayGiftButton {
+                                    flags.insert(.displayGiftButton)
+                                } else {
+                                    flags.remove(.displayGiftButton)
+                                }
+                                if myCopyProtectionEnabled {
+                                    flags.insert(.myCopyProtectionEnabled)
+                                } else {
+                                    flags.remove(.myCopyProtectionEnabled)
+                                }
+                                if copyProtectionEnabled {
+                                    flags.insert(.copyProtectionEnabled)
+                                } else {
+                                    flags.remove(.copyProtectionEnabled)
+                                }
+                                if unofficialSecurityRisk {
+                                    flags.insert(.unofficialSecurityRisk)
+                                } else {
+                                    flags.remove(.unofficialSecurityRisk)
+                                }
+
+                                let callsPrivate = (userFullFlags & (1 << 5)) != 0
+                                let canPinMessages = (userFullFlags & (1 << 7)) != 0
+                                let pinnedMessageId = userFullPinnedMsgId.flatMap({ MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) })
+
+                                let peerStatusSettings = PeerStatusSettings(apiSettings: userFullSettings)
+
+                                let hasScheduledMessages = (userFullFlags & 1 << 12) != 0
+
+                                let autoremoveTimeout: CachedPeerAutoremoveTimeout = .known(CachedPeerAutoremoveTimeout.Value(userFullTtlPeriod))
+
+                                let personalPhoto = apiPersonalPhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
+                                let photo = profilePhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
+                                let fallbackPhoto = apiFallbackPhoto.flatMap { telegramMediaImageFromApiPhoto($0) }
+
+                                let wallpaper = userWallpaper.flatMap { TelegramWallpaper(apiWallpaper: $0) }
+
+                                var mappedBusinessHours: TelegramBusinessHours?
+                                if let businessWorkHours {
+                                    mappedBusinessHours = TelegramBusinessHours(apiWorkingHours: businessWorkHours)
+                                }
+
+                                var mappedBusinessLocation: TelegramBusinessLocation?
+                                if let businessLocation {
+                                    mappedBusinessLocation = TelegramBusinessLocation(apiLocation: businessLocation)
+                                }
+
+                                var mappedGreetingMessage: TelegramBusinessGreetingMessage?
+                                if let greetingMessage {
+                                    mappedGreetingMessage = TelegramBusinessGreetingMessage(apiGreetingMessage: greetingMessage)
+                                }
+
+                                var mappedAwayMessage: TelegramBusinessAwayMessage?
+                                if let awayMessage {
+                                    mappedAwayMessage = TelegramBusinessAwayMessage(apiAwayMessage: awayMessage)
+                                }
+
+                                var mappedBusinessIntro: TelegramBusinessIntro?
+                                if let businessIntro {
+                                    mappedBusinessIntro = TelegramBusinessIntro(apiBusinessIntro: businessIntro)
+                                }
+
+                                var mappedBirthday: TelegramBirthday?
+                                if let birthday {
+                                    mappedBirthday = TelegramBirthday(apiBirthday: birthday)
+                                }
+
+                                var personalChannel: TelegramPersonalChannel?
+                                if let personalChannelId {
+                                    let channelPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(personalChannelId))
+
+                                    var subscriberCount: Int32?
+                                    for chat in chats {
+                                        if chat.peerId == channelPeerId {
+                                            if case let .channel(channelData) = chat {
+                                                let participantsCount = channelData.participantsCount
+                                                subscriberCount = participantsCount
                                             }
                                         }
-                                    
-                                        return previous.withUpdatedAbout(userFullAbout)
-                                            .withUpdatedBotInfo(botInfo)
-                                            .withUpdatedEditableBotInfo(editableBotInfo)
-                                            .withUpdatedCommonGroupCount(userFullCommonChatsCount)
-                                            .withUpdatedIsBlocked(isBlocked)
-                                            .withUpdatedVoiceCallsAvailable(voiceCallsAvailable)
-                                            .withUpdatedVideoCallsAvailable(videoCallsAvailable)
-                                            .withUpdatedCallsPrivate(callsPrivate)
-                                            .withUpdatedCanPinMessages(canPinMessages)
-                                            .withUpdatedPeerStatusSettings(peerStatusSettings)
-                                            .withUpdatedPinnedMessageId(pinnedMessageId)
-                                            .withUpdatedHasScheduledMessages(hasScheduledMessages)
-                                            .withUpdatedAutoremoveTimeout(autoremoveTimeout)
-                                            .withUpdatedChatTheme(mappedChatTheme)
-                                            .withUpdatedPhoto(.known(photo))
-                                            .withUpdatedPersonalPhoto(.known(personalPhoto))
-                                            .withUpdatedFallbackPhoto(.known(fallbackPhoto))
-                                            .withUpdatedVoiceMessagesAvailable(voiceMessagesAvailable)
-                                            .withUpdatedWallpaper(wallpaper)
-                                            .withUpdatedFlags(flags)
-                                            .withUpdatedBusinessHours(mappedBusinessHours)
-                                            .withUpdatedBusinessLocation(mappedBusinessLocation)
-                                            .withUpdatedGreetingMessage(mappedGreetingMessage)
-                                            .withUpdatedAwayMessage(mappedAwayMessage)
-                                            .withUpdatedConnectedBot(mappedConnectedBot)
-                                            .withUpdatedBusinessIntro(mappedBusinessIntro)
-                                            .withUpdatedBirthday(mappedBirthday)
-                                            .withUpdatedPersonalChannel(personalChannel)
-                                            .withUpdatedBotPreview(botPreview)
-                                            .withUpdatedStarGiftsCount(starGiftsCount)
-                                            .withUpdatedStarRefProgram(mappedStarRefProgram)
-                                            .withUpdatedVerification(verification)
-                                            .withUpdatedSendPaidMessageStars(sendPaidMessageStars)
-                                            .withUpdatedDisallowedGifts(disallowedGifts)
-                                            .withUpdatedBotGroupAdminRights(botGroupAdminRights)
-                                            .withUpdatedBotChannelAdminRights(botChannelAdminRights)
-                                            .withUpdatedStarRating(mappedStarRating)
-                                            .withUpdatedPendingStarRating(pendingRating)
-                                            .withUpdatedMainProfileTab(mappedMainProfileTab)
-                                            .withUpdatedSavedMusic(mappedSavedMusic)
-                                            .withUpdatedNote(mappedNote)
-                                            .withUpdatedWalletCard(userFullData.walletCard.map(WalletCard.init(apiCard:)))
-                                            .withUpdatedShareTheme(userFullData.shareTheme.flatMap(TelegramShareTheme.init(apiShareTheme:)) ?? .default)
-                                            .withUpdatedBotProfileWidget(userFullData.botProfileWidget.map(BotProfileWidget.init(apiWidget:)))
-                                            .withUpdatedBotManagerId(botManagerId.flatMap { PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value($0)) })
+                                    }
+
+                                    personalChannel = TelegramPersonalChannel(
+                                        peerId: channelPeerId,
+                                        subscriberCount: subscriberCount,
+                                        topMessageId: personalChannelMessage
+                                    )
                                 }
+
+                                var mappedStarRefProgram: TelegramStarRefProgram?
+                                if let starRefProgram {
+                                    mappedStarRefProgram = TelegramStarRefProgram(apiStarRefProgram: starRefProgram)
+                                }
+
+                                let verification = apiVerification.flatMap { PeerVerification(apiBotVerification: $0) }
+
+                                let sendPaidMessageStars = apiSendPaidMessageStars.flatMap { StarsAmount(value: $0, nanos: 0) }
+
+                                let disallowedGifts = TelegramDisallowedGifts(apiDisallowedGifts: disallowedStarGifts)
+
+                                let botGroupAdminRights = groupAdminRights.flatMap { TelegramChatAdminRights(apiAdminRights: $0) }
+                                let botChannelAdminRights = channelAdminRights.flatMap { TelegramChatAdminRights(apiAdminRights: $0) }
+
+                                let mappedStarRating = starsRating.flatMap(TelegramStarRating.init(apiRating:))
+                                var pendingRating: TelegramStarPendingRating?
+                                if let starsMyPendingRating, let starsMyPendingRatingDate {
+                                    pendingRating = TelegramStarPendingRating(
+                                        rating: TelegramStarRating(apiRating: starsMyPendingRating),
+                                        timestamp: starsMyPendingRatingDate
+                                    )
+                                }
+
+                                let mappedMainProfileTab = mainTab.flatMap { TelegramProfileTab(apiTab: $0) }
+                                let mappedSavedMusic = savedMusic.flatMap { telegramMediaFileFromApiDocument($0, altDocuments: nil) }
+
+                                let mappedChatTheme: ChatTheme? = userFullChatTheme.flatMap { ChatTheme(apiChatTheme: $0) }
+
+                                var mappedNote: CachedUserData.Note?
+                                if let note {
+                                    switch note {
+                                    case let .textWithEntities(textWithEntitiesData):
+                                        let (text, entities) = (textWithEntitiesData.text, textWithEntitiesData.entities)
+                                        mappedNote = CachedUserData.Note(text: text, entities: messageTextEntitiesFromApiEntities(entities))
+                                    }
+                                }
+
+                                return previous.withUpdatedAbout(userFullAbout)
+                                    .withUpdatedBotInfo(botInfo)
+                                    .withUpdatedEditableBotInfo(editableBotInfo)
+                                    .withUpdatedCommonGroupCount(userFullCommonChatsCount)
+                                    .withUpdatedIsBlocked(isBlocked)
+                                    .withUpdatedVoiceCallsAvailable(voiceCallsAvailable)
+                                    .withUpdatedVideoCallsAvailable(videoCallsAvailable)
+                                    .withUpdatedCallsPrivate(callsPrivate)
+                                    .withUpdatedCanPinMessages(canPinMessages)
+                                    .withUpdatedPeerStatusSettings(peerStatusSettings)
+                                    .withUpdatedPinnedMessageId(pinnedMessageId)
+                                    .withUpdatedHasScheduledMessages(hasScheduledMessages)
+                                    .withUpdatedAutoremoveTimeout(autoremoveTimeout)
+                                    .withUpdatedChatTheme(mappedChatTheme)
+                                    .withUpdatedPhoto(.known(photo))
+                                    .withUpdatedPersonalPhoto(.known(personalPhoto))
+                                    .withUpdatedFallbackPhoto(.known(fallbackPhoto))
+                                    .withUpdatedVoiceMessagesAvailable(voiceMessagesAvailable)
+                                    .withUpdatedWallpaper(wallpaper)
+                                    .withUpdatedFlags(flags)
+                                    .withUpdatedBusinessHours(mappedBusinessHours)
+                                    .withUpdatedBusinessLocation(mappedBusinessLocation)
+                                    .withUpdatedGreetingMessage(mappedGreetingMessage)
+                                    .withUpdatedAwayMessage(mappedAwayMessage)
+                                    .withUpdatedConnectedBot(mappedConnectedBot)
+                                    .withUpdatedBusinessIntro(mappedBusinessIntro)
+                                    .withUpdatedBirthday(mappedBirthday)
+                                    .withUpdatedPersonalChannel(personalChannel)
+                                    .withUpdatedBotPreview(botPreview)
+                                    .withUpdatedStarGiftsCount(starGiftsCount)
+                                    .withUpdatedStarRefProgram(mappedStarRefProgram)
+                                    .withUpdatedVerification(verification)
+                                    .withUpdatedSendPaidMessageStars(sendPaidMessageStars)
+                                    .withUpdatedDisallowedGifts(disallowedGifts)
+                                    .withUpdatedBotGroupAdminRights(botGroupAdminRights)
+                                    .withUpdatedBotChannelAdminRights(botChannelAdminRights)
+                                    .withUpdatedStarRating(mappedStarRating)
+                                    .withUpdatedPendingStarRating(pendingRating)
+                                    .withUpdatedMainProfileTab(mappedMainProfileTab)
+                                    .withUpdatedSavedMusic(mappedSavedMusic)
+                                    .withUpdatedNote(mappedNote)
+                                    .withUpdatedWalletCard(userFullData.walletCard.map(WalletCard.init(apiCard:)))
+                                    .withUpdatedShareTheme(userFullData.shareTheme.flatMap(TelegramShareTheme.init(apiShareTheme:)) ?? .default)
+                                    .withUpdatedBotManagerId(botManagerId.flatMap { PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value($0)) })
                             })
                         }
                         return true
@@ -1116,5 +1107,59 @@ func _internal_requestBotUserPreview(network: Network, peerId: PeerId, inputUser
             },
             alternativeLanguageCodes: []
         )
+    }
+}
+
+private extension Api.UserFull {
+    var currentFields: Api.UserFull.Cons_userFull {
+        switch self {
+        case let .userFull(data):
+            return data
+        case let .legacyUserFullWithBotProfileWidget(legacy):
+            return Api.UserFull.Cons_userFull(
+                flags: legacy.flags,
+                flags2: legacy.flags2 & ~(1 << 28),
+                id: legacy.id,
+                about: legacy.about,
+                settings: legacy.settings,
+                personalPhoto: legacy.personalPhoto,
+                profilePhoto: legacy.profilePhoto,
+                fallbackPhoto: legacy.fallbackPhoto,
+                notifySettings: legacy.notifySettings,
+                botInfo: legacy.botInfo,
+                pinnedMsgId: legacy.pinnedMsgId,
+                commonChatsCount: legacy.commonChatsCount,
+                folderId: legacy.folderId,
+                ttlPeriod: legacy.ttlPeriod,
+                theme: legacy.theme,
+                privateForwardName: legacy.privateForwardName,
+                botGroupAdminRights: legacy.botGroupAdminRights,
+                botBroadcastAdminRights: legacy.botBroadcastAdminRights,
+                wallpaper: legacy.wallpaper,
+                stories: legacy.stories,
+                businessWorkHours: legacy.businessWorkHours,
+                businessLocation: legacy.businessLocation,
+                businessGreetingMessage: legacy.businessGreetingMessage,
+                businessAwayMessage: legacy.businessAwayMessage,
+                businessIntro: legacy.businessIntro,
+                birthday: legacy.birthday,
+                personalChannelId: legacy.personalChannelId,
+                personalChannelMessage: legacy.personalChannelMessage,
+                stargiftsCount: legacy.stargiftsCount,
+                starrefProgram: legacy.starrefProgram,
+                botVerification: legacy.botVerification,
+                sendPaidMessagesStars: legacy.sendPaidMessagesStars,
+                disallowedGifts: legacy.disallowedGifts,
+                starsRating: legacy.starsRating,
+                starsMyPendingRating: legacy.starsMyPendingRating,
+                starsMyPendingRatingDate: legacy.starsMyPendingRatingDate,
+                mainTab: legacy.mainTab,
+                savedMusic: legacy.savedMusic,
+                note: legacy.note,
+                botManagerId: legacy.botManagerId,
+                walletCard: legacy.walletCard,
+                shareTheme: legacy.shareTheme
+            )
+        }
     }
 }

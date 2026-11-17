@@ -194,6 +194,11 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         }.joined(separator: ", ") + " (response/rank)")
 
         let tracking = tracker.completedMetrics.start(next: { metric in
+            XCTAssertEqual(metric.attribution?.recommendation.id, 551)
+            XCTAssertEqual(metric.attribution?.recommendation.rank, 2)
+            XCTAssertEqual(metric.attribution?.role, .preview)
+            XCTAssertEqual(metric.surface, .feed)
+            XCTAssertNotNil(metric.eventTime)
             upload.set(requestPeerReadMetrics(peer: self.inputPeer, metrics: [metric], request: { rpc in
                 let reader = BufferReader(rpc.1)
                 XCTAssertEqual(reader.readInt32(), 0x4067c5e6)
@@ -204,22 +209,19 @@ final class NewsTelemetryMockServerTests: XCTestCase {
                 }
                 XCTAssertEqual(channel.channelId, 77)
                 XCTAssertEqual(reader.readInt32(), 0x1cb5c415)
-                let metrics = Api.parseVector(reader, elementSignature: 0, elementType: Api.InputMessageReadMetric.self)
-                XCTAssertEqual(metrics?.count, 1)
-                guard case let .inputMessageReadMetric(decoded)? = metrics?.first else {
+                XCTAssertEqual(reader.readInt32(), 1)
+                XCTAssertEqual(reader.readInt32(), 0x402b4495)
+                guard case let .inputMessageReadMetric(decoded)? = Api.parse(reader, signature: 0x402b4495) as? Api.InputMessageReadMetric else {
                     XCTFail("Missing read metric on the wire")
                     return .fail(MTRpcError(errorCode: 500, errorDescription: "MOCK_REQUEST_INVALID"))
                 }
                 XCTAssertEqual(decoded.msgId, 5)
-                XCTAssertEqual(decoded.recommendationId, 551)
-                XCTAssertEqual(decoded.recommendationRank, 2)
-                XCTAssertEqual(decoded.recommendationRole, "preview")
-                XCTAssertEqual(decoded.surface, "feed")
+                XCTAssertEqual(decoded.viewId, metric.id)
                 XCTAssertEqual(decoded.heightToViewportRatioPermille, 2000)
                 XCTAssertEqual(decoded.seenRangeRatioPermille, 250)
                 XCTAssertGreaterThanOrEqual(decoded.timeInViewMs, 300)
-                XCTAssertNotNil(decoded.eventTime)
-                server.trace("→ \(rpc.0.name) · post \(decoded.msgId), \(decoded.recommendationId ?? 0)/\(decoded.recommendationRank ?? 0), \(decoded.recommendationRole ?? "?"), ratios \(decoded.heightToViewportRatioPermille)/\(decoded.seenRangeRatioPermille)‰")
+                XCTAssertEqual(reader.offset, UInt(rpc.1.size))
+                server.trace("→ \(rpc.0.name) · post \(decoded.msgId), ratios \(decoded.heightToViewportRatioPermille)/\(decoded.seenRangeRatioPermille)‰")
                 return server.respond(rpc, after: 0.15, with: DelayedNewsServer.bool(true))
             }).start(completed: { read.fulfill() }))
         })

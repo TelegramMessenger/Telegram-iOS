@@ -100,25 +100,13 @@ func requestPeerReadMetrics(
     return request(Api.functions.messages.reportReadMetrics(
         peer: peer,
         metrics: metrics.map { metric in
-            let recommendation = metric.attribution?.recommendation
-            var flags: Int32 = 0
-            if recommendation?.id != nil { flags |= 1 << 0 }
-            if metric.surface != nil { flags |= (1 << 1) | (1 << 3) }
-            if metric.attribution != nil { flags |= (1 << 1) | (1 << 2) }
-            if metric.eventTime != nil { flags |= 1 << 4 }
             return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
                 msgId: metric.messageId.id,
                 viewId: metric.id,
                 timeInViewMs: Int32(metric.timeInViewMs),
                 activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
                 heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
-                flags: flags,
-                recommendationId: recommendation?.id,
-                recommendationRank: recommendation?.rank ?? (metric.surface == nil ? nil : 0),
-                recommendationRole: metric.attribution?.role.rawValue,
-                surface: metric.surface?.rawValue,
-                eventTime: metric.eventTime
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
             ))
         }
     ))

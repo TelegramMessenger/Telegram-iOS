@@ -30,6 +30,42 @@ final class Layer234WireTests: XCTestCase {
         XCTAssertEqual(buffer.makeData(), Data(raw.dropFirst(8)))
     }
 
+    func testCurrentAndLegacyFullUserWireFormats() throws {
+        let (_, _, response) = Api.functions.users.getFullUser(id: .inputUserSelf)
+        let profileFields =
+            "09 00 00 00 00 00 00 00 4b c8 41 24 00 00 00 00 " +
+            "0c 2c 62 99 00 00 00 00 00 00 00 00"
+        let emptyPeers = "15 c4 b5 1c 00 00 00 00 15 c4 b5 1c 00 00 00 00"
+        let cases = [
+            bytes("2e 15 6d 3b fd 2a 0c b9 00 00 00 00 00 00 00 00 " + profileFields + " " + emptyPeers),
+            bytes("2e 15 6d 3b ad 74 c7 12 00 00 00 00 00 00 00 10 " + profileFields + " " +
+                  "22 80 1a 7c 03 00 00 00 01 78 00 00 " + emptyPeers)
+        ]
+
+        for (index, raw) in cases.enumerated() {
+            let parsed = try XCTUnwrap(response.parse(Buffer(data: raw)))
+            guard case let .userFull(result) = parsed else {
+                return XCTFail("Expected the complete user response")
+            }
+            if index == 0 {
+                guard case let .userFull(user) = result.fullUser else {
+                    return XCTFail("Expected the supplied Layer 234 user")
+                }
+                XCTAssertEqual(user.id, 9)
+            } else {
+                guard case let .legacyUserFullWithBotProfileWidget(user) = result.fullUser,
+                      case let .botProfileWidget(widget)? = user.botProfileWidget else {
+                    return XCTFail("Expected the legacy bot profile widget")
+                }
+                XCTAssertEqual(user.id, 9)
+                XCTAssertEqual(widget.payload.makeData(), Data("x".utf8))
+            }
+            let buffer = Buffer()
+            parsed.serialize(buffer, true)
+            XCTAssertEqual(buffer.makeData(), raw)
+        }
+    }
+
     func testBotProfileWidgetQueryWireFormat() throws {
         let queryType = Api.WidgetQueryType.widgetQueryTypeData(.init(flags: 1))
         let (_, payload, response) = Api.functions.bots.getProfileWidgetQueryAnswer(
@@ -76,18 +112,21 @@ final class Layer234WireTests: XCTestCase {
         XCTAssertEqual(chatResponse.parse(Buffer(data: bytes("37 97 79 bc"))), .boolFalse)
     }
 
-    func testSavedGiftSaleFilters() {
-        let cases: [(Int32, String)] = [
-            (0, "00 00 00 00"),
-            (1 << 11, "00 08 00 00"),
-            (1 << 12, "00 10 00 00")
-        ]
-        for (flags, fields) in cases {
-            let (_, payload, _) = Api.functions.payments.getSavedStarGifts(
-                flags: flags, peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
-            )
-            XCTAssertEqual(payload.makeData(), bytes("69 e5 19 a3 " + fields + " c9 7e a0 7d 00 00 00 00 18 00 00 00"))
-        }
+    func testSavedGiftFiltersAndContinuation() {
+        let (_, firstPage, _) = Api.functions.payments.getSavedStarGifts(
+            flags: 0, peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
+        )
+        XCTAssertEqual(firstPage.makeData(), bytes("69 e5 19 a3 00 00 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
+
+        let (_, unique, _) = Api.functions.payments.getSavedStarGifts(
+            flags: (1 << 2) | (1 << 7) | (1 << 8), peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
+        )
+        XCTAssertEqual(unique.makeData(), bytes("69 e5 19 a3 84 01 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
+
+        let (_, continuation, _) = Api.functions.payments.getSavedStarGifts(
+            flags: 0, peer: .inputPeerSelf, collectionId: nil, offset: "profile:p2", limit: 24
+        )
+        XCTAssertEqual(continuation.makeData(), bytes("69 e5 19 a3 00 00 00 00 c9 7e a0 7d 0a 70 72 6f 66 69 6c 65 3a 70 32 00 18 00 00 00"))
     }
 
     func testOnchainBuyRecipientAndFixedSaleReply() throws {
