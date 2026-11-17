@@ -70,8 +70,8 @@ final class InstantPageMathRenderingTests: XCTestCase {
         XCTAssertNotNil(self.attachment("\\begin{pmatrix} " + rows + " \\end{pmatrix}"))
     }
 
-    /// A hang guard, not a benchmark: each case took from 4.8 s to minutes before its fix, and 1.5 s at most after it,
-    /// in a debug build.
+    /// A hang guard, not a benchmark: each case took from 4.8 s to minutes before its fix, in a debug build, and well
+    /// under the bound after it.
     private func assertRendersQuickly(_ latex: String, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let start = CFAbsoluteTimeGetCurrent()
         _ = self.attachment(latex)
@@ -85,12 +85,17 @@ final class InstantPageMathRenderingTests: XCTestCase {
         self.assertRendersQuickly("\\begin{pmatrix}" + rows + "\\end{pmatrix}", "8000-row pmatrix")
         self.assertRendersQuickly(String(repeating: "\\left(", count: 4) + "\\begin{pmatrix}" + String(repeating: "\\\\", count: 7900) + "\\end{pmatrix}" + String(repeating: "\\right)", count: 4), "nested parentheses around 7900 rows")
         self.assertRendersQuickly("\\sqrt{\\begin{matrix}" + String(repeating: "\\\\", count: 8000) + "\\end{matrix}}", "radical around 8000 rows")
+        // Each delimiter of a stack builds its own assembly as tall as the matrix: 6.6 s in a release build before
+        // `maxExtenders` was lowered.
+        self.assertRendersQuickly(String(repeating: "\\left(", count: 62) + "\\begin{pmatrix}" + String(repeating: "\\\\", count: 7770) + "\\end{pmatrix}" + String(repeating: "\\right)", count: 62), "62 parentheses around 7770 rows")
     }
 
-    /// An accent over one character with scripts typesets its content again, and typesetting changes the list in place.
+    /// An accent over one character with scripts typesets its content again: once per level of a chain of accents.
     func testAccentChainRendersQuickly() {
-        let latex = String(repeating: "\\hat", count: 62) + "{" + String(repeating: "a", count: 15500) + "}^2"
-        self.assertRendersQuickly(latex, "62 hats around 15500 letters")
+        self.assertRendersQuickly(String(repeating: "\\hat", count: 62) + "{" + String(repeating: "a", count: 15500) + "}^2", "62 hats around 15500 letters")
+        // Content that does not fuse into one atom: every pass typesets all of it (6.7 s in a release build).
+        self.assertRendersQuickly(String(repeating: "\\hat\\mathrm{", count: 21) + String(repeating: "a+", count: 8100) + String(repeating: "}", count: 21) + "^2", "21 hats around 8100 terms")
+        self.assertRendersQuickly(String(repeating: "\\hat ", count: 62) + "{" + String(repeating: "a+", count: 8000) + "}^2", "62 hats around 8000 terms")
     }
 
     /// The longest `\text` measures every character on its own: linear, but the heaviest such formula.

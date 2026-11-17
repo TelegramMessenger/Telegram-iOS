@@ -1038,16 +1038,18 @@ class MTTypesetter {
         return display;
     }
     
-    /// The most extenders a delimiter or radical is built of, should no count reach its height (Telegram change,
-    /// `VENDOR.md`). 182,000 pt of matrix rows take ~42,000 at 19 pt.
-    static let maxExtenders = 1 << 16
+    /// The most extenders a delimiter or radical is built of; a taller one stops short of its content (Telegram change,
+    /// `VENDOR.md`). At 19 pt that is ~17,800 pt of parentheses, an image of over 8 Mpx at 3x from 52 pt wide, which the
+    /// app does not draw anyway; a stack of delimiters each building tens of thousands took seconds.
+    static let maxExtenders = 1 << 12
 
     func constructGlyphWithParts(_ parts:[GlyphPart], glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) {
         // The first extender count that reaches the height is searched for, not counted up to: each count builds the
         // whole assembly, so counting up was quadratic in the height, and a tall matrix in parentheses took minutes.
         // Whether a count fits only changes from no to yes, from 2 extenders on (below 2 the extender-extender joint,
-        // which can lower `maxDelta`, is not there yet), so the count found is the one counting up found
-        // (Telegram change, `VENDOR.md`).
+        // which can lower `maxDelta`, is not there yet; each further extender adds its advance less a connector, which
+        // is never negative while connectors are no longer than advances, as in every math font), so the count found is
+        // the one counting up found (Telegram change, `VENDOR.md`).
         func fits(_ numExtenders: Int) -> Bool {
             var glyphs = [NSNumber](), offsets = [NSNumber]()
             var height = CGFloat(0)
@@ -1064,7 +1066,12 @@ class MTTypesetter {
                 low = high
                 high *= 2
             }
-            high = min(high, MTTypesetter.maxExtenders)
+            if high >= MTTypesetter.maxExtenders {
+                high = MTTypesetter.maxExtenders
+                if !fits(high) {
+                    low = high - 1
+                }
+            }
             while high - low > 1 {
                 let middle = low + (high - low) / 2
                 if fits(middle) {
@@ -1563,26 +1570,21 @@ class MTTypesetter {
         }
     }
 
-    /// The list a single-character accentee is typeset again from: the copy taken before its first pass, with the scripts
-    /// moved onto its atom as they were onto `innerAtom` (Telegram change, `VENDOR.md`).
-    func remadeAccenteeList(_ pristineInnerList: MTMathList?, innerAtom: MTMathAtom) -> MTMathList? {
-        guard let pristineInnerList = pristineInnerList, let atom = pristineInnerList.atoms.first else {
-            return nil
+    /// Whether the accent's scripts move onto its single-character accentee, which is then typeset again with them.
+    /// Not onto an accent: its nucleus is its accent character, but no character (TeX's rule 12 is for one), and its
+    /// own content was typeset again with it, so moving the scripts down a chain of accents typeset the chain again at
+    /// every level, after the first pass had changed it in place: `\hat{\hat{ab}}^2` drew abb, and 21 accents around
+    /// 16 KB took 6.7 s (Telegram change, `VENDOR.md`).
+    func movesScriptsToAccentee(_ accent: MTAccent) -> Bool {
+        guard self.isSingleCharAccentee(accent), accent.subScript != nil || accent.superScript != nil else {
+            return false
         }
-        atom.superScript = innerAtom.superScript
-        atom.subScript = innerAtom.subScript
-        return pristineInnerList
+        return accent.innerList!.atoms[0].type != .accent
     }
 
     func makeAccent(_ accent:MTAccent?) -> MTDisplay? {
         guard let accent = accent else { return nil }
 
-        // A single-character accentee with scripts is typeset again below, with the scripts moved onto it. Typesetting
-        // changes a list in place (it restyles and fuses atoms), so that second pass typesets a copy taken now: typesetting
-        // the same list twice drew `\hat{\hat{ab}}^2` as abb, and made a chain of such accents quadratic. The first pass
-        // still typesets the list itself, whose restyled atom the accent's skew is read from (Telegram change,
-        // `VENDOR.md`).
-        let pristineInnerList = self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) ? MTMathList(accent.innerList) : nil
         let accentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:true)
         if accent.nucleus.isEmpty {
             // no accent!
@@ -1692,7 +1694,7 @@ class MTTypesetter {
                 accentGlyphDisplay.position = CGPointMake(0, height)  // Align to left edge
 
                 var finalAccentee = accentee
-                if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+                if self.movesScriptsToAccentee(accent) {
                     // Attach the super/subscripts to the accentee instead of the accent.
                     guard let innerList = accent.innerList,
                           !innerList.atoms.isEmpty else { return nil }
@@ -1701,7 +1703,7 @@ class MTTypesetter {
                     innerAtom.subScript = accent.subScript
                     accent.superScript = nil
                     accent.subScript = nil
-                    if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
+                    if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
                         finalAccentee = remadeAccentee
                     }
                 }
@@ -1755,7 +1757,7 @@ class MTTypesetter {
                 accentGlyphDisplay.position = CGPointMake(0, height)  // Align to left edge
 
                 var finalAccentee = accentee
-                if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+                if self.movesScriptsToAccentee(accent) {
                     // Attach the super/subscripts to the accentee instead of the accent.
                     guard let innerList = accent.innerList,
                           !innerList.atoms.isEmpty else { return nil }
@@ -1764,7 +1766,7 @@ class MTTypesetter {
                     innerAtom.subScript = accent.subScript
                     accent.superScript = nil
                     accent.subScript = nil
-                    if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
+                    if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
                         finalAccentee = remadeAccentee
                     }
                 }
@@ -1796,7 +1798,7 @@ class MTTypesetter {
         accentGlyphDisplay.position = accentPosition;
 
         var finalAccentee = accentee
-        if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+        if self.movesScriptsToAccentee(accent) {
             // Attach the super/subscripts to the accentee instead of the accent.
             guard let innerList = accent.innerList,
                   !innerList.atoms.isEmpty else { return nil }
@@ -1808,7 +1810,7 @@ class MTTypesetter {
             // Remake the accentee (now with sub/superscripts)
             // Note: Latex adjusts the heights in case the height of the char is different in non-cramped mode. However this shouldn't be the case since cramping
             // only affects fractions and superscripts. We skip adjusting the heights.
-            if let remadeAccentee = MTTypesetter.createLineForMathList(self.remadeAccenteeList(pristineInnerList, innerAtom: innerAtom) ?? accent.innerList, font:font, style:style, cramped:cramped) {
+            if let remadeAccentee = MTTypesetter.createLineForMathList(accent.innerList, font:font, style:style, cramped:cramped) {
                 finalAccentee = remadeAccentee
             }
         }

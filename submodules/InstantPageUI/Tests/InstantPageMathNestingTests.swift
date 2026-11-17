@@ -223,8 +223,8 @@ final class InstantPageMathTypesettingTests: XCTestCase {
         }
     }
 
-    /// An accent over one character with scripts typesets its content a second time, after typesetting changed it
-    /// in place: like `\left( ab \right)`, the letters were fused twice.
+    /// An accent's scripts moved onto an accent inside it, whose content was then typeset a second time after the
+    /// first pass had changed it in place: like `\left( ab \right)`, the letters were fused twice.
     func testAccentWithScriptsDrawsItsContentOnce() {
         guard let font = self.loadMathFont(size: 20.0) else {
             XCTFail("latinmodern-math is not in the test bundle")

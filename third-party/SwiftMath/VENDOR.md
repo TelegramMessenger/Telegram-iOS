@@ -53,18 +53,22 @@ a size taken from the input should be checked for being quadratic (changes 6 and
 7. **`MTMathRenderer.render(…, maxPixelCount:)`** (iOS) returns nil for a formula whose image would have more
    pixels. Nothing else bounds its size: within 16 Ki characters, a `\text` or a matrix can be wide and tall enough
    for an image of hundreds of MB.
-8. **A delimiter's extender count is searched for** (`MTTypesetter.constructGlyphWithParts`, the assembly itself now
-   `assembleGlyphWithParts`). It built the whole assembly for 0, 1, 2, … extenders until one reached the height:
-   quadratic in the height, so a `pmatrix` of 8,000 empty rows (16 KB) took 201 s (debug). Whether a count fits only
-   changes from no to yes from 2 extenders on, so the counts below 2 are tried in turn and the rest by doubling and
-   bisection: the count, and so the glyphs, are the ones counting found (display trees compared). At most
-   `maxExtenders` (65,536) are used, where counting up would have looped forever (a height no count reaches).
-9. **An accentee typeset again is typeset from a copy** (`MTTypesetter.makeAccent`, `remadeAccenteeList`). A
-   single-character accentee with scripts is typeset, then typeset again with the accent's scripts moved onto it. The
-   second pass typeset the list the first had changed in place, so a nested accent's letters were fused twice
-   (`\hat{\hat{ab}}^2` drew abb) and a chain of them grew quadratically (4.8 s for 62 accents). It now typesets a copy
-   taken before the first pass; the first pass still typesets the list itself, since the accent's skew is read from
-   its restyled atom (display trees compared).
+8. **A delimiter's extender count is searched for, up to `maxExtenders`** (`MTTypesetter.constructGlyphWithParts`, the
+   assembly itself now `assembleGlyphWithParts`). It built the whole assembly for 0, 1, 2, … extenders until one
+   reached the height: quadratic in the height, so a `pmatrix` of 8,000 empty rows (16 KB) took 201 s (debug). Whether
+   a count fits only changes from no to yes from 2 extenders on (while connectors are no longer than advances), so the
+   counts below 2 are tried in turn and the rest by doubling and bisection: the count, and so the glyphs, are the ones
+   counting found (display trees compared). At most 4,096 are used (~17,800 pt of parentheses at 19 pt, beyond the
+   app's pixel limit at 3x from 52 pt wide): 62 parentheses around such a matrix still took 6.6 s in a release build
+   with 65,536, and counting up looped forever on a height no count reaches.
+9. **An accent's scripts do not move onto an accent** (`MTTypesetter.movesScriptsToAccentee`, used where
+   `makeAccent` checked `isSingleCharAccentee` and scripts). The scripts of an accent over a single character move
+   onto the character, which is typeset again with them. An accent nested in an accent passed for a single character
+   (its nucleus is its accent character), so the scripts moved down the chain and every level typeset all of it
+   again, after the first pass had changed it in place: `\hat{\hat{ab}}^2` drew abb, and 21 accents around 16 KB
+   took 6.7 s in a release build. Now the outer accent keeps them, as TeX does (its rule 12 is for a character); the
+   only display that changes is such an accent with scripts, whose script is drawn at the same place (display trees
+   compared).
 
 Tests: `//submodules/InstantPageUI:InstantPageUITests`. `InstantPageMathParsingTests`: how ordinary formulas parse,
 recorded before change 1; the reported source, 4,678 and 4,679 marks; `changeFont`. `InstantPageMathNestingTests`: 64
@@ -73,5 +77,6 @@ typesets with the app's font (`//submodules/TelegramUI:MathFontResources`): the 
 512 KiB thread through the render stack and use less than half of it, `\left` draws its content once and nests in
 linear time. `InstantPageMathRenderingTests` renders through `instantPageMathAttachment` with that font installed in
 `MTFontManager` (change 5's inputs, the pixel limit, and hang guards for changes 6, 8 and 9 and the longest `\text`).
-`InstantPageMathTypesettingTests` also pins change 9's drawn text. `InstantPageMath.swift` also refuses, before SwiftMath sees it, a source over 16 Ki UTF-16 units or with a
-cluster of more than 32 scalars (`InstantPageMathSourceGuardTests`).
+`InstantPageMathTypesettingTests` also pins change 9's drawn text. `InstantPageMath.swift` also refuses, before
+SwiftMath sees it, a source over 16 Ki UTF-16 units or with a cluster of more than 32 scalars
+(`InstantPageMathSourceGuardTests`).
