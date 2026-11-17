@@ -102,4 +102,31 @@ final class InstantPageMathRenderingTests: XCTestCase {
     func testLongestTextRendersQuickly() {
         self.assertRendersQuickly("\\text{" + String(repeating: "m", count: 16000) + "}", "16000-character text")
     }
+
+    /// A `\\` read inside a group or an argument still counted a row of the table around it, which then indexed
+    /// a row it had not added.
+    func testRowBreaksInsideGroupsRender() {
+        let formulas = [
+            "a \\\\ {b \\\\ c \\\\ d}",
+            "\\begin{matrix}a^\\\\b\\\\c\\end{matrix}",
+            "\\begin{pmatrix}\\sqrt\\\\ 1\\\\ 2\\end{pmatrix}",
+            "\\begin{cases}x_\\\\ a \\\\ b\\end{cases}",
+        ]
+        for latex in formulas {
+            XCTAssertNotNil(self.attachment(latex), latex)
+        }
+    }
+
+    /// A `}` closing nothing inside a radical's degree is a parse error (drawn as text), which a debug assert stopped at.
+    func testStrayBraceInRadicalDegreeIsRefused() {
+        XCTAssertNil(self.attachment("\\sqrt[}]{x}"))
+    }
+
+    /// Within the pixel limit a narrow formula can still be hundreds of thousands of points tall, which an inline formula
+    /// makes its whole line.
+    func testTallFormulaHasNoAttachment() {
+        XCTAssertNil(self.attachment(String(repeating: "\\\\", count: 8000)))
+        let rows = (0 ..< 100).map { "x_{\($0)}" }.joined(separator: " \\\\ ")
+        XCTAssertNotNil(self.attachment("\\begin{pmatrix} " + rows + " \\end{pmatrix}"))
+    }
 }

@@ -69,6 +69,17 @@ a size taken from the input should be checked for being quadratic (changes 6 and
    took 6.7 s in a release build. Now the outer accent keeps them, as TeX does (its rule 12 is for a character); the
    only display that changes is such an accent with scripts, whose script is drawn at the same place (display trees
    compared).
+10. **A table adds every row its count skipped** (`MTMathListBuilder.buildTable`). A `\\` read inside a group or
+    an argument (`a \\ {b \\ c \\ d}`, `\begin{matrix}a^\\b\\c\end{matrix}`) still counts a row of the
+    table around it, so the count could jump by two while one row was added, and the next cell indexed past the end:
+    a 16-byte formula trapped in release builds (found by fuzzing). The rows skipped are now empty rows; a table whose
+    count moved by one is built as before.
+11. **No assert on a `}` while another stop character is pending** (`MTMathListBuilder.buildInternal`): `\sqrt[}]{x}`
+    stopped debug builds, while release builds report the mismatched brace it is.
+
+Grammar fuzzing (about 330,000 generated formulas and 400,000 mutations of them, parsed, typeset and drawn in `-Osize`
+and `-Onone` builds of these sources) finds no trap or assert after change 10. `InstantPageMathFuzzTests` keeps a seeded
+3,000-formula version of it, which finds change 10's trap without the change.
 
 Tests: `//submodules/InstantPageUI:InstantPageUITests`. `InstantPageMathParsingTests`: how ordinary formulas parse,
 recorded before change 1; the reported source, 4,678 and 4,679 marks; `changeFont`. `InstantPageMathNestingTests`: 64
@@ -77,6 +88,6 @@ typesets with the app's font (`//submodules/TelegramUI:MathFontResources`): the 
 512 KiB thread through the render stack and use less than half of it, `\left` draws its content once and nests in
 linear time. `InstantPageMathRenderingTests` renders through `instantPageMathAttachment` with that font installed in
 `MTFontManager` (change 5's inputs, the pixel limit, and hang guards for changes 6, 8 and 9 and the longest `\text`).
-`InstantPageMathTypesettingTests` also pins change 9's drawn text. `InstantPageMath.swift` also refuses, before
+`InstantPageMathTypesettingTests` also pins change 9's drawn text, `InstantPageMathRenderingTests` changes 10 and 11. `InstantPageMath.swift` also refuses, before
 SwiftMath sees it, a source over 16 Ki UTF-16 units or with a cluster of more than 32 scalars
 (`InstantPageMathSourceGuardTests`).
