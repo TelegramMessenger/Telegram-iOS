@@ -2598,6 +2598,23 @@ func instantPageV2SlideshowHeight(mediaSizes: [CGSize], boundingWidth: CGFloat, 
     return height
 }
 
+/// A collage's mosaic squeezed to `heightCap`. Every row edge moves in proportion while the gaps between cells keep
+/// `spacing`, so the mosaic keeps its width and its (aspect-fill) cells crop a little more. Unchanged when it fits.
+func instantPageV2HeightCappedMosaic(frames: [CGRect], size: CGSize, heightCap: CGFloat, spacing: CGFloat) -> (frames: [CGRect], size: CGSize) {
+    guard size.height > heightCap, heightCap > 0.0 else {
+        return (frames, size)
+    }
+    // A cell's slot runs from its top to the top of the cell under it, its gap included. Cells in different columns
+    // share those edges, and a shared edge maps to one point, so every gap stays `spacing` wide.
+    let scale = (heightCap + spacing) / (size.height + spacing)
+    let cappedFrames = frames.map { frame -> CGRect in
+        let top = floorToScreenPixels(frame.minY * scale)
+        let bottom = frame.maxY >= size.height - 0.5 ? heightCap : floorToScreenPixels((frame.maxY + spacing) * scale) - spacing
+        return CGRect(x: frame.minX, y: top, width: frame.width, height: max(0.0, bottom - top))
+    }
+    return (cappedFrames, CGSize(width: size.width, height: heightCap))
+}
+
 // Computes the laid-out frame for a block-media item.
 //
 // `flush == true` (every current caller): the media is edge-to-edge (x = 0, full
@@ -2751,8 +2768,16 @@ private func layoutCollage(
         }
     }
 
-    // 2. Mosaic geometry — the same engine V1 uses.
-    let (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes)
+    // 2. Mosaic geometry — the same engine V1 uses. A host's media height limit squeezes it vertically rather than
+    // laying it out at a lower height, which can leave the mosaic narrower than the page.
+    let mosaicSpacing: CGFloat = 1.0
+    var (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes, spacing: mosaicSpacing)
+    if let maxMediaHeight = context.maxMediaHeight {
+        let heightCap = instantPageV2MediaHeightCap(availableWidth: boundingWidth, maxMediaHeight: maxMediaHeight)
+        let capped = instantPageV2HeightCappedMosaic(frames: mosaic.map({ $0.0 }), size: mosaicSize, heightCap: heightCap, spacing: mosaicSpacing)
+        mosaic = zip(capped.frames, mosaic).map { ($0, $1.1) }
+        mosaicSize = capped.size
+    }
 
     // 3. One typed media item per resolvable cell, at its mosaic frame.
     var result: [InstantPageV2LaidOutItem] = []
