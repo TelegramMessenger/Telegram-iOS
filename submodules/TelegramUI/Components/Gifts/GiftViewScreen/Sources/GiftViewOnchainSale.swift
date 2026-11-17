@@ -1,3 +1,4 @@
+import GiftSetupScreen
 import Foundation
 import UIKit
 import Display
@@ -422,11 +423,25 @@ public func presentGiftOnchainSaleError(context: AccountContext, error: GiftOnch
     controller.present(textAlertController(context: context, title: alert.title, text: alert.text, actions: actions, actionLayout: actions.count > 1 ? .vertical : .horizontal, parseMarkdown: true), in: .window(.root))
 }
 
-private func presentGiftOnchainSaleToast(context: AccountContext, controller: ViewController, text: String) {
+/// The toast after an on-chain purchase is sent: the gift's own sticker, as the toast of a purchase inside Telegram.
+private func presentGiftOnchainSaleToast(context: AccountContext, controller: ViewController, gift: StarGift.UniqueGift, text: String) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    var animationFile: TelegramMediaFile?
+    for attribute in gift.attributes {
+        if case let .model(_, file, _, _) = attribute {
+            animationFile = file
+            break
+        }
+    }
+    let content: UndoOverlayContent
+    if let animationFile {
+        content = .sticker(context: context, file: animationFile, loop: false, title: nil, text: text, undoText: nil, customAction: nil)
+    } else {
+        content = .info(title: nil, text: text, timeout: 5.0, customUndoText: nil)
+    }
     controller.present(UndoOverlayController(
         presentationData: presentationData,
-        content: .universal(animation: "anim_infotip", scale: 0.05, colors: [:], title: nil, text: text, customUndoText: nil, timeout: 5.0),
+        content: content,
         elevatedLayout: false,
         animateInAsReplacement: false,
         action: { _ in return false }
@@ -503,13 +518,13 @@ private func buyStarGiftOnchainWithSigningAccess(
             if let navigationController {
                 Queue.mainQueue().after(0.5, { [weak navigationController, weak sourceController] in
                     if let lastController = navigationController?.viewControllers.last as? ViewController {
-                        presentGiftOnchainSaleToast(context: context, controller: lastController, text: text)
+                        presentGiftOnchainSaleToast(context: context, controller: lastController, gift: uniqueGift, text: text)
                     } else if let sourceController {
-                        presentGiftOnchainSaleToast(context: context, controller: sourceController, text: text)
+                        presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
                     }
                 })
             } else if let sourceController {
-                presentGiftOnchainSaleToast(context: context, controller: sourceController, text: text)
+                presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
             }
         }, error: { error in
             updateProgress(false)
@@ -596,22 +611,52 @@ private func buyStarGiftOnchainWithSigningAccess(
             guard let peer, let controller = getController() else {
                 return
             }
-            let alertController = giftPurchaseAlertController(
-                context: context,
-                gift: uniqueGift,
-                showAttributes: false,
-                peer: peer,
-                tonBalance: giftGramsBalance(context: context),
-                navigationController: controller.navigationController as? NavigationController,
-                commit: { _ in
-                    proceed()
-                },
-                dismissed: {
-                    updateIsBalanceVisible(true)
-                }
-            )
-            controller.present(alertController, in: .window(.root))
-            updateIsBalanceVisible(false)
+            let presentConfirmation: (GiftMessageScreen?) -> Void = { messageController in
+                let alertController = giftPurchaseAlertController(
+                    context: context,
+                    gift: uniqueGift,
+                    showAttributes: false,
+                    peer: peer,
+                    tonBalance: giftGramsBalance(context: context),
+                    navigationController: controller.navigationController as? NavigationController,
+                    commit: { _ in
+                        if let messageController {
+                            messageController.dismiss(completion: {
+                                proceed()
+                            })
+                        } else {
+                            proceed()
+                        }
+                    },
+                    dismissed: {
+                        updateIsBalanceVisible(true)
+                    }
+                )
+                controller.present(alertController, in: .window(.root))
+                updateIsBalanceVisible(false)
+            }
+            if let recipientPeerId, recipientPeerId != context.account.peerId {
+                // A gift for someone else: the message screen first, as for a gift bought inside Telegram.
+                // `payments.buyStarGiftOnchain` takes no message or name choice yet, so what is entered there is not
+                // sent: the screen only leads to the confirmation.
+                weak var messageController: GiftMessageScreen?
+                let messageScreen = GiftMessageScreen(
+                    context: context,
+                    peer: peer,
+                    gift: uniqueGift,
+                    dismissOnCompletion: false,
+                    completion: { _ in
+                        guard let messageController else {
+                            return
+                        }
+                        presentConfirmation(messageController)
+                    }
+                )
+                messageController = messageScreen
+                controller.push(messageScreen)
+            } else {
+                presentConfirmation(nil)
+            }
         })
     }
 
