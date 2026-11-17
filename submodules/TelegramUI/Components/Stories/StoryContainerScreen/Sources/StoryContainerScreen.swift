@@ -663,7 +663,7 @@ private final class StoryContainerScreenComponent: Component {
             self.addGestureRecognizer(pinchRecognizer)
             
             // The story's own dismiss pan never sees the touches the backdrop beside the card takes (`hitTest`).
-            self.backgroundEffectView.addGestureRecognizer(self.makeSideAreaDismissPanRecognizer())
+            self.addSideAreaDismissPan(to: self.backgroundEffectView)
             
             let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
             self.backgroundEffectView.addGestureRecognizer(tapGestureRecognizer)
@@ -952,21 +952,26 @@ private final class StoryContainerScreenComponent: Component {
             }
         }
         
-        /// A swipe in the side area beside the card (`storyViewerCardSideAreaContains`) drives the focused story's dismiss
-        /// pan, so it closes the viewer as a swipe on the story does (#269). The recognizer's view covers the viewer.
-        private func makeSideAreaDismissPanRecognizer() -> UIGestureRecognizer {
-            return InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.sideAreaDismissPanGesture(_:)), allowedDirections: { [weak self] point in
-                guard let self, !self.isAnimatingOut, !self.isDisplayingInteractionGuide else {
+        /// A swipe on `view`, which takes the touches beside the story (the backdrop beside the card), in the side area
+        /// (`storyViewerCardSideAreaContains`) drives the focused story's dismiss pan, so it closes the viewer as a swipe
+        /// on the story does (#269), down as up.
+        private func addSideAreaDismissPan(to view: UIView) {
+            view.addGestureRecognizer(InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.sideAreaDismissPanGesture(_:)), allowedDirections: { [weak self, weak view] point in
+                guard let self, let view, !self.isAnimatingOut, !self.isDisplayingInteractionGuide else {
                     return []
                 }
                 guard let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id], let itemSetComponentView = itemSetView.view.view as? StoryItemSetContainerComponent.View else {
                     return []
                 }
-                if !storyViewerCardSideAreaContains(point: point, storyFrame: itemSetView.frame) {
+                // One finger on the story and one beside it would both drive its one pan.
+                if itemSetComponentView.isDismissPanActive {
                     return []
                 }
-                return itemSetComponentView.dismissPanAllowedDirections(point: self.convert(point, to: itemSetComponentView))
-            })
+                if !storyViewerCardSideAreaContains(point: view.convert(point, to: itemSetView.superview), storyFrame: itemSetView.frame) {
+                    return []
+                }
+                return itemSetComponentView.dismissPanAllowedDirections(point: view.convert(point, to: itemSetComponentView))
+            }))
         }
         
         @objc private func sideAreaDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
@@ -980,7 +985,7 @@ private final class StoryContainerScreenComponent: Component {
             }
             target.viewListDismissPanGesture(recognizer)
             switch recognizer.state {
-            case .ended, .cancelled, .failed:
+            case .ended, .cancelled:
                 self.sideAreaDismissPanTarget = nil
             default:
                 break

@@ -1005,6 +1005,11 @@ public final class StoryItemSetContainerComponent: Component {
             return [.down]
         }
         
+        /// Whether the dismiss pan is being dragged.
+        var isDismissPanActive: Bool {
+            return self.verticalPanState != nil
+        }
+        
         func allowsVerticalPanGesture() -> Bool {
             if self.viewListDisplayState != .hidden {
                 return false
