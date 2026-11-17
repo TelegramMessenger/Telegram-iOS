@@ -3,6 +3,12 @@ import UIKit
 import Display
 import NavigationExpansionTransition
 
+/// The chat → profile expansion's open spring, the renderer's defaults: the profile declares it, so its gifts' intro
+/// times its spring-in and its hand-off on the same spring (ProfileScreen/CLAUDE.md, "Gifts on open").
+func profileExpansionOpenSpring(isPhotoPath: Bool) -> NavigationTransitionSpring {
+    return isPhotoPath ? NavigationTransitionSpring(duration: 0.48, bounce: 0.2) : NavigationTransitionSpring(duration: 0.44, bounce: 0.28)
+}
+
 /// The v2 profile's side of the chat → profile expansion, onto today's renderer unchanged (spec §4.5): its avatar, name
 /// and status lent live, its buttons appearing, its cards and tabs riding the page, held still while lent.
 final class ProfileExpansionDestination: NavigationExpansionDestinationProviding {
@@ -14,6 +20,10 @@ final class ProfileExpansionDestination: NavigationExpansionDestinationProviding
     /// The photo path while the page shows the expanded photo (slice 2b), the round avatar's otherwise.
     var expansionPath: ExpansionPath {
         return self.pageView?.expansionPath ?? .origin
+    }
+
+    var expansionOpenSpring: NavigationTransitionSpring? {
+        return profileExpansionOpenSpring(isPhotoPath: self.expansionPath == .photo)
     }
 
     init(pageView: ProfileScreenComponent.View, controller: ProfileScreen) {

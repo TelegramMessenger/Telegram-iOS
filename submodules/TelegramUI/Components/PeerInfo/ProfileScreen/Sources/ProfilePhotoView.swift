@@ -43,7 +43,7 @@ final class ProfilePhotoView: UIView {
     private var readyDisposable: Disposable?
     private var underlayPeerId: EnginePeer.Id?
     private var underlayRepresentation: TelegramMediaImageRepresentation?
-    private var layoutKey: (width: CGFloat, statusBarHeight: CGFloat)?
+    private var layoutKey: (width: CGFloat, statusBarHeight: CGFloat, cutoutBottom: CGFloat?)?
     private(set) var width: CGFloat = 0.0
 
     /// While the photo collapses from a page other than the first, the avatar's image fades in over it.
@@ -117,7 +117,8 @@ final class ProfilePhotoView: UIView {
 
     /// Lays the list out at `width` × `width` (the band's square). `isExpanded`: today's flag, which starts its video
     /// avatar and its strips.
-    func update(context: AccountContext, peer: EnginePeer?, width: CGFloat, statusBarHeight: CGFloat, isExpanded: Bool) {
+    /// `cutoutBottom`: the screen cutout's bottom, kept clear by the page strip (`profilePhotoStripY`).
+    func update(context: AccountContext, peer: EnginePeer?, width: CGFloat, statusBarHeight: CGFloat, cutoutBottom: CGFloat?, isExpanded: Bool) {
         let listContainer: PeerInfoAvatarListContainerNode
         if let current = self.listContainer {
             listContainer = current
@@ -162,22 +163,22 @@ final class ProfilePhotoView: UIView {
         }
 
         let size = CGSize(width: width, height: width)
-        if self.layoutKey?.width != width || self.layoutKey?.statusBarHeight != statusBarHeight {
-            self.layoutKey = (width, statusBarHeight)
+        if self.layoutKey?.width != width || self.layoutKey?.statusBarHeight != statusBarHeight || self.layoutKey?.cutoutBottom != cutoutBottom {
+            self.layoutKey = (width, statusBarHeight, cutoutBottom)
             self.bounds = CGRect(origin: CGPoint(), size: CGSize(width: width, height: width + ProfilePhotoMetrics.reflectionHeight))
             self.photoContentView.frame = CGRect(origin: CGPoint(), size: size)
             self.underlayView.frame = CGRect(origin: CGPoint(), size: size)
             self.collapseOverlayView.frame = CGRect(origin: CGPoint(), size: size)
             listContainer.frame = CGRect(origin: CGPoint(), size: size)
             // As today's header places them (`PeerInfoHeaderNode`): the content about the centre, the controls in their
-            // clipping nodes, the strip under the status bar.
+            // clipping nodes, the strip under the status bar and clear of a cutout.
             listContainer.contentNode.frame = CGRect(origin: CGPoint(x: width / 2.0, y: width / 2.0), size: CGSize())
             listContainer.contentNode.update(size: size)
             listContainer.controlsClippingOffsetNode.frame = CGRect(origin: CGPoint(x: width / 2.0, y: width / 2.0), size: CGSize())
             listContainer.controlsClippingNode.frame = CGRect(origin: CGPoint(x: -width / 2.0, y: -width / 2.0), size: size)
             listContainer.controlsContainerNode.frame = CGRect(origin: CGPoint(), size: size)
             listContainer.highlightContainerNode.frame = CGRect(origin: CGPoint(), size: size)
-            listContainer.stripContainerNode.frame = CGRect(origin: CGPoint(x: 0.0, y: statusBarHeight < 25.0 ? (statusBarHeight + 2.0) : (statusBarHeight - 3.0)), size: CGSize(width: width, height: 2.0))
+            listContainer.stripContainerNode.frame = CGRect(origin: CGPoint(x: 0.0, y: profilePhotoStripY(statusBarHeight: statusBarHeight, cutoutBottom: cutoutBottom)), size: CGSize(width: width, height: 2.0))
             let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
             self.reflectionView.frame = CGRect(x: 0.0, y: width, width: width, height: ProfilePhotoMetrics.reflectionHeight)
             self.blurBandView.frame = CGRect(x: 0.0, y: 0.0, width: width, height: fullHeight)

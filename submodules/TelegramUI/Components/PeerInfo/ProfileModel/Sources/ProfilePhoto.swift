@@ -185,3 +185,15 @@ public func profilePhotoGesture(velocity: CGPoint, isPhotoShown: Bool) -> Profil
     }
     return .page
 }
+
+/// The expanded photo's page strip (the photos' position lines), its top in the photo's coordinates (the photo's top is
+/// the screen's): under the status bar as today's header puts it, 2 pt below a short one and 3 pt into a tall one, and at
+/// least 6 pt below a cutout's bottom. On a Dynamic Island the strip sat 1.5 pt under the island (the user, 2026-11-17);
+/// a notch already clears it. `cutoutBottom`: nil without a cutout, or where the page does not reach the screen's top.
+public func profilePhotoStripY(statusBarHeight: CGFloat, cutoutBottom: CGFloat?) -> CGFloat {
+    let underStatusBar = statusBarHeight < 25.0 ? (statusBarHeight + 2.0) : (statusBarHeight - 3.0)
+    guard let cutoutBottom else {
+        return underStatusBar
+    }
+    return max(underStatusBar, cutoutBottom + 6.0)
+}

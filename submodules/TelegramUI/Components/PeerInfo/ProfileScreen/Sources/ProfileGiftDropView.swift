@@ -82,7 +82,9 @@ final class ProfileGiftDropView: UIView {
         // The drop fades as a whole (`alpha`): a backdrop and its displacement map under a fading layer need the fade
         // applied to the group, or the inherited opacity scales the map (the blob's lesson; 8d review I4).
         self.layer.allowsGroupOpacity = true
-        self.updateLensPresence()
+        // A new drop starts hidden, so its lens is made when the orbit first shows it, not here and dropped again at the
+        // first layout (a drop springs in from radius 0, and the profile prepares drops before its open lands).
+        self.isHidden = true
         self.reduceTransparencyObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
             self?.updateLensPresence()
         })
@@ -127,10 +129,53 @@ final class ProfileGiftDropView: UIView {
         }
     }
 
-    /// The lens while the drop shows and Reduce Transparency is off, followed as either changes (8d review: the setting
-    /// was read once, when the drop was made). A lens made later starts from the drop's last layout.
+    /// No lens while the profile's open runs (its backdrop would be redrawn on every frame of the open, on the render
+    /// server the open runs on): it fades in when the live orbit takes over (`fadeInLens`).
+    var suppressesLens = false {
+        didSet {
+            if self.suppressesLens != oldValue {
+                self.updateLensPresence()
+            }
+        }
+    }
+
+    private static let introKey = "profileGiftIntro"
+
+    /// The baked spring-in (ProfileScreen/CLAUDE.md, "Gifts on open"): the drop's scale from 0 along
+    /// `scales`, from `beginTime` (CA time) over `duration`, on the render server; held at 0 before its start and at 1
+    /// after its end until `endIntro`.
+    func runIntro(scales: [CGFloat], beginTime: Double, duration: Double) {
+        let animation = CAKeyframeAnimation(keyPath: "transform.scale")
+        animation.values = scales.map { NSNumber(value: Double($0)) }
+        animation.duration = duration
+        animation.beginTime = self.layer.convertTime(beginTime, from: nil)
+        animation.calculationMode = .linear
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        self.layer.add(animation, forKey: ProfileGiftDropView.introKey)
+    }
+
+    /// The live orbit took over: the drop's size is the orbit's again.
+    func endIntro() {
+        self.layer.removeAnimation(forKey: ProfileGiftDropView.introKey)
+    }
+
+    /// The lens comes in over `duration` (the hand-off from the baked spring).
+    func fadeInLens(duration: Double) {
+        guard let lens = self.lens else {
+            return
+        }
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = 0.0 as NSNumber
+        animation.duration = duration
+        lens.containerLayer.add(animation, forKey: "profileGiftLensFade")
+    }
+
+    /// The lens while the drop shows, the open is not running and Reduce Transparency is off, followed as any of them
+    /// changes (8d review: the setting was read once, when the drop was made). A lens made later starts from the drop's
+    /// last layout.
     private func updateLensPresence() {
-        let wantsLens = !self.isHidden && !UIAccessibility.isReduceTransparencyEnabled
+        let wantsLens = !self.isHidden && !self.suppressesLens && !UIAccessibility.isReduceTransparencyEnabled
         if wantsLens, self.lens == nil, let lens = ProfileGiftLensLayers() {
             self.lens = lens
             // Under the body, the sticker and the front, as it was made first.

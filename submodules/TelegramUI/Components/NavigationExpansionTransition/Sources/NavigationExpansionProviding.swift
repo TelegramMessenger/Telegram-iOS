@@ -101,6 +101,10 @@ public final class NavigationExpansionDestinationLoan {
     /// Content that lies on the photo (the profile's header content on the photo path): lifted above the photo at its
     /// place on screen and cut by the card, as the upper screen is.
     public let overlayViews: [UIView]
+    /// Content in front of the avatar (the profile's gifts on the near side of their orbits): lifted above the photo and
+    /// the labels at its place on screen and cut by the card; it keeps whatever else it is lent as (a landing or pattern
+    /// view). Left in the page it lies under the flying photo, and pops in front of it when the page is returned.
+    public let frontViews: [UIView]
     /// Fade with `background`, `list`, `pattern`.
     public let backgroundViews: [UIView]
     public let listViews: [UIView]
@@ -144,7 +148,7 @@ public final class NavigationExpansionDestinationLoan {
     /// (`ExpansionGeometry.holdsHeader`).
     public let holdsHeader: Bool
 
-    public init(avatar: CGRect?, photo: CGRect?, avatarView: UIView?, avatarRestFrame: CGRect, labels: [NavigationExpansionLabel], labelColors: [UIColor], carriedEdge: CGFloat, appearingViews: [UIView], appearingCompanions: [[UIView]] = [], overlayViews: [UIView] = [], backgroundViews: [UIView], listViews: [UIView], pageViews: [UIView] = [], pageEdgeViews: [UIView] = [], landingViews: [UIView] = [], patternViews: [UIView], glassTint: UIColor?, screenCornerRadii: CornerRadii, backButtonFrame: CGRect?, backgroundOpening: ClosedRange<CGFloat>? = nil, backgroundClosing: ClosedRange<CGFloat>? = nil, flyingViews: [UIView] = [], avatarCornerFraction: CGFloat = 0.5, photoTailLayers: [CALayer] = [], photoShapeLayers: [CALayer] = [], photoTailExtent: CGFloat = 0.0, holdsHeader: Bool = false) {
+    public init(avatar: CGRect?, photo: CGRect?, avatarView: UIView?, avatarRestFrame: CGRect, labels: [NavigationExpansionLabel], labelColors: [UIColor], carriedEdge: CGFloat, appearingViews: [UIView], appearingCompanions: [[UIView]] = [], overlayViews: [UIView] = [], frontViews: [UIView] = [], backgroundViews: [UIView], listViews: [UIView], pageViews: [UIView] = [], pageEdgeViews: [UIView] = [], landingViews: [UIView] = [], patternViews: [UIView], glassTint: UIColor?, screenCornerRadii: CornerRadii, backButtonFrame: CGRect?, backgroundOpening: ClosedRange<CGFloat>? = nil, backgroundClosing: ClosedRange<CGFloat>? = nil, flyingViews: [UIView] = [], avatarCornerFraction: CGFloat = 0.5, photoTailLayers: [CALayer] = [], photoShapeLayers: [CALayer] = [], photoTailExtent: CGFloat = 0.0, holdsHeader: Bool = false) {
         self.holdsHeader = holdsHeader
         self.avatar = avatar
         self.photo = photo
@@ -156,6 +160,7 @@ public final class NavigationExpansionDestinationLoan {
         self.appearingViews = appearingViews
         self.appearingCompanions = appearingCompanions
         self.overlayViews = overlayViews
+        self.frontViews = frontViews
         self.backgroundViews = backgroundViews
         self.listViews = listViews
         self.pageViews = pageViews

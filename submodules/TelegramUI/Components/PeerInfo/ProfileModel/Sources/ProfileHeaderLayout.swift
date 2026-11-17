@@ -114,11 +114,8 @@ public enum ProfileHeaderMetrics {
     public static let cardSpacing: CGFloat = 16.0
     /// Between the status and the "when?" pill (today's `(badge.width + 7)` centring).
     public static let statusBadgeGap: CGFloat = 7.0
-    /// The Balance pill's top below the status centre, and how far it pushes everything below (today's `balanceInset`).
-    public static let balancePillBelowStatus: CGFloat = 19.0
-    public static let balancePillInset: CGFloat = 32.0
-    /// The Balance pill's width is at most the band less this.
-    public static let balancePillHorizontalInset: CGFloat = 16.0
+    /// Between the music island and the Balance pill in their row.
+    public static let musicRowGap: CGFloat = 8.0
 
     /// The preferred gap for `count` buttons; more than five keep the five-button gap and shrink to fit.
     public static func buttonGap(count: Int) -> CGFloat {
@@ -164,24 +161,33 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
         let statusMaxX = cx + statusShiftX + input.statusWidth / 2.0
         statusBadgeFrame = CGRect(x: statusMaxX + M.statusBadgeGap, y: statusCenterY - input.statusBadgeSize.height / 2.0, width: input.statusBadgeSize.width, height: input.statusBadgeSize.height)
     }
-    // The music island sits 27 pt under the status's centre and pushes everything below it down 40 (F §2.7).
+    // The music island and the Balance pill share one row 27 pt under the status's centre (the user, 2026-11-16: "Balance
+    // в стекле как музыка и в один ряд с ней"): 24 pt glass capsules, the island first, `musicRowGap` apart, centred as
+    // a pair; the island gives way to the pill on a narrow band. The row pushes everything below it down 40 (F §2.7).
     var musicIslandFrame: CGRect?
-    var islandInset: CGFloat = 0.0
-    if input.musicIslandWidth > 0.0 {
-        let width = min(input.musicIslandWidth, max(0.0, bandWidth - 2.0 * M.cardHorizontalInset))
-        musicIslandFrame = CGRect(x: cx - width / 2.0, y: statusCenterY + ProfileMusicIslandMetrics.belowStatus, width: width, height: ProfileMusicIslandMetrics.height)
-        islandInset = ProfileMusicIslandMetrics.push
-    }
-    // The Balance pill sits under the status (and the island) and pushes everything below it down.
     var balancePillFrame: CGRect?
-    var pillInset: CGFloat = 0.0
-    if input.balancePillSize.width > 0.0 {
-        let width = min(input.balancePillSize.width, max(0.0, bandWidth - 2.0 * M.balancePillHorizontalInset))
-        balancePillFrame = CGRect(x: cx - width / 2.0, y: statusCenterY + M.balancePillBelowStatus + islandInset, width: width, height: input.balancePillSize.height)
-        pillInset = M.balancePillInset
+    var rowInset: CGFloat = 0.0
+    let hasIsland = input.musicIslandWidth > 0.0
+    let hasBalance = input.balancePillSize.width > 0.0
+    if hasIsland || hasBalance {
+        let available = max(0.0, bandWidth - 2.0 * M.cardHorizontalInset)
+        let rowY = statusCenterY + ProfileMusicIslandMetrics.belowStatus
+        let rowHeight = ProfileMusicIslandMetrics.height
+        let balanceWidth = hasBalance ? min(input.balancePillSize.width, available) : 0.0
+        let gap = hasIsland && hasBalance ? M.musicRowGap : 0.0
+        let islandWidth = hasIsland ? min(input.musicIslandWidth, max(0.0, available - balanceWidth - gap)) : 0.0
+        var x = cx - (islandWidth + gap + balanceWidth) / 2.0
+        if hasIsland {
+            musicIslandFrame = CGRect(x: x, y: rowY, width: islandWidth, height: rowHeight)
+            x += islandWidth + gap
+        }
+        if hasBalance {
+            balancePillFrame = CGRect(x: x, y: rowY, width: balanceWidth, height: rowHeight)
+        }
+        rowInset = ProfileMusicIslandMetrics.push
     }
 
-    let buttonsTop = statusCenterY + M.buttonsBelowStatus + islandInset + pillInset
+    let buttonsTop = statusCenterY + M.buttonsBelowStatus + rowInset
     let count = max(0, input.buttonCount)
     var buttonFrames: [CGRect] = []
     var buttonColumnWidth = M.buttonColumnWidth

@@ -5,9 +5,15 @@ private final class ProfileBundleMarker: NSObject {
 }
 
 private var profileMetalLibraryValue: MTLLibrary?
+private let profileMetalLibraryLock = NSLock()
 
-/// The module's shaders (`MetalResources/`), from `ProfileScreenBundle.bundle` beside the module's code.
+/// The module's shaders (`MetalResources/`), from `ProfileScreenBundle.bundle` beside the module's code. Any thread: the
+/// gift drops' pipelines are built off the main thread during the profile's open (`profileGiftDropWarmUp`).
 func profileMetalLibrary(device: MTLDevice) -> MTLLibrary? {
+    profileMetalLibraryLock.lock()
+    defer {
+        profileMetalLibraryLock.unlock()
+    }
     if let profileMetalLibraryValue {
         return profileMetalLibraryValue
     }

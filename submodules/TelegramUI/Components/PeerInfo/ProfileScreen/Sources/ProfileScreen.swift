@@ -23,6 +23,16 @@ import PeerInfoVisualMediaPaneNode
 /// The v2 profile (spec §4): a ComponentFlow screen fed by today's `peerInfoScreenData`. It owns the actions' plumbing
 /// (spec §4.2.3): the environment the handlers act through, the router, and the one menu presenter.
 /// The tabs call back through one interaction (report K §1), made here with the message handler.
+#if DEBUG
+/// `TG_PROFILE_GIFTS_DELAY_MS` (DEBUG): holds the orbit gifts' delivery, read once.
+private let profileGiftsDebugDelay: Double = {
+    guard let value = ProcessInfo.processInfo.environment["TG_PROFILE_GIFTS_DELAY_MS"], let ms = Double(value) else {
+        return 0.0
+    }
+    return ms / 1000.0
+}()
+#endif
+
 public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScreen {
     private let context: AccountContext
     public let peerId: EnginePeer.Id
@@ -384,8 +394,10 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         }
 
         // The first data's side effects, which the skipped replay below does not run: a forum root's topic exceptions,
-        // the members search (5b fix wave 2's review).
+        // the members search (5b fix wave 2's review), the orbits' gifts (loaded during the open, springing in with
+        // it: `ProfileOrbitIntro`).
         self.subscribeToForumTopicExceptionsIfNeeded(data: firstData)
+        self.subscribeToOrbitGiftsIfNeeded(data: firstData)
         if firstData.members != nil, let peerId = firstData.peer?.id {
             self.search.prepareMembersSearch(peerId: peerId)
         }
@@ -590,6 +602,34 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private weak var orbitGiftsContext: ProfileGiftsContext?
     /// The gifts on orbits around the avatar (slice 8a, P §0, §1.1): pinned collectibles without the worn one.
     private(set) var orbitGifts: [ProfileGiftOrbitsView.Gift] = []
+    /// The gifts' intro: held, baked with the open as render-server keyframes, live once the open looks landed
+    /// (`ProfileOrbitIntro`; ProfileScreen/CLAUDE.md, "Gifts on open").
+    private(set) var orbitIntro = ProfileOrbitIntro()
+    /// Between `viewWillDisappear` and the next appearance (a swipe back holding the push, an expansion's close): no intro
+    /// starts, and the open's hand-off timer leaves the landing to `viewDidAppear`.
+    private var isDisappearing = false
+
+    /// The open looks landed (its hand-off time, `viewDidAppear` at the latest, or the chat-title expansion returning the
+    /// page): the live orbit takes over from the baked spring. Once; `relayout` false when the caller lays the page out
+    /// itself.
+    func landOrbitIntro(relayout: Bool = true) {
+        if self.orbitIntro.hasLanded {
+            return
+        }
+        self.orbitIntro.land()
+        self.didLandOrbitIntro(relayout: relayout)
+    }
+
+    private func didLandOrbitIntro(relayout: Bool) {
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS land gifts=%d t=%.3f", self.orbitGifts.count, CACurrentMediaTime())
+        }
+        #endif
+        if relayout && !self.orbitGifts.isEmpty {
+            self.updateGiftOrbits()
+        }
+    }
 
     /// Which profiles draw gifts on orbits (P §0): the kind from the data.
     private func orbitGiftsKind(data: PeerInfoScreenData) -> ProfileGiftOrbitsKind {
@@ -668,16 +708,76 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
                 details[gift.slug] = ProfileGiftOrbitsView.Gift(id: gift.slug, title: gift.title, number: gift.number, model: model, pattern: pattern, color: color)
             }
             let gifts = profileOrbitGifts(candidates, wornGiftId: wornId, limit: limit).compactMap { details[$0] }
+            if !gifts.isEmpty {
+                // Their drops' Metal, built off the main thread while the open runs (once per process).
+                profileGiftDropWarmUp()
+            }
             if gifts != self.orbitGifts {
-                self.orbitGifts = gifts
-                self.relayoutPage()
+                #if DEBUG
+                // `TG_PROFILE_GIFTS_DELAY_MS`: the gifts as if from the network (a first visit), for checking the intro.
+                if profileGiftsDebugDelay > 0.0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + profileGiftsDebugDelay, execute: { [weak self] in
+                        self?.deliverOrbitGifts(gifts)
+                    })
+                    return
+                }
+                #endif
+                self.deliverOrbitGifts(gifts)
             }
         })
     }
 
-    /// The page lays out again (a value it reads from the environment changed).
+    private func deliverOrbitGifts(_ gifts: [ProfileGiftOrbitsView.Gift]) {
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS gifts=%d landed=%d t=%.3f", gifts.count, self.orbitIntro.hasLanded ? 1 : 0, CACurrentMediaTime())
+        }
+        #endif
+        self.orbitGifts = gifts
+        self.updateGiftOrbits()
+    }
+
+    /// The gifts or their intro changed: the orbits view alone takes them, else (no orbits view or no pass yet) the page
+    /// lays out.
+    private func updateGiftOrbits() {
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
+        let updated = self.pageView?.updateGiftOrbits() ?? false
+        if !updated {
+            self.relayoutPage()
+        }
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS update orbits=%d ms=%.1f", updated ? 1 : 0, (CACurrentMediaTime() - start) * 1000.0)
+        }
+        #endif
+    }
+
+    /// The page lays out again (a value it reads from the environment changed). While it is lent to the chat-title
+    /// expansion its layout waits for the return: only the gifts' intro goes on.
     func relayoutPage() {
+        if let pageView = self.pageView, pageView.isLentToExpansion {
+            _ = pageView.updateGiftOrbits()
+            return
+        }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
         self.pageView?.relayout(transition: .immediate)
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS relayout ms=%.1f", (CACurrentMediaTime() - start) * 1000.0)
+        }
+        #endif
+    }
+
+    /// Whether this peer's kind shows gifts on orbits (its containers are made before an expansion lends the page).
+    var showsOrbitGifts: Bool {
+        guard let data = self.currentData else {
+            return false
+        }
+        return profileShowsGiftOrbits(kind: self.orbitGiftsKind(data: data))
     }
 
     private func updatePageComponent(transition: ComponentTransition = .immediate) {
@@ -910,13 +1010,68 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.isDisappearing = true
         self.dismissAllTooltips()
     }
 
     override public func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS willAppear t=%.3f", CACurrentMediaTime())
+        }
+        #endif
+        self.isDisappearing = false
         // The gifts' orbits move while the page is on screen (slice 8a).
         self.pageView?.setGiftOrbitsVisible(true)
+        // The gifts spring in with the push (`startOrbitIntro`); a chat-title expansion's loan, in this same turn, starts
+        // its own intro over it. Shown without animation, they are live at once; a later appearance finds them live.
+        if animated && !self.orbitIntro.hasLanded {
+            // The view is not laid out yet at its push's start: the layout's width, else the window's.
+            let width = self.currentlyAppliedLayout?.size.width ?? self.view.bounds.width
+            self.startOrbitIntro(open: .push(width: width > 1.0 ? width : mainWindowScreenBounds.width))
+        } else if !animated {
+            self.landOrbitIntro()
+        }
+    }
+
+    /// Each intro's start, so that the expansion's loan, replacing the push's intro, cancels its hand-off.
+    private var orbitIntroOpen = 0
+
+    /// The profile's open started: the gifts spring in with it, baked on the render server, and the live orbit takes over
+    /// as it looks landed (ProfileScreen/CLAUDE.md, "Gifts on open"). `viewDidAppear` lands them at
+    /// the latest.
+    func startOrbitIntro(open: ProfileGiftIntroTiming.Open) {
+        let now = CACurrentMediaTime()
+        let timing = ProfileGiftIntroTiming(openStart: now, open: open, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        let opening: ProfileOrbitIntro.Opening
+        switch open {
+        case .push:
+            opening = .push
+        case .expansion:
+            opening = .expansion
+        }
+        // Only the expansion's loan replaces a running push's intro; nothing restarts one (the final review's M4).
+        guard self.orbitIntro.start(opening, springStart: timing.springStart, isDisappearing: self.isDisappearing) else {
+            return
+        }
+        self.orbitIntroOpen += 1
+        let introOpen = self.orbitIntroOpen
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.0, timing.handOff - now), execute: { [weak self] in
+            guard let self, self.orbitIntroOpen == introOpen, !self.orbitIntro.hasLanded else {
+                return
+            }
+            // A swipe back holding the push: `viewDidAppear` lands it if the profile stays (the final review's M3).
+            if self.orbitIntro.landOnTimer(isDisappearing: self.isDisappearing) {
+                self.didLandOrbitIntro(relayout: true)
+            }
+        })
+        // The orbits view hears of it in the next turn, never in this one: the open's.
+        if !self.orbitGifts.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.updateGiftOrbits()
+            }
+        }
     }
 
     override public func viewDidDisappear(_ animated: Bool) {
@@ -949,6 +1104,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.refreshPersonalChannelsIfNeeded()
+        self.landOrbitIntro()
         DispatchQueue.main.async { [weak self] in
             self?.didAppear = true
         }

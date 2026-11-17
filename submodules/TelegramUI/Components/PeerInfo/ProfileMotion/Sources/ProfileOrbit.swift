@@ -276,7 +276,8 @@ public final class ProfileOrbit {
     static let tapDuration: Double = 0.5
 
     public private(set) var satellites: [ProfileOrbitSatellite] = []
-    private var crowd = 1.0
+    /// The drops' size for how many share the orbits (`profileOrbitCrowdScale`), eased towards it with the clock.
+    private(set) var crowd = 1.0
     private var groove = 0.0
     private var throb = 0.0
 
@@ -294,6 +295,42 @@ public final class ProfileOrbit {
         for s in self.satellites {
             s.presence = 1.0
         }
+    }
+
+    /// The arrival spring's stiffness and damping (mass 1): `ProfileOrbitPresenceSpring` is its closed form.
+    public static let presenceStiffness: Double = 160.0
+    public static let presenceDamping: Double = 9.5
+
+    /// Every present satellite's presence and its velocity: the hand-off from a spring baked on the render server
+    /// while the profile opened (ProfileScreen/CLAUDE.md, "Gifts on open").
+    public func setPresence(_ value: Double, velocity: Double) {
+        for s in self.satellites where !s.leaving {
+            s.presence = value
+            s.presenceVelocity = velocity
+        }
+    }
+
+    /// The crowd scale at once at its value for the present satellites: the open's bake steps with the time frozen, so
+    /// without it the baked drops kept 1.0 and shrank to their size after the hand-off.
+    public func settleCrowd() {
+        let members = self.satellites.filter { !$0.leaving }.count
+        self.crowd = Double(profileOrbitCrowdScale(count: max(members, 1)))
+    }
+
+    /// The open's hand-off to the live orbit: each satellite whose spring-in was baked takes the presence spring at its own
+    /// time into it (`springTimes`, by id), its exact value and velocity; any other (its gift known after the open) springs
+    /// in live from nothing. Returns the moments at the handed presence, for the hand-off's own frame.
+    public func handOff(springTimes: [String: Double], now: Double, pulse: ProfileOrbitPulse) -> [ProfileOrbitMoment] {
+        for s in self.satellites where !s.leaving {
+            if let t = springTimes[s.id] {
+                s.presence = ProfileOrbitPresenceSpring.value(at: t)
+                s.presenceVelocity = ProfileOrbitPresenceSpring.velocity(at: t)
+            } else {
+                s.presence = 0.0
+                s.presenceVelocity = 0.0
+            }
+        }
+        return self.step(dt: 0.0, now: now, pulse: pulse)
     }
 
     /// The gifts on the orbits, in order. Kept ids keep their place; new ones spring in where the prototype seats them
@@ -377,7 +414,7 @@ public final class ProfileOrbit {
             s.growVelocity += (200.0 * ((s.held ? 1.0 : 0.0) - s.grow) - (rm ? ProfileOrbit.damping(200.0) : 15.0) * s.growVelocity) * dt
             s.grow += s.growVelocity * dt
             // Arriving overshoots, leaving does not.
-            s.presenceVelocity += (160.0 * ((s.leaving ? 0.0 : 1.0) - s.presence) - (rm ? ProfileOrbit.damping(160.0) : (s.leaving ? 14.0 : 9.5)) * s.presenceVelocity) * dt
+            s.presenceVelocity += (ProfileOrbit.presenceStiffness * ((s.leaving ? 0.0 : 1.0) - s.presence) - (rm ? ProfileOrbit.damping(ProfileOrbit.presenceStiffness) : (s.leaving ? 14.0 : ProfileOrbit.presenceDamping)) * s.presenceVelocity) * dt
             s.presence += s.presenceVelocity * dt
             if s.leaving {
                 s.presence = max(s.presence, 0.0)

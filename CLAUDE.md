@@ -314,7 +314,8 @@ subsystem from elsewhere.
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
-  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`.
+  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
+  Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
 - **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
