@@ -111,6 +111,9 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
     /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
     public var profileV2: Bool
+    /// Debug Settings ▸ "Chat: voice dictation": a voice recording in the composer can turn into dictation (and then
+    /// Enhance), off by default (`ChatTextInputPanelDictation.isEnabled`).
+    public var chatDictation: Bool
     public var showCrashReportAlerts: Bool?
     public var useModernVideoMessagePipeline: Bool?
     public var videoMessageCameraMode: VideoMessageCameraMode
@@ -182,6 +185,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             chatCompanion: false,
             fakeWalletTransfers: false,
             profileV2: false,
+            chatDictation: false,
             useModernVideoMessagePipeline: nil,
             showCrashReportAlerts: nil
         )
@@ -253,6 +257,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         chatCompanion: Bool,
         fakeWalletTransfers: Bool,
         profileV2: Bool,
+        chatDictation: Bool,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
         showCrashReportAlerts: Bool? = nil
@@ -322,6 +327,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
         self.profileV2 = profileV2
+        self.chatDictation = chatDictation
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
         self.videoMessageCameraMode = videoMessageCameraMode
@@ -397,6 +403,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
         self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.chatDictation = try container.decodeIfPresent(Bool.self, forKey: "chatDictation") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
         self.videoMessageCameraMode = (try container.decodeIfPresent(String.self, forKey: "videoMessageCameraMode")).flatMap(VideoMessageCameraMode.init(rawValue:)) ?? .hdBilinear
@@ -470,6 +477,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
         try container.encode(self.profileV2, forKey: "profileV2")
+        try container.encode(self.chatDictation, forKey: "chatDictation")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")
         try container.encode(self.videoMessageCameraMode.rawValue, forKey: "videoMessageCameraMode")
