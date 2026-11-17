@@ -2035,11 +2035,11 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 let isBuyer = offer.flags.contains(.buyer)
                 let outcomeString: String?
                 if offer.flags.contains(.accepted) {
-                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Accepted(priceString, giftTitle).string
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Sold(giftTitle, priceString).string
                 } else if offer.flags.contains(.settled) {
                     outcomeString = nil
                 } else if offer.flags.contains(.declined) {
-                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Declined(priceString, giftTitle).string
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Declined
                 } else if offer.flags.contains(.cancelled) {
                     outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(priceString, giftTitle).string
                 } else if offer.flags.contains(.expired) {

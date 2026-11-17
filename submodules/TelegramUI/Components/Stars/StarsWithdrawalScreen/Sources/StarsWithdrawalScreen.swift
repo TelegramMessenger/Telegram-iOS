@@ -457,12 +457,24 @@ private final class SheetContent: CombinedComponent {
                     text: .plain(amountInfoString),
                     maximumNumberOfLines: 0
                 ))
-            case .starGiftResell where starGiftResellRequiresTon(component.mode):
-                // An on-chain listing: the resale commission does not apply to it, so there is no "you will receive"
-                // line; the price's approximate dollar value is shown inside the field.
-                amountFooter = nil
-                if let tonUsdRate = withdrawConfiguration.tonUsdRate, let value = state.amount?.value, value > 0 {
-                    amountLabel = "~\(formatTonUsdValue(value, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat))"
+            case let .starGiftResell(gift, _, _) where starGiftResellRequiresTon(component.mode):
+                // An on-chain listing: the resale commission does not apply to it, the seller receives the price. The
+                // lot's fee is charged on top, so the line names what buyers will pay. It keeps its height while the
+                // field is empty, so the sheet does not jump as a price is typed.
+                func buyersPayFooter(_ value: Int64) -> AnyComponent<Empty> {
+                    let payString = formatTonAmountText(starGiftOnchainSaleBuyerAmount(gift: gift, price: value), dateTimeFormat: environment.dateTimeFormat, formatString: presentationData.strings.Currency_Grams)
+                    return AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_BuyersWillPay(payString).string, attributes: amountMarkdownAttributes, textAlignment: .natural))),
+                        maximumNumberOfLines: 0
+                    ))
+                }
+                if let value = state.amount?.value, value > 0 {
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: buyersPayFooter(value), reserve: buyersPayFooter(value)))
+                    if let tonUsdRate = withdrawConfiguration.tonUsdRate {
+                        amountLabel = "~\(formatTonUsdValue(value, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat))"
+                    }
+                } else {
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString()))), reserve: buyersPayFooter(1_000_000_000)))
                 }
             case .starGiftResell:
                 let amountInfoString: NSAttributedString
@@ -2976,6 +2988,16 @@ private final class DurationMenuComponent: Component {
     public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+/// What a buyer's wallet sends for an on-chain lot listed at `price` (nanotons): the price plus the lot's fee
+/// (`fee_bps`, 200 when the server gave none), as the purchase confirmation charges it.
+private func starGiftOnchainSaleBuyerAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
+    let feeBps = Int64(max(0, gift.feeBps ?? 200))
+    let (product, overflow) = price.multipliedReportingOverflow(by: feeBps)
+    let fee = overflow ? (price / 10_000) * feeBps : product / 10_000
+    let (total, totalOverflow) = price.addingReportingOverflow(fee)
+    return totalOverflow ? Int64.max : total
 }
 
 /// A gift held on-chain (owned by a wallet address) is listed through Fragment, which sells for TON only.
