@@ -9179,7 +9179,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
     func transformEnqueueMessages(_ messages: [EnqueueMessage], silentPosting: Bool, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false) -> [EnqueueMessage] {
         var defaultThreadId: Int64?
-        var defaultReplyThreadId: Int64?
+        var defaultSubChatThreadId: Int64?
         var defaultReplyMessageSubject: EngineMessageReplySubject?
         switch self.chatLocation {
         case .peer:
@@ -9189,7 +9189,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         case let .replyThread(replyThreadMessage):
             let isMonoforum = (self.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel)?.isMonoForum ?? false
             let defaults = chatReplyThreadSendDefaults(replyThreadMessage: replyThreadMessage, isMonoforum: isMonoforum, accountPeerId: self.context.account.peerId)
-            defaultReplyThreadId = defaults.threadId
+            defaultSubChatThreadId = defaults.threadId
             if let replyToMessageId = defaults.replyToMessageId {
                 defaultReplyMessageSubject = EngineMessageReplySubject(messageId: replyToMessageId, quote: nil, innerSubject: nil)
             }
@@ -9230,10 +9230,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             }
             
-            if let defaultReplyThreadId {
+            if let defaultSubChatThreadId {
                 switch message {
                 case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets):
-                    message = .message(text: text, attributes: attributes, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId ?? defaultReplyThreadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
+                    message = .message(text: text, attributes: attributes, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId ?? defaultSubChatThreadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
                 case .forward:
                     break
                 }

@@ -29,6 +29,13 @@ final class ChatReplyThreadSendDefaultsTests: XCTestCase {
         XCTAssertEqual(defaults, ChatReplyThreadSendDefaults(threadId: dmUserId.toInt64(), replyToMessageId: nil))
     }
 
+    // Before the chat's peer has loaded the location's flag decides alone.
+    func testMonoforumThreadFlagDecidesBeforeThePeerHasLoaded() {
+        let thread = makeThread(peerId: monoforumId, threadId: dmUserId.toInt64(), isForumPost: true, isMonoforumPost: true)
+        let defaults = chatReplyThreadSendDefaults(replyThreadMessage: thread, isMonoforum: false, accountPeerId: accountPeerId)
+        XCTAssertEqual(defaults, ChatReplyThreadSendDefaults(threadId: dmUserId.toInt64(), replyToMessageId: nil))
+    }
+
     // A forum topic is unchanged: its messages reply to the topic's root message, which places them in the topic.
     func testForumTopicRepliesToItsRootMessage() {
         let thread = makeThread(peerId: forumId, threadId: 42, isForumPost: true, isMonoforumPost: false)

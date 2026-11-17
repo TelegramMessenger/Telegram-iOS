@@ -1,6 +1,5 @@
 import Foundation
 import TelegramCore
-import AccountContext
 
 // What a message sent in a reply thread falls back to when it names no thread of its own (`threadId`) or no reply.
 public struct ChatReplyThreadSendDefaults: Equatable {
@@ -13,7 +12,6 @@ public struct ChatReplyThreadSendDefaults: Equatable {
     }
 }
 
-//
 // A forum topic or a comment thread is a root message: a message replies to it unless it replies to something else,
 // which places it in the thread. A Saved Messages sub-chat and a channel's Direct Messages sub-chat (a monoforum's) are
 // keyed by a peer id instead, so a message names the thread and replies to nothing: `effectiveMessageId` would clamp
