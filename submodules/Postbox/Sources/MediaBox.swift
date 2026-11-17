@@ -48,16 +48,21 @@ public struct ResourceStorePaths {
 }
 
 public struct MediaResourceData: Equatable {
-    public let path: String
+    public let storagePath: String
     public let offset: Int64
     public let size: Int64
     public let complete: Bool
     
     public init(path: String, offset: Int64, size: Int64, complete: Bool) {
-        self.path = path
+        self.storagePath = path
         self.offset = offset
         self.size = size
         self.complete = complete
+    }
+
+    @available(macOS, deprecated, message: "The file may be encrypted: use read(), reader(), lease(fileName:) or export(to:), or storagePath for file management")
+    public var path: String {
+        return self.storagePath
     }
 }
 
@@ -155,10 +160,10 @@ public final class MediaBox {
     
     private var statusContexts: [MediaResourceId: ResourceStatusContext] = [:]
     private var cachedRepresentationContexts: [CachedMediaResourceRepresentationKey: CachedMediaResourceRepresentationContext] = [:]
-    private let resourceStorageAccess = MediaBoxResourceAccess()
+    let resourceStorageAccess = MediaBoxResourceAccess()
     private let purgeJournal: MediaBoxPurgeJournal
     
-    private var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
+    var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
     public let encryption: MediaBoxEncryption
     private var keepResourceContexts: [MediaResourceId: MediaBoxKeepResourceContext] = [:]
     
@@ -195,6 +200,7 @@ public final class MediaBox {
         self.basePath = basePath
         self.isMainProcess = isMainProcess
         self.encryption = MediaBoxEncryption(configuredMarkerPath: basePath + "/" + MediaBoxEncryption.configuredMarkerName)
+        MediaBoxEncryptionRegistry.register(basePath: basePath, encryption: self.encryption)
         self.purgeJournal = MediaBoxPurgeJournal(directory: basePath + "/.purge-journal")
         
         self.storageBox = StorageBox(logger: StorageBox.Logger(impl: { string in
@@ -226,6 +232,60 @@ public final class MediaBox {
         }
     }
     
+    public static var encryptsNewMediaByDefault: Bool = false
+
+    public func protect(directory: String) {
+        MediaBoxEncryptionRegistry.register(basePath: directory, encryption: self.encryption)
+    }
+
+    func hasKeepResourceContext(_ id: MediaResourceId) -> Bool {
+        return self.keepResourceContexts[id] != nil
+    }
+
+    func hasOpenRepresentationContext(resourceId: String) -> Bool {
+        return self.cachedRepresentationContexts.keys.contains(where: { ($0.resourceId ?? $0.representation) == resourceId })
+    }
+
+    public static var migrationDelay: Double = 60.0
+
+    static func recordedEncryptionKeyId(markerPath: String) -> UInt32? {
+        guard let data = FileManager.default.contents(atPath: markerPath), data.count == 4 else {
+            return nil
+        }
+        let bytes = [UInt8](data)
+        return UInt32(bytes[0]) | (UInt32(bytes[1]) << 8) | (UInt32(bytes[2]) << 16) | (UInt32(bytes[3]) << 24)
+    }
+
+    public func configureEncryption(key: MediaBoxEncryptionKey) {
+        let markerPath = self.basePath + "/" + MediaBoxEncryption.configuredMarkerName
+        let recordedKeyId = MediaBox.recordedEncryptionKeyId(markerPath: markerPath)
+        self.encryption.keyProvider = {
+            return key
+        }
+        self.encryption.encryptsWrites = MediaBox.encryptsNewMediaByDefault
+        var replacedKey = false
+        if self.isMainProcess && recordedKeyId != key.id {
+            replacedKey = recordedKeyId != nil
+            let id = key.id
+            let _ = try? Data([UInt8(id & 0xff), UInt8((id >> 8) & 0xff), UInt8((id >> 16) & 0xff), UInt8((id >> 24) & 0xff)]).write(to: URL(fileURLWithPath: markerPath), options: [.atomic])
+        }
+        if self.isMainProcess && MediaBox.encryptsNewMediaByDefault {
+            let basePath = self.basePath
+            if replacedKey {
+                postboxLog("MediaBoxEncryption: \(basePath) has a new key, files sealed with the previous one are removed")
+            }
+            Queue.concurrentBackgroundQueue().after(replacedKey ? 0.0 : MediaBox.migrationDelay, { [weak self] in
+                self?.migrateExistingFilesToEncryption(completion: { result in
+                    postboxLog("MediaBoxEncryption: migration of \(basePath): encrypted \(result.encrypted), already \(result.alreadyEncrypted), deferred \(result.deferred), failed \(result.failed), stale partials removed \(result.removedStalePartials), unreadable removed \(result.removedUnreadable)")
+                })
+            })
+        }
+    }
+
+    public var isEncryptionConfigured: Bool {
+        return self.encryption.isConfigured
+    }
+
     public var encryptionKeyProvider: (() -> MediaBoxEncryptionKey?)? {
         get {
             return self.encryption.keyProvider
@@ -249,7 +309,7 @@ public final class MediaBox {
     }
     
     public func readContent(_ data: MediaResourceData) -> Data? {
-        guard case let .reader(reader) = self.encryption.openReader(path: data.path) else {
+        guard case let .reader(reader) = self.encryption.openReader(path: data.storagePath) else {
             return nil
         }
         if data.offset == 0 && data.size == reader.contentSize {
@@ -343,7 +403,12 @@ public final class MediaBox {
         return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(fileNameForId(id))_partial:\(representationId)", complete: "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)")
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationPathForId(_ id: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration) -> String {
+        return self.cachedRepresentationStoragePathForId(id, representationId: representationId, keepDuration: keepDuration)
+    }
+
+    public func cachedRepresentationStoragePathForId(_ id: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration) -> String {
         let cacheString: String
         switch keepDuration {
             case .general:
@@ -354,7 +419,12 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationCompletePath(_ id: MediaResourceId, representation: CachedMediaResourceRepresentation) -> String {
+        return self.cachedRepresentationStoragePath(id, representation: representation)
+    }
+
+    public func cachedRepresentationStoragePath(_ id: MediaResourceId, representation: CachedMediaResourceRepresentation) -> String {
         let cacheString: String
         switch representation.keepDuration {
         case .general:
@@ -365,7 +435,12 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representation.uniqueId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationCompletePath(_ id: MediaResourceId, keepDuration: CachedMediaRepresentationKeepDuration, representationId: String) -> String {
+        return self.cachedRepresentationStoragePath(id, keepDuration: keepDuration, representationId: representationId)
+    }
+
+    public func cachedRepresentationStoragePath(_ id: MediaResourceId, keepDuration: CachedMediaRepresentationKeepDuration, representationId: String) -> String {
         let cacheString: String
         switch keepDuration {
         case .general:
@@ -376,7 +451,12 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func shortLivedResourceCachePathPrefix(_ id: MediaResourceId) -> String {
+        return self.shortLivedResourceCacheStoragePathPrefix(id)
+    }
+
+    public func shortLivedResourceCacheStoragePathPrefix(_ id: MediaResourceId) -> String {
         let cacheString = "short-cache"
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id))"
     }
@@ -796,16 +876,31 @@ public final class MediaBox {
         }
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func resourcePath(_ resource: MediaResource) -> String {
+        return self.resourceStoragePath(resource)
+    }
+
+    public func resourceStoragePath(_ resource: MediaResource) -> String {
         let paths = self.storePathsForId(resource.id)
         return paths.complete
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(_ resource: MediaResource, pathExtension: String? = nil) -> String? {
-        return self.completedResourcePath(id: resource.id, pathExtension: pathExtension)
+        return self.completedResourceStoragePath(resource, pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(_ resource: MediaResource, pathExtension: String? = nil) -> String? {
+        return self.completedResourceStoragePath(id: resource.id, pathExtension: pathExtension)
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(id: MediaResourceId, pathExtension: String? = nil) -> String? {
+        return self.completedResourceStoragePath(id: id, pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(id: MediaResourceId, pathExtension: String? = nil) -> String? {
         let paths = self.storePathsForId(id)
         if let _ = fileSize(paths.complete) {
             self.timeBasedCleanup.touch(paths: [
@@ -1049,6 +1144,47 @@ public final class MediaBox {
         }
     }
     
+    public func internal_readResourceData(id: MediaResourceId, size: Int64, in range: Range<Int64>, into buffer: UnsafeMutableRawPointer, maxCount: Int) -> Int? {
+        if maxCount <= 0 {
+            return 0
+        }
+        let paths = self.storePathsForId(id)
+        
+        self.timeBasedCleanup.touch(paths: [
+            paths.complete
+        ])
+        
+        switch self.encryption.openReader(path: paths.complete) {
+        case let .reader(reader):
+            let completeSize = reader.contentSize
+            let clippedLowerBound = min(completeSize, max(0, range.lowerBound))
+            let clippedUpperBound = min(completeSize, max(0, range.upperBound))
+            if clippedLowerBound < clippedUpperBound && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
+                let count = Int(min(Int64(maxCount), clippedUpperBound - clippedLowerBound))
+                let result = reader.read(buffer, count: count, at: clippedLowerBound)
+                return result >= 0 ? result : nil
+            } else {
+                return nil
+            }
+        case .unavailable:
+            return nil
+        case .missing:
+            let tempManager = MediaBoxFileManager(queue: nil)
+            guard let fileMap = try? MediaBoxFileMap.read(manager: tempManager, path: paths.partial + ".meta"), let clippedRange = fileMap.contains(range) else {
+                return nil
+            }
+            guard case let .reader(reader) = self.encryption.openReader(path: paths.partial) else {
+                return nil
+            }
+            let count = Int(min(Int64(maxCount), clippedRange.upperBound - clippedRange.lowerBound))
+            if count <= 0 {
+                return nil
+            }
+            let result = reader.read(buffer, count: count, at: clippedRange.lowerBound)
+            return result >= 0 ? result : nil
+        }
+    }
+    
     public func internal_resourceDataIsCached(id: MediaResourceId, size: Int64, in range: Range<Int64>) -> Bool {
         let paths = self.storePathsForId(id)
         
@@ -1135,7 +1271,7 @@ public final class MediaBox {
                 
                 let dataDisposable = fileContext.data(range: range, incremental: false, waitUntilAfterInitialFetch: false, next: { result in
                     if !isEncryptionConfigured {
-                        if let file = ManagedFile(queue: self.dataQueue, path: result.path, mode: .read), let fileSize = file.getSize() {
+                        if let file = ManagedFile(queue: self.dataQueue, path: result.storagePath, mode: .read), let fileSize = file.getSize() {
                             if result.complete {
                                 let clippedLowerBound = min(result.offset, fileSize)
                                 let clippedUpperBound = min(result.offset + result.size, fileSize)
@@ -1170,7 +1306,7 @@ public final class MediaBox {
                                     subscriber.putNext((Data(), false))
                             }
                         }
-                    } else if case let .reader(file) = self.encryption.openReader(path: result.path) {
+                    } else if case let .reader(file) = self.encryption.openReader(path: result.storagePath) {
                         let fileSize = file.contentSize
                         if result.complete {
                             let clippedLowerBound = min(result.offset, fileSize)
@@ -1514,10 +1650,10 @@ public final class MediaBox {
                         let index = context.dataSubscribers.add(CachedMediaResourceRepresentationSubscriber(update: { data in
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
-                                    let symlinkPath = data.path + ".\(pathExtension)"
+                                    let symlinkPath = data.storagePath + ".\(pathExtension)"
                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
-                                            let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
+                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
                                         }
                                     }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
@@ -1713,10 +1849,10 @@ public final class MediaBox {
                         let index = context.dataSubscribers.add(CachedMediaResourceRepresentationSubscriber(update: { data in
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
-                                    let symlinkPath = data.path + ".\(pathExtension)"
+                                    let symlinkPath = data.storagePath + ".\(pathExtension)"
                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
-                                            let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
+                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
                                         }
                                     }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))

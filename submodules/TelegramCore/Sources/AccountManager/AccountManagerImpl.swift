@@ -117,6 +117,30 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         return (parameters, parameters, removeDatabaseOnError && ownsDatabases)
     }
     
+    func mediaEncryptionKey(canCreate: Bool) -> MediaBoxEncryptionKey? {
+        if let key = self.legacyMetadataTable.getMediaEncryptionKey() {
+            return key
+        }
+        if !canCreate || !MediaBox.encryptsNewMediaByDefault {
+            return nil
+        }
+        var keyBytes = Data(count: 32)
+        keyBytes.withUnsafeMutableBytes { bytes -> Void in
+            arc4random_buf(bytes.baseAddress!, 32)
+        }
+        guard let key = MediaBoxEncryptionKey(id: max(1, arc4random()), key: keyBytes) else {
+            return nil
+        }
+        self.valueBox.begin()
+        self.legacyMetadataTable.setMediaEncryptionKey(key)
+        self.valueBox.commit()
+        guard let stored = self.legacyMetadataTable.getMediaEncryptionKey(), stored == key else {
+            postboxLog("AccountManager: the media encryption key did not persist")
+            return nil
+        }
+        return stored
+    }
+
     fileprivate init?(queue: Queue, basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, temporarySessionId: Int64, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil, failGracefully: Bool = false) {
         let startTime = CFAbsoluteTimeGetCurrent()
         
@@ -754,18 +778,27 @@ public final class AccountManager<Types: AccountManagerTypes> {
         arc4random_buf(&temporarySessionId, 8)
         self.temporarySessionId = temporarySessionId
         let queue = self.queue
+        let mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: removeDatabaseOnError)
+        self.mediaBox = mediaBox
+        let canCreateMediaKey = !isReadOnly && !isTemporary && encryptionParameters != nil
         self.impl = QueueLocalObject(queue: queue, generate: {
             if let value = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters) {
+                if let key = value.mediaEncryptionKey(canCreate: canCreateMediaKey) {
+                    mediaBox.configureEncryption(key: key)
+                }
                 return value
             } else {
                 postboxLogSync()
                 preconditionFailure()
             }
         })
-        self.mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: removeDatabaseOnError)
+        if MediaBox.encryptsNewMediaByDefault {
+            queue.sync {
+            }
+        }
     }
     
-    private init(basePath: String, queue: Queue, temporarySessionId: Int64, removeDatabaseOnError: Bool, impl: AccountManagerImpl<Types>) {
+    private init(basePath: String, queue: Queue, temporarySessionId: Int64, removeDatabaseOnError: Bool, impl: AccountManagerImpl<Types>, mediaEncryptionKey: MediaBoxEncryptionKey?) {
         self.queue = queue
         self.basePath = basePath
         self.temporarySessionId = temporarySessionId
@@ -773,6 +806,9 @@ public final class AccountManager<Types: AccountManagerTypes> {
             return impl
         })
         self.mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: removeDatabaseOnError)
+        if let mediaEncryptionKey = mediaEncryptionKey {
+            self.mediaBox.configureEncryption(key: mediaEncryptionKey)
+        }
     }
     
     public static func openReadOnly(basePath: String, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) -> AccountManager<Types>? {
@@ -780,14 +816,16 @@ public final class AccountManager<Types: AccountManagerTypes> {
         var temporarySessionId: Int64 = 0
         arc4random_buf(&temporarySessionId, 8)
         var impl: AccountManagerImpl<Types>?
+        var mediaEncryptionKey: MediaBoxEncryptionKey?
         queue.sync {
             impl = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: false, isReadOnly: true, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters, failGracefully: true)
+            mediaEncryptionKey = impl?.mediaEncryptionKey(canCreate: false)
         }
         guard let impl = impl else {
             postboxLog("AccountManager: the read-only account manager at \(basePath) is unavailable")
             return nil
         }
-        return AccountManager<Types>(basePath: basePath, queue: queue, temporarySessionId: temporarySessionId, removeDatabaseOnError: removeDatabaseOnError, impl: impl)
+        return AccountManager<Types>(basePath: basePath, queue: queue, temporarySessionId: temporarySessionId, removeDatabaseOnError: removeDatabaseOnError, impl: impl, mediaEncryptionKey: mediaEncryptionKey)
     }
     
     public func transaction<T>(ignoreDisabled: Bool = false, _ f: @escaping (AccountManagerModifier<Types>) -> T) -> Signal<T, NoError> {

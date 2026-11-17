@@ -168,7 +168,12 @@ final class RustEngineRuntime: NSObject, MTNetworkAvailabilityDelegate {
             rustEngineImportantLog("[MTProtoRust] unsupported engine ABI version \(abiVersion)")
             return
         }
-        self.engine = mt_engine_create(0, Unmanaged.passUnretained(self).toOpaque(), rustEngineEventCallback, rustEngineLogCallback)
+        #if os(macOS)
+        let workerThreads: UInt32 = 2
+        #else
+        let workerThreads: UInt32 = 0
+        #endif
+        self.engine = mt_engine_create(workerThreads, Unmanaged.passUnretained(self).toOpaque(), rustEngineEventCallback, rustEngineLogCallback)
     }
 
     private func start() {

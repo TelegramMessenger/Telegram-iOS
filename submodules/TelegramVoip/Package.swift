@@ -18,9 +18,8 @@ let package = Package(
         .package(name: "TgVoipWebrtc", path: "../../../tgcalls"),
         .package(name: "HLSPlayback", path: "../../../../packages/HLSPlayback"),
         .package(name: "BroadcastPlayback", path: "../../../../packages/BroadcastPlayback"),
-        .package(name: "SSignalKit", path: "../SSignalKit"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
         .package(name: "FFMpegBinding", path: "../FFMpegBinding"),
-        .package(name: "TelegramCore", path: "../TelegramCore")
 
     ],
     targets: [
@@ -32,9 +31,8 @@ let package = Package(
                 .product(name: "TgVoipWebrtc", package: "TgVoipWebrtc", condition: nil),
                 .product(name: "HLSPlayback", package: "HLSPlayback"),
                 .product(name: "BroadcastPlayback", package: "BroadcastPlayback"),
-                .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
+                .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "FFMpegBinding", package: "FFMpegBinding", condition: nil),
-                .product(name: "TelegramCore", package: "TelegramCore", condition: nil),
             ],
             path: "Sources",
             exclude: [

@@ -172,9 +172,9 @@ func managedAutoexpireStoryOperations(network: Network, postbox: Postbox) -> Sig
             |> suspendAwareDelay(delay, queue: Queue.concurrentDefaultQueue())
             |> then(postbox.transaction { transaction -> Void in
                 var idsByPeerId: [PeerId: [Int32]] = [:]
-                let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970 + timeOffset)
+                let belowTimestamp = Int32(clamping: Int64(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970 + timeOffset) + 3)
                 
-                for id in transaction.getExpiredStoryIds(belowTimestamp: timestamp + 3) {
+                for id in transaction.getExpiredStoryIds(belowTimestamp: belowTimestamp) {
                     if idsByPeerId[id.peerId] == nil {
                         idsByPeerId[id.peerId] = [id.id]
                     } else {
