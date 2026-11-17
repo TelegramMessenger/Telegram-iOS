@@ -969,7 +969,7 @@ private final class StoryContainerScreenComponent: Component {
         }
         
         @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
-            guard case .recognized = recognizer.state, !self.isAnimatingOut else {
+            guard case .recognized = recognizer.state, !(self.isAnimatingOut && recognizer.view === self.sideStripView) else {
                 return
             }
             let location = recognizer.location(in: recognizer.view)
