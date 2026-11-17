@@ -1039,8 +1039,8 @@ class MTTypesetter {
     }
     
     /// The most extenders a delimiter or radical is built of; a taller one stops short of its content (Telegram change,
-    /// `VENDOR.md`). At 19 pt that is ~17,800 pt of parentheses, an image of over 8 Mpx at 3x from 52 pt wide, which the
-    /// app does not draw anyway; a stack of delimiters each building tens of thousands took seconds.
+    /// `VENDOR.md`). At 19 pt that is ~17,800 pt of parentheses, over 4 times the tallest formula the app draws
+    /// (`instantPageMathMaxHeight`); a stack of delimiters each building tens of thousands took seconds.
     static let maxExtenders = 1 << 12
 
     func constructGlyphWithParts(_ parts:[GlyphPart], glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) {
@@ -1574,7 +1574,7 @@ class MTTypesetter {
     /// Not onto an accent: its nucleus is its accent character, but no character (TeX's rule 12 is for one), and its
     /// own content was typeset again with it, so moving the scripts down a chain of accents typeset the chain again at
     /// every level, after the first pass had changed it in place: `\hat{\hat{ab}}^2` drew abb, and 21 accents around
-    /// 16 KB took 6.7 s (Telegram change, `VENDOR.md`).
+    /// 16 KB took 6.6 s (Telegram change, `VENDOR.md`).
     func movesScriptsToAccentee(_ accent: MTAccent) -> Bool {
         guard self.isSingleCharAccentee(accent), accent.subScript != nil || accent.superScript != nil else {
             return false

@@ -58,8 +58,8 @@ a size taken from the input should be checked for being quadratic (changes 6 and
    reached the height: quadratic in the height, so a `pmatrix` of 8,000 empty rows (16 KB) took 201 s (debug). Whether
    a count fits only changes from no to yes from 2 extenders on (while connectors are no longer than advances), so the
    counts below 2 are tried in turn and the rest by doubling and bisection: the count, and so the glyphs, are the ones
-   counting found (display trees compared). At most 4,096 are used (~17,800 pt of parentheses at 19 pt, beyond the
-   app's pixel limit at 3x from 52 pt wide): 62 parentheses around such a matrix still took 6.6 s in a release build
+   counting found (display trees compared). At most 4,096 are used (~17,800 pt of parentheses at 19 pt, over 4 times
+   the tallest formula the app draws, 4096 pt): 62 parentheses around such a matrix still took 6.6 s in a release build
    with 65,536, and counting up looped forever on a height no count reaches.
 9. **An accent's scripts do not move onto an accent** (`MTTypesetter.movesScriptsToAccentee`, used where
    `makeAccent` checked `isSingleCharAccentee` and scripts). The scripts of an accent over a single character move
@@ -90,7 +90,9 @@ and 65 levels of braces, `\sqrt`, `\left`, and of `\frac` and scripts at two lev
 typesets with the app's font (`//submodules/TelegramUI:MathFontResources`): the deepest accepted formulas render from a
 512 KiB thread through the render stack and use less than half of it, `\left` draws its content once and nests in
 linear time. `InstantPageMathRenderingTests` renders through `instantPageMathAttachment` with that font installed in
-`MTFontManager` (change 5's inputs, the pixel limit, and hang guards for changes 6, 8 and 9 and the longest `\text`).
-`InstantPageMathTypesettingTests` also pins change 9's drawn text, `InstantPageMathRenderingTests` changes 10 to 12. `InstantPageMath.swift` also refuses, before
+`MTFontManager` (change 5's inputs, change 7's pixel and height limits, and hang guards for changes 6, 8, 9 and 12 and the longest
+`\text`).
+`InstantPageMathTypesettingTests` also pins change 9's drawn text, `InstantPageMathRenderingTests` changes 10 and 11, and that change 12's cache returns the font's glyphs and is shared
+by copies (its speed only through the hang guard, which passes without it too). `InstantPageMath.swift` also refuses, before
 SwiftMath sees it, a source over 16 Ki UTF-16 units or with a cluster of more than 32 scalars
 (`InstantPageMathSourceGuardTests`).

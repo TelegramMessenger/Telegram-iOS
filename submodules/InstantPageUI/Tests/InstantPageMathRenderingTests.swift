@@ -93,7 +93,7 @@ final class InstantPageMathRenderingTests: XCTestCase {
     /// An accent over one character with scripts typesets its content again: once per level of a chain of accents.
     func testAccentChainRendersQuickly() {
         self.assertRendersQuickly(String(repeating: "\\hat", count: 62) + "{" + String(repeating: "a", count: 15500) + "}^2", "62 hats around 15500 letters")
-        // Content that does not fuse into one atom: every pass typesets all of it (6.7 s in a release build).
+        // Content that does not fuse into one atom: every pass typesets all of it (6.6 s in a release build).
         self.assertRendersQuickly(String(repeating: "\\hat\\mathrm{", count: 21) + String(repeating: "a+", count: 8000) + String(repeating: "}", count: 21) + "^2", "21 hats around 8000 terms")
         self.assertRendersQuickly(String(repeating: "\\hat ", count: 62) + "{" + String(repeating: "a+", count: 8000) + "}^2", "62 hats around 8000 terms")
     }
