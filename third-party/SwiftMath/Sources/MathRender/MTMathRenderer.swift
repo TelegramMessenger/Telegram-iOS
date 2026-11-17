@@ -25,10 +25,10 @@ public struct MTMathRenderedFormula {
 }
 
 public enum MTMathRenderer {
-    /// `maxPixelCount` refuses (returns nil for) a formula whose image would have more pixels: the size of a formula is
-    /// bounded by nothing else, a wide matrix or a long `\text` made images of hundreds of MB (Telegram change,
-    /// `VENDOR.md`; iOS only).
-    public static func render(latex: String, fontSize: CGFloat, textColor: MTColor, mode: MTMathUILabelMode = .display, maxPixelCount: CGFloat = .infinity) -> MTMathRenderedFormula? {
+    /// `maxPixelCount` refuses (returns nil for) a formula whose image would have more pixels, and `maxHeight` one taller
+    /// in points: the size of a formula is bounded by nothing else, a wide matrix or a long `\text` made images of
+    /// hundreds of MB (Telegram change, `VENDOR.md`; iOS only).
+    public static func render(latex: String, fontSize: CGFloat, textColor: MTColor, mode: MTMathUILabelMode = .display, maxPixelCount: CGFloat = .infinity, maxHeight: CGFloat = .infinity) -> MTMathRenderedFormula? {
         guard let font = MTFontManager.fontManager.defaultFont?.copy(withSize: fontSize) else {
             return nil
         }
@@ -60,7 +60,7 @@ public enum MTMathRenderer {
         #if os(iOS) || os(visionOS)
         let renderer = UIGraphicsImageRenderer(size: size)
         let scale = (renderer.format as? UIGraphicsImageRendererFormat)?.scale ?? 1.0
-        if size.width * size.height * scale * scale > maxPixelCount {
+        if size.width * size.height * scale * scale > maxPixelCount || size.height > maxHeight {
             return nil
         }
         let image = renderer.image { rendererContext in

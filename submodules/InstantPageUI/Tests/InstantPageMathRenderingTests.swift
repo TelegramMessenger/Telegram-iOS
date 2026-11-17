@@ -94,11 +94,11 @@ final class InstantPageMathRenderingTests: XCTestCase {
     func testAccentChainRendersQuickly() {
         self.assertRendersQuickly(String(repeating: "\\hat", count: 62) + "{" + String(repeating: "a", count: 15500) + "}^2", "62 hats around 15500 letters")
         // Content that does not fuse into one atom: every pass typesets all of it (6.7 s in a release build).
-        self.assertRendersQuickly(String(repeating: "\\hat\\mathrm{", count: 21) + String(repeating: "a+", count: 8100) + String(repeating: "}", count: 21) + "^2", "21 hats around 8100 terms")
+        self.assertRendersQuickly(String(repeating: "\\hat\\mathrm{", count: 21) + String(repeating: "a+", count: 8000) + String(repeating: "}", count: 21) + "^2", "21 hats around 8000 terms")
         self.assertRendersQuickly(String(repeating: "\\hat ", count: 62) + "{" + String(repeating: "a+", count: 8000) + "}^2", "62 hats around 8000 terms")
     }
 
-    /// The longest `\text` measures every character on its own: linear, but the heaviest such formula.
+    /// The longest `\text` measures every character on its own.
     func testLongestTextRendersQuickly() {
         self.assertRendersQuickly("\\text{" + String(repeating: "m", count: 16000) + "}", "16000-character text")
     }
@@ -128,5 +128,29 @@ final class InstantPageMathRenderingTests: XCTestCase {
         XCTAssertNil(self.attachment(String(repeating: "\\\\", count: 8000)))
         let rows = (0 ..< 100).map { "x_{\($0)}" }.joined(separator: " \\\\ ")
         XCTAssertNotNil(self.attachment("\\begin{pmatrix} " + rows + " \\end{pmatrix}"))
+    }
+
+    /// Every delimiter looks glyphs up by name, which is slow in the font: 16 KB of them took 2 s in a release build,
+    /// 0.9 s after the other changes, before the lookups were cached.
+    func testManyDelimitersRenderQuickly() {
+        self.assertRendersQuickly(String(repeating: "\\ket\\bra\\ket x", count: 1170), "1170 ket-bra-kets")
+        self.assertRendersQuickly(String(repeating: "\\bra{}", count: 2730), "2730 bras")
+        self.assertRendersQuickly(String(repeating: "\\Bigg|", count: 2730), "2730 big bars")
+    }
+
+    /// The glyph-name cache returns what the font does, for a font and its copies.
+    func testGlyphLookupsByNameAreCachedFaithfully() {
+        guard let font = instantPageMathTestFont(size: 20.0) else {
+            XCTFail("latinmodern-math is not in the test bundle")
+            return
+        }
+        let copy = font.copy(withSize: 13.0)
+        XCTAssertTrue(copy.glyphNameCache === font.glyphNameCache)
+        for name in ["parenleft", "parenleft.v1", "parenleft.ex", "bracketright.v3", "radical", "braceleft.mid", "uni27E9", "nonexistent-glyph-name"] {
+            let expected = font.defaultCGFont.getGlyphWithGlyphName(name: name as CFString)
+            XCTAssertEqual(font.get(glyphWithName: name), expected, name)
+            XCTAssertEqual(copy.get(glyphWithName: name), expected, name)
+            XCTAssertEqual(font.get(glyphWithName: name), expected, name)
+        }
     }
 }

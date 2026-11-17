@@ -149,7 +149,7 @@ final class InstantPageMathParsingTests: XCTestCase {
         let cluster = self.longCluster(marks: 4679)
         for style: MTFontStyle in [.defaultStyle, .roman, .bold, .italic, .boldItalic, .caligraphic, .typewriter, .sansSerif, .fraktur, .blackboard] {
             XCTAssertEqual(changeFont("A\u{E01EF}", fontStyle: style), "A\u{E01EF}")
-            XCTAssertEqual(changeFont("x" + cluster, fontStyle: .roman), "x" + cluster)
+            XCTAssertEqual(changeFont("x" + cluster, fontStyle: style), changeFont("x", fontStyle: style) + cluster)
         }
     }
 }

@@ -50,9 +50,9 @@ a size taken from the input should be checked for being quadratic (changes 6 and
 6. **A radical's degree is not finalized again** (`MTAtomTokenizer.tokenizeRadical`). The radical's own `finalized`
    finalized it, and finalizing copies the whole subtree, so a chain of 64 degrees around 15,000 characters took 8.5 s
    (debug) and as many copies of the content. Finalizing a finalized list changes nothing (display trees compared).
-7. **`MTMathRenderer.render(…, maxPixelCount:)`** (iOS) returns nil for a formula whose image would have more
-   pixels. Nothing else bounds its size: within 16 Ki characters, a `\text` or a matrix can be wide and tall enough
-   for an image of hundreds of MB.
+7. **`MTMathRenderer.render(…, maxPixelCount:, maxHeight:)`** (iOS) returns nil, before drawing, for a formula whose
+   image would have more pixels or more points of height. Nothing else bounds its size: within 16 Ki characters, a
+   `\text` or a matrix can be wide and tall enough for an image of hundreds of MB, and a narrow one ~233,000 pt tall.
 8. **A delimiter's extender count is searched for, up to `maxExtenders`** (`MTTypesetter.constructGlyphWithParts`, the
    assembly itself now `assembleGlyphWithParts`). It built the whole assembly for 0, 1, 2, … extenders until one
    reached the height: quadratic in the height, so a `pmatrix` of 8,000 empty rows (16 KB) took 201 s (debug). Whether
@@ -66,7 +66,7 @@ a size taken from the input should be checked for being quadratic (changes 6 and
    onto the character, which is typeset again with them. An accent nested in an accent passed for a single character
    (its nucleus is its accent character), so the scripts moved down the chain and every level typeset all of it
    again, after the first pass had changed it in place: `\hat{\hat{ab}}^2` drew abb, and 21 accents around 16 KB
-   took 6.7 s in a release build. Now the outer accent keeps them, as TeX does (its rule 12 is for a character); the
+   took 6.6 s in a release build. Now the outer accent keeps them, as TeX does (its rule 12 is for a character); the
    only display that changes is such an accent with scripts, whose script is drawn at the same place (display trees
    compared).
 10. **A table adds every row its count skipped** (`MTMathListBuilder.buildTable`). A `\\` read inside a group or
@@ -76,6 +76,9 @@ a size taken from the input should be checked for being quadratic (changes 6 and
     count moved by one is built as before.
 11. **No assert on a `}` while another stop character is pending** (`MTMathListBuilder.buildInternal`): `\sqrt[}]{x}`
     stopped debug builds, while release builds report the mismatched brace it is.
+12. **Glyphs looked up by name are cached** (`MTGlyphNameCache`, in `MTFont.get(glyphWithName:)`, shared by a font's
+    copies, locked since copies render on several threads). `CGFont`'s lookup by name is slow and every delimiter
+    makes several: 16 KB of `\ket\bra\ket x` took 2 s in a release build (0.9 s after the changes above).
 
 Grammar fuzzing (about 330,000 generated formulas and 400,000 mutations of them, parsed, typeset and drawn in `-Osize`
 and `-Onone` builds of these sources) finds no trap or assert after change 10. `InstantPageMathFuzzTests` keeps a seeded
@@ -88,6 +91,6 @@ typesets with the app's font (`//submodules/TelegramUI:MathFontResources`): the 
 512 KiB thread through the render stack and use less than half of it, `\left` draws its content once and nests in
 linear time. `InstantPageMathRenderingTests` renders through `instantPageMathAttachment` with that font installed in
 `MTFontManager` (change 5's inputs, the pixel limit, and hang guards for changes 6, 8 and 9 and the longest `\text`).
-`InstantPageMathTypesettingTests` also pins change 9's drawn text, `InstantPageMathRenderingTests` changes 10 and 11. `InstantPageMath.swift` also refuses, before
+`InstantPageMathTypesettingTests` also pins change 9's drawn text, `InstantPageMathRenderingTests` changes 10 to 12. `InstantPageMath.swift` also refuses, before
 SwiftMath sees it, a source over 16 Ki UTF-16 units or with a cluster of more than 32 scalars
 (`InstantPageMathSourceGuardTests`).

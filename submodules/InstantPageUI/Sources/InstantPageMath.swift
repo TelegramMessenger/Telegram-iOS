@@ -109,7 +109,7 @@ public func instantPageMathAttachment(latex: String, fontSize: CGFloat, textColo
         effectiveFontSize = fontSize * multiplier
     }
 
-    guard let rendered = instantPageRenderMath(latex: latex, fontSize: effectiveFontSize, textColor: textColor, mode: mode), rendered.size.height <= instantPageMathMaxHeight else {
+    guard let rendered = instantPageRenderMath(latex: latex, fontSize: effectiveFontSize, textColor: textColor, mode: mode) else {
         return nil
     }
     return InstantPageMathAttachment(latex: latex, fontSize: effectiveFontSize, textColor: textColor, mode: mode, rendered: rendered)
@@ -125,7 +125,7 @@ private func instantPageRenderMath(latex: String, fontSize: CGFloat, textColor: 
     }
 
     guard let rendered = instantPageMathRunOnRenderStack({
-        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount)
+        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount, maxHeight: instantPageMathMaxHeight)
     }) else {
         return nil
     }
