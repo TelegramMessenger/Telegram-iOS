@@ -2489,7 +2489,12 @@ private final class GiftViewSheetContent: CombinedComponent {
                     })))
                 }
                 
-                if case let .unique(uniqueGift) = arguments.gift, canMakeStarGiftOnchainOffer(context: self.context, gift: uniqueGift) {
+                // Never on a gift opened from the user's own profile, whatever its owner address is.
+                var isOwnProfileGift = false
+                if case let .profileGift(peerId, _) = self.subject, peerId == self.context.account.peerId {
+                    isOwnProfileGift = true
+                }
+                if case let .unique(uniqueGift) = arguments.gift, !isOwnProfileGift, canMakeStarGiftOnchainOffer(context: self.context, gift: uniqueGift) {
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_BuyOffer, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Media Grid/Paid"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] c, _ in

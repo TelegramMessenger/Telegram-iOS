@@ -174,6 +174,11 @@ public func canMakeStarGiftOnchainOffer(context: AccountContext, gift: StarGift.
     if isUniqueGiftOwnedByMyWallet(context: context, gift: gift) {
         return false
     }
+    // The user's own gift also when the wallet check cannot tell: the wallet's address is not loaded yet, or the gift
+    // is held by another wallet of theirs and shown on their profile.
+    if gift.flags.contains(.isMySale) || gift.hostPeerId == context.account.peerId {
+        return false
+    }
     // Listed means it has a price. `onchain_sale` does not: the server sets it on every gift held in a wallet, as the
     // way it would be sold, whether or not it is on sale.
     if gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true {

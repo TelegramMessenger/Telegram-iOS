@@ -3276,8 +3276,11 @@ private final class WalletTransactionContentComponent: Component {
             case let .offerAccept(_, isBuyer, _, _):
                 counterpartyTitle = isBuyer ? environment.strings.Wallet_Transaction_OfferSeller : environment.strings.Wallet_Transaction_OfferBuyer
             case .buy:
+                // The other side of a lot is its buyer or its seller, never a "recipient".
                 if transaction.onchainGiftAction?.isSoldLot(direction: transaction.direction) == true {
                     counterpartyTitle = environment.strings.Wallet_Transaction_OfferBuyer
+                } else {
+                    counterpartyTitle = environment.strings.Wallet_Transaction_OfferSeller
                 }
             case .list, .delist, .changePrice, nil:
                 break
@@ -3491,10 +3494,18 @@ private final class WalletTransactionContentComponent: Component {
             let feeTitle = environment.strings.Wallet_Transaction_Fee
             var tableItems: [TableComponent.Item] = []
             // Listing, re-pricing and unlisting have no other side to name (the counterparty would only read "Telegram").
+            // A lot's purchase names its other side only when it is known: `walletOnchainGiftActionBuy` carries no
+            // address, so the buyer's card has none (the gift's holder is the buyer), and "Telegram" is not the seller.
+            var displaysCounterparty = true
             switch transaction.onchainGiftAction {
             case .list, .changePrice, .delist:
-                break
+                displaysCounterparty = false
+            case .buy:
+                displaysCounterparty = counterpartyAddress != nil || transaction.peer.peer != nil
             default:
+                break
+            }
+            if displaysCounterparty {
                 tableItems.append(TableComponent.Item(
                     id: displaysSendButton ? CounterpartyRowId.withSendButton : .content(counterpartyContentId),
                     title: counterpartyTitle,
