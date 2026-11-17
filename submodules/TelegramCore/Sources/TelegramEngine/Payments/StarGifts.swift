@@ -827,7 +827,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         }
 
         public var canChangeOnchainSalePrice: Bool {
-            return self.isListedOnchain && (self.isMySale || self.flags.contains(.isFixedSale))
+            return self.isListedOnchain && (self.flags.contains(.isFixedSale) || (self.isMySale && !self.flags.contains(.isOnchainSale)))
         }
         public let craftChancePermille: Int32?
         
