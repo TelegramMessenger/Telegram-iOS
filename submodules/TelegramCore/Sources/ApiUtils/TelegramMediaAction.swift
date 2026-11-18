@@ -372,7 +372,7 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
             return nil
         }
         return TelegramMediaAction(action: .starGiftOnchainOffer(StarGiftOnchainOffer(
-            flags: StarGiftOnchainOffer.Flags(rawValue: offer.flags).subtracting(.accepting),
+            flags: starGiftOnchainOfferFlagsWithLocalOutcome(offerId: offer.offerId, serverFlags: StarGiftOnchainOffer.Flags(rawValue: offer.flags).subtracting(.accepting)),
             offerId: offer.offerId,
             gift: gift,
             amount: offer.amount,

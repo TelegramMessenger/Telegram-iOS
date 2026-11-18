@@ -308,14 +308,12 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         }
                     }
                     
-                    // The outcome is told inside the card, as a paragraph of its own under the offer's text; the service
-                    // line about it is a message of its own, sent in reply to this one when the offer ends. The owner's
-                    // accepted offer is the exception: that message tells what the gift sold for, so "you accepted the
-                    // offer" stays a line under the card and the card itself says nothing more.
+                    // A finished offer's outcome is told by the status message the server sends in reply to this one, so
+                    // the card adds nothing. Two exceptions: a withdrawn offer says so inside the card, and the owner's
+                    // accepted offer has "you accepted the offer" as a line under it (the status message tells what
+                    // the gift sold for).
                     if offer.flags.contains(.accepted) {
-                        if isBuyer {
-                            additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
-                        } else {
+                        if !isBuyer {
                             isSold = true
                             outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Accepted]
                         }
@@ -323,11 +321,9 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Settling
                         isSold = !isBuyer
                     } else if offer.flags.contains(.declined) {
-                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Declined
                     } else if offer.flags.contains(.cancelled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Withdrawn
                     } else if offer.flags.contains(.expired) {
-                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
                     } else if offer.flags.contains(.cancelling) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
                     } else if offer.expiresAt > currentTimestamp {

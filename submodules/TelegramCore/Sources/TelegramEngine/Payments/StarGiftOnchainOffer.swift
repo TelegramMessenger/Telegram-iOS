@@ -87,8 +87,39 @@ func _internal_cancelStarGiftOnchainOffer(account: Account, offerMessageId: Int3
     |> mapError(tonApiRequestError)
 }
 
+/// The server's states of an offer that is no longer open.
+private let starGiftOnchainOfferInactiveFlags: StarGiftOnchainOffer.Flags = [.accepted, .declined, .cancelled, .expired, .settled, .cancelling]
+
+/// How long an outcome marked on this device stands in for the server's, in seconds. The chain confirmed a decline
+/// within a minute at most; past this the server's state is shown again, so a step that never went through does not
+/// leave the card finished for good.
+private let starGiftOnchainOfferLocalOutcomeLifetime: Int32 = 10 * 60
+
+/// The outcomes the user brought about on this device that the server has not confirmed yet, by offer id.
+/// `declineStarGiftOnchainOffer` answers with empty updates and the offer's message is edited only once the chain has
+/// executed the refund (3 s to 61 s later, logged 2026-11-18). Until then every history or dialogs fetch brings the
+/// message as still open, which replaced the stored copy marked below and brought the card's button back.
+private let starGiftOnchainOfferLocalOutcomes = Atomic<[Int64: (flags: StarGiftOnchainOffer.Flags, timestamp: Int32)]>(value: [:])
+
+/// The flags to store for an offer the server sent with `serverFlags`: the server's, plus the outcome marked on this
+/// device while the server still sends the offer as open. A state of the server's own ends the local one.
+func starGiftOnchainOfferFlagsWithLocalOutcome(offerId: Int64, serverFlags: StarGiftOnchainOffer.Flags, timestamp: Int32 = Int32(Date().timeIntervalSince1970)) -> StarGiftOnchainOffer.Flags {
+    return starGiftOnchainOfferLocalOutcomes.modify { outcomes -> [Int64: (flags: StarGiftOnchainOffer.Flags, timestamp: Int32)] in
+        guard let outcome = outcomes[offerId] else {
+            return outcomes
+        }
+        if !serverFlags.intersection(starGiftOnchainOfferInactiveFlags).isEmpty || timestamp - outcome.timestamp > starGiftOnchainOfferLocalOutcomeLifetime {
+            var outcomes = outcomes
+            outcomes.removeValue(forKey: offerId)
+            return outcomes
+        }
+        return outcomes
+    }[offerId].flatMap { serverFlags.union($0.flags) } ?? serverFlags
+}
+
 /// Marks an on-chain offer card with the outcome the user just brought about (accepted, declined, withdrawn), so the
-/// message shows it at once; the server's own edit of the message replaces it once the chain confirms.
+/// message shows it at once; the server's own edit of the message replaces it once the chain confirms. The outcome is
+/// remembered too, for the copies of the message the server sends as still open in the meantime.
 func _internal_markStarGiftOnchainOfferLocally(account: Account, messageId: EngineMessage.Id, offerId: Int64?, flags: StarGiftOnchainOffer.Flags) -> Signal<Never, NoError> {
     let inactive: StarGiftOnchainOffer.Flags = [.accepted, .declined, .cancelled, .expired, .settled, .cancelling, .accepting]
     return account.postbox.transaction { transaction -> Void in
@@ -104,6 +135,11 @@ func _internal_markStarGiftOnchainOfferLocally(account: Account, messageId: Engi
                offer.flags.intersection(inactive).isEmpty,
                !offer.flags.isSuperset(of: flags) else {
                 return .skip
+            }
+            let _ = starGiftOnchainOfferLocalOutcomes.modify { outcomes in
+                var outcomes = outcomes
+                outcomes[offer.offerId] = (flags, Int32(Date().timeIntervalSince1970))
+                return outcomes
             }
             media[index] = TelegramMediaAction(action: .starGiftOnchainOffer(StarGiftOnchainOffer(
                 flags: offer.flags.union(flags),

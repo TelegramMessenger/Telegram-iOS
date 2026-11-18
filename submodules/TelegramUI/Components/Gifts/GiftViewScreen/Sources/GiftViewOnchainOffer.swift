@@ -352,9 +352,9 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
     
     let contentSignal = preparedPromise.get()
     |> map { prepared -> GiftOnchainOfferConfirmScreen.Content in
-        // The funding message carries the price and, on top of it, the escrow's execution allowance and rent: what
-        // the wallet sends is the message's value, never recomputed here; it is what a declined offer returns.
-        let totalValue = prepared?.transaction.message.value ?? amount
+        // The amounts shown are the offer the user entered. The funding message carries, on top of it, the escrow's
+        // execution allowance and rent (about 0.02 Gram), which the wallet sends as the server gave it; the network
+        // fee line below is the only technical cost the sheet names.
         // The platform's fee is the gift's `fee_bps` of the offer, taken from what the owner gets (the amount screen
         // shows the same "the owner will receive").
         let feeBps = min(10_000, Int64(max(0, gift.feeBps ?? 200)))
@@ -377,7 +377,7 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
         tableItems.append(.init(id: "receive", title: strings.Gift_OnchainOffer_Confirm_YouReceive, component: giftOnchainOfferTextValue(giftTitle, presentationData: presentationData)))
         tableItems.append(.init(id: "expires", title: strings.Gift_OnchainOffer_Confirm_Expires, component: giftOnchainOfferTextValue(expiresString, presentationData: presentationData)))
         
-        let refundString = formatTonAmountText(totalValue, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams)
+        let refundString = formatTonAmountText(amount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams)
         return GiftOnchainOfferConfirmScreen.Content(
             tableItems: tableItems,
             note: strings.Gift_OnchainOffer_Confirm_Refund(refundString).string,
@@ -432,12 +432,16 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
                 presentGiftOnchainOfferError(context: context, error: error, controller: screenImpl?() ?? getController())
             }, completed: {
                 forgetStarGiftOnchainOfferRandomId(slug: gift.slug, amount: amount, duration: duration)
-                let prepared = preparedValue.with({ $0 }) ?? current
                 screenImpl?()?.setInProgress(false)
                 screenImpl?()?.dismissAnimated()
                 completion()
-                let heldString = "**\(formatTonAmountText(prepared.transaction.message.value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams))**"
-                presentGiftOnchainOfferToast(context: context, controller: getController(), title: strings.Gift_OnchainOffer_Sent_Title, text: strings.Gift_OnchainOffer_Sent_Text(heldString, expiresString).string)
+                // The Gram icon and the offer's amount, then the day and time it is held until, without the year.
+                let heldString = "\(UndoOverlayContent.gramIconPlaceholder)**\(formatTonAmountText(amount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2))**"
+                var expiresTime: time_t = Int(expiresAt)
+                var expiresTimeinfo = tm()
+                localtime_r(&expiresTime, &expiresTimeinfo)
+                let heldUntilString = "\(stringForDateWithoutYear(date: Date(timeIntervalSince1970: Double(expiresAt)), timeZone: .current, strings: strings)), \(stringForShortTimestamp(hours: Int32(expiresTimeinfo.tm_hour), minutes: Int32(expiresTimeinfo.tm_min), dateTimeFormat: presentationData.dateTimeFormat))"
+                presentGiftOnchainOfferToast(context: context, controller: getController(), title: strings.Gift_OnchainOffer_Sent_Title, text: strings.Gift_OnchainOffer_Sent_Text(heldString, heldUntilString).string)
             })
         }
     )

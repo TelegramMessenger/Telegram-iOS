@@ -322,7 +322,7 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
                 if let title {
                     self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white)
                 }
-                self.textNode.attributedText = attributedText
+                self.textNode.attributedText = undoOverlayTextWithGramIcon(attributedText)
                 if let cancel {
                     displayUndo = true
                     undoText = cancel
@@ -1863,7 +1863,7 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
             if let title {
                 self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white)
             }
-            self.textNode.attributedText = attributedText
+            self.textNode.attributedText = undoOverlayTextWithGramIcon(attributedText)
         case let .starsSent(_, title, textItems, _):
             self.animatedTextItems = textItems
         
@@ -2276,4 +2276,17 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
         }
         return result
     }
+}
+
+/// The text with `UndoOverlayContent.gramIconPlaceholder` drawn as the Gram icon, in the blue the inline Gram emoji has.
+private func undoOverlayTextWithGramIcon(_ text: NSAttributedString) -> NSAttributedString {
+    guard let range = text.string.range(of: UndoOverlayContent.gramIconPlaceholder), let icon = generateTintedImage(image: UIImage(bundleImageName: "Ads/TonMedium"), color: UIColor(rgb: 0x30a1f5)) else {
+        return text
+    }
+    let result = NSMutableAttributedString(attributedString: text)
+    let nsRange = NSRange(range, in: text.string)
+    // `.alwaysOriginal`: the text node draws any other attachment in the text's colour, white here.
+    result.addAttribute(.attachment, value: icon.withRenderingMode(.alwaysOriginal), range: nsRange)
+    result.addAttribute(.baselineOffset, value: 1.0, range: nsRange)
+    return result
 }
