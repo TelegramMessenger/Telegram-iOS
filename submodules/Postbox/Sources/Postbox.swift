@@ -2525,7 +2525,8 @@ final class PostboxImpl {
             //#endif
 
             if !isTemporary && useCaches && !reindexRequired {
-                self.queue.after(PostboxImpl.routineUnreadReindexDelay, { [weak self] in
+                // The transaction closure holds self strongly; the deferred reindex must not.
+                self.queue.after(PostboxImpl.routineUnreadReindexDelay, { [weak self = self] in
                     guard let self else {
                         return
                     }
