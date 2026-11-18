@@ -229,8 +229,8 @@ These are the user's decisions; a screen that follows them is correct, one that 
   opening and closing, which can start or end at an avatar in the strip).
 - A full-screen overlay whose content keeps to the band, with nothing hit-testable in the strip (a backdrop that is a
   layer, a root `hitTest` that only forwards to the content): a touch there reaches the screens behind it. The story
-  viewer opened chat list rows that way (#258); its strip takes the touch and taps there as beside the iPad card
-  (`storyViewerSideStripTakesTouch`).
+  viewer opened chat list rows that way (#258); its strip takes the touch, and taps and swipes there act as beside the
+  iPad card (`storyViewerSideStripTakesTouch`, `storyViewerSideAreaContains`, #269).
 - A layout that computes the right value and never applies it (dead code), or that fixes a legacy node while the
   visible control is a different one: verify each fix on screen, not only by build and review.
 

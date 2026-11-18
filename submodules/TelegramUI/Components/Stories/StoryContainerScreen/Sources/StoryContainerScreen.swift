@@ -668,6 +668,7 @@ private final class StoryContainerScreenComponent: Component {
             let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
             self.backgroundEffectView.addGestureRecognizer(tapGestureRecognizer)
             self.sideStripView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+            self.addSideAreaDismissPan(to: self.sideStripView)
             
             let muteMonitor = MuteMonitor(updated: { [weak self] isMuteSwitchOn in
                 Queue.mainQueue().async {
@@ -952,9 +953,9 @@ private final class StoryContainerScreenComponent: Component {
             }
         }
         
-        /// A swipe on `view`, which takes the touches beside the story (the backdrop beside the card), in the side area
-        /// (`storyViewerCardSideAreaContains`) drives the focused story's dismiss pan as a swipe on the story does (#269):
-        /// down closes the viewer, up opens the reply input or the view lists.
+        /// A swipe on `view`, which takes the touches beside the story (the backdrop beside the card, iPhone Duo's side
+        /// strip beside the band), in the side area (`storyViewerSideAreaContains`) drives the focused story's dismiss
+        /// pan as a swipe on the story does (#269): down closes the viewer, up opens the reply input or the view lists.
         private func addSideAreaDismissPan(to view: UIView) {
             view.addGestureRecognizer(InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.sideAreaDismissPanGesture(_:)), allowedDirections: { [weak self, weak view] point in
                 guard let self, let view, !self.isAnimatingOut, !self.isDisplayingInteractionGuide else {
@@ -967,7 +968,7 @@ private final class StoryContainerScreenComponent: Component {
                 if itemSetComponentView.isDismissPanActive {
                     return []
                 }
-                if !storyViewerCardSideAreaContains(point: view.convert(point, to: itemSetView.superview), storyFrame: itemSetView.frame) {
+                if !storyViewerSideAreaContains(point: view.convert(point, to: itemSetView.superview), story: itemSetView.frame) {
                     return []
                 }
                 return itemSetComponentView.dismissPanAllowedDirections(point: view.convert(point, to: itemSetComponentView))
@@ -1058,7 +1059,7 @@ private final class StoryContainerScreenComponent: Component {
                         if self.isCardLayout {
                             if result.isDescendant(of: self.backgroundEffectView) {
                                 if let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id] {
-                                    if storyViewerCardSideAreaContains(point: point, storyFrame: itemSetView.frame) {
+                                    if storyViewerSideAreaContains(point: point, story: itemSetView.frame) {
                                         return result
                                     }
                                     return itemSetView.view.view
