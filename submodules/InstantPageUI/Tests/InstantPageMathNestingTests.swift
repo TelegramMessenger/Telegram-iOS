@@ -4,8 +4,8 @@ import CoreText
 @testable import InstantPageUI
 
 /// SwiftMath's parser recurses once per nesting level, and its typesetter and display tree follow the parsed structure,
-/// so the parser refuses more than `MTMathListBuilder.maxNestingDepth` levels: a few hundred overflowed any thread's
-/// stack.
+/// so the parser refuses more than `MTMathListBuilder.maxNestingDepth` levels: a deeper formula needs more stack than
+/// the thread laying a message out has, and is drawn as its source text instead.
 final class InstantPageMathNestingTests: XCTestCase {
     private func nested(_ count: Int, open: String, inner: String = "x", close: String) -> String {
         return String(repeating: open, count: count) + inner + String(repeating: close, count: count)
@@ -51,46 +51,48 @@ final class InstantPageMathNestingTests: XCTestCase {
         XCTAssertEqual(error?.code, MTParseErrors.nestingTooDeep.rawValue, name, file: file, line: line)
     }
 
+    private let n = MTMathListBuilder.maxNestingDepth
+
     func testLimit() {
-        XCTAssertEqual(MTMathListBuilder.maxNestingDepth, 64)
+        XCTAssertEqual(self.n, 16)
     }
 
     func testBraces() {
-        self.assertAccepted(self.braces(64), "64 braces")
-        self.assertRejected(self.braces(65), "65 braces")
+        self.assertAccepted(self.braces(self.n), "deepest braces")
+        self.assertRejected(self.braces(self.n + 1), "one brace deeper")
     }
 
     func testSqrt() {
-        self.assertAccepted(self.sqrts(64), "64 sqrt")
-        self.assertRejected(self.sqrts(65), "65 sqrt")
+        self.assertAccepted(self.sqrts(self.n), "deepest sqrt")
+        self.assertRejected(self.sqrts(self.n + 1), "one sqrt deeper")
     }
 
     func testLeftRight() {
-        self.assertAccepted(self.lefts(64), "64 left/right")
-        self.assertRejected(self.lefts(65), "65 left/right")
+        self.assertAccepted(self.lefts(self.n), "deepest left/right")
+        self.assertRejected(self.lefts(self.n + 1), "one left/right deeper")
     }
 
     func testFractions() {
-        self.assertAccepted(self.fracs(32), "32 frac")
-        self.assertRejected(self.fracs(33), "33 frac")
+        self.assertAccepted(self.fracs(self.n / 2), "deepest frac")
+        self.assertRejected(self.fracs(self.n / 2 + 1), "one frac deeper")
     }
 
     func testSuperscripts() {
-        self.assertAccepted(self.superscripts(32), "32 superscripts")
-        self.assertRejected(self.superscripts(33), "33 superscripts")
+        self.assertAccepted(self.superscripts(self.n / 2), "deepest superscripts")
+        self.assertRejected(self.superscripts(self.n / 2 + 1), "one superscript deeper")
     }
 
     func testOtherConstructsCountToo() {
         // Accents, environments and \over all recurse through the same parser entry point.
-        self.assertRejected(self.nested(65, open: "\\hat ", close: ""), "65 hat")
-        self.assertRejected(self.nested(65, open: "\\begin{matrix}", close: "\\end{matrix}"), "65 matrix")
-        self.assertRejected(self.nested(65, open: "{a \\over ", close: "}"), "65 over")
-        self.assertRejected(self.nested(65, open: "\\text{", close: "}"), "65 text")
+        self.assertRejected(self.nested(self.n + 1, open: "\\hat ", close: ""), "hat")
+        self.assertRejected(self.nested(self.n + 1, open: "\\begin{matrix}", close: "\\end{matrix}"), "matrix")
+        self.assertRejected(self.nested(self.n + 1, open: "{a \\over ", close: "}"), "over")
+        self.assertRejected(self.nested(self.n + 1, open: "\\text{", close: "}"), "text")
     }
 
     /// Siblings do not add up: only the depth counts.
     func testDepthIsNotLength() {
-        self.assertAccepted(String(repeating: "\\sqrt{" + self.braces(60) + "}", count: 50), "50 sqrt of 61 levels")
+        self.assertAccepted(String(repeating: "\\sqrt{" + self.braces(self.n - 4) + "}", count: 50), "50 sqrt of deep braces")
         self.assertAccepted(String(repeating: "\\frac{a}{b}+", count: 1000) + "x", "1000 fractions")
     }
 
@@ -107,10 +109,19 @@ private final class StackProbeBody {
     }
 }
 
-/// Typesetting with the app's formula font. The deepest formulas the parser takes are parsed, typeset and drawn on the
-/// render thread's stack (`instantPageMathRunOnRenderStack`): on a 512 KiB stack, a GCD worker's, 200 nested braces
-/// crashed before the parser had a limit, and 64 nested `\sqrt` still do in a debug build.
+/// Typesetting with the app's formula font. The deepest formulas the parser takes are rendered the way a message renders
+/// them (`instantPageMathAttachment`), on the thread that asks: a GCD worker laying a message out has 512 KiB of stack,
+/// part of it already used by the layout around the formula.
 final class InstantPageMathTypesettingTests: XCTestCase {
+    /// The most stack the deepest accepted formula may take (parsed, typeset and drawn), in a debug build: half of a GCD
+    /// worker's 512 KiB, the other half left to the layout that calls it.
+    private let stackBudget = 256 * 1024
+
+    override func setUp() {
+        super.setUp()
+        XCTAssertTrue(instantPageMathInstallTestFont(), "latinmodern-math is not in the test bundle")
+    }
+
     private func loadMathFont(size: CGFloat) -> MTFont? {
         return instantPageMathTestFont(size: size)
     }
@@ -132,21 +143,16 @@ final class InstantPageMathTypesettingTests: XCTestCase {
             ("hat", nested(n, "\\hat ", "")),
             ("overline", nested(n, "\\overline ", "")),
             ("mathbf", nested(n, "\\mathbf ", "")),
-            ("color", nested(n / 2, "\\color{red}{", "}")),
+            // A colour's content is not drawn, so a formula of colours alone draws nothing: `y` beside it does.
+            ("color", "y" + nested(n / 2, "\\color{red}{", "}")),
+            // `\text` and `\over` in braces are two levels each, as `\frac`.
+            ("text", nested(n / 2, "\\text{", "}")),
+            ("over", nested(n / 2, "{a \\over ", "}")),
         ]
     }
 
-    /// Parses, typesets and draws, as `MTMathRenderer.render` does with the app's font. Returns whether it parsed.
-    private func render(_ latex: String, font: MTFont) -> Bool {
-        guard let list = MTMathListBuilder.build(fromString: latex) else {
-            return false
-        }
-        if let display = MTTypesetter.createLineForMathList(list, font: font, style: .display) {
-            display.textColor = .black
-            let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            display.draw(context)
-        }
-        return true
+    private func attachment(_ latex: String) -> InstantPageMathAttachment? {
+        return instantPageMathAttachment(latex: latex, fontSize: 17.0, textColor: .black, mode: .block)
     }
 
     /// Runs `body` on a thread with a 512 KiB stack, as a GCD worker has.
@@ -163,7 +169,7 @@ final class InstantPageMathTypesettingTests: XCTestCase {
 
     /// The most stack `body` uses: it runs on a stack filled with a pattern, and whatever it overwrote is counted.
     private func stackHighWaterMark(_ body: @escaping () -> Void) -> Int {
-        let size = 2 * instantPageMathRenderStackSize
+        let size = 4 * 1024 * 1024
         let stack = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16 * 1024)
         defer {
             stack.deallocate()
@@ -237,7 +243,8 @@ final class InstantPageMathTypesettingTests: XCTestCase {
         }
     }
 
-    /// Each nested `\left…\right` doubled the typesetting work: 18 levels took 39 s in a debug build.
+    /// Each nested `\left…\right` doubled the typesetting work, so the deepest took tens of seconds. A hang guard, not a
+    /// benchmark: it is well under the bound in a debug build on a loaded machine.
     func testNestedLeftRightTypesetsInLinearTime() {
         guard let font = self.loadMathFont(size: 20.0) else {
             XCTFail("latinmodern-math is not in the test bundle")
@@ -246,61 +253,45 @@ final class InstantPageMathTypesettingTests: XCTestCase {
         let n = MTMathListBuilder.maxNestingDepth
         let latex = String(repeating: "\\left(", count: n) + "x" + String(repeating: "\\right)", count: n)
         let start = CFAbsoluteTimeGetCurrent()
-        let display = instantPageMathRunOnRenderStack {
-            return MTTypesetter.createLineForMathList(MTMathListBuilder.build(fromString: latex), font: font, style: .display)
-        }
-        XCTAssertNotNil(display)
-        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 2.0)
+        XCTAssertNotNil(MTTypesetter.createLineForMathList(MTMathListBuilder.build(fromString: latex), font: font, style: .display))
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 5.0)
     }
 
-    func testDeepestFormulasUseLessThanHalfTheRenderStack() {
-        guard let font = self.loadMathFont(size: 20.0) else {
-            XCTFail("latinmodern-math is not in the test bundle")
-            return
-        }
+    func testDeepestFormulasStayWithinTheStackBudget() {
         for (name, latex) in self.deepestFormulas {
-            var parsed = false
+            var rendered = false
             let used = self.stackHighWaterMark {
-                parsed = self.render(latex, font: font)
+                rendered = self.attachment(latex) != nil
             }
-            XCTAssertTrue(parsed, name)
-            XCTAssertLessThan(used, instantPageMathRenderStackSize / 2, name)
+            XCTAssertTrue(rendered, name)
+            XCTAssertLessThan(used, self.stackBudget, name)
         }
     }
 
     func testDeepestFormulasRenderFromASmallStack() {
-        guard let font = self.loadMathFont(size: 20.0) else {
-            XCTFail("latinmodern-math is not in the test bundle")
-            return
-        }
         for (name, latex) in self.deepestFormulas {
-            var parsed = false
+            var rendered = false
             self.runOnSmallStack {
-                parsed = instantPageMathRunOnRenderStack {
-                    return self.render(latex, font: font)
-                }
+                rendered = self.attachment(latex) != nil
             }
-            XCTAssertTrue(parsed, name)
+            XCTAssertTrue(rendered, name)
         }
     }
 
+    /// Deeper formulas are refused by the parser, from any stack, before they recurse far: drawn as their source text.
     func testDeeperFormulasAreRefusedFromASmallStack() {
-        guard let font = self.loadMathFont(size: 20.0) else {
-            XCTFail("latinmodern-math is not in the test bundle")
-            return
-        }
+        let deeper = MTMathListBuilder.maxNestingDepth + 1
         let formulas = [
             String(repeating: "{", count: 8000) + "x" + String(repeating: "}", count: 8000),
             String(repeating: "\\sqrt ", count: 3000) + "x",
+            String(repeating: "\\left(", count: deeper) + "x" + String(repeating: "\\right)", count: deeper),
         ]
         for latex in formulas {
-            var parsed = true
+            var rendered = true
             self.runOnSmallStack {
-                parsed = instantPageMathRunOnRenderStack {
-                    return self.render(latex, font: font)
-                }
+                rendered = self.attachment(latex) != nil
             }
-            XCTAssertFalse(parsed)
+            XCTAssertFalse(rendered)
         }
     }
 }

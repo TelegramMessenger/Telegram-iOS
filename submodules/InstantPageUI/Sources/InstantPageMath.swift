@@ -70,31 +70,6 @@ let instantPageMathMaxPixelCount: CGFloat = 8 * 1024 * 1024
 /// that tall.
 let instantPageMathMaxHeight: CGFloat = 4096
 
-/// The stack SwiftMath renders on. It recurses once per nesting level: a formula at the parser's limit
-/// (`MTMathListBuilder.maxNestingDepth`, 64 levels) takes up to ~730 KiB in a debug build, more than the 512 KiB of the
-/// GCD worker that lays a chat message out. `InstantPageMathTypesettingTests` keeps the deepest under half of it.
-let instantPageMathRenderStackSize = 4 * 1024 * 1024
-
-/// Written by the render thread before it signals, read by the waiting caller after.
-private final class InstantPageMathRenderResultBox<T>: @unchecked Sendable {
-    var value: T?
-}
-
-/// Runs `body` on a thread of its own with `instantPageMathRenderStackSize` of stack, and waits for it.
-func instantPageMathRunOnRenderStack<T>(_ body: @escaping () -> T) -> T {
-    let result = InstantPageMathRenderResultBox<T>()
-    let semaphore = DispatchSemaphore(value: 0)
-    let thread = Thread {
-        result.value = body()
-        semaphore.signal()
-    }
-    thread.stackSize = instantPageMathRenderStackSize
-    thread.qualityOfService = Thread.current.qualityOfService
-    thread.start()
-    semaphore.wait()
-    return result.value!
-}
-
 public func instantPageMathAttachment(latex: String, fontSize: CGFloat, textColor: UIColor, mode: InstantPageMathMode) -> InstantPageMathAttachment? {
     if !instantPageMathSourceIsAcceptable(latex) {
         return nil
@@ -124,9 +99,7 @@ private func instantPageRenderMath(latex: String, fontSize: CGFloat, textColor: 
         renderMode = .display
     }
 
-    guard let rendered = instantPageMathRunOnRenderStack({
-        return MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount, maxHeight: instantPageMathMaxHeight)
-    }) else {
+    guard let rendered = MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount, maxHeight: instantPageMathMaxHeight) else {
         return nil
     }
     return InstantPageMathRenderResult(

@@ -97,21 +97,16 @@ final class InstantPageMathFuzzTests: XCTestCase {
             if index % 2 == 1 {
                 latex = self.mutated(latex, &g)
             }
-            let rendered: Bool = instantPageMathRunOnRenderStack {
-                guard let list = MTMathListBuilder.build(fromString: latex) else {
-                    return false
-                }
-                for style in [MTLineStyle.display, .text] {
-                    if let display = MTTypesetter.createLineForMathList(list, font: font, style: style) {
-                        display.textColor = .black
-                        display.draw(context)
-                    }
-                }
-                return true
+            guard let list = MTMathListBuilder.build(fromString: latex) else {
+                continue
             }
-            if rendered {
-                parsed += 1
+            for style in [MTLineStyle.display, .text] {
+                if let display = MTTypesetter.createLineForMathList(list, font: font, style: style) {
+                    display.textColor = .black
+                    display.draw(context)
+                }
             }
+            parsed += 1
         }
         // Most of them are well-formed: the fuzz reaches the typesetter.
         XCTAssertGreaterThan(parsed, 1000)

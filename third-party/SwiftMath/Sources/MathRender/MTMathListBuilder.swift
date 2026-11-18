@@ -100,9 +100,10 @@ public struct MTMathListBuilder {
     var error:NSError?
 
     /// Groups (arguments, braces, environments, `\left`…`\right`) nested below the top level that the parser takes.
-    /// It recurses once per level and the typesetter follows the parsed structure, so a deeper formula overflowed a
-    /// thread's stack (Telegram change, `VENDOR.md`).
-    static let maxNestingDepth = 64
+    /// It recurses once per level and the typesetter follows the parsed structure, so every level costs stack (up to
+    /// ~11 KiB at `-Onone`): at this depth a formula renders in under half of the 512 KiB of the GCD worker that lays a
+    /// message out (Telegram change, `VENDOR.md`).
+    static let maxNestingDepth = 16
     /// `buildInternal` calls in progress.
     var depth = 0
     
