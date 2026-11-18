@@ -2879,6 +2879,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                         // The purchase is only sent: the "purchase sent" toast already says the gift arrives once the
                         // network confirms it, so there is nothing to celebrate or navigate to yet.
                         controller.onchainPurchaseSent?(uniqueGift)
+                        // Bought from a profile: the gift leaves that profile's list, as it does when it is bought
+                        // through the list's own buyStarGift (which a purchase from the wallet does not go through).
+                        controller.profileGiftsContext?.removeStarGift(gift: .unique(uniqueGift))
                         controller.dismissAnimated()
                         return
                     }

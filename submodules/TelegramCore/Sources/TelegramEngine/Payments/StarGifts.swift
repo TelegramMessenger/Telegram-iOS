@@ -2671,8 +2671,20 @@ private final class ProfileGiftsContextImpl {
     }
     
     func removeStarGift(gift: TelegramCore.StarGift) {
-        self.gifts.removeAll(where: { $0.gift == gift })
-        self.filteredGifts.removeAll(where: { $0.gift == gift })
+        // A unique gift is found by its slug: the caller's copy may be a refreshed one (a changed price, a new
+        // owner), which is not equal to the list's.
+        let matches: (TelegramCore.StarGift) -> Bool = { listedGift in
+            if case let .unique(uniqueGift) = gift, case let .unique(listedUniqueGift) = listedGift {
+                return listedUniqueGift.slug == uniqueGift.slug
+            }
+            return listedGift == gift
+        }
+        let previousCount = self.gifts.count
+        self.gifts.removeAll(where: { matches($0.gift) })
+        self.filteredGifts.removeAll(where: { matches($0.gift) })
+        if let count = self.count {
+            self.count = max(0, count - Int32(previousCount - self.gifts.count))
+        }
         self.pushState()
     }
     
