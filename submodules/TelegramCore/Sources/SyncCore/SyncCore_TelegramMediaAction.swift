@@ -66,6 +66,16 @@ public struct StarGiftOnchainOffer: Equatable, Codable {
         return max(0, self.amount - fee)
     }
 
+    /// Whether the offer's status message (the one the server sends in reply to the offer's own message when the
+    /// offer ends) is shown as the gift itself: the user's own offer was accepted, so this is the gift they bought.
+    /// Every other status is a service line; the offer's own message is always its card.
+    public var statusShowsBoughtGift: Bool {
+        guard self.flags.contains(.accepted), self.flags.contains(.buyer), case .unique = self.gift else {
+            return false
+        }
+        return true
+    }
+
     /// The gift as the offer's card opens it. Once the owner has sold the gift, the server's updates still name the
     /// owner's profile as its host (measured: `updateEditMessage` carries the buyer's address with the seller's
     /// `host_id`, while the same message fetched by a request has none), which would show the gift as the viewer's own.

@@ -1566,8 +1566,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             return true
                         case let .starGiftOnchainOffer(offer):
                             // The offer's status line (the message the server sends in reply to the offer's own one when
-                            // the offer ends) leads to that message.
-                            if let attribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
+                            // the offer ends) leads to that message; the status shown as the bought gift opens the gift.
+                            if !offer.statusShowsBoughtGift, let attribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
                                 self.navigateToMessage(from: message.id, to: .id(attribute.messageId, NavigateToMessageParams(timestamp: nil, quote: nil)))
                                 return true
                             }

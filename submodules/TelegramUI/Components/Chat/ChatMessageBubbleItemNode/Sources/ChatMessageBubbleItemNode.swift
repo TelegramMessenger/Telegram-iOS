@@ -277,15 +277,18 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
                 } else if case let .starGiftOnchainOffer(offer) = action.action {
                     if message.attributes.contains(where: { $0 is ReplyMessageAttribute }) {
                         // The offer's status: when an offer ends the server sends a message in reply to the offer's own
-                        // one. The card stays with that one; this is its service line alone.
-                        if !canAddMessageReactions(message: EngineMessage(message)) {
-                            needReactions = false
+                        // one. An accepted offer of the user's is the gift they bought; every other status is a
+                        // service line.
+                        if offer.statusShowsBoughtGift {
+                            result.append((message, ChatMessageGiftBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
+                        } else {
+                            if !canAddMessageReactions(message: EngineMessage(message)) {
+                                needReactions = false
+                            }
+                            result.append((message, ChatMessageActionBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                         }
-                        result.append((message, ChatMessageActionBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-                    } else if offer.flags.contains(.accepted), offer.flags.contains(.buyer), case .unique = offer.gift {
-                        // An accepted offer of the user's is shown as the gift it bought; every other state is the offer's card.
-                        result.append((message, ChatMessageGiftBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                     } else {
+                        // The offer's own message is its card in every state.
                         result.append((message, ChatMessageGiftOfferBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                     }
                 } else if case .copyProtectionRequest = action.action {
