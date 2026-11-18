@@ -2214,6 +2214,7 @@ final class PostboxImpl {
     }
     
     let tables: [Table]
+    private var memoryCacheTrim = MemoryCacheTrim(interval: 5 * 60)
     
     let metadataTable: MetadataTable
     let keychainTable: KeychainTable
@@ -3833,6 +3834,10 @@ final class PostboxImpl {
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
         transaction.disposed = true
         self.valueBox.commit()
+        let trimmed = self.memoryCacheTrim.run(tables: self.tables, timestamp: ProcessInfo.processInfo.systemUptime)
+        if !trimmed.isEmpty {
+            postboxLog("Postbox memory caches trimmed: \(trimmed.map { String(describing: type(of: $0)) })")
+        }
         
         let endTime = CFAbsoluteTimeGetCurrent()
         let transactionDuration = endTime - startTime

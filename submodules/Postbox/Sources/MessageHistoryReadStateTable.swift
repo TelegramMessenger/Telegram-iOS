@@ -509,6 +509,10 @@ final class MessageHistoryReadStateTable: Table {
         return result
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPeerReadStates.count
+    }
+
     override func clearMemoryCache() {
         self.cachedPeerReadStates.removeAll()
         assert(self.updatedInitialPeerReadStates.isEmpty)

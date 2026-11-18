@@ -2454,6 +2454,7 @@ final class MessageHistoryTable: Table {
                         extractedMedia = media
                     }
                 }
+                message.embeddedMediaData.skip(Int(mediaLength))
                 
                 if copyMedia {
                     updatedEmbeddedMediaBuffer.write(message.embeddedMediaData.memory.advanced(by: mediaOffset), offset: 0, length: message.embeddedMediaData.offset - mediaOffset)

@@ -47,6 +47,10 @@ final class PeerTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPeers.count
+    }
+
     override func clearMemoryCache() {
         self.cachedPeers.removeAll()
         assert(self.updatedInitialPeers.isEmpty)

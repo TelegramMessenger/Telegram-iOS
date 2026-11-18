@@ -34,6 +34,10 @@ final class PeerPresenceTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPresences.count
+    }
+
     override func clearMemoryCache() {
         self.cachedPresences.removeAll()
         self.updatedPeerIds.removeAll()
