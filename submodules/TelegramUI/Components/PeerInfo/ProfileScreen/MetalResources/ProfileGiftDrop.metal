@@ -124,6 +124,11 @@ Drop drop(float2 q, float radius, float flow, float wobble, float2 pull, float2 
     return s;
 }
 
+float edgeCoverage(float distance) {
+    float width = max(fwidth(distance), 1e-4);
+    return 1.0 - smoothstep(-width, width, distance);
+}
+
 /// The haze at a point: how much, and its shade (`liquid::smoke`).
 float smoke(float2 p, float radius, float flow, float rho, float3 tint, thread float3 &color) {
     float2 uv = p / radius;
@@ -195,11 +200,11 @@ fragment half4 profileGiftDropBodyFragment(
     float glow = params.extra.x;
 
     profileGift::Drop s = profileGift::drop(q, radius, flow, wobble, pull, squash);
+    float inside = profileGift::edgeCoverage(s.d);
     float haloWidth = clamp(radius * 0.12, 2.0, 4.5);
     if (s.d > haloWidth * 5.0) {
         return half4(0.0);
     }
-    float inside = 1.0 - smoothstep(-0.25, 0.25, s.d);
     float halo = exp(-max(s.d, 0.0) / (haloWidth * (1.0 + 1.2 * glow))) * (0.18 + 0.18 * glow) * (1.0 - inside);
     if (inside <= 0.0) {
         return half4(half3(tint * halo), half(halo));
@@ -254,10 +259,10 @@ fragment half4 profileGiftDropFrontFragment(
     float glow = params.extra.x;
 
     profileGift::Drop s = profileGift::drop(q, radius, flow, wobble, pull, squash);
-    if (s.d > 1.0) {
+    float inside = profileGift::edgeCoverage(s.d);
+    if (inside <= 0.0) {
         return half4(0.0);
     }
-    float inside = 1.0 - smoothstep(-0.25, 0.25, s.d);
     float rho = s.rho;
 
     float2 e = q - pull * s.follow;
@@ -272,13 +277,15 @@ fragment half4 profileGiftDropFrontFragment(
     float amount = profileGift::smoke(s.p, radius, flow, rho, tint, smokeColor);
     float3 body = mix(front.rgb, smokeColor * giftAlpha, min(amount * 0.45 * fill, 0.7));
 
-    float edge = -s.d;
+    float edge = max(-s.d, 0.0);
     float held = saturate(fill - 1.0);
     float2 dir = normalize(s.p + float2(0.0, -1e-4));
     float lit = saturate(dot(dir, normalize(float2(-0.55, -0.83))) * 0.5 + 0.5);
     lit *= lit;
     float width = mix(clamp(radius * 0.06, 1.3, 2.2), 2.0, held);
-    float rim = (1.0 - smoothstep(0.0, width, edge)) * (0.06 + 0.2 * lit) * (1.0 - 0.35 * held);
+    float rimMidpoint = width * 0.5;
+    float rimProfile = smoothstep(0.0, rimMidpoint, edge) * (1.0 - smoothstep(rimMidpoint, rimMidpoint + width, edge));
+    float rim = rimProfile * (0.06 + 0.2 * lit) * (1.0 - 0.35 * held);
     float groove = smoothstep(width * 0.5, width, edge) * (1.0 - smoothstep(width, width * 2.7, edge));
     float glint = smoothstep(width * 0.7, width * 1.3, edge) * (1.0 - smoothstep(width * 1.3, width * 3.0, edge)) * lit * lit * 0.1 * (1.0 - 0.6 * held);
     float2 hq = s.p - float2(-0.42, -0.55) * s.r;
@@ -295,7 +302,8 @@ fragment half4 profileGiftDropFrontFragment(
 
     float3 color = (body + shine) * (1.0 - dim);
     color += tint * glow * (0.18 * exp(-rho * rho * 2.5) + 0.04) * (1.0 - 0.7 * giftAlpha);
-    float alpha = 1.0 - (1.0 - giftAlpha) * (1.0 - shade);
+    float colorAlpha = max(color.r, max(color.g, color.b));
+    float alpha = max(colorAlpha, 1.0 - (1.0 - giftAlpha) * (1.0 - shade));
     return half4(half3(color * inside), half(alpha * inside));
 }
 
@@ -384,7 +392,7 @@ fragment half4 profileGiftLensMapFragment(
     float time = params.motion.x;
     profileGift::Drop s = profileGift::drop(q, radius, params.motion.y, params.motion.z, params.pullSquash.xy, params.pullSquash.zw);
     // Past the rim nothing moves (the mask ends there).
-    if (s.d > 1.0) {
+    if (s.d > max(1.0, fwidth(s.d))) {
         return half4(0.5, 0.5, 1.0, 1.0);
     }
     float rho = min(s.rho, 1.0);
@@ -405,6 +413,6 @@ fragment half4 profileGiftLensMaskFragment(
     float scale = params.geometry.w;
     float2 q = in.localPosition / scale - params.geometry.xy;
     profileGift::Drop s = profileGift::drop(q, params.geometry.z, params.motion.y, params.motion.z, params.pullSquash.xy, params.pullSquash.zw);
-    float inside = 1.0 - smoothstep(-0.25, 0.25, s.d);
+    float inside = profileGift::edgeCoverage(s.d);
     return half4(half(inside));
 }
