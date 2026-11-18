@@ -190,6 +190,10 @@ final class PeerNotificationSettingsTable: Table {
         return allSettings
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedSettings.count
+    }
+
     override func clearMemoryCache() {
         self.cachedSettings.removeAll()
         self.updatedInitialSettings.removeAll()

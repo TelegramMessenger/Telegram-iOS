@@ -51,6 +51,14 @@ final class CachedPeerDataTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedDatas.count
+    }
+
+    override var memoryCacheEntryLimit: Int {
+        return 1024
+    }
+
     override func clearMemoryCache() {
         self.cachedDatas.removeAll()
         self.missingDatas.removeAll()

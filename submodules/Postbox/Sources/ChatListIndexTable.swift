@@ -165,6 +165,10 @@ final class ChatListIndexTable: Table {
         return peerIds
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPeerIndices.count
+    }
+
     override func clearMemoryCache() {
         self.cachedPeerIndices.removeAll()
         assert(self.updatedPreviousPeerCachedIndices.isEmpty)

@@ -13,6 +13,14 @@ open class Table {
     
     open func clearMemoryCache() {
     }
+
+    open var memoryCacheEntryCount: Int {
+        return 0
+    }
+
+    open var memoryCacheEntryLimit: Int {
+        return 4096
+    }
     
     open func beforeCommit() {
     }
