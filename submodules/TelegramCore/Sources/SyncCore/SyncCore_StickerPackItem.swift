@@ -31,12 +31,10 @@ public final class StickerPackItem: ItemCollectionItem, Equatable {
     }
     
     /// A stored item whose serialized file is malformed is nil with `dropsMalformedFile`, and otherwise keeps its place
-    /// in the pack as a blank placeholder (`malformedFilePlaceholder`), since a pack's items cannot be skipped here. The
-    /// placeholder has no index keys, so sticker search and suggestions do not offer it.
+    /// in the pack as a blank placeholder (`malformedFilePlaceholder`), since a pack's items cannot be skipped here.
     init?(decoder: PostboxDecoder, dropsMalformedFile: Bool) {
         self.index = ItemCollectionItemIndex(index: decoder.decodeInt32ForKey("i.n", orElse: 0), id: decoder.decodeInt64ForKey("i.i", orElse: 0))
         
-        var isPlaceholder = false
         if let serializedFileData = decoder.decodeDataForKey("fd") {
             var byteBuffer = ByteBuffer(referencing: serializedFileData)
             if let file = TelegramMediaFile.Accessor(verifying: &byteBuffer, data: serializedFileData, source: "StickerPackItem.fd") {
@@ -45,14 +43,19 @@ public final class StickerPackItem: ItemCollectionItem, Equatable {
                 return nil
             } else {
                 self.file = malformedFilePlaceholder(id: self.index.id)
-                isPlaceholder = true
             }
         } else {
             let file = decoder.decodeObjectForKey("f") as! TelegramMediaFile
             self.file = TelegramMediaFile.Accessor(file)
         }
         
-        self.indexKeys = isPlaceholder ? [] : decoder.decodeBytesArrayForKey("s")
+        self.indexKeys = decoder.decodeBytesArrayForKey("s")
+    }
+    
+    /// Whether the item's stored file was malformed and is shown as a blank placeholder. Sticker search finds items
+    /// through Postbox's stored index of the original keys, so its results skip these: such a file cannot be sent.
+    var hasMalformedFilePlaceholder: Bool {
+        return self.file.fileId.namespace == Namespaces.Media.LocalFile
     }
     
     public func encode(_ encoder: PostboxEncoder) {

@@ -109,8 +109,10 @@ final class PersistedMediaFileVerificationTests: XCTestCase {
         XCTAssertEqual(item.file.fileId, MediaId(namespace: Namespaces.Media.LocalFile, id: 7))
         XCTAssertFalse(item.file.isCustomTemplateEmoji)
         XCTAssertFalse(item.file.isCustomEmoji)
-        // Search and suggestions do not offer it.
-        XCTAssertTrue(item.indexKeys.isEmpty)
+        // It keeps its stored keys (Postbox removes their index entries by them), and sticker search skips it.
+        XCTAssertEqual(item.indexKeys, indexKeys)
+        XCTAssertTrue(item.hasMalformedFilePlaceholder)
+        XCTAssertFalse(StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: self.encoded(StickerPackItem(index: ItemCollectionItemIndex(index: 0, id: 7), file: file, indexKeys: indexKeys))))).hasMalformedFilePlaceholder)
         // Decoding the same record again gives an equal item, so views holding it do not change on every update.
         XCTAssertEqual(item, StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: data))))
 
