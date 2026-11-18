@@ -973,10 +973,14 @@ public final class StoryItemSetContainerComponent: Component {
         }
         
         /// The directions the dismiss pan (down closes the viewer, up opens the view lists or the reply input) may start
-        /// in at `point`, in this view's coordinates. Also asked by the viewer's backdrop beside the card, whose touches
-        /// never reach this view (`StoryContainerScreen`, #269).
+        /// in at `point`, in this view's coordinates. Also asked by the views beside the story whose touches never reach
+        /// this view, the backdrop beside the card and iPhone Duo's side strip (`StoryContainerScreen`, #269).
         func dismissPanAllowedDirections(point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
             if let component = self.component, component.isEmbeddedInCamera {
+                return []
+            }
+            // Not while a finger on the story or beside it drives the pan already.
+            if self.verticalPanState != nil {
                 return []
             }
             
@@ -1003,11 +1007,6 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             return [.down]
-        }
-        
-        /// Whether the dismiss pan is being dragged.
-        var isDismissPanActive: Bool {
-            return self.verticalPanState != nil
         }
         
         func allowsVerticalPanGesture() -> Bool {
@@ -1283,7 +1282,7 @@ public final class StoryItemSetContainerComponent: Component {
             }
         }
         
-        /// The dismiss pan, of this view's recognizer or of the viewer's backdrop beside the card (#269).
+        /// The dismiss pan, of this view's recognizer or of a view beside the story (`StoryContainerScreen`, #269).
         @objc func viewListDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
             guard let component = self.component else {
                 return

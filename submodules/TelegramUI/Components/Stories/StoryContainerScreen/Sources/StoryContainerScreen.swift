@@ -401,7 +401,7 @@ private final class StoryContainerScreenComponent: Component {
         
         private var itemSetPinchState: StoryItemSetContainerComponent.PinchState?
         private var itemSetPanState: ItemSetPanState?
-        /// The story whose dismiss pan a swipe on the backdrop beside the card drives, from its start to its end.
+        /// The story whose dismiss pan a swipe beside it (`addSideAreaDismissPan`) drives, from its start to its end.
         private weak var sideAreaDismissPanTarget: StoryItemSetContainerComponent.View?
         private var isHoldingTouch: Bool = false
         
@@ -964,10 +964,6 @@ private final class StoryContainerScreenComponent: Component {
                 guard let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id], let itemSetComponentView = itemSetView.view.view as? StoryItemSetContainerComponent.View else {
                     return []
                 }
-                // Not while a finger on the story drives its pan already.
-                if itemSetComponentView.isDismissPanActive {
-                    return []
-                }
                 if !storyViewerSideAreaContains(point: view.convert(point, to: itemSetView.superview), story: itemSetView.frame) {
                     return []
                 }
@@ -984,8 +980,11 @@ private final class StoryContainerScreenComponent: Component {
             guard let target = self.sideAreaDismissPanTarget else {
                 return
             }
+            // The state it arrived in: the story's handler may cancel the recognizer (a swipe up that opens the reply
+            // input), and that cancel still has to reach it, as a later call, to end its pan.
+            let state = recognizer.state
             target.viewListDismissPanGesture(recognizer)
-            switch recognizer.state {
+            switch state {
             case .ended, .cancelled:
                 self.sideAreaDismissPanTarget = nil
             default:
