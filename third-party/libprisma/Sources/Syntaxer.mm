@@ -196,9 +196,15 @@ Brush *makeBrush(std::string alias, std::string type, SyntaxterTheme * theme, Br
 }
 
 -(NSAttributedString *)syntax:(NSString *)code language: (NSString *)language theme: (SyntaxterTheme *) theme {
+    // Text with no UTF-8 form (a lone surrogate) gives NULL, and a std::string built from NULL reads it: no highlighting.
+    const char *codeBytes = code.UTF8String;
+    const char *languageBytes = language.UTF8String;
+    if (codeBytes == NULL || languageBytes == NULL) {
+        return nil;
+    }
     NSMutableAttributedString *string = [[NSMutableAttributedString alloc] init];
-    std::string c_code = code.UTF8String;
-    std::string c_language = language.UTF8String;
+    std::string c_code = codeBytes;
+    std::string c_language = languageBytes;
 
     TokenList tokens = _m_highlighter->tokenize(c_code, c_language);
     for (auto it = tokens.begin(); it != tokens.end(); ++it)
