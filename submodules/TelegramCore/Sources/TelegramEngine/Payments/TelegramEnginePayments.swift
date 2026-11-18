@@ -184,6 +184,10 @@ public extension TelegramEngine {
             return _internal_updateStarGiftAddedToProfile(account: self.account, reference: reference, added: added)
         }
         
+        public func acceptOnchainStarGift(messageId: MessageId) -> Signal<Bool, NoError> {
+            return _internal_acceptOnchainStarGift(account: self.account, messageId: messageId)
+        }
+
         public func dropStarGiftOriginalDetails(reference: StarGiftReference) -> Signal<Never, DropStarGiftOriginalDetailsError> {
             return _internal_dropStarGiftOriginalDetails(account: self.account, reference: reference)
         }

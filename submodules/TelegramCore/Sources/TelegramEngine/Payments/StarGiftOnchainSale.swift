@@ -8,7 +8,7 @@ public enum StarGiftOnchainSaleAction: Equatable {
     /// `peerId` is the recipient when the gift is bought for someone else (the "Send a Gift" flow), nil for oneself:
     /// the bought gift goes to that peer's address. `hideName`, `text` and `entities` are the sender's name choice and
     /// the message on the recipient's gift card, as for a gift bought inside Telegram (`inputInvoiceStarGiftResale`).
-    case buy(expectedAmount: Int64, peerId: EnginePeer.Id?, hideName: Bool, text: String?, entities: [MessageTextEntity]?)
+    case buy(expectedAmount: Int64, peerId: EnginePeer.Id?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil)
     case list(amount: Int64)
     case changePrice(amount: Int64)
     case cancel
@@ -53,9 +53,12 @@ public enum StarGiftOnchainSaleError: Error, Equatable, Sendable {
     case walletUnavailable
     case walletCreating
     case transactionCreationFailed
+    case disallowedStarGift
+    case paidMessageRequired
+    case serverProvided(String)
     case generic
 
-    init(serverError: String) {
+    init(serverError: String, code: Int32) {
         switch serverError {
         case "STARGIFT_ONCHAIN_SALE_DISABLED": self = .saleDisabled
         case "STARGIFT_ONCHAIN_NOT_FOR_SALE": self = .notForSale
@@ -70,7 +73,10 @@ public enum StarGiftOnchainSaleError: Error, Equatable, Sendable {
         case "WALLET_UNAVAILABLE": self = .walletUnavailable
         case "WALLET_CREATING": self = .walletCreating
         case "TRANSACTION_CREATION_FAILED": self = .transactionCreationFailed
-        default: self = .generic
+        case "USER_DISALLOWED_STARGIFTS": self = .disallowedStarGift
+        case "ALLOW_PAYMENT_REQUIRED": self = .paidMessageRequired
+        case let value where value.hasPrefix("ALLOW_PAYMENT_REQUIRED_"): self = .paidMessageRequired
+        default: self = code == 406 ? .serverProvided(serverError) : .generic
         }
     }
 }
@@ -117,7 +123,7 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
     }
 
     return request
-    |> mapError { StarGiftOnchainSaleError(serverError: $0.errorDescription) }
+    |> mapError { StarGiftOnchainSaleError(serverError: $0.errorDescription, code: $0.errorCode) }
     |> mapToSignal { result -> Signal<StarGiftOnchainSalePayload, StarGiftOnchainSaleError> in
         switch result {
         case let .starGiftOnchainSalePayload(data):
