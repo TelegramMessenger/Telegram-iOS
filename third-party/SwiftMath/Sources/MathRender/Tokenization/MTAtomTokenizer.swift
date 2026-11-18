@@ -844,7 +844,9 @@ class MTAtomTokenizer {
         if radical.degree != nil {
             // Use .script style (71% size) instead of .scriptOfScript (50% size)
             // This matches TeX standard for radical degrees
-            let degree = MTTypesetter.createLineForMathList(radical.degree, font: font, style: .script)
+            // Not finalized again: the radical's own `finalized` did, and finalizing copies the whole subtree, so a
+            // chain of degrees cost the square of its depth (Telegram change, `VENDOR.md`).
+            let degree = MTTypesetter.createLineForMathList(radical.degree, font: font, style: .script, cramped: false) ?? MTTypesetter.emptyDisplay()
             display.setDegree(degree, fontMetrics: font.mathTable)
         }
 

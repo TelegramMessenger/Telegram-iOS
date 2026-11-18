@@ -6,8 +6,9 @@ internal import TelegramApi
 
 public enum StarGiftOnchainSaleAction: Equatable {
     /// `peerId` is the recipient when the gift is bought for someone else (the "Send a Gift" flow), nil for oneself:
-    /// the bought gift goes to that peer's address.
-    case buy(expectedAmount: Int64, peerId: EnginePeer.Id?)
+    /// the bought gift goes to that peer's address. `hideName`, `text` and `entities` are the sender's name choice and
+    /// the message on the recipient's gift card, as for a gift bought inside Telegram (`inputInvoiceStarGiftResale`).
+    case buy(expectedAmount: Int64, peerId: EnginePeer.Id?, hideName: Bool, text: String?, entities: [MessageTextEntity]?)
     case list(amount: Int64)
     case changePrice(amount: Int64)
     case cancel
@@ -79,7 +80,7 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
 
     let request: Signal<Api.payments.StarGiftOnchainSalePayload, MTRpcError>
     switch action {
-    case let .buy(expectedAmount, peerId):
+    case let .buy(expectedAmount, peerId, hideName, text, entities):
         guard expectedAmount > 0 else { return .fail(.priceInvalid) }
         let network = account.network
         request = account.postbox.transaction { transaction -> Api.InputPeer?? in
@@ -94,10 +95,19 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
                 return .fail(MTRpcError(errorCode: 400, errorDescription: "PEER_ID_INVALID"))
             }
             var flags: Int32 = 0
+            var message: Api.TextWithEntities?
             if inputPeer != nil {
                 flags |= 1 << 0
             }
-            return network.request(Api.functions.payments.buyStarGiftOnchain(flags: flags, slug: slug, expectedAmount: expectedAmount, peer: inputPeer), automaticFloodWait: false)
+            if let text, !text.isEmpty {
+                flags |= 1 << 1
+                message = .textWithEntities(.init(text: text, entities: entities.flatMap { apiEntitiesFromMessageTextEntities($0, associatedPeers: SimpleDictionary()) } ?? []))
+            }
+            if !hideName {
+                // `show_name`: without it the server marks the gift `name_hidden`.
+                flags |= 1 << 2
+            }
+            return network.request(Api.functions.payments.buyStarGiftOnchain(flags: flags, slug: slug, expectedAmount: expectedAmount, peer: inputPeer, message: message), automaticFloodWait: false)
         }
     case let .list(amount), let .changePrice(amount):
         guard amount > 0 else { return .fail(.priceInvalid) }
@@ -114,7 +124,7 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
             guard data.amount > 0, !data.nftAddress.isEmpty else { return .fail(.generic) }
             let payload = data.payload.makeData()
             switch action {
-            case let .buy(expectedAmount, _):
+            case let .buy(expectedAmount, _, _, _, _):
                 guard data.amount == expectedAmount else { return .fail(.priceChanged) }
             case .changePrice:
                 return .fail(.saleInactive)

@@ -254,7 +254,10 @@ extension MediaBox {
     }
 
     static func encryptPartialFile(from sourcePath: String, metaPath: String, to destinationPath: String, cipher: MediaBoxFileCipher) -> Bool {
-        guard let map = try? MediaBoxFileMap.read(manager: MediaBoxFileManager(queue: nil), path: metaPath), let sourceSize = fileSize(sourcePath) else {
+        // The file item the map is read through holds its manager weakly: keep the manager alive over the read (a
+        // temporary in the call is an error on older Swift, "weak reference will always be nil").
+        let manager = MediaBoxFileManager(queue: nil)
+        guard let map = withExtendedLifetime(manager, { try? MediaBoxFileMap.read(manager: manager, path: metaPath) }), let sourceSize = fileSize(sourcePath) else {
             return false
         }
         let source = open(sourcePath, O_RDONLY)

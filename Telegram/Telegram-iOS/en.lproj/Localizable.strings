@@ -16180,7 +16180,7 @@ Error: %8$@";
 "Gift.Onchain.Unlist.Sent" = "**%@** was removed from sale.";
 "Gift.Onchain.Reprice.Sent" = "**%1$@** was repriced to **%2$@**.";
  
-"Gift.Onchain.WalletRequired.Text" = "Fragment listings are paid for and sold from your Telegram wallet.";
+"Gift.Onchain.WalletRequired.Text" = "You need a Telegram wallet to buy and sell gifts on the blockchain.";
 "Gift.Onchain.WalletCreating.Text" = "Your wallet is still being created. Please try again in a moment.";
 "Gift.Onchain.OpenWallet" = "Open Wallet";
 "Gift.Onchain.InsufficientBalance.Text" = "Not enough Grams in your wallet. This requires **%@** including network fees.";

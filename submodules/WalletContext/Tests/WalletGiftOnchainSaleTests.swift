@@ -95,4 +95,93 @@ final class WalletGiftOnchainSaleTests: XCTestCase {
         XCTAssertEqual(walletTransactionsApplicableToMessageHash([arrived], self.msgHash, pendings: [pending]), [])
         XCTAssertNil(walletTransferResolutionCandidate(pending, transactions: [arrived]))
     }
+
+    // A sale step (re-pricing, unlisting) or an offer sends TON to Telegram's contract. The server reports it as an
+    // on-chain gift operation, which names no counterparty address, and under two transactions: the history has it
+    // at one logical time with the sent message's hash, the msg-hash lookup at another with the wallet's own
+    // transaction hash (logged 2026-11-18, CrystalBall-796 re-priced from 100 to 50).
+    private let repriceMsgHash = "aSfXU9/CUwrq6Di25sxRgAzvUhxeHy9ehyq469LvLi4="
+
+    private func repricePending(collectibleAddress: String? = nil, status: WalletContext.PendingTransfer.Status = .confirmed) -> WalletContext.PendingTransfer {
+        return WalletContext.PendingTransfer(
+            id: "p1",
+            recipient: self.address(.userFriendly(bounceable: true, testnet: false)),
+            amount: 165_678,
+            comment: nil,
+            collectibleAddress: collectibleAddress,
+            sentTransfer: WalletSentTransfer(gasless: false, msgHash: self.repriceMsgHash),
+            transactionHash: "QlY8zfaQ48L1t7fyRiO2lNqMBp9e6iAG09RSnNIbhz0=",
+            createdAt: 1_794_937_370,
+            status: status
+        )
+    }
+
+    private func repriceOperation(logicalTime: String, hash: String, fee: Int64, action: WalletOnchainGiftAction? = .changePrice(oldPrice: 100_000_000_000, newPrice: 50_000_000_000)) -> WalletContext.Transaction {
+        let gift = try! convertTonAddress(value: "0:" + String(repeating: "ef", count: 32), format: .userFriendly(bounceable: false, testnet: false))
+        return WalletContext.Transaction(
+            id: "\(logicalTime):\(hash)",
+            transactionHash: hash,
+            logicalTime: logicalTime,
+            timestamp: 1_794_937_379,
+            direction: .outgoing,
+            amount: -165_678,
+            fee: fee,
+            peer: .unsupported,
+            comment: nil,
+            collectible: WalletContext.Transaction.CollectibleTransfer(address: gift, name: "crystalball-796", image: nil, kind: .gift),
+            onchainGiftAction: action
+        )
+    }
+
+    private var repriceInHistory: WalletContext.Transaction {
+        return self.repriceOperation(logicalTime: "117306008000041", hash: self.repriceMsgHash, fee: 0)
+    }
+
+    private var repriceFromLookup: WalletContext.Transaction {
+        return self.repriceOperation(logicalTime: "117306008000039", hash: "QlY8zfaQ48L1t7fyRiO2lNqMBp9e6iAG09RSnNIbhz0=", fee: 425_602)
+    }
+
+    func testSaleStepIsConfirmedByItsOnchainGiftOperation() {
+        let pending = self.repricePending()
+        let found = self.repriceFromLookup
+        XCTAssertEqual(walletTransactionsApplicableToMessageHash([found], self.repriceMsgHash, pendings: [pending]), [found])
+        XCTAssertEqual(walletTransferResolutionCandidate(pending, transactions: [found]), found)
+    }
+
+    func testSaleStepResolvesToTheHistoryRowOfItsOperation() {
+        // The history's row is the one on screen: the lookup's transaction must not become a second row of it.
+        let pending = self.repricePending()
+        let history = self.repriceInHistory
+        XCTAssertEqual(walletHistoryTransactionForPending(pending, transactions: [history]), history)
+        XCTAssertEqual(walletTransferResolutionCandidate(pending, transactions: [self.repriceFromLookup], history: [history]), history)
+    }
+
+    func testConfirmedSaleStepLeavesWithTheHistoryRowOfItsOperation() {
+        let pending = self.repricePending()
+        let reconciled = walletPendingTransfersReconciledWithHistory([pending], transactions: [self.repriceInHistory], streamingTransactionHashes: { _ in nil })
+        XCTAssertEqual(reconciled.pendingTransfers, [])
+        XCTAssertEqual(reconciled.removedPendingCount, 1)
+    }
+
+    func testAPlainTransactionWithTheMessageHashDoesNotResolveASaleStep() {
+        // Only an on-chain gift operation stands for a transfer whose recipient it does not name.
+        let pending = self.repricePending()
+        let plain = self.repriceOperation(logicalTime: "117306008000041", hash: self.repriceMsgHash, fee: 0, action: nil)
+        XCTAssertNil(walletHistoryTransactionForPending(pending, transactions: [plain]))
+        let reconciled = walletPendingTransfersReconciledWithHistory([pending], transactions: [plain], streamingTransactionHashes: { _ in nil })
+        XCTAssertEqual(reconciled.pendingTransfers, [pending])
+    }
+
+    func testASentCollectibleIsNotConfirmedByAnOnchainGiftOperation() {
+        // A collectible leaving the wallet is matched by its own rules, never by another operation on a gift.
+        let pending = self.repricePending(collectibleAddress: self.address(.userFriendly(bounceable: true, testnet: false)))
+        XCTAssertEqual(walletTransactionsApplicableToMessageHash([self.repriceFromLookup], self.repriceMsgHash, pendings: [pending]), [])
+        XCTAssertNil(walletTransferResolutionCandidate(pending, transactions: [self.repriceFromLookup]))
+    }
+
+    func testTwoOnchainGiftOperationsForOneMessageResolveNothing() {
+        let pending = self.repricePending()
+        let other = self.repriceOperation(logicalTime: "117306008000050", hash: "kNoEKw7juxSEdmYLf8vuDx753oeb3nKYaqb82bvX//A=", fee: 0, action: .delist)
+        XCTAssertNil(walletTransferResolutionCandidate(pending, transactions: [self.repriceFromLookup, other]))
+    }
 }

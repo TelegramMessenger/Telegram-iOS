@@ -11,12 +11,35 @@ import AppBundle
 //  MIT license. See the LICENSE file for details.
 //
 
+/// Glyphs looked up by name, shared by a font and its copies: `CGFont`'s lookup by name is slow, and every delimiter
+/// makes several, so 16 KB of `\bra`/`\ket` took 2 s in a release build. Copies render on several threads at once
+/// (Telegram change, `VENDOR.md`).
+final class MTGlyphNameCache {
+    private let lock = NSLock()
+    private var glyphs = [String: CGGlyph]()
+
+    func glyph(named name: String, lookUp: () -> CGGlyph) -> CGGlyph {
+        self.lock.lock()
+        let cached = self.glyphs[name]
+        self.lock.unlock()
+        if let cached = cached {
+            return cached
+        }
+        let glyph = lookUp()
+        self.lock.lock()
+        self.glyphs[name] = glyph
+        self.lock.unlock()
+        return glyph
+    }
+}
+
 public class MTFont {
 
     var defaultCGFont: CGFont!
     var ctFont: CTFont!
     var mathTable: MTFontMathTable?
     var rawMathTable: NSDictionary?
+    var glyphNameCache = MTGlyphNameCache()
 
     /// Fallback font for characters not supported by the main math font.
     /// Defaults to the system font at the same size. This is particularly useful
@@ -57,6 +80,7 @@ public class MTFont {
         newFont.defaultCGFont = self.defaultCGFont
         newFont.ctFont = CTFontCreateWithGraphicsFont(self.defaultCGFont, size, nil, nil)
         newFont.rawMathTable = self.rawMathTable
+        newFont.glyphNameCache = self.glyphNameCache
         newFont.mathTable = MTFontMathTable(withFont: newFont, mathTable: newFont.rawMathTable!)
         return newFont
     }
@@ -67,7 +91,9 @@ public class MTFont {
     }
     
     func get(glyphWithName name:String) -> CGGlyph {
-        defaultCGFont.getGlyphWithGlyphName(name: name as CFString)
+        self.glyphNameCache.glyph(named: name) {
+            defaultCGFont.getGlyphWithGlyphName(name: name as CFString)
+        }
     }
     
     /** The size of this font in points. */

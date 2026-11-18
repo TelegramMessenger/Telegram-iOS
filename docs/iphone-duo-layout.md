@@ -227,6 +227,10 @@ These are the user's decisions; a screen that follows them is correct, one that 
 - Something parked just past the content's edge, off-screen on a phone, shows in the strip beside a band: the story
   viewer's resting cube neighbours sat 40pt into FP's strip. Clip to the band (the stories turn the clip off while
   opening and closing, which can start or end at an avatar in the strip).
+- A full-screen overlay whose content keeps to the band, with nothing hit-testable in the strip (a backdrop that is a
+  layer, a root `hitTest` that only forwards to the content): a touch there reaches the screens behind it. The story
+  viewer opened chat list rows that way (#258); its strip takes the touch and taps there as beside the iPad card
+  (`storyViewerSideStripTakesTouch`).
 - A layout that computes the right value and never applies it (dead code), or that fixes a legacy node while the
   visible control is a different one: verify each fix on screen, not only by build and review.
 
@@ -264,6 +268,8 @@ other device stays byte-identical; the band helpers above are built that way.
   panel above a bot keyboard),
   `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`
   (the emoji / stickers / GIFs keyboard's grid, headers and switcher on the band),
+  `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` (the story viewer takes
+  touches in the strip beside its band),
   `//submodules/TelegramUI/Components/CameraScreen:CameraScreenTests`
   (the story camera's dual-camera front preview: on UP a bottom corner keeps to the shutter, as where the 9:16
   viewfinder fits),

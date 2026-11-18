@@ -16,6 +16,16 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# The formula font alone (it is also in TelegramUIResources), for InstantPageUI's tests, which typeset with it.
+filegroup(
+    name = "MathFontResources",
+    srcs = [
+        "Resources/Fonts/latinmodern-math.otf",
+        "Resources/Fonts/latinmodern-math.plist",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # The static glass assets alone (they are also in TelegramUIResources), for hosts that need only them.
 filegroup(
     name = "StaticGlassResources",

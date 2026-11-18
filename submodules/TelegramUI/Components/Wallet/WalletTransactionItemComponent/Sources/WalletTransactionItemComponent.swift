@@ -259,6 +259,15 @@ private final class WalletTransactionServiceIconComponent: Component {
     }
 }
 
+/// Whether two transactions lay out as different kinds of row: another counterparty, a collectible card that appears,
+/// leaves or changes, another on-chain gift operation. A pending transfer settling as itself is the same kind.
+private func walletTransactionRowKindDiffers(_ lhs: WalletContext.Transaction, _ rhs: WalletContext.Transaction) -> Bool {
+    return lhs.peer != rhs.peer
+        || lhs.collectible?.address != rhs.collectible?.address
+        || lhs.onchainGiftAction != rhs.onchainGiftAction
+        || lhs.kind != rhs.kind
+}
+
 public final class WalletTransactionItemComponent: Component {
     /// How much taller a row with a collectible card is than a plain transaction row. Lists that size rows ahead of
     /// layout (`WalletScreen`'s lazy sections, which assert the measured height) add exactly this, so the card row's
@@ -482,6 +491,9 @@ public final class WalletTransactionItemComponent: Component {
             self.date.view?.alpha = 1.0
         }
 
+        /// The row as it was before it changed kind, fading out over the new content.
+        private var crossfadeSnapshotView: UIView?
+
         override public init(frame: CGRect) {
             super.init(frame: frame)
 
@@ -700,6 +712,7 @@ public final class WalletTransactionItemComponent: Component {
             environment: Environment<Empty>,
             transition: ComponentTransition
         ) -> CGSize {
+            let previousTransaction = self.component?.transaction
             self.component = component
             self.amount.view?.transform = .identity
             self.amountIcon.view?.transform = .identity
@@ -718,6 +731,17 @@ public final class WalletTransactionItemComponent: Component {
             }
             self.setTransactionContentHidden(false)
             self.setCustomContentHidden(true)
+
+            // A row that becomes another kind of row (a sent transfer resolving to the gift operation it started)
+            // crossfades: animated, its new parts grow from nothing over the old ones and the title stretches.
+            var transition = transition
+            var crossfadeSnapshotView: UIView?
+            if let previousTransaction, !transition.animation.isImmediate, walletTransactionRowKindDiffers(previousTransaction, transaction) {
+                crossfadeSnapshotView = self.snapshotView(afterScreenUpdates: false)
+                self.crossfadeSnapshotView?.removeFromSuperview()
+                self.crossfadeSnapshotView = nil
+                transition = .immediate
+            }
 
             let isDeployContract = transaction.kind == .deployContract
             let isKeyChange = transaction.kind == .keyChange
@@ -1723,6 +1747,22 @@ public final class WalletTransactionItemComponent: Component {
 
             if let presentation = self.transferPresentation, component.animatesPendingTransfer {
                 self.applyTransferPresentation(expansion: presentation.expansion, iconAlpha: presentation.iconAlpha, iconScale: presentation.iconScale, clockAlpha: presentation.clockAlpha, time: presentation.time)
+            }
+            if let crossfadeSnapshotView {
+                let duration: Double = 0.2
+                for subview in self.subviews {
+                    subview.layer.animateAlpha(from: 0.0, to: CGFloat(subview.layer.opacity), duration: duration)
+                }
+                crossfadeSnapshotView.isUserInteractionEnabled = false
+                crossfadeSnapshotView.frame = CGRect(origin: .zero, size: crossfadeSnapshotView.bounds.size)
+                self.addSubview(crossfadeSnapshotView)
+                self.crossfadeSnapshotView = crossfadeSnapshotView
+                crossfadeSnapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, removeOnCompletion: false, completion: { [weak self, weak crossfadeSnapshotView] _ in
+                    crossfadeSnapshotView?.removeFromSuperview()
+                    if let self, self.crossfadeSnapshotView === crossfadeSnapshotView {
+                        self.crossfadeSnapshotView = nil
+                    }
+                })
             }
             return CGSize(width: availableSize.width, height: contentHeight)
         }
