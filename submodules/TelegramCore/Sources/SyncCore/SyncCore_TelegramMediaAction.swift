@@ -44,6 +44,7 @@ public struct StarGiftOnchainOffer: Equatable, Codable {
         public static let settled = Flags(rawValue: 1 << 6)
         public static let buyer = Flags(rawValue: 1 << 7)
         public static let cancelling = Flags(rawValue: 1 << 8)
+        public static let accepting = Flags(rawValue: 1 << 30)
     }
 
     public let flags: Flags
