@@ -1433,12 +1433,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // chat made it appear (mid-inset-animation the emission read ~98pt against a settled 0, past the
         // 40pt `minOffsetForNavigation` threshold in ChatControllerLoadDisplayNode.swift:5393).
         //
-        // Settled is also what ListViewImpl reports at its equivalent points, and it is self-correcting
-        // in the one case where the two disagree for a reason — a transaction landing mid-fling — because
-        // the next scroll frame re-reports presented.
+        // Settled is also what ListViewImpl reports at its equivalent points.
+        //
+        // EXCEPT while the engine still moves the content after the pass (a fling, a programmatic motion,
+        // a profile's chained flight): then the settled geometry is that motion's destination, and the
+        // scroll path reports presented every frame anyway, so this reports presented too. Settled here
+        // was meant to be corrected by the next scroll frame, which holds for one transaction; a host
+        // that lays the chat out every frame of a flight (a profile's chat tab, laid out on each step
+        // of the page's scroll) made the two alternate, and the go-down button flickered before the pin
+        // (the flight's chat half waits at the top until then, the destination is past 40pt).
         let offsetTransition: ContainedViewLayoutTransition = ComponentTransition(transition).containedViewLayoutTransition
         self.updateVisibleItemRange(force: false)
-        self.updateVisibleContentOffset(transition: offsetTransition, geometry: .settled)
+        let isMovingOnItsOwn = self.scrollEngine?.isMoving ?? false
+        self.updateVisibleContentOffset(transition: offsetTransition, geometry: isMovingOnItsOwn ? .presented : .settled)
         // On the pass transition, so the item's re-centring travels with the content-height or inset
         // change that moved it. `ListViewImpl` derives snapToBounds' transition from the same two
         // producers (`updateSizeAndInsets`/`scrollToItem`); this value additionally covers the

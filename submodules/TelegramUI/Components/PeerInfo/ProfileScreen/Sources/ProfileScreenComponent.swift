@@ -1438,7 +1438,7 @@ final class ProfileScreenComponent: Component {
                 self.applyAvatarUpload()
                 self.headerView.updateStoryRing(self.isEditing ? nil : self.storyRing, colors: profileStoryRingColors(context: component.context, theme: theme, peer: component.data?.peer), isLoading: self.isLoadingStories, transition: transition)
                 // The rest geometry the per-scroll pass reads (`applyHeaderMotion`). The island: the screen's cutout, else a
-                // status-bar pill where the page reaches the screen's top (spec §4.4).
+                // status-bar pill just above the screen's top where the page reaches it (spec §4.4).
                 let island = profileIslandRect(cutout: environment.deviceMetrics.cutoutFrame, statusBarHeight: environment.statusBarHeight, reachesScreenTop: !(environment.controller()?._presentedInModal ?? false), bandMinX: bandMinX, bandWidth: bandWidth)
                 let restGeometry = ProfileCollapseInput(
                     scroll: 0.0,
@@ -1647,6 +1647,7 @@ final class ProfileScreenComponent: Component {
             // The page's backdrop and everything painted in its colour give way to the chat tabs' wallpaper on a pinned
             // chat tab: over the pin's switch (0.3 s), at once while a swipe drives it.
             let reveal = self.currentChatWallpaperReveal()
+            let revealFrom = self.chatRevealLatch.applied
             self.applyChatWallpaperReveal(reveal, transition: self.isSwitchingLook ? transition : self.chatRevealTransition(to: reveal))
 
             self.hasGradient = gradient != nil
@@ -1658,7 +1659,7 @@ final class ProfileScreenComponent: Component {
             }
             if let controller = environment.controller() as? ProfileScreen {
                 if self.isSwitchingLook && !transition.animation.isImmediate {
-                    controller.fadeAppearance(to: self.barGlass, duration: ProfileScreenComponent.lookSwitchDuration, readaptsGlass: !pageIsPlain)
+                    controller.fadeAppearance(to: self.barGlass, duration: ProfileScreenComponent.lookSwitchDuration, readaptsGlass: profileLookSwitchReadaptsGlass(pageIsPlain: pageIsPlain, revealFrom: revealFrom, revealTo: reveal))
                 } else {
                     controller.updateAppearance(glass: self.barGlass, animated: false)
                 }
@@ -1858,9 +1859,19 @@ final class ProfileScreenComponent: Component {
         // MARK: - The header baked on the page's motion (render-server motion, plan 3)
 
         /// The header's pass recorded on each flight of the page and each run of the photo's spring.
-        private lazy var headerBake = ProfileHeaderBake(pass: { [weak self] state, writer in
-            self?.applyHeaderMotion(state: state, writer: writer)
-        })
+        private lazy var headerBake: ProfileHeaderBake = {
+            let bake = ProfileHeaderBake(pass: { [weak self] state, writer in
+                self?.applyHeaderMotion(state: state, writer: writer)
+            })
+            // The gifts' drops, recorded by the same pass, install and end with the header (the gifts' baked motion).
+            bake.onInstall = { [weak self] _ in
+                self?.giftOrbits?.installMotion()
+            }
+            bake.onRemove = { [weak self] isLeftToFinish in
+                self?.giftOrbits?.endMotion(isLeftToFinish: isLeftToFinish)
+            }
+            return bake
+        }()
         /// The page's running flight (`.keyframe`), and whether a touch braked it.
         private var pageFlight: ScrollFlight?
         private var pageFlightWasBraked = false
@@ -1920,14 +1931,15 @@ final class ProfileScreenComponent: Component {
                 self.headerBake.bake(timeline)
                 #if DEBUG
                 if Self.debugLogsBakes {
-                    NSLog("PROFILE-BAKE vertices=%ld duration=%.3f ms=%.2f", timeline.vertices.count, timeline.duration, (CACurrentMediaTime() - bakeStart) * 1000.0)
+                    NSLog("PROFILE-BAKE vertices=%ld duration=%.3f ms=%.2f drops_ms=%.2f", timeline.vertices.count, timeline.duration, (CACurrentMediaTime() - bakeStart) * 1000.0, self.giftOrbits?.debugTakeMotionMilliseconds() ?? 0.0)
                 }
                 #endif
             }
         }
 
         #if DEBUG
-        /// The bake's cost (plan 3's review I2): `TG_PROFILE_BAKE_LOG=1` logs each bake's vertices and main-thread time.
+        /// The bake's cost (plan 3's review I2): `TG_PROFILE_BAKE_LOG=1` logs each bake's vertices and main-thread time, and
+        /// the gifts' drops' share of it (`drops_ms`).
         private static let debugLogsBakes = ProcessInfo.processInfo.environment["TG_PROFILE_BAKE_LOG"] == "1"
         #endif
 
@@ -2558,22 +2570,13 @@ final class ProfileScreenComponent: Component {
                 self.pageScroller.contentView.addSubview(orbits.frontContainer)
                 self.giftOrbits = orbits
             }
-            // Screen-fixed in the content host: their placement rides the page's motion (baked), their own animation runs per
-            // tick (deferred to a later project, the user's goal of 2026-11-16).
+            // Screen-fixed in the content host: their placement rides the page's motion (baked). The drops are baked with
+            // it too: recorded at each vertex of the header's bake, ticked from it (the gifts' baked motion, 2026-11-18).
             let containerFrame = CGRect(x: 0.0, y: pageScroll, width: self.pageScroller.bounds.width, height: self.pageScroller.bounds.height)
             writer.frame(orbits.backContainer, containerFrame)
             writer.frame(orbits.frontContainer, containerFrame)
-            guard !writer.isRecording else {
-                return
-            }
-            if orbits.frontContainer.superview === self.pageScroller.contentView, self.pageScroller.contentView.subviews.last !== orbits.frontContainer {
-                self.pageScroller.contentView.bringSubviewToFront(orbits.frontContainer)
-            }
             let restAvatar = input.header.avatarFrame
-            // The header above the action buttons (the status line's bottom without them).
-            let spinBottom = input.header.buttonFrames.first?.minY ?? (input.header.statusCenterY + 24.0)
-            orbits.spinArea = CGRect(x: 0.0, y: 0.0, width: self.pageScroller.bounds.width, height: spinBottom)
-            orbits.update(gifts: gifts, intro: controller.orbitIntro, inputs: ProfileGiftOrbitsView.Inputs(
+            let inputs = ProfileGiftOrbitsView.Inputs(
                 center: CGPoint(x: restAvatar.midX, y: restAvatar.midY),
                 avatarRadius: restAvatar.width * 0.5,
                 suckCenter: collapse.avatarCenter,
@@ -2594,7 +2597,18 @@ final class ProfileScreenComponent: Component {
                     let rect = inContent.offsetBy(dx: origin.x, dy: origin.y + contentShift - pageScroll)
                     return ProfileGiftOrbitsView.GlassSpot(rect: rect, corner: min(rect.width, rect.height) * 0.5)
                 }
-            ), dateTimeFormat: component.presentationData.dateTimeFormat)
+            )
+            if case let .record(recording, vertex) = writer.mode {
+                orbits.recordMotion(vertex: vertex, of: recording.timeline, inputs: inputs)
+                return
+            }
+            if orbits.frontContainer.superview === self.pageScroller.contentView, self.pageScroller.contentView.subviews.last !== orbits.frontContainer {
+                self.pageScroller.contentView.bringSubviewToFront(orbits.frontContainer)
+            }
+            // The header above the action buttons (the status line's bottom without them).
+            let spinBottom = input.header.buttonFrames.first?.minY ?? (input.header.statusCenterY + 24.0)
+            orbits.spinArea = CGRect(x: 0.0, y: 0.0, width: self.pageScroller.bounds.width, height: spinBottom)
+            orbits.update(gifts: gifts, intro: controller.orbitIntro, inputs: inputs, dateTimeFormat: component.presentationData.dateTimeFormat)
         }
 
         /// What the round avatar's tap does now (`profileAvatarTap`): stories first, the photo where it fits, the gallery
@@ -5864,9 +5878,12 @@ final class ProfileScreenComponent: Component {
             }
             self.isLentToExpansion = false
             self.contentOffsetWhenLent = nil
-            // The expansion has landed: the gifts spring in with this layout.
-            self.controller?.landOrbitIntro(relayout: false)
             self.state?.updated(transition: .immediate)
+            // The expansion has landed: the live orbit takes over in the next turn, after this layout (about 100 ms on K2,
+            // debug), which the gifts' bake plays through on the render server (`ProfileOrbitIntro.landsOnReturn`).
+            DispatchQueue.main.async { [weak self] in
+                self?.controller?.landOrbitIntro()
+            }
             self.resumeMotionAfterLoan()
         }
 

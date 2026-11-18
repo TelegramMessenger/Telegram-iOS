@@ -131,6 +131,13 @@ public struct ProfileOrbitPulse: Equatable {
 
     public static let silence = ProfileOrbitPulse()
 
+    /// The music with its slow part only (how loud it is, its energy: the groove's speed) and none of its beats: what the
+    /// gifts' baked motion steps with, since keyframes cannot follow a live beat; the beats stay live on the drops'
+    /// surface (`profileGiftLiveBeat`).
+    public var withoutBeats: ProfileOrbitPulse {
+        return ProfileOrbitPulse(on: self.on, beat: 0.0, bass: 0.0, energy: self.energy, recent: [])
+    }
+
     /// The beats' springy push arriving `delay` late (a wave from the avatar), summed over the last beats.
     public func ripple(delay: Double) -> Double {
         var sum = 0.0
@@ -143,6 +150,60 @@ public struct ProfileOrbitPulse: Equatable {
         }
         return sum * self.on
     }
+}
+
+/// The music's beat on a drop whose motion is baked (`ProfileOrbitPulse.withoutBeats`): its inner glow and its liquid as
+/// `ProfileOrbit.step` gives them, from the pulse this frame, and its radius's beat ripple (a wave from the avatar,
+/// `distanceFromCenter` points out), which the drop's surface applies as the shader's radius inside its layer.
+public func profileGiftLiveBeat(pulse: ProfileOrbitPulse, distanceFromCenter: CGFloat) -> (glow: Double, liquid: Double, radiusFactor: CGFloat) {
+    let glow = min(0.25 * pulse.on * pulse.bass + 0.55 * pulse.on * pulse.beat, 1.0)
+    let liquid = min(1.0 + 0.4 * pulse.on * pulse.bass, 1.5)
+    let ripple = pulse.on > 0.001 ? pulse.ripple(delay: Double(distanceFromCenter) / 650.0) : 0.0
+    return (glow, liquid, CGFloat(1.0 + 0.12 * ripple + 0.02 * pulse.on * pulse.bass))
+}
+
+/// The orbit's state as a value: everything `ProfileOrbit.step` reads or writes but the finger. The gifts' baked motion
+/// steps a copy of the orbit ahead on a motion's vertices and hands the live orbit its state back
+/// (ProfileScreen/CLAUDE.md).
+public struct ProfileOrbitState: Equatable {
+    struct Satellite: Equatable {
+        var id: String
+        var index: Int
+        var ringIndex: Int
+        var angle: Double
+        var speed: Double
+        var offset: ProfileOrbitPoint
+        var offsetVelocity: ProfileOrbitPoint
+        var grow: Double
+        var growVelocity: Double
+        var pop: Double?
+        var pull: CGVector
+        var pullVelocity: CGVector
+        var velocity: CGVector
+        var lastPosition: CGPoint?
+        var squash: CGVector
+        var jelly: Double
+        var jellyVelocity: Double
+        var position: ProfileOrbitPoint
+        var radius: CGFloat
+        var launched: Bool
+        /// Landing after a mouse tap (the centered hold): off its ring's speed, in front, until it settles.
+        var landing: Bool
+        var presence: Double
+        var presenceVelocity: Double
+        var leaving: Bool
+    }
+
+    var satellites: [Satellite]
+    var crowd: Double
+    var groove: Double
+    var throb: Double
+    var direction: Double
+    var center: CGPoint
+    var avatarRadius: CGFloat
+    var bounds: CGRect
+    var cruise: Double
+    var reduceMotion: Bool
 }
 
 /// Smaller drops the more there are (`Orbit.swift:262`): 1 up to three, 0.92 / 0.86 / 0.8 at four / five / six, then on by
@@ -207,6 +268,39 @@ public final class ProfileOrbitSatellite {
         self.ring = ProfileOrbitRing.all[self.ringIndex]
         self.angle = angle
         self.speed = cruise
+    }
+
+    /// A satellite as `state` describes it (its ring is the one it was seated on, not its current index's).
+    init(state: ProfileOrbitState.Satellite) {
+        self.id = state.id
+        self.index = state.index
+        self.ringIndex = state.ringIndex
+        self.ring = ProfileOrbitRing.all[state.ringIndex]
+        self.angle = state.angle
+        self.speed = state.speed
+        self.offset = state.offset
+        self.offsetVelocity = state.offsetVelocity
+        self.grow = state.grow
+        self.growVelocity = state.growVelocity
+        self.pop = state.pop
+        self.pull = state.pull
+        self.pullVelocity = state.pullVelocity
+        self.velocity = state.velocity
+        self.lastPosition = state.lastPosition
+        self.squash = state.squash
+        self.jelly = state.jelly
+        self.jellyVelocity = state.jellyVelocity
+        self.position = state.position
+        self.radius = state.radius
+        self.launched = state.launched
+        self.landing = state.landing
+        self.presence = state.presence
+        self.presenceVelocity = state.presenceVelocity
+        self.leaving = state.leaving
+    }
+
+    var state: ProfileOrbitState.Satellite {
+        return ProfileOrbitState.Satellite(id: self.id, index: self.index, ringIndex: self.ringIndex, angle: self.angle, speed: self.speed, offset: self.offset, offsetVelocity: self.offsetVelocity, grow: self.grow, growVelocity: self.growVelocity, pop: self.pop, pull: self.pull, pullVelocity: self.pullVelocity, velocity: self.velocity, lastPosition: self.lastPosition, squash: self.squash, jelly: self.jelly, jellyVelocity: self.jellyVelocity, position: self.position, radius: self.radius, launched: self.launched, landing: self.landing, presence: self.presence, presenceVelocity: self.presenceVelocity, leaving: self.leaving)
     }
 }
 
@@ -370,6 +464,26 @@ public final class ProfileOrbit {
             }
             return lhs.index < rhs.index
         }
+    }
+
+    /// The state `step` works on, as a value (the finger is not part of it).
+    public func snapshot() -> ProfileOrbitState {
+        return ProfileOrbitState(satellites: self.satellites.map(\.state), crowd: self.crowd, groove: self.groove, throb: self.throb, direction: self.direction, center: self.center, avatarRadius: self.avatarRadius, bounds: self.bounds, cruise: self.cruise, reduceMotion: self.reduceMotion)
+    }
+
+    /// The orbit as `snapshot()` took it: its satellites, springs and inputs; a touch in progress ends.
+    public func restore(_ state: ProfileOrbitState) {
+        self.touch = .none
+        self.direction = state.direction
+        self.cruise = state.cruise
+        self.center = state.center
+        self.avatarRadius = state.avatarRadius
+        self.bounds = state.bounds
+        self.reduceMotion = state.reduceMotion
+        self.crowd = state.crowd
+        self.groove = state.groove
+        self.throb = state.throb
+        self.satellites = state.satellites.map { ProfileOrbitSatellite(state: $0) }
     }
 
     /// For tests: places the satellites.

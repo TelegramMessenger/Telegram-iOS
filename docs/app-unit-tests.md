@@ -121,7 +121,7 @@ read in the business's zone, not the phone's (`profileBusinessWeekNow`, `profile
 Since slice 2a it covers the header's scroll-collapse (`profileCollapse`, F §3.7) on the prototype's 402 × 874 frame:
 the avatar is drawn into the island from the first point of scroll by 135 (its centre, radius, the bridge's softness
 and the shading at scroll 8, 67.5 and 135 are pinned; since slice 2b, no 8 pt hold), and rides the page where there is no island (`profileIslandRect`: the
-cutout, else a status-bar pill in the band, else none). The name locks at the chat pill's line (79.2, the status at
+cutout, else a status-bar pill in the band just above the screen, else none). The name locks at the chat pill's line (79.2, the status at
 95.9) and scales to the 17 pt title, a mark's offset shrinking with it; a one-line name only scales while it fits the
 bar's room, two lines crossfade into the one-line title. The collapsed scroll is 166 for one line, 200 for two, 198
 with the Balance pill. A release's hidden stop is below the buttons too (265, 299, 297; the collapsed scroll without

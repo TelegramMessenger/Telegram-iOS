@@ -83,6 +83,19 @@ public func profileTabChangeSwitchesLook(look: ProfileLook, tabsPinned: Bool, fr
     return profileShownLook(look, tabsPinned: tabsPinned, onChatTab: fromChatTab) != profileShownLook(look, tabsPinned: tabsPinned, onChatTab: toChatTab)
 }
 
+/// Whether the bar's glass adapts again to the page at every step of a look switch (`ProfileScreen.fadeAppearance`). UIKit's
+/// glass keeps how it adapted to the backdrop when it appeared, and the bar adapts it again only once a capsule that
+/// appears settles (0.6 s): a capsule appearing with the switch showed the old backdrop's glass until then and snapped.
+/// - On the way to the colour (`pageIsPlain` false): Edit appears over the cover as the tabs unpin.
+/// - Where the switch reveals or hides the chat tabs' wallpaper behind the bar (`revealFrom` to `revealTo`): Search,
+///   appearing as the tabs pin on a chat tab, came in tinted over the cover and snapped to the light glass over the
+///   wallpaper (the user, 2026-11-18).
+/// - Not on the way to the plain page otherwise: re-adapting there as Edit leaves flashed the back button light for two
+///   frames (measured on K2).
+public func profileLookSwitchReadaptsGlass(pageIsPlain: Bool, revealFrom: CGFloat, revealTo: CGFloat) -> Bool {
+    return !pageIsPlain || abs(revealTo - revealFrom) > 0.001
+}
+
 /// How far the page's backdrop has faded to reveal the chat tabs' wallpaper: 0 opaque, 1 transparent. Only with the tabs
 /// pinned; during a swipe it moves from the open tab's value toward the neighbour's by the swipe's fraction.
 public func profileChatWallpaperReveal(tabsPinned: Bool, onChatTab: Bool, swipeFraction: CGFloat, swipeNeighbourIsChat: Bool) -> CGFloat {

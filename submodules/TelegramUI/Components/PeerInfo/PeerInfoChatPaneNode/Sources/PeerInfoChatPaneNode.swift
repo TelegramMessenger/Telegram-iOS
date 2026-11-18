@@ -98,10 +98,12 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
     /// The wallpaper Profile v2 owns for its chat tabs (`ProfileChatWallpaper`): with it,
     /// the chat spans the whole pane and its messages pass under the tab strip and the bar, as other tabs' content does.
     private let externalWallpaper: ChatExternalWallpaper?
-    /// With it, the wallpaper shown in the chat's area below the strip: a portal of the profile's, clipped there as the
-    /// chat's own wallpaper was (`peerInfoChatPaneLayout`).
+    /// With it, the wallpaper shown in the chat's area below the strip: a portal of the profile's at that wallpaper's own
+    /// position on the screen, clipped there (`peerInfoChatPaneLayout`).
     private let wallpaperClipView: UIView?
     private let wallpaperPortal: PortalView?
+    /// The chat's layout is passed on only when it changes (`PeerInfoChatLayoutGate`).
+    private var chatLayoutGate = PeerInfoChatLayoutGate()
     
     private let coveringView: UIView
     
@@ -372,7 +374,11 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
         let combinedBottomInset = bottomInset
         transition.updateFrame(node: self.chatController.displayNode, frame: chatFrame)
         self.chatController.updateIsScrollingLockedAtTop(isScrollingLockedAtTop: isScrollingLockedAtTop)
-        self.chatController.containerLayoutUpdated(ContainerViewLayout(size: chatFrame.size, metrics: LayoutMetrics(widthClass: .compact, heightClass: .compact, orientation: nil), deviceMetrics: deviceMetrics, intrinsicInsets: UIEdgeInsets(top: chatTopInset, left: sideInset, bottom: combinedBottomInset, right: sideInset), safeInsets: UIEdgeInsets(top: chatTopInset + 4.0, left: sideInset, bottom: combinedBottomInset, right: sideInset), reservedCorners: .none, division: nil, additionalInsets: UIEdgeInsets(), statusBarHeight: nil, inputHeight: nil, inputHeightIsInteractivellyChanging: false, inVoiceOver: false, presentedInFormSheet: false), transition: transition)
+        // The pane is laid out on every step of a profile's scroll; the chat only when its layout changes.
+        let chatLayout = ContainerViewLayout(size: chatFrame.size, metrics: LayoutMetrics(widthClass: .compact, heightClass: .compact, orientation: nil), deviceMetrics: deviceMetrics, intrinsicInsets: UIEdgeInsets(top: chatTopInset, left: sideInset, bottom: combinedBottomInset, right: sideInset), safeInsets: UIEdgeInsets(top: chatTopInset + 4.0, left: sideInset, bottom: combinedBottomInset, right: sideInset), reservedCorners: .none, division: nil, additionalInsets: UIEdgeInsets(), statusBarHeight: nil, inputHeight: nil, inputHeightIsInteractivellyChanging: false, inVoiceOver: false, presentedInFormSheet: false)
+        if self.chatLayoutGate.admits(chatLayout) {
+            self.chatController.containerLayoutUpdated(chatLayout, transition: transition)
+        }
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

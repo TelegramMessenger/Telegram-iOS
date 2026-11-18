@@ -68,8 +68,8 @@ func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: Chat
 /// Saved and Polls, owned by the profile under its backdrop. Only the profile lays it out and sets its wallpaper and
 /// bubble theme; the chat tabs make their bubble backgrounds from it and take its look (`external`).
 final class ProfileChatWallpaper {
-    /// What the profile places under its backdrop: the wallpaper inside a portal source, so a chat tab can show it in its
-    /// own area below the strip (`ChatExternalWallpaper.makeContentPortal`).
+    /// What the profile places under its backdrop, fixed to the screen: the wallpaper inside a portal source, so a chat tab
+    /// can show the part of it under its own area below the strip (`ChatExternalWallpaper.makeContentPortal`).
     let view: PortalSourceView
     let node: WallpaperBackgroundNode
     /// What the chat tabs are made with: `node` and the look, computed once and shared.
@@ -94,8 +94,10 @@ final class ProfileChatWallpaper {
         let look = Promise<ChatLookResolution>()
         look.set(profileChatLook(context: context, peerId: peerId, cache: ChatLookCache()))
         self.external = ChatExternalWallpaper(backgroundNode: node, look: look.get() |> map { $0.look }, makeContentPortal: { [weak view] in
-            // At the portal's own position: in a tab it moves with the tab, and lines up with this one once pinned.
-            guard let view, let portal = PortalView(matchPosition: false) else {
+            // At the wallpaper's own position: a tab shows the part of this one under it, wherever the tab is, so there
+            // is one wallpaper fixed to the profile (the user, 2026-11-18: a copy that moved with the tab, while the
+            // pinned tabs revealed this one, read as two wallpapers).
+            guard let view, let portal = PortalView(matchPosition: true) else {
                 return nil
             }
             view.addPortal(view: portal)

@@ -58,7 +58,7 @@ public enum ProfileCollapseMetrics {
     public static let pocketFade: CGFloat = 20.0
     /// The level badge stops taking taps here.
     public static let levelTapLimit: CGFloat = 30.0
-    /// Without an island, the status-bar pill's width (the prototype's fallback island, 126 pt).
+    /// Without a cutout, the stand-in pill's width (the prototype's fallback island, 126 pt).
     public static let pillWidth: CGFloat = 126.0
 }
 
@@ -282,8 +282,10 @@ public func profileSuctionArea(island: CGRect, restAvatarFrame: CGRect, screenSc
 }
 
 /// Where the avatar is drawn into (spec §4.4): the screen's cutout (the Dynamic Island, or a notch), else a
-/// status-bar-height pill centred in the band; nil where the page does not reach a screen top with a status bar (phone
-/// landscape, a sheet), where the avatar rides the page.
+/// status-bar-height pill centred in the band just above the screen's top, so the suck-in runs as over a cutout while
+/// the pill never shows (the user, 2026-11-18: at the top of the screen it showed as a line, as if there were a notch);
+/// nil where the page does not reach a screen top with a status bar (phone landscape, a sheet), where the avatar rides
+/// the page.
 public func profileIslandRect(cutout: CGRect?, statusBarHeight: CGFloat, reachesScreenTop: Bool, bandMinX: CGFloat, bandWidth: CGFloat) -> CGRect? {
     guard reachesScreenTop, statusBarHeight > 0.0 else {
         return nil
@@ -292,7 +294,7 @@ public func profileIslandRect(cutout: CGRect?, statusBarHeight: CGFloat, reaches
         return cutout
     }
     let width = ProfileCollapseMetrics.pillWidth
-    return CGRect(x: bandMinX + bandWidth / 2.0 - width / 2.0, y: 0.0, width: width, height: statusBarHeight)
+    return CGRect(x: bandMinX + bandWidth / 2.0 - width / 2.0, y: -statusBarHeight, width: width, height: statusBarHeight)
 }
 
 /// The collapsed title's room between the bar's keys (J `9fb76143c7`: the wider of the bar's two key sets), centred.

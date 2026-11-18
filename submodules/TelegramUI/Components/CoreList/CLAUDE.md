@@ -181,7 +181,11 @@ of the engine's host layer.
   list shorter than its viewport), and a chained trailer refreshes its viewport before a chained drag
   (`prepareForChainedDrag`), so its rubber band is its own viewport's from the first drag.
 - **Pans over controls and moving content** (`panBeginsOverControls`, `isMoving`, `presentedOffset`):
-  `PanOverControlsTests`.
+  `PanOverControlsTests`. For a host whose ancestor scroll view takes a drag past the content's top (today's profile
+  screen, a `UIScrollView` page around pinned tabs): `yieldsDownwardDragsAtMinEdge` keeps the pan from beginning on a
+  mostly vertical drag down with the content at or above its min edge, so the ancestor's pan takes it
+  (`DownwardDragYieldTests`); `isSpringingBackOntoMinEdge` (moving on its own and presented above the min edge) lets it
+  hand a touch on a bounce to its own scroll view (`MinEdgeSpringBackTests`).
 - **The drag, seen from the host** (`panGestureRecognizer`, `proposedDragOffset`, `ScrollReleaseState.dragVelocity`):
   the engine's own pan (a host may make IT wait and may recognize it, never the other way round), the unbanded offset
   the mapping receives while a drag is in progress (nil otherwise; a host-owned pull reads its thresholds from it),

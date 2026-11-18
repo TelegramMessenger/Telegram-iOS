@@ -69,8 +69,10 @@ Plan 3's final review (fix pass, 2026-11-16):
   hand-off to a pinned tab runs on a flight's natural end (not a catch or a halt) and is skipped for a tab on the
   scroll chain (below), whose motion is the chain's, and when the flight carried on into a linked tab (the tab's engine
   moving).
-- **Deferred to a later project (the user's goal of 2026-11-16)**: the gift drops, rim,
-  glints and orbits, the club light, the beat: they run per tick, fed the tick's state.
+- **The gifts' drops are baked with it** ("The gifts' baked motion", below): their position, scale and opacity play on
+  the render server with the header; per tick, from the bake's sample, their surfaces (with the live beat), the
+  sparkles, the rim and glints, the containers and depth order and VoiceOver. The club light and the music run per
+  tick.
 - **The stall proof** (DEBUG only): `SIMCTL_CHILD_TG_PROFILE_STALL_MS=60 xcrun simctl launch …` blocks the main thread
   60 ms every 4th tick while the page moves on its own; `SIMCTL_CHILD_TG_PROFILE_STEPPED=1` runs the page on main-thread
   steps (plan 2) for comparison. Measured on K2 (2026-11-16, the same fling): flights 0 gaps over 45 ms between changing
@@ -129,6 +131,10 @@ Plan 3's final review (fix pass, 2026-11-16):
 The avatar drawn into the Dynamic Island is recorded with the header, so it never lags the avatar (the stall proof on
 K2: the neck stays on the avatar in every frame). It replaced a Metal layer redrawn per tick (`ProfileSuction.metal`:
 a smooth minimum of the island's capsule and the avatar, the darkening over the photo).
+- **Without a cutout** (iPad, iPhone Duo, a home-button iPhone) the island is a stand-in pill, 126 pt wide and the
+  status bar's height, just above the screen's top (`profileIslandRect`): the suck-in runs as over a cutout, its neck
+  reaching up to the screen's edge, and the pill itself never shows. The user's reports of 2026-11-18: drawn at the top
+  of the screen it showed as a line, as if there were a notch; not drawn at all, there was no suck-in.
 - **The shapes** (`profileSuctionPaths`, ProfileModel): the island's capsule and a neck as one black path, the avatar's
   shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
   edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`
@@ -172,18 +178,16 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
 **The gifts spring in with the open.**
 - **The phases** (`ProfileOrbitIntro`):
   - *held:* no open runs; the drops are made ready, hidden, with no lens.
-  - *baked:* an open runs. In the next main-thread turn after its start, never the start's own, each drop is drawn once
-    at full size with the time frozen. Its scale then springs from 0 as a `CAKeyframeAnimation` of today's presence
-    spring (`ProfileOrbitPresenceSpring`, the closed form of `ProfileOrbit`'s stiffness 160 and damping 9.5). No
-    ticker, no lens, no rim or glints.
+  - *baked:* an open runs. In the next main-thread turn after its start, never the start's own, the drops' orbit and
+    spring-in are simulated ahead and played on the render server ("The gifts' baked motion", below); each drop's
+    surface is drawn once with the time frozen. No ticker, no lens, no rim or glints.
   - *Each drop's origin* (`profileGiftBakeOrigin`): the open's, for a drop baked within 0.12 s of it (or before it,
     as the expansion's bake is); otherwise its own bake, after its first draw, so it springs from nothing. A gift known
     mid-open from the network otherwise appeared at 80–126% in one frame (the final review).
-  - *live:* the open looks landed. `ProfileOrbit.handOff` gives each baked drop the spring's exact value and velocity at
-    its own time into it, a frame ahead (`profileGiftHandOffSpringTime`: live frames reach the screen a frame after
-    they are computed, the keyframes did not), and returns that frame's moments (the bake's full-size ones drew the
-    hand-off's frame a size step off); a drop the bake never reached (its gift known after the open) springs in live
-    from nothing. The keyframes go, and the lens and lights fade in over 0.2 s.
+  - *live:* the open looks landed. The live orbit takes the bake's state a frame ahead of now (live frames reach the
+    screen a frame after they are computed, the keyframes did not) and steps that frame's moments; a drop the bake never
+    reached (its gift known after the open) springs in live from nothing. The keyframes go, and the lens and lights
+    fade in over 0.2 s.
   - The bake settles the orbit's crowd scale first (`settleCrowd`): its frozen step left it at 1.0, so six drops sprang
     in a quarter larger than they sit and shrank for a second after the hand-off.
 - **Starting and landing** (`ProfileOrbitIntro.start`, `landOnTimer`): only the chat-title expansion's loan replaces a
@@ -195,8 +199,10 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
     of its place (`profileSpringLandingTime`, about 0.39 s: UIKit's tap push completes only at rest, about 0.56 s).
   - *The chat-title expansion:* the loan starts it on the expansion's open spring, which the profile declares
     (`profileExpansionOpenSpring`). The spring from the pattern's fade (progress 0.6), which the orbit containers ride
-    as pattern and landing views; the hand-off at about 0.7 s, before the card's corners settle and the page is
-    returned.
+    as pattern and landing views. The hand-off waits for the page's return and comes in the turn after the return's
+    layout (`ProfileOrbitIntro.landsOnReturn`: neither the timer nor `viewDidAppear` lands a lent page's intro). Handed
+    off at about 0.7 s, before the return, the live orbit froze for that layout (~100 ms on K2, debug) and jumped; the
+    bake plays through it on the render server (2026-11-18).
   - The loan's intro replaces the push's started in the same turn (`orbitIntroOpen`).
   - Shown without animation, the gifts are live at once.
 - **The gifts and the intro reach the orbits view alone** (`updateGiftOrbits`, on the inputs of the page's last pass,
@@ -219,9 +225,57 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   - the hand-off's frame costs about what a live frame does (making the lenses: under 0.1 ms each; the cost is the
     commit, the drops' Metal passes at their handed size).
 - `TG_PROFILE_GIFTS_LOG=1` (DEBUG) logs the gifts' arrival, the landing, the warm-up and the first live ticks.
+  Reading `presentation()` in a log before the hand-off opens a transaction and hides the split-commit trap below.
   `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on K2 at
   250 ms (mid-open: the drops spring from nothing through the hand-off) and 600 ms (after it: they spring in live, no
   frame over 30 ms; with the full page layouts each delivery held the main thread 100–200 ms).
+
+## The gifts' baked motion (2026-11-18)
+
+The drops move on the render server during the open and the page's motions, as the header does: the user's goal (the
+gifts started moving only once the open completed, and followed the page's motion from the main thread). The spec and
+plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`.
+- **One simulation** (`ProfileGiftOrbitBake`, ProfileMotion): the live orbit's own step (`ProfileOrbit`, its state a
+  value: `snapshot`, `restore`) and the drops' placement (`profileGiftDropPlacement`: spread, scatter, the suck-in
+  spiral, the melt), stepped from vertex to vertex in substeps of at most 1/120 s with each vertex's inputs and the
+  music without its beats. Every vertex keeps the state: a brake truncates, gifts arriving re-simulate from now
+  (`resimulate`), a hand-off gives the live orbit `state(at:)`.
+- **Keyframed per drop**: its layer's `position`, `transform` (a scale) and `opacity`, about 20 Hz and linear between
+  (the user's call: the 120 Hz vertices are not needed for the gifts). The containers' side of the avatar and the depth
+  order are rearranged at each change (timers for the open, ticks for a page motion).
+- **One surface size per drop** (`profileGiftDropSurface`: its ring's size on the near side, ×1.32, in a fixed side
+  with room for the beat, the pull and the halo). Its size on screen is always the layer's scale, live and baked, held
+  drops scaled up to about 2.3×, softer (the user's call: resizing a Metal surface reallocates it,
+  `submodules/MetalEngine/CLAUDE.md`). The pull is drawn in the surface's points (`profileGiftDropSurfacePull`).
+- **The open**: from the open's spring origin to half a second past the expected hand-off, extended while a swipe back
+  holds the landing (`scheduleOpenExtension`); gifts known mid-open re-simulate from then on.
+- **A page motion** (a flight, a brake, a re-bake, the photo's spring): the header's pass records the drops at each
+  vertex in its `.record` mode (`recordMotion`, each vertex's gates from that vertex's page), they install in the
+  header's install transaction (`ProfileHeaderBake.onInstall` → `installMotion`) and end with it (`onRemove` →
+  `endMotion`: left to finish where the motion ends there, removed otherwise). The live ticker idles meanwhile. A grab
+  or a spin ends the drops' bake (the header keeps its own); nothing is recorded while the drops are not live or not
+  shown, nor for a motion that began more than 50 ms before the live state (it stays live).
+- **Trap: a removal and the writes after it must commit together.** The landing's timer turn had no transaction open,
+  so `endDropBake`'s explicit transaction was the outermost and committed alone: the drops showed their models, parked
+  at the bake's end half a second further round, for a frame or two before the live values (3 of 4 expansions on K2).
+  The orbits view's `update` is one transaction; `recordMotion` never removes a recording (`installMotion` does, in the
+  header's transaction).
+- **Trap: the expansion's return relayout.** Handed off before the page's return, the live orbit froze for its ~100 ms
+  layout (K2, debug) and jumped: the expansion's intro lands after it (`landsOnReturn`, above).
+- **Cost** (`TG_PROFILE_BAKE_LOG=1`: `drops_ms` beside the bake's `ms`), on K2 at `-Onone` with the Mac at load 600 from
+  other builds: ten flings of 87–224 vertices, the bake 6.5–22.6 ms of which the drops 2.3–7.1 ms, a median 0.47 of the
+  header's own time (0.43–0.55). Unmeasured on a device; if a device drops the lift's frame, record the drops on every
+  other vertex first.
+- **Checked on K2 from recorded frames**: a push and the chat-title expansion (the drops orbit from the open's first
+  frames; no pop or freeze at the hand-off); gifts 250 ms late (they spring in from their own bake); the stall proof on a
+  settle out of the island (a tracked drop moves on every frame, no 60 ms freezes) and the live orbit taking over at its
+  end with no jump; the photo's scatter and return; a pull's spread; the lens inside scaled drops (by eye). **Not
+  checked**: a caught fling, and a fling's suck-in frame by frame (axe's flings cross the 100 pt suck-in in two or three
+  frames).
+- **Check the installed build before reading a K2 recording**: on 2026-11-18 K2's bundle was replaced between installs
+  by one without DEBUG code (another session's, or the restart's installd cache), and every env-var check (logs, the
+  stall proof) silently did nothing. A string only the build under test has, found in the installed
+  `TelegramUIFramework`, settles it.
 
 **The glass-morph menus** (`docs/context-menu-liquid-morph.md`).
 - **Morphing:**
@@ -247,11 +301,13 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   - Only the profile sets its wallpaper, bubble theme and layout. The chats take bubble backgrounds and their theme
     from it (`ChatControllerParams.externalWallpaper`) and pass under the strip
     (`docs/chat/corelist-chat-history-backend.md`).
-  - Below the pin each chat tab shows the wallpaper clipped below the strip, as before (the user, 2026-11-17).
-    - It is a portal of the profile's one wallpaper (`makeContentPortal`; the wallpaper lives inside a
-      `PortalSourceView`), at the pane's origin, so it moves and slides with the tab (`peerInfoChatPaneLayout`).
-    - Pinned, the pane's origin is the screen's top, so the portal lines up with the full-screen wallpaper (checked on
-      K2: no seam at the clip line). The pin's fade reveals only the top, behind the bar and the strip.
+  - Below the pin each chat tab shows the wallpaper clipped below the strip (the user, 2026-11-17).
+    - It is a position-matching portal of the profile's one wallpaper (`makeContentPortal`, `PortalView(matchPosition:
+      true)`; the wallpaper lives inside a `PortalSourceView`): the tab shows the part of the screen-fixed wallpaper
+      under it, while the page scrolls, while the tabs swipe and once pinned (`peerInfoChatPaneLayout`). A portal at the
+      pane's origin, moving and sliding with the tab, read as a second wallpaper beside the one the pinned tabs reveal
+      (the user, 2026-11-18: "only one wallpaper, fixed to the profile screen").
+    - The pin's fade reveals the same wallpaper behind the bar and the strip, so there is no seam at the clip line.
     - Portals ignore their source's alpha, so the expansion's hold on the full-screen wallpaper leaves the tab's copy.
     - The Saved search's field sits below the bar, so the history starts below the taller of the strip's inset and the
       bar's content.
@@ -274,6 +330,11 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
     `ProfileChatRevealLatch` holds the reveal on screen while a switch (a tab change or the pin) is pending. Its
     `motion` decides how a layout moves the reveal: with the finger during a swipe, eased over 0.3 s otherwise (a swipe
     let go on its own tab).
+- **The bar's glass adapts again at every step of a switch that reveals or hides the wallpaper behind it**
+  (`profileLookSwitchReadaptsGlass`), as on the way to the colour. UIKit's glass keeps how it adapted to the backdrop
+  when it appeared, and the bar adapts it again only once the capsule settles: Search, appearing as the tabs pin on a chat
+  tab, came in tinted over the cover and snapped to the light glass 0.5 s later (the user, 2026-11-18; with the bar's
+  re-adapt skipped in lldb it stayed tinted, so the adaptation, not UIKit's appear animation, held it).
 - **The bar's slot (More, Search, Sort) takes its key and colour before the set shows it** (`ProfileBarKeys.update`).
   A hidden slot keeps the colour it left with, so coming back (Posts to a chat tab's Search) it blinked with that colour
   first.

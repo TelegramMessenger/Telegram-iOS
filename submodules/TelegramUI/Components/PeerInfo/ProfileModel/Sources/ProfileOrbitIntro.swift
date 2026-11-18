@@ -3,14 +3,15 @@ import CoreGraphics
 
 /// Where the profile's gifts are in their intro (ProfileScreen/CLAUDE.md, "Gifts on open"):
 /// - `held`: no open is running (or Reduce Motion): their drops are made ready, hidden;
-/// - `baked`: the open runs; each drop draws one static frame and springs in as render-server keyframes from
-///   `springStart` (CA time), with no per-frame main-thread work;
+/// - `baked`: the open runs; each drop draws one static frame and orbits and springs in as render-server keyframes
+///   from `springStart` (CA time) past the expected `handOff` (`profileGiftOpenBakeEnd`), with no per-frame main-thread
+///   work;
 /// - `live`: the open looks landed; the live orbit took over at the spring's exact value and velocity, and gifts that
 ///   arrive later spring in live.
 public struct ProfileOrbitIntro: Equatable {
     public enum Phase: Equatable {
         case held
-        case baked(springStart: Double)
+        case baked(springStart: Double, handOff: Double)
         case live
     }
 
@@ -23,6 +24,8 @@ public struct ProfileOrbitIntro: Equatable {
 
     /// The baked spring's origin on the render server's clock (`CACurrentMediaTime`); nil: none.
     public var springStart: Double?
+    /// When the open is expected to look landed (`ProfileGiftIntroTiming.handOff`, CA time).
+    public var handOff: Double = 0.0
     public private(set) var opening: Opening?
     public private(set) var hasLanded: Bool
 
@@ -36,7 +39,7 @@ public struct ProfileOrbitIntro: Equatable {
     /// stays. Only the chat-title expansion's loan replaces a push's (the push's `viewWillAppear` runs first, in the
     /// same turn); a second appearance before landing (a cancelled swipe back) keeps the running intro, and nothing
     /// starts while the profile disappears (an expansion's close lends the page too) or once it landed.
-    public mutating func start(_ opening: Opening, springStart: Double?, isDisappearing: Bool) -> Bool {
+    public mutating func start(_ opening: Opening, springStart: Double?, handOff: Double, isDisappearing: Bool) -> Bool {
         if self.hasLanded || isDisappearing {
             return false
         }
@@ -45,13 +48,23 @@ public struct ProfileOrbitIntro: Equatable {
         }
         self.opening = opening
         self.springStart = springStart
+        self.handOff = handOff
         return true
     }
 
-    /// The open's hand-off timer: it lands the intro, unless a swipe back holds the profile (it is disappearing), when
-    /// `viewDidAppear` lands it if the profile stays. True when it landed.
+    /// The chat-title expansion's intro lands when the page is returned, in the turn after the return's layout, not on its
+    /// timer nor at `viewDidAppear` while the page is lent: the timer fired about 0.1 s before the return, whose layout
+    /// then held the live orbit (~100 ms on K2, debug: the drops froze and jumped), while the bake on the render server
+    /// goes on through it.
+    public var landsOnReturn: Bool {
+        return self.opening == .expansion
+    }
+
+    /// The open's hand-off timer: it lands a push's intro, unless a swipe back holds the profile (it is disappearing),
+    /// when `viewDidAppear` lands it if the profile stays; an expansion's waits for the page's return (`landsOnReturn`).
+    /// True when it landed.
     public mutating func landOnTimer(isDisappearing: Bool) -> Bool {
-        if isDisappearing {
+        if isDisappearing || self.landsOnReturn {
             return false
         }
         self.land()
@@ -63,7 +76,7 @@ public struct ProfileOrbitIntro: Equatable {
             return .live
         }
         if let springStart = self.springStart {
-            return .baked(springStart: springStart)
+            return .baked(springStart: springStart, handOff: self.handOff)
         }
         return .held
     }
@@ -85,6 +98,15 @@ public let profileGiftOnTimeBakeWindow: Double = 0.12
 /// size in one frame (final review, 2026-11-17).
 public func profileGiftBakeOrigin(springStart: Double, bakeTime: Double) -> Double {
     return bakeTime - springStart <= profileGiftOnTimeBakeWindow ? springStart : bakeTime
+}
+
+/// How long the open's bake runs past the expected hand-off: a hand-off the main thread delays finds the drops still
+/// moving, not frozen at the bake's last frame.
+public let profileGiftOpenBakeMargin: Double = 0.5
+
+/// Where the open's bake of the drops' motion ends (CA time).
+public func profileGiftOpenBakeEnd(handOff: Double) -> Double {
+    return handOff + profileGiftOpenBakeMargin
 }
 
 /// The spring's time the hand-off gives the live orbit for a drop sprung from `origin`: a frame past `now`. The live

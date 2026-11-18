@@ -7,18 +7,17 @@ import TelegramCore
 import EmojiTextAttachmentView
 import TextFormat
 import ProfileModel
+import ProfileMotion
 
 /// One gift on the orbits (slice 8a, F §2.8, §6.2): the Metal body (haze, shade, glow, halo, the stars behind the gift),
 /// today's sticker of the gift's model, the Metal front (the stars before it, the glass). The page centres the view on the
-/// drop; the drop lays its layers out around its own middle.
+/// drop and sizes it with its layer's scale: the drop draws at one size, its `surface` (`profileGiftDropSurface`), and lays
+/// its layers out around its own middle.
 final class ProfileGiftDropView: UIView {
-    /// The drop's state this frame.
+    /// The drop's state this frame, in the surface's points.
     struct Parameters: Equatable {
+        /// The shader's radius: the surface's, or a baked motion's beat ripple about it.
         var radius: CGFloat
-        /// The layers' side: in 16 pt steps, so the surfaces are not remade every frame.
-        var side: CGFloat
-        /// The centre's fraction of a pixel.
-        var frac: CGPoint
         var grow: CGFloat
         var time: Double
         var flow: Double
@@ -26,6 +25,7 @@ final class ProfileGiftDropView: UIView {
         var dim: CGFloat
         var fill: CGFloat
         var glow: CGFloat
+        /// The liquid's pull, held on its rubber band (`profileGiftDropSurfacePull`).
         var pull: CGSize
         var squash: CGSize
         var alpha: CGFloat
@@ -34,6 +34,15 @@ final class ProfileGiftDropView: UIView {
     }
 
     let gift: ProfileGiftOrbitsView.Gift
+    /// The size the drop draws at for its life (MetalEngine/CLAUDE.md: a subject layer's new size reallocates its surface).
+    /// Changes only when the drop's gift comes back on another ring.
+    var surface: ProfileGiftDropSurface {
+        didSet {
+            if self.surface != oldValue {
+                self.applySurface()
+            }
+        }
+    }
     /// The backdrop refracted through the drop, under its body (slice 8d); nil without the filters or under Reduce
     /// Transparency.
     private var lens: ProfileGiftLensLayers?
@@ -54,14 +63,15 @@ final class ProfileGiftDropView: UIView {
     private var isPlaying = false
     /// When the finger let go: the sticker finishes its loop, then stops being animated (8a review I5).
     private var releasedAt: Double?
-    /// The drop's radius as last laid out (VoiceOver's frame).
+    /// The drop's radius on screen as last laid out (VoiceOver's frame): the shader's, at the layer's scale.
     var dropRadius: CGFloat {
-        return self.parameters?.radius ?? 0.0
+        return (self.parameters?.radius ?? 0.0) * self.layer.transform.m11
     }
     private var hasIcon = false
 
-    init(context: AccountContext, gift: ProfileGiftOrbitsView.Gift) {
+    init(context: AccountContext, gift: ProfileGiftOrbitsView.Gift, surface: ProfileGiftDropSurface) {
         self.gift = gift
+        self.surface = surface
         let emoji = ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: gift.model.fileId.id, file: gift.model)
         // Today's cover's sticker (`GiftIconLayer`): the model's still, played once a loop while held.
         self.stickerLayer = InlineStickerItemLayer(
@@ -93,6 +103,7 @@ final class ProfileGiftDropView: UIView {
         self.layer.addSublayer(self.bodyLayer)
         self.layer.addSublayer(self.stickerLayer)
         self.layer.addSublayer(self.frontLayer)
+        self.applySurface()
         if let pattern = gift.pattern {
             ProfileGiftSymbolAtlas.texture(context: context, file: pattern, completion: { [weak self] texture in
                 guard let self, let texture else {
@@ -119,6 +130,17 @@ final class ProfileGiftDropView: UIView {
         }
     }
 
+    private func applySurface() {
+        let bounds = CGRect(x: 0.0, y: 0.0, width: self.surface.side, height: self.surface.side)
+        self.bounds = bounds
+        self.bodyLayer.frame = bounds
+        self.frontLayer.frame = bounds
+        if let parameters = self.parameters {
+            self.parameters = nil
+            self.update(parameters)
+        }
+    }
+
     /// A hidden drop (melted, drawn in) keeps no lens: its backdrop and the map's and the mask's surfaces go with it, and
     /// come back with the drop (8d review).
     override var isHidden: Bool {
@@ -139,26 +161,9 @@ final class ProfileGiftDropView: UIView {
         }
     }
 
-    private static let introKey = "profileGiftIntro"
-
-    /// The baked spring-in (ProfileScreen/CLAUDE.md, "Gifts on open"): the drop's scale from 0 along
-    /// `scales`, from `beginTime` (CA time) over `duration`, on the render server; held at 0 before its start and at 1
-    /// after its end until `endIntro`.
-    func runIntro(scales: [CGFloat], beginTime: Double, duration: Double) {
-        let animation = CAKeyframeAnimation(keyPath: "transform.scale")
-        animation.values = scales.map { NSNumber(value: Double($0)) }
-        animation.duration = duration
-        animation.beginTime = self.layer.convertTime(beginTime, from: nil)
-        animation.calculationMode = .linear
-        animation.fillMode = .both
-        animation.isRemovedOnCompletion = false
-        self.layer.add(animation, forKey: ProfileGiftDropView.introKey)
-    }
-
-    /// The live orbit took over: the drop's size is the orbit's again.
-    func endIntro() {
-        self.layer.removeAnimation(forKey: ProfileGiftDropView.introKey)
-    }
+    /// The drop's motion plays on the render server (the gifts' baked motion, 2026-11-18): its position, scale and opacity
+    /// are keyframes, so `update` does not write its `alpha`.
+    var isBaked = false
 
     /// The lens comes in over `duration` (the hand-off from the baked spring).
     func fadeInLens(duration: Double) {
@@ -203,16 +208,13 @@ final class ProfileGiftDropView: UIView {
         }
         self.parameters = parameters
         let radius = max(parameters.radius, 0.0)
-        let side = parameters.side
-        let bounds = CGRect(x: 0.0, y: 0.0, width: side, height: side)
-        if self.bounds != bounds {
-            self.bounds = bounds
-            self.bodyLayer.frame = bounds
-            self.frontLayer.frame = bounds
+        let bounds = self.bounds
+        if !self.isBaked {
+            self.alpha = parameters.alpha
         }
-        self.alpha = parameters.alpha
 
-        let center = CGPoint(x: side * 0.5 + parameters.frac.x, y: side * 0.5 + parameters.frac.y)
+        // The middle of the surface: the layer is scaled, so it is resampled anyway (no pixel fraction).
+        let center = CGPoint(x: bounds.width * 0.5, y: bounds.height * 0.5)
         var color = SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
         var r: CGFloat = 0.0
         var g: CGFloat = 0.0

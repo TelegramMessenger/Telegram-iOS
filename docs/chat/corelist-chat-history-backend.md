@@ -765,9 +765,16 @@ chat reads `abs(offset) <= 0.9` as "pinned to the newest message"
   `minOffsetForNavigation` threshold in `ChatControllerLoadDisplayNode.swift:5393`. Both are single-shot
   errors that persist until the user drags.
 
-  Settled is self-correcting in the one case where the two disagree for a reason — a transaction landing
-  mid-fling, where settled is the flight's destination — because the next scroll frame re-reports
-  presented, and the consumer's own alpha change is animated anyway.
+  **Except while the engine still moves the content after the pass** (a fling, a programmatic motion, a
+  profile tab's chained flight: `PhysicsScrollEngine.isMoving`): then settled is that motion's destination,
+  the scroll path reports presented every frame anyway, and the transaction point reports `.presented` too.
+  Settled there was meant to be corrected by the next scroll frame, which holds for one transaction; a
+  host that lays the chat out on every frame of a flight made the two alternate. A profile's Saved or
+  Polls tab is laid out on every step of the page's scroll, and a flick from the page into the chat is one
+  flight whose chat half waits at the chat's top until the page reaches the pin: the go-down button
+  flickered before the pin and went and came back at it (2026-11-18, logged on K2: settled 48pt and
+  presented 0 every frame). `CoreListChatHistoryFlightOffsetTests`. The profile also stopped passing the
+  chat an unchanged layout (`PeerInfoChatLayoutGate`).
 - **A third emission point: when the last animated pass in flight lands, `.presented`.** The chat
   reads the messages it finds on screen inside `visibleContentOffsetChanged` (the max visible message
   index, through `forEachVisibleItemNode` and `itemNodeFrame`, both presented geometry), so the

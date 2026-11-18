@@ -6189,6 +6189,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             let paneSideInsets = peerInfoSideInsets(layout: layout)
             self.paneContainerNode.stripInsets = (paneSideInsets.stripLeft, paneSideInsets.stripRight)
             self.paneContainerNode.update(size: self.paneContainerNode.bounds.size, sideInset: paneSideInsets.paneSideInset, topInset: paneContainerTopInset, bottomInset: bottomInset, deviceMetrics: layout.deviceMetrics, visibleHeight: visibleHeight, expansionFraction: self.initialExpandPanes ? 1.0 : effectiveAreaExpansionFraction, presentationData: self.presentationData, data: self.data, areTabsHidden: self.headerNode.customNavigationContentNode != nil, disableTabSwitching: disableTabSwitching, navigationHeight: navigationHeight, transition: transition)
+            // A pinned tab on CoreList's engine at its top hands a drag down to the page, which unpins the tabs in one
+            // gesture (the user, 2026-11-18); a tab that is not pinned is locked at its top anyway.
+            self.paneContainerNode.currentPane?.node.setYieldsDownwardDragsAtTop(true)
           
             // iPhone Duo unfolded portrait: the search field ends left of the status island.
             let navigationButtonsWidth = layout.size.width - layout.safeInsets.left - layout.safeInsets.right - layout.navigationBarTrailingButtonsInset
@@ -6411,6 +6414,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 if listNode.scroller.isDecelerating && listNode.scroller.contentOffset.y < listNode.scroller.contentInset.top {
                     return self.scrollNode.view
                 }
+            } else if let pane = self.paneContainerNode.currentPane, currentParent === pane.node.view, pane.node.isSpringingBackOntoTop {
+                // A tab on CoreList's engine (the Media tab's MediaGrid, the SparseItemGrid tabs) has no scroll view to
+                // find above: its spring back onto its top hands the touch to the page the same way, or a pinned tab
+                // could never be dragged back down (the user's report, 2026-11-18).
+                return self.scrollNode.view
             }
             currentParent = currentParent?.superview
         }

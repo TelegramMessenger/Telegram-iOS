@@ -27,6 +27,12 @@ struct ProfileMotionState: Equatable {
 final class ProfileHeaderBake {
     private let pass: (ProfileMotionState, ProfileMotionWriter) -> Void
     private var recording: MotionRecording?
+    /// After every install (a bake, a brake, a re-bake), in its transaction: the gifts' drops, recorded by the same pass
+    /// into their own recording, install theirs with it (the gifts' baked motion, 2026-11-18).
+    var onInstall: ((MotionRecording) -> Void)?
+    /// The bake is over: removed (`end`; false) or left to finish where the motion ends too (`settle`; true), its models
+    /// parked where it ends. Before the pass applies.
+    var onRemove: ((_ isLeftToFinish: Bool) -> Void)?
 
     init(pass: @escaping (ProfileMotionState, ProfileMotionWriter) -> Void) {
         self.pass = pass
@@ -96,13 +102,18 @@ final class ProfileHeaderBake {
             return
         }
         self.recording = nil
+        self.onRemove?(true)
         self.pass(state, ProfileMotionWriter(.apply))
     }
 
     /// The motion ended or was halted: the bake removed, the pass applied at `state`.
     func end(at state: ProfileMotionState) {
+        let wasBaked = self.recording != nil
         self.recording?.remove()
         self.recording = nil
+        if wasBaked {
+            self.onRemove?(false)
+        }
         self.pass(state, ProfileMotionWriter(.apply))
     }
 
@@ -111,6 +122,7 @@ final class ProfileHeaderBake {
         CATransaction.setDisableActions(true)
         self.recording?.remove()
         recording.install()
+        self.onInstall?(recording)
         CATransaction.commit()
         self.recording = recording
     }
