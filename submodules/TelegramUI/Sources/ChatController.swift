@@ -1589,7 +1589,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             }) {
                                 return true
                             }
-                            if case let .unique(uniqueGift) = offer.gift {
+                            if case let .unique(uniqueGift) = offer.displayedGift {
                                 let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, gift: uniqueGift, shareStory: nil, openChatTheme: nil, dismissed: nil)
                                 self.push(controller)
                             }

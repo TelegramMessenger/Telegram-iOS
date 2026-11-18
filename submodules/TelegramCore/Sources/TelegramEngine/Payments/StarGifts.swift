@@ -1215,6 +1215,34 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             )
         }
         
+        public func withHostPeerId(_ hostPeerId: EnginePeer.Id?) -> UniqueGift {
+            return UniqueGift(
+                id: self.id,
+                giftId: self.giftId,
+                title: self.title,
+                number: self.number,
+                slug: self.slug,
+                owner: self.owner,
+                attributes: self.attributes,
+                availability: self.availability,
+                giftAddress: self.giftAddress,
+                resellAmounts: self.resellAmounts,
+                resellForTonOnly: self.resellForTonOnly,
+                releasedBy: self.releasedBy,
+                valueAmount: self.valueAmount,
+                valueCurrency: self.valueCurrency,
+                valueUsdAmount: self.valueUsdAmount,
+                flags: self.flags,
+                themePeerId: self.themePeerId,
+                peerColor: self.peerColor,
+                hostPeerId: hostPeerId,
+                minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
+            )
+        }
+        
         public func withAttributes(_ attributes: [Attribute]) -> UniqueGift {
             return UniqueGift(
                 id: self.id,

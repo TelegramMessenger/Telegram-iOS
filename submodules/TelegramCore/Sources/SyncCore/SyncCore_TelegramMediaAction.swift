@@ -65,6 +65,19 @@ public struct StarGiftOnchainOffer: Equatable, Codable {
         let fee = overflow ? (self.amount / 10_000) * feeBps : product / 10_000
         return max(0, self.amount - fee)
     }
+
+    /// The gift as the offer's card opens it. Once the owner has sold the gift, the server's updates still name the
+    /// owner's profile as its host (measured: `updateEditMessage` carries the buyer's address with the seller's
+    /// `host_id`, while the same message fetched by a request has none), which would show the gift as the viewer's own.
+    public var displayedGift: StarGift {
+        guard case let .unique(uniqueGift) = self.gift, uniqueGift.hostPeerId != nil else {
+            return self.gift
+        }
+        guard !self.flags.contains(.buyer), self.flags.contains(.accepted) || self.flags.contains(.settled) else {
+            return self.gift
+        }
+        return .unique(uniqueGift.withHostPeerId(nil))
+    }
 }
 
 public enum TelegramMediaActionType: PostboxCoding, Equatable {
