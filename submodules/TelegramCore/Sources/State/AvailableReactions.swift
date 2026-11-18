@@ -158,58 +158,51 @@ public final class AvailableReactions: Equatable, Codable {
             }
             self.title = try container.decode(String.self, forKey: .title)
             
-            if let staticIconData = try container.decodeIfPresent(Data.self, forKey: .staticIconData) {
-                var byteBuffer = ByteBuffer(data: staticIconData)
-                self.staticIcon = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, staticIconData)
+            if let staticIcon = try container.decodeSerializedMediaFileIfPresent(forKey: .staticIconData, in: "AvailableReactions.Reaction") {
+                self.staticIcon = staticIcon
             } else {
                 let staticIconData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .staticIcon)
                 self.staticIcon = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: staticIconData.data))))
             }
             
-            if let appearAnimationData = try container.decodeIfPresent(Data.self, forKey: .appearAnimationData) {
-                var byteBuffer = ByteBuffer(data: appearAnimationData)
-                self.appearAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, appearAnimationData)
+            if let appearAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .appearAnimationData, in: "AvailableReactions.Reaction") {
+                self.appearAnimation = appearAnimation
             } else {
                 let appearAnimationData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .appearAnimation)
                 self.appearAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: appearAnimationData.data))))
             }
             
-            if let selectAnimationData = try container.decodeIfPresent(Data.self, forKey: .selectAnimationData) {
-                var byteBuffer = ByteBuffer(data: selectAnimationData)
-                self.selectAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, selectAnimationData)
+            if let selectAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .selectAnimationData, in: "AvailableReactions.Reaction") {
+                self.selectAnimation = selectAnimation
             } else {
                 let selectAnimationData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .selectAnimation)
                 self.selectAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: selectAnimationData.data))))
             }
             
-            if let activateAnimationData = try container.decodeIfPresent(Data.self, forKey: .activateAnimationData) {
-                var byteBuffer = ByteBuffer(data: activateAnimationData)
-                self.activateAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, activateAnimationData)
+            if let activateAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .activateAnimationData, in: "AvailableReactions.Reaction") {
+                self.activateAnimation = activateAnimation
             } else {
                 let activateAnimationData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .activateAnimation)
                 self.activateAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: activateAnimationData.data))))
             }
             
-            if let effectAnimationData = try container.decodeIfPresent(Data.self, forKey: .effectAnimationData) {
-                var byteBuffer = ByteBuffer(data: effectAnimationData)
-                self.effectAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, effectAnimationData)
+            if let effectAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .effectAnimationData, in: "AvailableReactions.Reaction") {
+                self.effectAnimation = effectAnimation
             } else {
                 let effectAnimationData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .effectAnimation)
                 self.effectAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: effectAnimationData.data))))
             }
             
-            if let aroundAnimationData = try container.decodeIfPresent(Data.self, forKey: .aroundAnimationData) {
-                var byteBuffer = ByteBuffer(data: aroundAnimationData)
-                self.aroundAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, aroundAnimationData)
+            if let aroundAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .aroundAnimationData, in: "AvailableReactions.Reaction") {
+                self.aroundAnimation = aroundAnimation
             } else if let aroundAnimationData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .aroundAnimation) {
                 self.aroundAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: aroundAnimationData.data))))
             } else {
                 self.aroundAnimation = nil
             }
                 
-            if let centerAnimationData = try container.decodeIfPresent(Data.self, forKey: .centerAnimationData) {
-                var byteBuffer = ByteBuffer(data: centerAnimationData)
-                self.centerAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, centerAnimationData)
+            if let centerAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .centerAnimationData, in: "AvailableReactions.Reaction") {
+                self.centerAnimation = centerAnimation
             } else if let centerAnimationData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .centerAnimation) {
                 self.centerAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: centerAnimationData.data))))
             } else {
