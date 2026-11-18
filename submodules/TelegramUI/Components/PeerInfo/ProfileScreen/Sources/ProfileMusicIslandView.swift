@@ -64,10 +64,17 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     private var barsLink: SharedDisplayLinkDriver.Link?
     private var barsTime: Double = 0.0
 
+    /// The long press's menu morphs out of the island's glass, which holds its bars, label and fill
+    /// (`docs/context-menu-liquid-morph.md`): the menu's reference view.
+    var menuSourceView: UIView {
+        return self.glass
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.addSubview(self.container)
         self.container.contentView.addSubview(self.glass)
+        self.glass.morphsIntoContextMenu = true
         self.fillLayer.anchorPoint = CGPoint()
         self.fillClipLayer.masksToBounds = true
         self.fillClipLayer.addSublayer(self.fillLayer)
@@ -341,10 +348,13 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    /// The page's scroll waits for the seek to fail (it fails at once on a vertical drag): otherwise the scroll view's own
-    /// pan takes a sideways drag too.
+    /// The page's pan (`ProfilePageScroller.panGestureRecognizer`), set by the page.
+    weak var pagePanGestureRecognizer: UIGestureRecognizer?
+
+    /// The page's scroll waits for the seek to fail (it fails at once on a vertical drag): otherwise the page's own pan
+    /// takes a sideways drag too. (CoreList's engine allows this: its pan is the one made to wait.)
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer is UIPanGestureRecognizer, otherGestureRecognizer is UIPanGestureRecognizer, otherGestureRecognizer.view is UIScrollView {
+        if gestureRecognizer is UIPanGestureRecognizer, let pagePan = self.pagePanGestureRecognizer, otherGestureRecognizer === pagePan {
             return true
         }
         return false

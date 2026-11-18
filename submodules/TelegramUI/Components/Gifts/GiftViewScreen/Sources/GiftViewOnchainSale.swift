@@ -9,7 +9,9 @@ import TelegramStringFormatting
 import UndoUI
 import WalletContext
 import WalletAuthorizationUI
+import StarsWithdrawalScreen
 import StatisticsUI
+import GiftSetupScreen
 
 /// A Fragment on-chain sale step failed either at the server (the RPC that returns the transaction) or in the wallet
 /// (preparing, signing or sending it).
@@ -56,6 +58,88 @@ public func requestGiftWalletSigningAccess(context: AccountContext, getControlle
     ))
 }
 
+/// The gift as it is once its on-chain sale is cancelled: no price, no `my_sale`, back in the user's wallet.
+public func starGiftUnlistedLocally(context: AccountContext, gift: StarGift.UniqueGift) -> StarGift.UniqueGift {
+    var flags = gift.flags
+    flags.remove(.isMySale)
+    var updatedGift = gift.withResellAmounts(nil).withResellForTonOnly(false).withFlags(flags)
+    if let walletAddress = context.walletContext?.stateValue.walletAddress {
+        updatedGift = updatedGift.withOwner(.address(walletAddress))
+    }
+    return updatedGift
+}
+
+/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (`my_sale`),
+/// from outside the gift page (the wallet's collectible screen): the key check, the price screen, then the
+/// transaction. `completion` runs once the transaction is sent, with the gift as it is now (TON price, `my_sale`; or
+/// unlisted, when a re-pricing cancelled the old listing but could not list again), for the caller to show before the
+/// network confirms it.
+public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
+    let isListed = gift.flags.contains(.isMySale)
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        guard let controller = getController() else {
+            return
+        }
+        var resellControllerImpl: (() -> StarsWithdrawScreen?)?
+        let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: isListed, completion: { price in
+            guard price.currency == .ton else {
+                // Fragment sells for TON only.
+                return
+            }
+            // The price screen stays with progress on its button until the transaction is sent.
+            resellControllerImpl?()?.setInProgress(true)
+            let signal = isListed
+                ? changeStarGiftOnchainPrice(context: context, gift: gift, amount: price.amount.value)
+                : listStarGiftOnchain(context: context, gift: gift, amount: price.amount.value)
+            let _ = (signal
+            |> deliverOnMainQueue).start(error: { error in
+                if error.leftGiftUnlisted {
+                    // Re-pricing cancelled the old listing: the gift is off sale now, whatever the price screen does.
+                    resellControllerImpl?()?.dismissAnimated()
+                    if let controller = getController() {
+                        presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                    }
+                    completion(starGiftUnlistedLocally(context: context, gift: gift))
+                    return
+                }
+                resellControllerImpl?()?.setInProgress(false)
+                if let controller = resellControllerImpl?() ?? getController() {
+                    presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                }
+            }, completed: {
+                resellControllerImpl?()?.dismissAnimated()
+                var flags = gift.flags
+                flags.insert(.isOnchainSale)
+                flags.insert(.isMySale)
+                completion(gift.withResellAmounts([price]).withResellForTonOnly(true).withFlags(flags))
+            })
+        })
+        resellControllerImpl = { [weak resellController] in
+            return resellController as? StarsWithdrawScreen
+        }
+        controller.push(resellController)
+    })
+}
+
+/// Takes the user's listed lot (`my_sale`) off sale from outside the gift page (the wallet's collectible screen): the
+/// key check, then `cancelStarGiftOnchainSale`. `updateProgress` brackets the request; `completion` runs once it is
+/// sent, with the gift as it is now (unlisted, back in the wallet).
+public func unlistStarGiftOnchainWithSigningAccess(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, updateProgress: @escaping (Bool) -> Void, completion: @escaping (StarGift.UniqueGift) -> Void) {
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        updateProgress(true)
+        let _ = (unlistStarGiftOnchain(context: context, gift: gift)
+        |> deliverOnMainQueue).start(error: { error in
+            updateProgress(false)
+            if let controller = getController() {
+                presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+            }
+        }, completed: {
+            updateProgress(false)
+            completion(starGiftUnlistedLocally(context: context, gift: gift))
+        })
+    })
+}
+
 /// The user's Grams as the gift screens show them: the built-in wallet's balance plus the Gram earnings available to
 /// withdraw, in nanotons. The earnings are requested on subscription, not when the signal is made.
 public func giftGramsBalance(context: AccountContext) -> Signal<Int64, NoError> {
@@ -83,9 +167,33 @@ public func giftGramsBalance(context: AccountContext) -> Signal<Int64, NoError> 
 }
 
 private enum StarGiftOnchainSaleStep {
-    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?)
+    /// `maxTotal`: the most the wallet may send for a fixed sale, in nanotons (the price with its royalty, plus the
+    /// gas allowance): the server's transaction is refused above it.
+    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?, maxTotal: Int64)
     case list(amount: Int64)
+    /// Re-prices a listed lot in place. Only a fixed sale can: the step fails with `.saleInactive` for a Fragment lot,
+    /// whose transaction is never sent.
+    case changePrice(amount: Int64)
     case cancel
+}
+
+/// What a fixed-sale purchase may carry above the price and its royalty for the sale contract's gas, in nanotons.
+private let onchainSaleBuyGasAllowance: Int64 = 1_000_000_000
+
+/// The sum of the messages' values, nil when it is not a valid amount.
+private func onchainSaleMessagesTotal(_ messages: [StarGiftOnchainSalePayload.FixedSale.Message]) -> Int64? {
+    var total: Int64 = 0
+    for message in messages {
+        guard message.value >= 0 else {
+            return nil
+        }
+        let (sum, overflow) = total.addingReportingOverflow(message.value)
+        guard !overflow else {
+            return nil
+        }
+        total = sum
+    }
+    return total
 }
 
 /// Requests the step's transaction from the server and sends it from the user's wallet. Completes once the wallet has
@@ -100,37 +208,49 @@ private func performStarGiftOnchainSaleStep(
     }
     let action: StarGiftOnchainSaleAction
     switch step {
-    case let .buy(expectedAmount, recipientPeerId):
+    case let .buy(expectedAmount, recipientPeerId, _):
         action = .buy(expectedAmount: expectedAmount, peerId: recipientPeerId)
     case let .list(amount):
         action = .list(amount: amount)
+    case let .changePrice(amount):
+        action = .changePrice(amount: amount)
     case .cancel:
         action = .cancel
     }
     return context.engine.payments.requestStarGiftOnchainSalePayload(slug: gift.slug, action: action)
     |> mapError { GiftOnchainSaleFlowError.server($0) }
     |> mapToSignal { payload -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> in
+        // The buyer confirmed the price with its royalty: a fixed-sale transaction that carries more than that and
+        // the gas allowance (in either delivery form) is not signed; the caller asks again with the fresh price.
+        if case let .buy(_, _, maxTotal) = step, case let .fixedSale(sale) = payload {
+            for messages in [sale.messages, sale.gaslessMessages ?? []] {
+                guard let total = onchainSaleMessagesTotal(messages), total <= maxTotal else {
+                    return .fail(.server(.priceChanged))
+                }
+            }
+        }
         // Every step is resolved by its message hash rather than by an outgoing collectible in the history. A Fragment
         // step never moves the NFT out of the wallet (its lot lives in the NFT itself); a fixed-sale listing does, to
         // the sale contract, but the lot only becomes active once the contract confirms the escrow.
-        let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError>
-        switch payload {
-        case let .telemint(payload):
-            let allowsGasless: Bool
-            if case .buy = step {
-                allowsGasless = payload.gaslessAvailable
-            } else {
-                allowsGasless = false
+        let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError> = walletContext.whenIdle {
+            switch payload {
+            case let .telemint(payload):
+                let allowsGasless: Bool
+                if case .buy = step {
+                    allowsGasless = payload.gaslessAvailable
+                } else {
+                    allowsGasless = false
+                }
+                return walletContext.prepareGiftOnchainSaleTransfer(
+                    collectible: nil,
+                    address: payload.nftAddress,
+                    payload: payload.payload,
+                    amount: payload.amount,
+                    allowsGasless: allowsGasless
+                )
+            case let .fixedSale(sale):
+                return walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
             }
-            prepare = walletContext.prepareGiftOnchainSaleTransfer(
-                collectible: nil,
-                address: payload.nftAddress,
-                payload: payload.payload,
-                amount: payload.amount,
-                allowsGasless: allowsGasless
-            )
-        case let .fixedSale(sale):
-            prepare = walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
         }
         return prepare
         |> mapToSignal { prepared in
@@ -190,17 +310,30 @@ public func unlistStarGiftOnchain(context: AccountContext, gift: StarGift.Unique
 /// while the old sale is active. Errors after that cancellation was sent are `.cancellationPending` or
 /// `.relistFailed`: the gift is then unlisted.
 public func changeStarGiftOnchainPrice(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64) -> Signal<Never, GiftOnchainSaleFlowError> {
+    // The in-place change is tried first whatever the gift's flags say: a copy updated locally after a listing does
+    // not know the lot's protocol (`fixed_sale` comes with the server's data), and the server does. A Fragment lot
+    // answers with `.saleInactive` (its own transaction is never sent for this step) or `.saleActive`.
+    let inPlace: Signal<Never, GiftOnchainSaleFlowError> = performStarGiftOnchainSaleStep(context: context, gift: gift, step: .changePrice(amount: amount))
+    |> ignoreValues
     if gift.flags.contains(.isFixedSale) {
-        return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .list(amount: amount))
-        |> ignoreValues
+        return inPlace
     }
-    return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .cancel)
+    let relist: Signal<Never, GiftOnchainSaleFlowError> = performStarGiftOnchainSaleStep(context: context, gift: gift, step: .cancel)
     |> mapToSignal { _ -> Signal<Never, GiftOnchainSaleFlowError> in
         return waitForOnchainSaleEnded(context: context, gift: gift)
         |> then(
             listStarGiftOnchainRetryingWhileActive(context: context, gift: gift, amount: amount, attempts: 5)
             |> mapError { GiftOnchainSaleFlowError.relistFailed($0) }
         )
+    }
+    return inPlace
+    |> `catch` { error -> Signal<Never, GiftOnchainSaleFlowError> in
+        switch error {
+        case .server(.saleInactive), .server(.saleActive):
+            return relist
+        default:
+            return .fail(error)
+        }
     }
 }
 
@@ -290,11 +423,25 @@ public func presentGiftOnchainSaleError(context: AccountContext, error: GiftOnch
     controller.present(textAlertController(context: context, title: alert.title, text: alert.text, actions: actions, actionLayout: actions.count > 1 ? .vertical : .horizontal, parseMarkdown: true), in: .window(.root))
 }
 
-private func presentGiftOnchainSaleToast(context: AccountContext, controller: ViewController, text: String) {
+/// The toast after an on-chain purchase is sent: the gift's own sticker, as the toast of a purchase inside Telegram.
+private func presentGiftOnchainSaleToast(context: AccountContext, controller: ViewController, gift: StarGift.UniqueGift, text: String) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    var animationFile: TelegramMediaFile?
+    for attribute in gift.attributes {
+        if case let .model(_, file, _, _) = attribute {
+            animationFile = file
+            break
+        }
+    }
+    let content: UndoOverlayContent
+    if let animationFile {
+        content = .sticker(context: context, file: animationFile, loop: false, title: nil, text: text, undoText: nil, customAction: nil)
+    } else {
+        content = .info(title: nil, text: text, timeout: 5.0, customUndoText: nil)
+    }
     controller.present(UndoOverlayController(
         presentationData: presentationData,
-        content: .universal(animation: "anim_infotip", scale: 0.05, colors: [:], title: nil, text: text, customUndoText: nil, timeout: 5.0),
+        content: content,
         elevatedLayout: false,
         animateInAsReplacement: false,
         action: { _ in return false }
@@ -341,9 +488,10 @@ private func buyStarGiftOnchainWithSigningAccess(
         }
         return
     }
-    // What the wallet pays: a fixed sale's royalty comes on top of the base price. The server's transaction is final;
-    // this only checks the balance up front.
+    // What the wallet pays: a fixed sale's royalty comes on top of the base price. The balance is checked against it
+    // and the server's transaction may add only the gas allowance to it; the confirmation shows the base price.
     let payAmount = onchainSalePayAmount(gift: uniqueGift, price: price)
+    let (maxTotal, maxTotalOverflow) = payAmount.addingReportingOverflow(onchainSaleBuyGasAllowance)
     if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.selfPurchase), controller: controller)
@@ -358,17 +506,35 @@ private func buyStarGiftOnchainWithSigningAccess(
     }
     let performBuy: () -> Void = {
         updateProgress(true)
-        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId))
+        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
+            // `completion` usually closes the screen the purchase was made from (the gift's page): the toast belongs to
+            // the screen that stays under it (the store, a profile), so it is shown there once the page is gone.
+            let sourceController = getController()
+            let navigationController = sourceController?.navigationController as? NavigationController
             completion()
-            if let controller = getController() {
-                presentGiftOnchainSaleToast(context: context, controller: controller, text: strings.Gift_Onchain_Buy_Sent(giftTitle).string)
+            let text = strings.Gift_Onchain_Buy_Sent(giftTitle).string
+            if let navigationController {
+                Queue.mainQueue().after(0.5, { [weak navigationController, weak sourceController] in
+                    if let lastController = navigationController?.viewControllers.last as? ViewController {
+                        presentGiftOnchainSaleToast(context: context, controller: lastController, gift: uniqueGift, text: text)
+                    } else if let sourceController {
+                        presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
+                    }
+                })
+            } else if let sourceController {
+                presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
             }
         }, error: { error in
             updateProgress(false)
             HapticFeedback().error()
             guard let controller = getController() else {
+                return
+            }
+            if case .server(.priceChanged) = error, acceptedPrice != nil {
+                // The price was already refreshed and accepted once: do not ask in a loop.
+                presentGiftOnchainSaleError(context: context, error: .server(.generic), controller: controller)
                 return
             }
             if case .server(.priceChanged) = error {
@@ -383,6 +549,14 @@ private func buyStarGiftOnchainWithSigningAccess(
                     }
                     let format: (Int64) -> String = { value in
                         return formatTonAmountText(value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
+                    }
+                    // The texts name the listed prices, as the confirmation and the Buy button do; whether anything
+                    // changed is decided by what the wallet pays, royalty included.
+                    let newPayAmount = onchainSalePayAmount(gift: updatedGift, price: newPrice)
+                    guard newPayAmount != payAmount else {
+                        // Nothing to accept: the price is the same, so the transaction itself was refused.
+                        presentGiftOnchainSaleError(context: context, error: .server(.generic), controller: controller)
+                        return
                     }
                     let tonValueString = formatTonAmountText(newPrice, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
                     controller.present(textAlertController(
@@ -438,22 +612,52 @@ private func buyStarGiftOnchainWithSigningAccess(
             guard let peer, let controller = getController() else {
                 return
             }
-            let alertController = giftPurchaseAlertController(
-                context: context,
-                gift: uniqueGift,
-                showAttributes: false,
-                peer: peer,
-                tonBalance: giftGramsBalance(context: context),
-                navigationController: controller.navigationController as? NavigationController,
-                commit: { _ in
-                    proceed()
-                },
-                dismissed: {
-                    updateIsBalanceVisible(true)
-                }
-            )
-            controller.present(alertController, in: .window(.root))
-            updateIsBalanceVisible(false)
+            let presentConfirmation: (GiftMessageScreen?) -> Void = { messageController in
+                let alertController = giftPurchaseAlertController(
+                    context: context,
+                    gift: uniqueGift,
+                    showAttributes: false,
+                    peer: peer,
+                    tonBalance: giftGramsBalance(context: context),
+                    navigationController: controller.navigationController as? NavigationController,
+                    commit: { _ in
+                        if let messageController {
+                            messageController.dismiss(completion: {
+                                proceed()
+                            })
+                        } else {
+                            proceed()
+                        }
+                    },
+                    dismissed: {
+                        updateIsBalanceVisible(true)
+                    }
+                )
+                controller.present(alertController, in: .window(.root))
+                updateIsBalanceVisible(false)
+            }
+            if let recipientPeerId, recipientPeerId != context.account.peerId {
+                // A gift for someone else: the message screen first, as for a gift bought inside Telegram.
+                // `payments.buyStarGiftOnchain` takes no message or name choice yet, so what is entered there is not
+                // sent: the screen only leads to the confirmation.
+                weak var messageController: GiftMessageScreen?
+                let messageScreen = GiftMessageScreen(
+                    context: context,
+                    peer: peer,
+                    gift: uniqueGift,
+                    dismissOnCompletion: false,
+                    completion: { _ in
+                        guard let messageController else {
+                            return
+                        }
+                        presentConfirmation(messageController)
+                    }
+                )
+                messageController = messageScreen
+                controller.push(messageScreen)
+            } else {
+                presentConfirmation(nil)
+            }
         })
     }
 

@@ -298,7 +298,7 @@ final class ProfileLeadingCardView: UIView {
 
     /// Re-samples the card's colour only (slice 2a: the card moves over the screen-fixed gradient as the page scrolls); a
     /// scroll's re-sample (immediate) re-aims a running switch (`ProfileCardFill`).
-    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate) {
+    func updateBackground(_ background: (CGFloat) -> UIColor, transition: ComponentTransition = .immediate, writer: ProfileMotionWriter? = nil) {
         let height = self.fill.layer.bounds.height
         let sampleCount = 4
         var colors: [UIColor] = []
@@ -308,6 +308,6 @@ final class ProfileLeadingCardView: UIView {
             colors.append(background(fraction * height))
             locations.append(NSNumber(value: Double(fraction)))
         }
-        self.fill.update(colors: colors, locations: locations, transition: transition)
+        self.fill.update(colors: colors, locations: locations, transition: transition, writer: writer)
     }
 }

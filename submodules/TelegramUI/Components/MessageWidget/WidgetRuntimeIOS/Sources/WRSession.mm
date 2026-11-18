@@ -20,6 +20,7 @@
 #include "third-party/twidget/LiteHTML/LHHostSupport.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
+#include "Sources/Engine/Engines.h"
 #include "Sources/Host/Boot.h"
 #include "Sources/Host/EventLoop.h"
 #include "Sources/Host/HostState.h"
@@ -314,6 +315,10 @@ static NSError* codecError(NSInteger code, const std::string& what) {
 }
 @end
 
+namespace {
+std::atomic<WREngine> gDefaultEngineForTesting{WREngineQuickJS};
+}
+
 @implementation WRSession {
     std::recursive_mutex _lock;
     std::unique_ptr<WRProductionHost> _host;
@@ -329,6 +334,7 @@ static NSError* codecError(NSInteger code, const std::string& what) {
     WRStopReason _latchedStop;
     NSString* _latchedDetail;
     NSUInteger _memoryLimitBytes;
+    WREngine _engine;
     uint64_t _refusedLoads;
     /// The last tree published, kept after the runtime goes, and the object that hands it out.
     std::shared_ptr<const wr::LayerTree> _lastTree;
@@ -408,6 +414,22 @@ struct Depth {
                      delegate:(id<WRSessionDelegate>)delegate
                        policy:(WRLimitPolicy)policy
                     cpuLimits:(WRCpuLimits*)cpuLimits {
+    return [self initWithWidth:width dark:dark themeParams:themeParams buttonTokens:tokens textTokens:text scale:scale delegate:delegate
+                        policy:policy
+                     cpuLimits:cpuLimits
+                        engine:WRSession.defaultEngineForTesting];
+}
+
+- (instancetype)initWithWidth:(CGFloat)width
+                         dark:(BOOL)dark
+                  themeParams:(NSDictionary<NSString*, NSString*>*)themeParams
+                 buttonTokens:(NSDictionary<NSString*, id>*)tokens
+                   textTokens:(NSDictionary<NSString*, id>*)text
+                        scale:(CGFloat)scale
+                     delegate:(id<WRSessionDelegate>)delegate
+                       policy:(WRLimitPolicy)policy
+                    cpuLimits:(WRCpuLimits*)cpuLimits
+                       engine:(WREngine)engine {
     if (!(self = [super init])) {
         return nil;
     }
@@ -434,9 +456,12 @@ struct Depth {
         if (SecRandomCopyBytes(kSecRandomDefault, sizeof(seed), &seed) != errSecSuccess) {
             seed = uint64_t(CACurrentMediaTime() * 1e6);
         }
+        // Math.random's seed on QuickJS; JSC's own Math.random ignores it (spec D5).
         options.randomSeed = seed;
+        options.engine = engine == WREngineJSC ? wr::EngineKind::JSC : wr::EngineKind::QuickJS;
         _runtime = wr::Runtime::create(options);
-        JSContext* ctx = _runtime->context();
+        wr::Cx* ctx = _runtime->context();
+        _engine = ctx->kind() == wr::EngineKind::JSC ? WREngineJSC : WREngineQuickJS;
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         // TelegramWidget.theme reads the host's theme, the scheme the render tree folds into the CSS its own.
         wr::installHost(ctx).setInitialTheme(dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
@@ -576,7 +601,7 @@ static WRStepResult stepOf(wr::StepResult result) {
         if (!utf8) {
             return NO;
         }
-        JSContext* ctx = _runtime->context();
+        wr::Cx* ctx = _runtime->context();
         wr::boot(ctx, wr::BootOptions{std::string_view(static_cast<const char*>(utf8.bytes), utf8.length)});
         // The boot's scripts and lifecycle, each task on a slice of its own, up to the task that makes the document
         // complete (its load and pageshow run in it), and one slice of CPU in all, as a core drain: a chain of
@@ -660,7 +685,9 @@ static WRStepResult stepOf(wr::StepResult result) {
     WR_GUARD(, {
         if (_runtime && _host) {
             _host->pinWallClock(epochMs);
-            JS_SetRandomSeed(_runtime->context(), seed);
+            // Date and Math.random as the host pins them, on either engine (JSC's are its own until pinned, D5).
+            _runtime->context()->pinHostClock();
+            _runtime->context()->setRandomSeed(seed);
             wr::HostState::of(_runtime->context()).rebaseTimeOriginForTesting();
         }
     });
@@ -706,7 +733,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setWidth:(CGFloat)width {
     WR_GUARD(, {
         if ([self renderTree]) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             // Also queues the rendering update's task (media changes, observers), which the host's drain runs.
             wr::HostState::of(ctx).setWidth(ctx, width);
             wr::HostState::of(ctx).flushRender(ctx);
@@ -718,7 +745,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setDark:(BOOL)dark {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).themeChanged(ctx, dark ? wr::Theme::Dark : wr::Theme::Light);
             wr::HostState::of(ctx).flushRender(ctx);
             [self noteTree];
@@ -729,7 +756,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setReducedMotion:(BOOL)reduced {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (!_booted) {
                 // The first build's option: nothing is built yet to flush, nor listening to report to.
                 if (wr::RenderTree* render = wr::HostState::of(ctx).render()) {
@@ -750,7 +777,7 @@ static WRStepResult stepOf(wr::StepResult result) {
       textTokens:(NSDictionary<NSString*, id>*)text {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).setTheme(ctx, dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
                                             textTokens(text));
             wr::HostState::of(ctx).flushRender(ctx);
@@ -774,7 +801,7 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
-- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet {
+- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet surface:(WRWidgetSurface)surface {
     WR_GUARD(, {
         if (_runtime) {
             twidget::WidgetContext context;
@@ -784,6 +811,7 @@ static WRStepResult stepOf(wr::StepResult result) {
             context.chatType = chatType.UTF8String ?: "";
             context.preview = preview;
             context.wallet = wallet;
+            context.surface = surface == WRWidgetSurfaceProfile ? twidget::WidgetSurface::Profile : twidget::WidgetSurface::Message;
             if (viewer) {
                 twidget::WidgetViewer checked;
                 checked.id = viewer.userId;
@@ -799,7 +827,7 @@ static WRStepResult stepOf(wr::StepResult result) {
                 checked.isPremium = viewer.isPremium;
                 context.viewer = checked;
             }
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).setContext(ctx, context);
         }
     });
@@ -819,7 +847,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             twidget::WidgetData data;
             data.chatData = bytesOf(chatData);
             data.publicData = bytesOf(publicData);
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (_booted) {
                 wr::HostState::of(ctx).setData(ctx, data);
                 // Queuing the task can latch a memory stop, which drops the runtime as a step's does.
@@ -841,13 +869,48 @@ static std::optional<std::string> bytesOf(NSData* data) {
             area.left = left;
             area.cornerLeft = cornerLeft;
             area.cornerRight = cornerRight;
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (_booted) {
                 wr::HostState::of(ctx).setContentSafeArea(ctx, area);
                 // The layout changed at the call, and queuing the task can latch a memory stop.
                 [self noteTree];
             } else {
                 wr::HostState::of(ctx).setInitialContentSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setSafeAreaTop:(double)top right:(double)right bottom:(double)bottom left:(double)left {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::SafeAreaInset area;
+            area.top = top;
+            area.right = right;
+            area.bottom = bottom;
+            area.left = left;
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setSafeArea(ctx, area);
+                // The layout changed at the call, and queuing the task can latch a memory stop.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setViewportHeight:(double)height {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setViewportHeight(ctx, height);
+                // The layout changed at the call.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialViewportHeight(ctx, height);
             }
         }
     });
@@ -878,7 +941,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
                 outcome.failure = twidget::WidgetRequestFailure::BadRequest;
                 break;
             }
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).completeRequest(ctx, requestId, outcome);
             [self noteTree];
         }
@@ -904,7 +967,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             static const wr::PointerPhase kPhases[] = {wr::PointerPhase::Down, wr::PointerPhase::Move,
                                                        wr::PointerPhase::Up, wr::PointerPhase::Cancel,
                                                        wr::PointerPhase::Retract};
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).pointer(ctx, kPhases[std::clamp<NSInteger>(phase, 0, 4)], point.x, point.y,
                                            pointerId, primary, mouse ? twidget::PointerKind::Mouse : twidget::PointerKind::Touch,
                                            int16_t(std::clamp<NSInteger>(button, 0, 4)));
@@ -955,6 +1018,22 @@ static std::optional<std::string> bytesOf(NSData* data) {
     return stopOf(_runtime->stopReason());
 }
 
++ (BOOL)jscAvailable {
+    return wr::engineAvailable(wr::EngineKind::JSC);
+}
+
++ (WREngine)defaultEngineForTesting {
+    return gDefaultEngineForTesting.load();
+}
+
++ (void)setDefaultEngineForTesting:(WREngine)engine {
+    gDefaultEngineForTesting.store(engine);
+}
+
+- (WREngine)engine {
+    return _engine;
+}
+
 - (NSUInteger)memoryLimitBytes {
     return _memoryLimitBytes;
 }
@@ -969,9 +1048,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
         stats.maxBatchOps = _runtime->maxBatchOps();
         stats.layoutQueries = _runtime->layoutQueries();
         stats.flushMilliseconds = _runtime->flushMilliseconds();
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(_runtime->jsRuntime(), &usage);
-        stats.heapBytes = uint64_t(std::max<int64_t>(0, usage.malloc_size));
+        stats.heapBytes = _runtime->context()->heapBytes();
         // Statistics only: a walk the widget is never charged for.
         wr::Document& document = wr::DOMState::of(_runtime->context()).document();
         uint64_t nodes = 1;
@@ -1103,8 +1180,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!_runtime) {
             return nil;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         std::optional<std::string> result;
         std::string source = code.UTF8String ?: "";
         // One event-kind step: the script runs on its CPU slice, as the widget's own events do.
@@ -1119,6 +1196,15 @@ static std::optional<std::string> bytesOf(NSData* data) {
         });
         [self noteTree];
         return result ? text(*result) : nil;
+    });
+}
+
+- (void)collectGarbageForTesting {
+    WR_GUARD(, {
+        if (_runtime) {
+            _runtime->context()->enterThread();
+            _runtime->context()->collectGarbage();
+        }
     });
 }
 
@@ -1158,8 +1244,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!_runtime) {
             return nil;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         wr::Element* element = wr::DOMState::of(ctx).document().documentElementNode();
         if (!element) {
             return nil;
@@ -1175,8 +1261,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!render) {
             return CGRectNull;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         wr::HostState::of(ctx).flushRender(ctx);
         [self noteTree];
         if (!_runtime) {

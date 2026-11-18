@@ -21,6 +21,7 @@ swift_library(
         "//submodules/TextFormat",
         "//submodules/TelegramUI/Components/Stars/StarsAvatarComponent",
         "//submodules/TelegramUI/Components/Wallet/WalletCollectibleImageComponent",
+        "//submodules/TelegramUI/Components/Gifts/GiftItemComponent",
         "//submodules/WalletContext",
     ],
     visibility = [

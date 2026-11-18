@@ -116,7 +116,7 @@ WR_TEST(testAChangeEventFiresWhenTheThemeFlips) {
 WR_TEST(testAListWithAListenerOutlivesItsWrapper) {
     RenderEnv env(kEmpty);
     env.env().eval("window.log = []; matchMedia('(prefers-color-scheme: dark)').onchange = e => log.push(e.matches); 1");
-    JS_RunGC(env.env().runtime().jsRuntime());
+    env.env().ctx()->collectGarbage();
     switchTheme(env, wr::Theme::Dark);
     CHECK_EQ(env.env().eval("log.join()"), std::string("true"));
 }

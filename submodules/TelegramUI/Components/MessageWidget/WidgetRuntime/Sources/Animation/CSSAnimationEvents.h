@@ -2,6 +2,11 @@
 // animation or transition dispatches at its owning element.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <string_view>
 
 #include "Sources/Events/Event.h"
@@ -16,13 +21,13 @@ struct TransitionEventInit;
 
 class AnimationEvent final : public Event {
 public:
-    explicit AnimationEvent(JSContext* ctx) : Event(ctx) {}
-    static Ref<AnimationEvent> construct(JSContext* ctx, String type, idl::AnimationEventInit init);
+    explicit AnimationEvent(Cx* ctx) : Event(ctx) {}
+    static Ref<AnimationEvent> construct(Cx* ctx, String type, idl::AnimationEventInit init);
     /// A trusted, bubbling, not cancelable event the update step dispatches. `elapsedSeconds` as CSS gives it.
-    static Ref<AnimationEvent> make(JSContext* ctx, std::string_view type, std::string_view animationName, double elapsedSeconds);
-    String animationName(JSContext* ctx) const { return String::fromUTF8(ctx, m_animationName ? std::string_view(*m_animationName) : ""); }
-    double elapsedTime(JSContext*) const { return m_elapsedTime; }
-    String pseudoElement(JSContext* ctx) const { return String::fromUTF8(ctx, m_pseudoElement ? std::string_view(*m_pseudoElement) : ""); }
+    static Ref<AnimationEvent> make(Cx* ctx, std::string_view type, std::string_view animationName, double elapsedSeconds);
+    String animationName(Cx* ctx) const { return String::fromUTF8(ctx, m_animationName ? std::string_view(*m_animationName) : ""); }
+    double elapsedTime(Cx*) const { return m_elapsedTime; }
+    String pseudoElement(Cx* ctx) const { return String::fromUTF8(ctx, m_pseudoElement ? std::string_view(*m_pseudoElement) : ""); }
 
 private:
     SharedText m_animationName;
@@ -32,13 +37,13 @@ private:
 
 class TransitionEvent final : public Event {
 public:
-    explicit TransitionEvent(JSContext* ctx) : Event(ctx) {}
-    static Ref<TransitionEvent> construct(JSContext* ctx, String type, idl::TransitionEventInit init);
+    explicit TransitionEvent(Cx* ctx) : Event(ctx) {}
+    static Ref<TransitionEvent> construct(Cx* ctx, String type, idl::TransitionEventInit init);
     /// A trusted, bubbling, not cancelable event the update step dispatches.
-    static Ref<TransitionEvent> make(JSContext* ctx, std::string_view type, std::string_view propertyName, double elapsedSeconds);
-    String propertyName(JSContext* ctx) const { return String::fromUTF8(ctx, m_propertyName ? std::string_view(*m_propertyName) : ""); }
-    double elapsedTime(JSContext*) const { return m_elapsedTime; }
-    String pseudoElement(JSContext* ctx) const { return String::fromUTF8(ctx, m_pseudoElement ? std::string_view(*m_pseudoElement) : ""); }
+    static Ref<TransitionEvent> make(Cx* ctx, std::string_view type, std::string_view propertyName, double elapsedSeconds);
+    String propertyName(Cx* ctx) const { return String::fromUTF8(ctx, m_propertyName ? std::string_view(*m_propertyName) : ""); }
+    double elapsedTime(Cx*) const { return m_elapsedTime; }
+    String pseudoElement(Cx* ctx) const { return String::fromUTF8(ctx, m_pseudoElement ? std::string_view(*m_pseudoElement) : ""); }
 
 private:
     SharedText m_propertyName;

@@ -78,6 +78,15 @@ private final class SheetContent: CombinedComponent {
             state.component = component
             
             let controller = environment.controller
+            if let controller = controller() as? StarsWithdrawScreen {
+                controller.updateInProgress = { [weak state] value in
+                    guard let state, state.inProgress != value else {
+                        return
+                    }
+                    state.inProgress = value
+                    state.updated(transition: .immediate)
+                }
+            }
             
             let theme = environment.theme.withModalBlocksBackground()
             let strings = environment.strings
@@ -242,8 +251,11 @@ private final class SheetContent: CombinedComponent {
                 titleString = environment.strings.Gift_Offer_Title
                 amountTitle = environment.strings.Gift_Offer_PriceSectionTon
                 amountPlaceholder = environment.strings.Gift_Offer_PricePlaceholder
-                // The gift's own floor (`offer_min_amount`) when the server sets one, never below the general minimum.
-                minAmount = StarsAmount(value: max(starGiftOnchainOfferMinAmount, gift.minOfferNanotons ?? 0), nanos: 0)
+                // The gift's own floor (`offer_min_amount`) when the server sets one, never below the general minimum,
+                // rounded up to tenths of a Gram (11.89 → 11.9, 11.99 → 12).
+                let minOfferStep: Int64 = 100_000_000
+                let minOffer = max(starGiftOnchainOfferMinAmount, gift.minOfferNanotons ?? 0)
+                minAmount = StarsAmount(value: (minOffer + minOfferStep - 1) / minOfferStep * minOfferStep, nanos: 0)
                 maxAmount = StarsAmount(value: starGiftOnchainOfferMaxAmount, nanos: 0)
                 
                 if let tonUsdRate = withdrawConfiguration.tonUsdRate, let amount = state.amount, amount > StarsAmount.zero {
@@ -445,6 +457,28 @@ private final class SheetContent: CombinedComponent {
                     text: .plain(amountInfoString),
                     maximumNumberOfLines: 0
                 ))
+            case let .starGiftResell(gift, _, _) where starGiftResellRequiresTon(component.mode):
+                // An on-chain listing: the lot's own fee (`fee_bps`) is taken from the price, not the resale
+                // commission of gifts sold inside Telegram.
+                let feeBps = starGiftOnchainSaleFeeBps(gift: gift)
+                let amountInfoString: NSAttributedString
+                if let value = state.amount?.value, value > 0 {
+                    let tonValue = starGiftOnchainSaleSellerAmount(price: value, feeBps: feeBps)
+                    let tonString = formatTonAmountText(tonValue, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 3, formatString: presentationData.strings.Currency_Grams)
+                    amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_AmountInfo(tonString).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                    
+                    if let tonUsdRate = withdrawConfiguration.tonUsdRate {
+                        amountRightLabel = "~\(formatTonUsdValue(tonValue, divide: true, rate: tonUsdRate, dateTimeFormat: environment.dateTimeFormat))"
+                    }
+                } else {
+                    let percent = Double(10_000 - feeBps) / 100.0
+                    let percentString = percent == percent.rounded() ? "\(Int(percent))" : String(format: "%.2f", percent)
+                    amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_AmountInfo("\(percentString)%").string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                }
+                amountFooter = AnyComponent(MultilineTextComponent(
+                    text: .plain(amountInfoString),
+                    maximumNumberOfLines: 0
+                ))
             case .starGiftResell:
                 let amountInfoString: NSAttributedString
                 switch state.currency {
@@ -544,6 +578,14 @@ private final class SheetContent: CombinedComponent {
                     maximumNumberOfLines: 0
                 ))
             case let .starGiftOnchainOffer(uniqueGift, _):
+                // The footer keeps the description's height while it shows the shorter "insufficient funds" line, so
+                // the sections below do not jump as the amount crosses the balance.
+                let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
+                let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                let descriptionFooter = AnyComponent(MultilineTextComponent(
+                    text: .plain(amountInfoString),
+                    maximumNumberOfLines: 0
+                ))
                 if hasInsufficientWalletFunds {
                     let footerString = NSMutableAttributedString()
                     footerString.append(NSAttributedString(string: environment.strings.Gift_OnchainOffer_InsufficientFunds + " ", font: amountFont, textColor: theme.list.itemDestructiveColor))
@@ -553,7 +595,7 @@ private final class SheetContent: CombinedComponent {
                         linkString.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: linkString.string))
                     }
                     footerString.append(linkString)
-                    amountFooter = AnyComponent(MultilineTextComponent(
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: AnyComponent(MultilineTextComponent(
                         text: .plain(footerString),
                         maximumNumberOfLines: 0,
                         highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
@@ -568,17 +610,17 @@ private final class SheetContent: CombinedComponent {
                         tapAction: { _, _ in
                             if let controller = controller() as? StarsWithdrawScreen, let navigationController = controller.navigationController as? NavigationController {
                                 controller.view.endEditing(true)
-                                navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                                if let address = component.context.walletContext?.stateValue.walletAddress {
+                                    // Deposit: the wallet's address to top it up.
+                                    navigationController.pushViewController(component.context.sharedContext.makeWalletReceiveScreen(context: component.context, address: address), animated: true)
+                                } else {
+                                    navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                                }
                             }
                         }
-                    ))
+                    )), reserve: descriptionFooter))
                 } else {
-                    let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
-                    let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
-                    amountFooter = AnyComponent(MultilineTextComponent(
-                        text: .plain(amountInfoString),
-                        maximumNumberOfLines: 0
-                    ))
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: descriptionFooter, reserve: descriptionFooter))
                 }
             default:
                 amountFooter = nil
@@ -645,7 +687,8 @@ private final class SheetContent: CombinedComponent {
             }
             
             var durationFrame = CGRect()
-            if case .starGiftResell = component.mode {
+            // A Fragment (on-chain) listing sells for Grams only, so it has no "Only Accept Grams" choice.
+            if case .starGiftResell = component.mode, !starGiftResellRequiresTon(component.mode) {
                 contentSize.height += 24.0
                 
                 let onlyTonFooterString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_OnlyTonInfo, attributes: amountMarkdownAttributes, textAlignment: .natural))
@@ -1199,7 +1242,8 @@ private final class SheetContent: CombinedComponent {
         fileprivate var currency: CurrencyAmount.Currency = .stars
         fileprivate var timestamp: Int32?
         fileprivate var duration: Int32 = 172800
-        /// An on-chain offer's next step is being prepared: the button shows progress and ignores taps.
+        /// An on-chain offer's next step is being prepared, or a caller's `setInProgress` is on: the button shows
+        /// progress and ignores taps.
         fileprivate var inProgress = false
         
         fileprivate var starsBalance: StarsAmount?
@@ -1674,6 +1718,14 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
         if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
         }
+    }
+    
+    fileprivate var updateInProgress: ((Bool) -> Void)?
+    
+    /// Shows progress on the confirm button (taps are ignored meanwhile) while the caller completes the step the
+    /// screen started, e.g. sending a gift's on-chain listing; the caller dismisses the screen when it succeeds.
+    public func setInProgress(_ inProgress: Bool) {
+        self.updateInProgress?(inProgress)
     }
 }
 
@@ -2941,6 +2993,19 @@ private final class DurationMenuComponent: Component {
     }
 }
 
+/// The fee of an on-chain lot in basis points: the gift's `fee_bps`, 200 when the server gave none, never more than
+/// the whole price.
+private func starGiftOnchainSaleFeeBps(gift: StarGift.UniqueGift) -> Int64 {
+    return min(10_000, Int64(max(0, gift.feeBps ?? 200)))
+}
+
+/// What the seller receives for an on-chain lot listed at `price` (nanotons): the price less its fee.
+private func starGiftOnchainSaleSellerAmount(price: Int64, feeBps: Int64) -> Int64 {
+    let (product, overflow) = price.multipliedReportingOverflow(by: feeBps)
+    let fee = overflow ? (price / 10_000) * feeBps : product / 10_000
+    return max(0, price - fee)
+}
+
 /// A gift held on-chain (owned by a wallet address) is listed through Fragment, which sells for TON only.
 private func starGiftResellRequiresTon(_ mode: StarsWithdrawScreen.Mode) -> Bool {
     if case let .starGiftResell(gift, _, _) = mode, case .address = gift.owner {
@@ -3093,5 +3158,47 @@ private final class GlassFillBackgroundComponent: Component {
     
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, transition: transition)
+    }
+}
+
+
+/// A footer that shows `content` but is never shorter than `reserve`, laid out at the same width; `reserve` is only
+/// measured, never shown.
+private final class StableHeightFooterComponent: Component {
+    let content: AnyComponent<Empty>
+    let reserve: AnyComponent<Empty>
+
+    init(content: AnyComponent<Empty>, reserve: AnyComponent<Empty>) {
+        self.content = content
+        self.reserve = reserve
+    }
+
+    static func ==(lhs: StableHeightFooterComponent, rhs: StableHeightFooterComponent) -> Bool {
+        return lhs.content == rhs.content && lhs.reserve == rhs.reserve
+    }
+
+    final class View: UIView {
+        private let contentView = ComponentView<Empty>()
+        private let reserveView = ComponentView<Empty>()
+
+        func update(component: StableHeightFooterComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let reserveSize = self.reserveView.update(transition: .immediate, component: component.reserve, environment: {}, containerSize: availableSize)
+            let contentSize = self.contentView.update(transition: transition, component: component.content, environment: {}, containerSize: availableSize)
+            if let view = self.contentView.view {
+                if view.superview == nil {
+                    self.addSubview(view)
+                }
+                transition.setFrame(view: view, frame: CGRect(origin: .zero, size: contentSize))
+            }
+            return CGSize(width: max(contentSize.width, reserveSize.width), height: max(contentSize.height, reserveSize.height))
+        }
+    }
+
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
 }

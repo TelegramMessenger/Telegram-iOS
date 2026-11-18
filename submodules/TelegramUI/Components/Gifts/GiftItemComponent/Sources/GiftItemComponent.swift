@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import ComponentFlow
+import GlassBackgroundComponent
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
@@ -208,6 +209,10 @@ public final class GiftItemComponent: Component {
     let tintsColors: Bool
     /// With `tintsColors`: the theme every look derives from, for the sender's avatar (a new theme object reloads it).
     let baseTheme: PresentationTheme?
+    /// Profile v2's Gifts tab (the user, 2026-11-16: "Сделай эти блоки стеклянными, как кнопки цветные в iOS 27"): the
+    /// cell's background is glass, tinted with a collectible's backdrop (its pattern stays, on the glass) or, for a plain
+    /// gift, lightly with the card colour. Off: the flat background, as it always drew.
+    let glassBackground: Bool
     let action: (() -> Void)?
     let contextAction: ((UIView, ContextGesture) -> Void)?
 
@@ -242,11 +247,13 @@ public final class GiftItemComponent: Component {
         selectionStyle: SelectionStyle = .inner,
         tintsColors: Bool = false,
         baseTheme: PresentationTheme? = nil,
+        glassBackground: Bool = false,
         action: (() -> Void)? = nil,
         contextAction: ((UIView, ContextGesture) -> Void)? = nil
     ) {
         self.tintsColors = tintsColors
         self.baseTheme = baseTheme
+        self.glassBackground = glassBackground
         self.context = context
         self.style = style
         self.theme = theme
@@ -287,6 +294,9 @@ public final class GiftItemComponent: Component {
             return false
         }
         if lhs.baseTheme !== rhs.baseTheme {
+            return false
+        }
+        if lhs.glassBackground != rhs.glassBackground {
             return false
         }
         if lhs.style != rhs.style {
@@ -383,6 +393,8 @@ public final class GiftItemComponent: Component {
         private let containerButton = HighlightTrackingButton()
         
         public let backgroundLayer = SimpleLayer()
+        /// `glassBackground`: the glass under everything, the background layer clear above it.
+        private var glassView: GlassBackgroundView?
         private var loadingBackground: ComponentView<Empty>?
         
         private let patternView = ComponentView<Empty>()
@@ -992,7 +1004,8 @@ public final class GiftItemComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(PeerInfoCoverComponent(
                         context: component.context,
-                        subject: .custom(backgroundColor, secondBackgroundColor, patternColor, patternFile?.fileId.id),
+                        // On glass the pattern alone: the glass carries the backdrop's colour.
+                        subject: component.glassBackground ? .custom(nil, nil, patternColor, patternFile?.fileId.id) : .custom(backgroundColor, secondBackgroundColor, patternColor, patternFile?.fileId.id),
                         files: files,
                         isDark: false,
                         avatarCenter: CGPoint(x: backgroundSize.width / 2.0, y: animationFrame.midY),
@@ -1539,7 +1552,9 @@ public final class GiftItemComponent: Component {
                     backgroundLayer.backgroundColor = color.cgColor
                 }
             }
-            if let backgroundColor, let _ = secondBackgroundColor {
+            if component.glassBackground {
+                backgroundLayer.backgroundColor = UIColor.clear.cgColor
+            } else if let backgroundColor, let _ = secondBackgroundColor {
                 setBackground(backgroundColor)
             } else {
                 if [.buttonIcon, .tableIcon].contains(component.mode) {
@@ -1554,6 +1569,35 @@ public final class GiftItemComponent: Component {
             let backgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - backgroundSize.width) / 2.0), y: floorToScreenPixels((size.height - backgroundSize.height) / 2.0)), size: backgroundSize)
             transition.setFrame(layer: self.backgroundLayer, frame: backgroundFrame)
             transition.setFrame(view: self.containerButton, frame: CGRect(origin: .zero, size: size))
+
+            if component.glassBackground {
+                let glassView: GlassBackgroundView
+                if let current = self.glassView {
+                    glassView = current
+                } else {
+                    glassView = GlassBackgroundView()
+                    glassView.isUserInteractionEnabled = false
+                    self.glassView = glassView
+                    self.addSubview(glassView)
+                }
+                // Under everything, the background layer (not a view) included.
+                if self.layer.sublayers?.first !== glassView.layer {
+                    self.layer.insertSublayer(glassView.layer, at: 0)
+                }
+                // A collectible: its backdrop, the centre's colour leaning a third to the edge's, nearly opaque, as a
+                // coloured glass button. A plain gift: the card's colour, lightly.
+                let tint: UIColor
+                if let backgroundColor, let secondBackgroundColor {
+                    tint = secondBackgroundColor.mixedWith(backgroundColor, alpha: 0.35).withAlphaComponent(0.85)
+                } else {
+                    tint = component.theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.5)
+                }
+                transition.setFrame(view: glassView, frame: backgroundFrame)
+                glassView.update(size: backgroundFrame.size, cornerRadius: self.backgroundLayer.cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: .custom(style: .default, color: tint)), isInteractive: false, transition: transition)
+            } else if let glassView = self.glassView {
+                self.glassView = nil
+                glassView.removeFromSuperview()
+            }
             
             var iconBackgroundSize: CGSize?
             if component.isEditing {

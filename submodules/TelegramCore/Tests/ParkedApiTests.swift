@@ -15,6 +15,18 @@ private let testsCompileTheAgentApi = true
 private let testsCompileTheAgentApi = false
 #endif
 
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
+private let testsCompileTheBotProfileWidgetApi = true
+#else
+private let testsCompileTheBotProfileWidgetApi = false
+#endif
+
+#if TELEGRAM_PAGE_BLOCK_GROUP_API
+private let testsCompileThePageBlockGroupApi = true
+#else
+private let testsCompileThePageBlockGroupApi = false
+#endif
+
 /// The feed API and the agent API each sit behind a condition (`TELEGRAM_NEWS_FEED_API`, `TELEGRAM_AGENT_API`) so either
 /// can be parked when the server's layer drops it. Each condition must be defined for this module exactly when
 /// TelegramCore has it: otherwise the tests of that code (`FeedApiConversionTests`' Api cases) stay compiled out while
@@ -26,5 +38,13 @@ final class ParkedApiTests: XCTestCase {
 
     func testTheTestsModuleCompilesTheSameAgentApiAsTelegramCore() {
         XCTAssertEqual(testsCompileTheAgentApi, agentApiIsAvailable)
+    }
+
+    func testTheTestsModuleCompilesTheSameBotProfileWidgetApiAsTelegramCore() {
+        XCTAssertEqual(testsCompileTheBotProfileWidgetApi, botProfileWidgetApiIsAvailable)
+    }
+
+    func testTheTestsModuleCompilesTheSamePageBlockGroupApiAsTelegramCore() {
+        XCTAssertEqual(testsCompileThePageBlockGroupApi, pageBlockGroupApiIsAvailable)
     }
 }

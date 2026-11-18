@@ -38,6 +38,7 @@ swift_library(
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertCheckComponent",
+        "//submodules/TelegramUI/Components/AlertComponent/AlertInputFieldComponent",
         "//submodules/WalletContext",
         "//submodules/CpuProfiler:CpuProfiler",
         "//submodules/TelegramUI/Components/MediaEditor/ImageObjectSeparation",

@@ -161,6 +161,10 @@ public final class NavigationBarComponent: Component {
         /// Where two pills' glass merges during an in-place matched morph, at the bar's platter smoothness; made on first
         /// use, below the pills, spanning the bar.
         var inPlaceMergeContainer: GlassBackgroundContainerView?
+        /// Where a pill leaving alone fades, at the bar's own glass spacing (`GlassBackgroundContainerView()`): away from the
+        /// bar's container, whose other shapes UIKit re-renders from light while a glass in it changes its visibility. Made
+        /// on first use, beside the merging container.
+        var inPlaceSoloContainer: GlassBackgroundContainerView?
         /// The press UIKit was drawing on each capsule as the layout began (by container), read before this layout's own
         /// changes touch the glass, for a merge or a retint to carry on.
         var inPlacePressAtChange: [ObjectIdentifier: NavigationBarCapsulePress] = [:]

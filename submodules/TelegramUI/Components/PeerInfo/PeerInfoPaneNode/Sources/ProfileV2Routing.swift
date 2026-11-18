@@ -11,6 +11,13 @@ public enum ProfileV2Killswitch {
     public static func isActive(appConfigurationValue: (String) -> Any?) -> Bool {
         return appConfigurationValue(ProfileV2Killswitch.appConfigurationKey) != nil
     }
+
+    /// Whether a profile opens on the v2 screen: off by default (the user, 2026-11-17), on with Debug Settings ▸
+    /// "Profile v2" (`debugFlag`, `ExperimentalUISettings.profileV2`), and for a bot whose profile is its widget page
+    /// (`botHasProfileWidget`: the page lives in v2; the user, 2026-11-18). The killswitch still switches it off.
+    public static func opensProfileV2(debugFlag: Bool, botHasProfileWidget: Bool, appConfigurationValue: (String) -> Any?) -> Bool {
+        return (debugFlag || botHasProfileWidget) && !ProfileV2Killswitch.isActive(appConfigurationValue: appConfigurationValue)
+    }
 }
 
 /// The kinds of profile (spec `2026-11-10-profile-v2-design.md`, §5.2): each honours its own entries (`profileEntry`).

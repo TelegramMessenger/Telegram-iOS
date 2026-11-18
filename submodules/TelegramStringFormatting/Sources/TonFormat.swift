@@ -164,7 +164,7 @@ public func walletCollectiblePriceChangeText(oldPrice: Int64?, newPrice: Int64, 
         return formatTonAmountText(value, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams)
     }
     if oldPrice != nil {
-        return strings.Wallet_Transaction_CollectibleRepriced(format(newPrice)).string
+        return strings.Wallet_Transaction_CollectibleRepricedTo(format(newPrice)).string
     }
     return strings.Wallet_Transaction_CollectiblePutOnSaleFor(format(newPrice)).string
 }

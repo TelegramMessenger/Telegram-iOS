@@ -384,6 +384,8 @@ public enum ResolvedUrl {
     case unknownDeepLink(path: String)
     case oauth(url: String)
     case createBot(parentBot: EnginePeer.Id, username: String?, title: String?)
+    /// `t.me/botinvite/<username>`: the bot's owner picks users to invite; anyone else gets the bot's chat.
+    case botInvite(peerId: EnginePeer.Id)
     case textStyle(style: TelegramComposeAIMessageMode.CloudStyle.Custom, initialPreview: AIMessageStylePreview?)
     
     public enum ResolvedCollectible {
@@ -1211,22 +1213,45 @@ public enum StorySearchControllerScope {
     case location(coordinates: MediaArea.Coordinates, venue: MediaArea.Venue)
 }
 
+/// A wallpaper a chat shows without drawing it (Profile v2's chat tabs, Saved and Polls):
+/// its host owns, lays out and updates it; the chat takes its look from `look` and makes its bubble and service
+/// backgrounds from `backgroundNode`, and never inserts, lays out, retints or animates it.
+public final class ChatExternalWallpaper {
+    /// A `WallpaperBackgroundNode` (which depends on this module, so it cannot be named here).
+    public let backgroundNode: ASDisplayNode
+    /// The look the chat shows (its theme, the wallpaper's, its bubbles' corners); the chat waits for the first one.
+    public let look: Signal<ChatLook, NoError>
+    /// A portal of the whole wallpaper, drawn at the portal's own position (a profile's chat tab shows it in its area
+    /// below the tab strip, as the chat's own wallpaper was).
+    public let makeContentPortal: () -> PortalView?
+
+    public init(backgroundNode: ASDisplayNode, look: Signal<ChatLook, NoError>, makeContentPortal: @escaping () -> PortalView?) {
+        self.backgroundNode = backgroundNode
+        self.look = look
+        self.makeContentPortal = makeContentPortal
+    }
+}
+
 public struct ChatControllerParams {
     public let forcedTheme: PresentationTheme?
     public let forcedNavigationBarTheme: PresentationTheme?
     public let forcedWallpaper: TelegramWallpaper?
     public let hideTopPanels: Bool
-    
+    /// An embedded chat's wallpaper, owned by its host (`ChatExternalWallpaper`).
+    public let externalWallpaper: ChatExternalWallpaper?
+
     public init(
         forcedTheme: PresentationTheme? = nil,
         forcedNavigationBarTheme: PresentationTheme? = nil,
         forcedWallpaper: TelegramWallpaper? = nil,
-        hideTopPanels: Bool = false
+        hideTopPanels: Bool = false,
+        externalWallpaper: ChatExternalWallpaper? = nil
     ) {
         self.forcedTheme = forcedTheme
         self.forcedNavigationBarTheme = forcedNavigationBarTheme
         self.forcedWallpaper = forcedWallpaper
         self.hideTopPanels = hideTopPanels
+        self.externalWallpaper = externalWallpaper
     }
 }
 
@@ -1744,7 +1769,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController
+    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController
     func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void)
     func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController

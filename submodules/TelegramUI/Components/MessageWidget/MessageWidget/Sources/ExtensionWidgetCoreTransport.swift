@@ -238,6 +238,10 @@ final class ExtensionWidgetCoreTransport: WidgetCoreTransport {
             self.bootParameters?.reducedMotion = reducedMotion
         case let .setContentSafeArea(area):
             self.bootParameters?.contentSafeArea = area
+        case let .setSafeArea(area):
+            self.bootParameters?.safeArea = area
+        case let .setViewportHeight(height):
+            self.bootParameters?.viewportHeight = height
         case let .setState(state):
             self.bootParameters?.state = state
         default:
@@ -564,7 +568,7 @@ final class ExtensionWidgetCoreTransport: WidgetCoreTransport {
         if case let .boot(boot) = task {
             // The core keeps a renderer unless the widget failed to start (a widget made stopped draws its badge alone).
             if report.state != .failedToStart {
-                self.renderer = WidgetTreeRenderer(width: boot.width, maximumHeight: boot.maximumHeight)
+                self.renderer = WidgetTreeRenderer(width: boot.width, maximumHeight: boot.maximumHeight, ceiling: self.setup.context.surface == .profile ? WidgetTreeRenderer.pageMaximumHeight : WidgetTreeRenderer.maximumHeight)
             }
         }
         // Every task of a live widget publishes (the extension encodes each): a live reply without one is an encode the

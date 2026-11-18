@@ -84,6 +84,12 @@ public var profileGiftOrbitsGoneScroll: CGFloat {
     return ProfileCollapseMetrics.suctionStart + 0.72 * (ProfileCollapseMetrics.suctionEnd - ProfileCollapseMetrics.suctionStart)
 }
 
+/// Whether the orbits tell VoiceOver the layout changed: their drops became tappable or stopped being, which matters only
+/// with gifts shown (a kind that shows orbits makes empty ones before any gift is known).
+public func profileGiftOrbitsPostsLayoutChange(hasGifts: Bool, wasInteractive: Bool, isInteractive: Bool) -> Bool {
+    return hasGifts && wasInteractive != isInteractive
+}
+
 public func profileGiftOrbitsGates(isEditing: Bool, isSearching: Bool, isSelecting: Bool, expand: CGFloat, expandIsRising: Bool, suction: CGFloat, scroll: CGFloat) -> ProfileGiftOrbitsGates {
     typealias C = ProfileCurve
     // The drops leave almost at once as the photo opens, and come back once it is half closed.

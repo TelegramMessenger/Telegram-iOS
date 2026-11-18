@@ -181,6 +181,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // changes which recognizers can see it — which is the entire point.
     var scrollGestureHostView: UIView { return self.coreList.scrollGestureHostView }
 
+    var scrollEngine: PhysicsScrollEngine? { return self.coreList.physicsScrollEngine }
+
     func holdOverscrollAction(distance: CGFloat, movesContent: Bool) {
         guard distance != self.overscrollHoldDistance else {
             return
@@ -228,8 +230,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.updateVisibleContentOffset(transition: .immediate, geometry: .settled)
     }
 
+    /// A top-down history (a profile tab's embedded chat) takes it as its engine's wish, which the profile's lock and the
+    /// scroll chain read; written on a change only, since every write of `false` halts the engine. The rotated chat
+    /// keeps it as plain storage, as before.
+    var scrollEnabled: Bool = true {
+        didSet {
+            guard !self.rotated, let engine = self.scrollEngine, engine.isScrollEnabled != self.scrollEnabled else {
+                return
+            }
+            engine.isScrollEnabled = self.scrollEnabled
+        }
+    }
+
     // MARK: - Config flags (plain storage; no behavior for the PoC)
-    var scrollEnabled: Bool = true
     var preloadPages: Bool = true
     var experimentalSnapScrollToItem: Bool = false
     var stackFromBottom: Bool = false

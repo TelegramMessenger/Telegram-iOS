@@ -761,6 +761,22 @@ public final class SqliteValueBox: ValueBox {
         precondition(self.queue.isCurrent())
         let resultCode = self.database.execute("COMMIT")
         checkTransactionResult(resultCode, database: self.database, operation: "COMMIT")
+        if !resultCode {
+            self.reloadTables(database: self.database)
+        }
+    }
+
+    private func reloadTables(database: Database) {
+        var tables: [Int32: SqliteValueBoxTable] = [:]
+        for table in self.listTables(database) {
+            tables[table.table.id] = table
+        }
+        self.tables = tables
+        var fullTextTables: [Int32: ValueBoxFullTextTable] = [:]
+        for table in self.listFullTextTables(database) {
+            fullTextTables[table.id] = table
+        }
+        self.fullTextTables = fullTextTables
     }
     
     public func checkpoint() {

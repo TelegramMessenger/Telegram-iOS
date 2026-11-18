@@ -93,5 +93,5 @@ WR_TEST(testADetachedBufferLeavesNoPendingException) {
     HostEnv env;
     CHECK_EQ(env.eval("const gone = new ArrayBuffer(4); gone.transfer(); JSON.stringify([new TextDecoder().decode(gone), new Blob([gone]).size])"),
              std::string("[\"\",0]"));
-    CHECK(!JS_HasException(env.ctx()));
+    CHECK(!env.ctx()->hasException());
 }

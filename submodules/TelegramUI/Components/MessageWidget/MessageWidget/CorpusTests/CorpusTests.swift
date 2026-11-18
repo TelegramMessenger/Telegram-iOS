@@ -29,16 +29,47 @@ final class CorpusTests: MessageWidgetTestCase {
     static let queriesPastTheWindowUnderTheGrid: Set<String> = ["htmlbubbles-ported/12-motion-lab/09-mo-bare.html", "htmlbubbles-ported/10-game-night/05-sam-bare.html"]
     /// Measured in this plan's Task 3, Step 4: filled in only for files the user accepts as attack demos.
     static let attackDemos: Set<String> = []
-    /// The uncaught errors that are APIs WidgetRuntime does not have yet, by their message: a corpus widget throwing one
-    /// is a known gap, printed below, not a failure. Every entry goes when its API lands.
+    /// The uncaught errors that are APIs WidgetRuntime does not have yet, by their message in each engine's wording
+    /// (QuickJS's "x is not defined", JSC's "Can't find variable: x"): a corpus widget throwing one is a known gap,
+    /// printed below, not a failure. Every entry goes when its API lands.
     static let knownGaps: [String] = [
         // Chart.js and d3 from a CDN: profile 1 bundles no library (js.libraries is out), so out-of-profile/chartjs-*
         // and d3-* stop at their first use, as the profile says.
-        "Chart is not defined",
-        "d3 is not defined",
+        "Chart is not defined", "Can't find variable: Chart",
+        "d3 is not defined", "Can't find variable: d3",
         // Never: a widget cannot fetch.
-        "fetch is not defined",
+        "fetch is not defined", "Can't find variable: fetch",
     ]
+
+    /// The engine the run forces through Debug Settings' override: `WR_TEST_ENGINE=jsc` (the JSC matrix's targets) or
+    /// `quickjs` (`MessageWidgetCorpusTests_QuickJS`: the fallback engine); unset, the app's default, JSC.
+    static let engineOverride: MessageWidgetEngine.Override? = {
+        switch ProcessInfo.processInfo.environment["WR_TEST_ENGINE"] {
+        case "jsc":
+            return .jsc
+        case "quickjs":
+            return .quickJS
+        default:
+            return nil
+        }
+    }()
+    /// `WR_CORPUS_TESTS=boot`: only the boot (testEveryCorpusWidgetStartsAndFetchesNothing), the matrix's smoke set.
+    static let bootOnly = ProcessInfo.processInfo.environment["WR_CORPUS_TESTS"] == "boot"
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try XCTSkipIf(CorpusTests.bootOnly && !self.name.contains("testEveryCorpusWidgetStartsAndFetchesNothing"), "the boot only")
+        if let engine = CorpusTests.engineOverride {
+            try XCTSkipIf(engine == .jsc && !MessageWidgetEngine.jscAvailable, "JSC is not available here")
+            MessageWidgetEngine.debugOverride = engine
+        }
+        print("corpus engine: \(MessageWidgetEngine.appEngine.rawValue)")
+    }
+
+    override func tearDown() {
+        MessageWidgetEngine.debugOverride = .server
+        super.tearDown()
+    }
 
     private func files() -> [WidgetCorpus.File] {
         return CorpusTests.folders.flatMap { WidgetCorpus.files(in: $0) }

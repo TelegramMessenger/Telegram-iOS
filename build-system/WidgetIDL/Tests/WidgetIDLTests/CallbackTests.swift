@@ -4,8 +4,11 @@ import XCTest
 final class CallbackTests: XCTestCase {
     private let options = EmitterOptions(implNamespace: "wr::testidl", tableNamespace: "wr::testidl", headerName: "TestBindings.h")
 
+    /// The neutral output followed by the QuickJS back end's.
     private func emit(_ source: String) throws -> (header: String, source: String) {
-        return try emitCpp(try resolve([try parseIDL(source, file: "t.webidl")]), options: self.options)
+        let out = try emitCpp(try resolve([try parseIDL(source, file: "t.webidl")]), options: self.options)
+        let glue = try XCTUnwrap(out.engines[.quickjs])
+        return (out.header + glue.header, out.source + glue.source)
     }
 
     func testCallbacksKeepTheirKindAndAttributes() throws {
@@ -42,7 +45,7 @@ final class CallbackTests: XCTestCase {
 
     func testUnionsTryACallableBeforeAString() throws {
         let out = try emit("callback Fn = any (); interface S { undefined f((DOMString or Fn) handler); };")
-        let callable = try XCTUnwrap(out.source.range(of: "if (JS_IsFunction(ctx, v)) return std::variant<wr::String, wr::Callback>(wr::Callback(wr::Value::dup(ctx, v)));"), out.source)
+        let callable = try XCTUnwrap(out.source.range(of: "if (JS_IsFunction(wr::qjs::raw(ctx), v)) return std::variant<wr::String, wr::Callback>(wr::Callback(wr::qjs::dup(ctx, v)));"), out.source)
         let string = try XCTUnwrap(out.source.range(of: "return std::variant<wr::String, wr::Callback>(wr::Converter<wr::String>::from(ctx, v, info));"), out.source)
         XCTAssertTrue(callable.lowerBound < string.lowerBound)
     }
@@ -50,8 +53,8 @@ final class CallbackTests: XCTestCase {
     func testAnyDefaultsToNull() throws {
         let out = try emit("dictionary D { any detail = null; }; interface S { undefined f(optional any x = null); undefined g(optional D d = {}); };")
         XCTAssertTrue(out.header.contains("wr::Value detail{};"), out.header)
-        XCTAssertTrue(out.source.contains(": wr::Value::adopt(ctx, JS_NULL)"), out.source)
-        XCTAssertTrue(out.source.contains("result.detail = wr::Value::adopt(ctx, JS_NULL);"), out.source)
+        XCTAssertTrue(out.source.contains(": wr::qjs::adopt(ctx, JS_NULL)"), out.source)
+        XCTAssertTrue(out.source.contains("result.detail = wr::qjs::adopt(ctx, JS_NULL);"), out.source)
     }
 
     func testAnUnknownNameIsStillAnError() {

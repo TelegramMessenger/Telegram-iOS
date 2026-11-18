@@ -7,7 +7,7 @@ The `.xcodeproj` is generated and untracked; edit `project.yml`. The `CoreList` 
 ```sh
 cd submodules/TelegramUI/Components/MediaGrid
 xcodegen generate --quiet
-SIM=4FAA8C5A-1B8A-4350-9627-917227146FA2
+SIM=1E2D6B6F-63B7-410A-8A66-A4564F280971   # recreated 2026-11-15 (the previous one, 4FAA8C5A…, no longer existed)
 xcodebuild -project MediaGrid.xcodeproj -scheme MediaGridDemo -destination "id=$SIM" -parallel-testing-enabled NO -collect-test-diagnostics never test
 xcodebuild -project MediaGrid.xcodeproj -scheme MediaGridDemo -destination "id=$SIM" build
 ```
@@ -35,7 +35,13 @@ nearest available one); `compactLevelsRequestSharpImages` (15 and 31 request sha
 compact detail is otherwise unchanged); `visibleIndexRange` / `onVisibleRangeChanged` (indices intersecting the
 viewport, reported once per change from every binding pass); `transferVelocity(_:)` (a grid-owned display-link decay
 with SparseItemGrid's formula, not a CoreList fling, since `PhysicsScrollEngine` has no public launch); and
-`isScrollingLockedAtTop` (offset 0 and the pan off; zoom endings and the selection pan respect it); `MediaGridCellLayer.isBinding`
+`isScrollingLockedAtTop` (offset 0 and the pan off; zoom endings and the selection pan respect it; under the page's
+scroll chain, `ScrollFlightLink.sharesDrag`, the lock only zeroes the offset: the page's pan drives the grid, the
+chain keeps it at its top below the pin, and the grid's `isScrollEnabled` is a wish the chain reads, which its pinch,
+zoom and selection turn off to end the page's drag; the pinch never recognizes alongside the page's pan (the user's
+call, 2026-11-16: no pinch while the page drags the grid, and a pinch that begins first keeps the page still);
+a lock set before the link is re-checked when the engine joins or leaves a chain (`onChainMembershipChanged`), and a
+chained grid in motion is left alone, since zeroing it would halt the page's flight with it); `MediaGridCellLayer.isBinding`
 (true while the grid binds the cell, including image completions delivered synchronously from `requestImage`, so a
 subclass can animate only late arrivals); `MediaGridCellLayer.imageRequestTime` (when the grid last asked for the cell's
 image; the Media tab shows an image that arrives within 100 ms of it, a disk cache hit, without its crossfade).

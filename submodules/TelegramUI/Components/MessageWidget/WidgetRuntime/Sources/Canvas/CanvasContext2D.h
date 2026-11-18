@@ -4,6 +4,7 @@
 // included, and saves and restores it with the interpreter's state.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,7 +13,10 @@
 #include "Sources/Canvas/CanvasInterpreter.h"
 #include "Sources/Canvas/CanvasState.h"
 #include "Sources/Canvas/CanvasStyle.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -26,170 +30,170 @@ class CanvasRenderingContext2D : public PlatformObject, public canvas::CanvasHos
 public:
     /// measureText reads at most this much of its text (widget-sandbox v0.1.0's `maxCanvasString`; V5d final review, C1).
     static constexpr size_t kMaxMeasuredBytes = 65536;
-    CanvasRenderingContext2D(JSContext* ctx, HTMLCanvasElement& canvas, JSValueConst canvasObject);
+    CanvasRenderingContext2D(Cx* ctx, HTMLCanvasElement& canvas, const Local& canvasObject);
 
-    HTMLCanvasElement* canvas(JSContext*) const { return m_element; }
+    HTMLCanvasElement* canvas(Cx*) const { return m_element; }
 
     // CanvasSettings and CanvasState.
-    Value getContextAttributes(JSContext* ctx);
-    void save(JSContext* ctx);
-    void restore(JSContext* ctx);
-    void reset(JSContext* ctx);
-    bool isContextLost(JSContext*) const { return false; }
+    Value getContextAttributes(Cx* ctx);
+    void save(Cx* ctx);
+    void restore(Cx* ctx);
+    void reset(Cx* ctx);
+    bool isContextLost(Cx*) const { return false; }
 
     // CanvasTransform.
-    void scale(JSContext* ctx, Unrestricted x, Unrestricted y);
-    void rotate(JSContext* ctx, Unrestricted angle);
-    void translate(JSContext* ctx, Unrestricted x, Unrestricted y);
-    void transform(JSContext* ctx, Unrestricted a, Unrestricted b, Unrestricted c, Unrestricted d, Unrestricted e, Unrestricted f);
-    Ref<DOMMatrix> getTransform(JSContext* ctx);
+    void scale(Cx* ctx, Unrestricted x, Unrestricted y);
+    void rotate(Cx* ctx, Unrestricted angle);
+    void translate(Cx* ctx, Unrestricted x, Unrestricted y);
+    void transform(Cx* ctx, Unrestricted a, Unrestricted b, Unrestricted c, Unrestricted d, Unrestricted e, Unrestricted f);
+    Ref<DOMMatrix> getTransform(Cx* ctx);
     /// (a, b, c, d, e, f) or (optional DOMMatrix2DInit): 0 or 1 arguments are the dictionary, 6 the numbers, any other
     /// count a TypeError.
-    void setTransform(JSContext* ctx, std::vector<Value> args);
-    void resetTransform(JSContext* ctx);
+    void setTransform(Cx* ctx, std::vector<Value> args);
+    void resetTransform(Cx* ctx);
 
     // CanvasCompositing, CanvasImageSmoothing, CanvasShadowStyles, CanvasFilters.
-    Unrestricted globalAlpha(JSContext*) const { return {m_state.globalAlpha}; }
-    void setGlobalAlpha(JSContext* ctx, Unrestricted alpha);
-    String globalCompositeOperation(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.composite); }
-    void setGlobalCompositeOperation(JSContext* ctx, String value);
-    bool imageSmoothingEnabled(JSContext*) const { return m_state.smoothing; }
-    void setImageSmoothingEnabled(JSContext* ctx, bool enabled);
-    String imageSmoothingQuality(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.smoothingQuality); }
-    void setImageSmoothingQuality(JSContext* ctx, String value) {
+    Unrestricted globalAlpha(Cx*) const { return {m_state.globalAlpha}; }
+    void setGlobalAlpha(Cx* ctx, Unrestricted alpha);
+    String globalCompositeOperation(Cx* ctx) const { return String::fromUTF8(ctx, m_state.composite); }
+    void setGlobalCompositeOperation(Cx* ctx, String value);
+    bool imageSmoothingEnabled(Cx*) const { return m_state.smoothing; }
+    void setImageSmoothingEnabled(Cx* ctx, bool enabled);
+    String imageSmoothingQuality(Cx* ctx) const { return String::fromUTF8(ctx, m_state.smoothingQuality); }
+    void setImageSmoothingQuality(Cx* ctx, String value) {
         if (this->command(ctx)) {
             m_state.smoothingQuality = value.utf8();
         }
     }
-    Unrestricted shadowOffsetX(JSContext*) const { return {m_state.shadowOffsetX}; }
-    Unrestricted shadowOffsetY(JSContext*) const { return {m_state.shadowOffsetY}; }
-    Unrestricted shadowBlur(JSContext*) const { return {m_state.shadowBlur}; }
-    void setShadowOffsetX(JSContext*, Unrestricted v);
-    void setShadowOffsetY(JSContext*, Unrestricted v);
-    void setShadowBlur(JSContext*, Unrestricted v);
-    String shadowColor(JSContext* ctx) const { return String::fromUTF8(ctx, canvas::serializeColor(m_state.shadowColor)); }
-    void setShadowColor(JSContext* ctx, String value);
-    String filter(JSContext* ctx) const { return String::fromUTF8(ctx, textOr(m_state.filter, "none")); }
-    void setFilter(JSContext* ctx, String value);
+    Unrestricted shadowOffsetX(Cx*) const { return {m_state.shadowOffsetX}; }
+    Unrestricted shadowOffsetY(Cx*) const { return {m_state.shadowOffsetY}; }
+    Unrestricted shadowBlur(Cx*) const { return {m_state.shadowBlur}; }
+    void setShadowOffsetX(Cx*, Unrestricted v);
+    void setShadowOffsetY(Cx*, Unrestricted v);
+    void setShadowBlur(Cx*, Unrestricted v);
+    String shadowColor(Cx* ctx) const { return String::fromUTF8(ctx, canvas::serializeColor(m_state.shadowColor)); }
+    void setShadowColor(Cx* ctx, String value);
+    String filter(Cx* ctx) const { return String::fromUTF8(ctx, textOr(m_state.filter, "none")); }
+    void setFilter(Cx* ctx, String value);
 
     // CanvasFillStrokeStyles.
-    Value fillStyle(JSContext* ctx) const { return styleValue(ctx, m_state.fill); }
-    Value strokeStyle(JSContext* ctx) const { return styleValue(ctx, m_state.stroke); }
-    void setFillStyle(JSContext* ctx, Value value) { setStyle(ctx, value, true); }
-    void setStrokeStyle(JSContext* ctx, Value value) { setStyle(ctx, value, false); }
-    Ref<CanvasGradient> createLinearGradient(JSContext* ctx, double x0, double y0, double x1, double y1);
-    Ref<CanvasGradient> createRadialGradient(JSContext* ctx, double x0, double y0, double r0, double x1, double y1, double r1);
-    Ref<CanvasGradient> createConicGradient(JSContext* ctx, double startAngle, double x, double y);
-    Value createPattern(JSContext* ctx, Value image, String repetition);
+    Value fillStyle(Cx* ctx) const { return styleValue(ctx, m_state.fill); }
+    Value strokeStyle(Cx* ctx) const { return styleValue(ctx, m_state.stroke); }
+    void setFillStyle(Cx* ctx, Value value) { setStyle(ctx, value, true); }
+    void setStrokeStyle(Cx* ctx, Value value) { setStyle(ctx, value, false); }
+    Ref<CanvasGradient> createLinearGradient(Cx* ctx, double x0, double y0, double x1, double y1);
+    Ref<CanvasGradient> createRadialGradient(Cx* ctx, double x0, double y0, double r0, double x1, double y1, double r1);
+    Ref<CanvasGradient> createConicGradient(Cx* ctx, double startAngle, double x, double y);
+    Value createPattern(Cx* ctx, Value image, String repetition);
 
     // CanvasRect.
-    void clearRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
-    void fillRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
-    void strokeRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
+    void clearRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
+    void fillRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
+    void strokeRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
 
     // CanvasDrawPath.
-    void beginPath(JSContext* ctx) {
+    void beginPath(Cx* ctx) {
         if (this->command(ctx)) {
             m_interpreter.beginPath();
         }
     }
-    void fill(JSContext* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule);
-    void stroke(JSContext* ctx, std::optional<Value> path);
-    void clip(JSContext* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule);
-    bool isPointInPath(JSContext* ctx, Value pathOrX, Value xOrY, std::vector<Value> rest);
-    bool isPointInStroke(JSContext* ctx, Value pathOrX, Value xOrY, std::optional<Value> y);
-    void drawFocusIfNeeded(JSContext*, Value, std::optional<Value>) {}
+    void fill(Cx* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule);
+    void stroke(Cx* ctx, std::optional<Value> path);
+    void clip(Cx* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule);
+    bool isPointInPath(Cx* ctx, Value pathOrX, Value xOrY, std::vector<Value> rest);
+    bool isPointInStroke(Cx* ctx, Value pathOrX, Value xOrY, std::optional<Value> y);
+    void drawFocusIfNeeded(Cx*, Value, std::optional<Value>) {}
 
     // CanvasText.
-    void fillText(JSContext* ctx, String text, Unrestricted x, Unrestricted y, std::optional<Unrestricted> maxWidth);
-    void strokeText(JSContext* ctx, String text, Unrestricted x, Unrestricted y, std::optional<Unrestricted> maxWidth);
-    Ref<TextMetrics> measureText(JSContext* ctx, String text);
+    void fillText(Cx* ctx, String text, Unrestricted x, Unrestricted y, std::optional<Unrestricted> maxWidth);
+    void strokeText(Cx* ctx, String text, Unrestricted x, Unrestricted y, std::optional<Unrestricted> maxWidth);
+    Ref<TextMetrics> measureText(Cx* ctx, String text);
 
     // CanvasDrawImage: (image, dx, dy), (image, dx, dy, dw, dh) or (image, sx, sy, sw, sh, dx, dy, dw, dh).
-    void drawImage(JSContext* ctx, Value image, Value a, Value b, std::vector<Value> rest);
+    void drawImage(Cx* ctx, Value image, Value a, Value b, std::vector<Value> rest);
 
     // CanvasImageData (profile 1: out): transparent pixels, put nowhere.
-    Ref<ImageData> createImageData(JSContext* ctx, Value swOrImageData, std::vector<Value> rest);
-    Ref<ImageData> getImageData(JSContext* ctx, int32_t sx, int32_t sy, int32_t sw, int32_t sh, std::optional<Value> settings);
-    void putImageData(JSContext* ctx, Value imageData, Value dx, Value dy, std::vector<Value> dirty);
+    Ref<ImageData> createImageData(Cx* ctx, Value swOrImageData, std::vector<Value> rest);
+    Ref<ImageData> getImageData(Cx* ctx, int32_t sx, int32_t sy, int32_t sw, int32_t sh, std::optional<Value> settings);
+    void putImageData(Cx* ctx, Value imageData, Value dx, Value dy, std::vector<Value> dirty);
 
     // CanvasPathDrawingStyles.
-    Unrestricted lineWidth(JSContext*) const { return {m_state.lineWidth}; }
-    void setLineWidth(JSContext* ctx, Unrestricted width);
-    String lineCap(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.lineCap); }
-    void setLineCap(JSContext* ctx, String cap);
-    String lineJoin(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.lineJoin); }
-    void setLineJoin(JSContext* ctx, String join);
-    Unrestricted miterLimit(JSContext*) const { return {m_state.miterLimit}; }
-    void setMiterLimit(JSContext* ctx, Unrestricted limit);
-    void setLineDash(JSContext* ctx, Value segments);
-    std::vector<Unrestricted> getLineDash(JSContext* ctx) const;
-    Unrestricted lineDashOffset(JSContext*) const { return {m_state.lineDashOffset}; }
-    void setLineDashOffset(JSContext* ctx, Unrestricted offset);
+    Unrestricted lineWidth(Cx*) const { return {m_state.lineWidth}; }
+    void setLineWidth(Cx* ctx, Unrestricted width);
+    String lineCap(Cx* ctx) const { return String::fromUTF8(ctx, m_state.lineCap); }
+    void setLineCap(Cx* ctx, String cap);
+    String lineJoin(Cx* ctx) const { return String::fromUTF8(ctx, m_state.lineJoin); }
+    void setLineJoin(Cx* ctx, String join);
+    Unrestricted miterLimit(Cx*) const { return {m_state.miterLimit}; }
+    void setMiterLimit(Cx* ctx, Unrestricted limit);
+    void setLineDash(Cx* ctx, Value segments);
+    std::vector<Unrestricted> getLineDash(Cx* ctx) const;
+    Unrestricted lineDashOffset(Cx*) const { return {m_state.lineDashOffset}; }
+    void setLineDashOffset(Cx* ctx, Unrestricted offset);
 
     // CanvasTextDrawingStyles.
-    String lang(JSContext* ctx) const { return String::fromUTF8(ctx, textOr(m_state.lang, "inherit")); }
+    String lang(Cx* ctx) const { return String::fromUTF8(ctx, textOr(m_state.lang, "inherit")); }
     /// Capped at 256 bytes (a BCP 47 tag is far shorter), so a saved state stays small (V5d final review, C4).
-    void setLang(JSContext* ctx, String value) {
+    void setLang(Cx* ctx, String value) {
         if (this->command(ctx)) {
-            m_state.lang = makeSharedText(JS_GetRuntime(ctx), value.utf8Prefix(256, nullptr));
+            m_state.lang = makeSharedText(ctx, value.utf8Prefix(256, nullptr));
         }
     }
-    String font(JSContext* ctx) const { return String::fromUTF8(ctx, textOr(m_state.font, canvas::kDefaultFont)); }
-    void setFont(JSContext* ctx, String value);
-    String textAlign(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.textAlign); }
-    void setTextAlign(JSContext* ctx, String value);
-    String textBaseline(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.textBaseline); }
-    void setTextBaseline(JSContext* ctx, String value);
-    String direction(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.direction); }
-    void setDirection(JSContext* ctx, String value);
-    String letterSpacing(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.letterSpacing); }
-    void setLetterSpacing(JSContext* ctx, String value);
-    String wordSpacing(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.wordSpacing); }
-    void setWordSpacing(JSContext* ctx, String value);
-    String fontKerning(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.fontKerning); }
-    void setFontKerning(JSContext* ctx, String value) {
+    String font(Cx* ctx) const { return String::fromUTF8(ctx, textOr(m_state.font, canvas::kDefaultFont)); }
+    void setFont(Cx* ctx, String value);
+    String textAlign(Cx* ctx) const { return String::fromUTF8(ctx, m_state.textAlign); }
+    void setTextAlign(Cx* ctx, String value);
+    String textBaseline(Cx* ctx) const { return String::fromUTF8(ctx, m_state.textBaseline); }
+    void setTextBaseline(Cx* ctx, String value);
+    String direction(Cx* ctx) const { return String::fromUTF8(ctx, m_state.direction); }
+    void setDirection(Cx* ctx, String value);
+    String letterSpacing(Cx* ctx) const { return String::fromUTF8(ctx, m_state.letterSpacing); }
+    void setLetterSpacing(Cx* ctx, String value);
+    String wordSpacing(Cx* ctx) const { return String::fromUTF8(ctx, m_state.wordSpacing); }
+    void setWordSpacing(Cx* ctx, String value);
+    String fontKerning(Cx* ctx) const { return String::fromUTF8(ctx, m_state.fontKerning); }
+    void setFontKerning(Cx* ctx, String value) {
         if (this->command(ctx)) {
             m_state.fontKerning = value.utf8();
         }
     }
-    String fontStretch(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.fontStretch); }
-    void setFontStretch(JSContext* ctx, String value) {
+    String fontStretch(Cx* ctx) const { return String::fromUTF8(ctx, m_state.fontStretch); }
+    void setFontStretch(Cx* ctx, String value) {
         if (this->command(ctx)) {
             m_state.fontStretch = value.utf8();
         }
     }
-    String fontVariantCaps(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.fontVariantCaps); }
-    void setFontVariantCaps(JSContext* ctx, String value) {
+    String fontVariantCaps(Cx* ctx) const { return String::fromUTF8(ctx, m_state.fontVariantCaps); }
+    void setFontVariantCaps(Cx* ctx, String value) {
         if (this->command(ctx)) {
             m_state.fontVariantCaps = value.utf8();
         }
     }
-    String textRendering(JSContext* ctx) const { return String::fromUTF8(ctx, m_state.textRendering); }
-    void setTextRendering(JSContext* ctx, String value) {
+    String textRendering(Cx* ctx) const { return String::fromUTF8(ctx, m_state.textRendering); }
+    void setTextRendering(Cx* ctx, String value) {
         if (this->command(ctx)) {
             m_state.textRendering = value.utf8();
         }
     }
 
     // CanvasPath, on the current path through the current transform.
-    void closePath(JSContext* ctx);
-    void moveTo(JSContext* ctx, Unrestricted x, Unrestricted y);
-    void lineTo(JSContext* ctx, Unrestricted x, Unrestricted y);
-    void quadraticCurveTo(JSContext* ctx, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y);
-    void bezierCurveTo(JSContext* ctx, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x, Unrestricted cp2y, Unrestricted x,
+    void closePath(Cx* ctx);
+    void moveTo(Cx* ctx, Unrestricted x, Unrestricted y);
+    void lineTo(Cx* ctx, Unrestricted x, Unrestricted y);
+    void quadraticCurveTo(Cx* ctx, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y);
+    void bezierCurveTo(Cx* ctx, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x, Unrestricted cp2y, Unrestricted x,
                        Unrestricted y);
-    void arcTo(JSContext* ctx, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2, Unrestricted radius);
-    void rect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
-    void roundRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h, std::optional<Value> radii);
-    void arc(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start, Unrestricted end,
+    void arcTo(Cx* ctx, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2, Unrestricted radius);
+    void rect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h);
+    void roundRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h, std::optional<Value> radii);
+    void arc(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start, Unrestricted end,
              bool counterclockwise);
-    void ellipse(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry, Unrestricted rotation,
+    void ellipse(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry, Unrestricted rotation,
                  Unrestricted start, Unrestricted end, bool counterclockwise);
 
     /// The canvas's width or height was set: a new transparent bitmap of the new size (made on the next draw) and the
     /// context's default state.
-    void dimensionsChanged(JSContext* ctx);
+    void dimensionsChanged(Cx* ctx);
     /// The bitmap's current pixels; nullptr when it has none (it never drew, or its size is past the allowance).
     std::shared_ptr<const HostImage> snapshot() const;
     /// The bitmap's size: the canvas's width and height when the size last changed.
@@ -199,17 +203,17 @@ public:
     std::optional<Font> font(std::string_view css) override;
     double textWidth(const HostFont& font, std::string_view utf8) override;
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// limit.canvas-commands (widget-sandbox v0.3.0): one command to this canvas, as upstream's shim counts them (a
     /// drawing or path method, a state change, a gradient or pattern made; never a query). Past Limits::canvasCommands in
     /// one batch, strict throws RangeError and compat drops it (false). A canvas's first command of a batch is one
     /// operation of it (limit.batch: upstream's `canvas` operation).
-    bool command(JSContext* ctx);
+    bool command(Cx* ctx);
     /// Stops the widget when `text` passes the text-value cap (strict): a canvas string is a text value.
-    static void stopPastTextValue(JSContext* ctx, const String& text);
+    static void stopPastTextValue(Cx* ctx, const String& text);
     /// The batch (Runtime::batchSerial) the command count is of, and the count.
     uint64_t m_commandBatch = ~uint64_t(0);
     size_t m_commands = 0;
@@ -239,31 +243,31 @@ private:
                     fontStretch = "normal", fontVariantCaps = "normal", textRendering = "auto";
     };
 
-    Value styleValue(JSContext* ctx, const Style& style) const;
-    void setStyle(JSContext* ctx, const Value& value, bool fill);
+    Value styleValue(Cx* ctx, const Style& style) const;
+    void setStyle(Cx* ctx, const Value& value, bool fill);
     /// Copies `from` into `to`, the objects with a reference each (`to` released first).
-    void copyState(JSContext* ctx, State& to, const State& from);
-    void clearState(JSRuntime* rt, State& state);
+    void copyState(Cx* ctx, State& to, const State& from);
+    void clearState(State& state);
     /// Back to the defaults: the readback state, its stack and the interpreter.
-    void resetState(JSContext* ctx, bool clearBitmap);
+    void resetState(Cx* ctx, bool clearBitmap);
     /// Reports a dash list an op dropped (`canvas-dashes`), allocates the bitmap on the first op, and runs the ops.
-    void run(JSContext* ctx, std::vector<canvas::CanvasOp>& ops);
+    void run(Cx* ctx, std::vector<canvas::CanvasOp>& ops);
     /// The bitmap changed: the render tree republishes the canvas when it is rendered (RenderTree::canvasPainted).
-    void painted(JSContext* ctx);
+    void painted(Cx* ctx);
     /// fill/clip's arguments: the Path2D (or null) and the fill rule.
-    std::pair<const canvas::PathData*, bool> pathAndRule(JSContext* ctx, const std::optional<Value>& a,
+    std::pair<const canvas::PathData*, bool> pathAndRule(Cx* ctx, const std::optional<Value>& a,
                                                          const std::optional<Value>& b, const char* member);
-    void text(JSContext* ctx, const String& text, double x, double y, std::optional<Unrestricted> maxWidth, bool stroke);
+    void text(Cx* ctx, const String& text, double x, double y, std::optional<Unrestricted> maxWidth, bool stroke);
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     HTMLCanvasElement* m_element;
     /// The canvas element's object, which keeps m_element alive.
     Held m_canvasObject;
-    canvas::CanvasInterpreter m_interpreter{*this, JS_GetRuntime(m_ctx)};
+    canvas::CanvasInterpreter m_interpreter{*this, memoryOf(m_ctx)};
     std::unique_ptr<canvas::Bitmap> m_bitmap;
     State m_state;
     /// In the JS heap (V5d final review, C2); its strings are capped.
-    Vector<State> m_stack{JSAllocator<State>(JS_GetRuntime(m_ctx))};
+    Vector<State> m_stack{Allocator<State>(m_ctx)};
     /// Saves past the interpreter's stack: each pops nothing (CanvasInterpreter::save).
     size_t m_overflowedSaves = 0;
     /// The current font's parse, for measureText and the interpreter's font lookups.
@@ -282,6 +286,6 @@ struct CanvasImageSource {
     /// "bad" usability, for which drawImage draws nothing and createPattern returns null. A canvas is always usable.
     bool usable = true;
 };
-CanvasImageSource canvasImageSource(JSContext* ctx, const Value& value, const char* member);
+CanvasImageSource canvasImageSource(Cx* ctx, const Value& value, const char* member);
 
 } // namespace wr

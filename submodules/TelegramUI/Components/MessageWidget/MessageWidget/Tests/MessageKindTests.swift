@@ -21,4 +21,22 @@ final class MessageKindTests: XCTestCase {
         }
         XCTAssertNil(MessageWidgetMessageKind(rawValue: "channel"))
     }
+
+    /// widget-sandbox bot-profile (733594c): the bot's profile page before and after Start, as WIDGET_MESSAGE_KINDS has
+    /// them for the tooling: the server's flags as they are, no chat type, the profile surface.
+    func testTheProfileKinds() {
+        let viewer = MessageWidgetViewer(id: 7, firstName: "Tester")
+        XCTAssertEqual(MessageWidgetMessageKind(rawValue: "profile-prestart"), .profilePrestart)
+        XCTAssertEqual(MessageWidgetMessageKind(rawValue: "profile"), .profile)
+        XCTAssertEqual(MessageWidgetMessageKind.profilePrestart.context(viewer: viewer), MessageWidgetContext(isCopy: false, canQuery: false, backgroundQuery: false, chatType: nil, viewer: viewer, surface: .profile))
+        XCTAssertEqual(MessageWidgetMessageKind.profile.context(viewer: viewer), MessageWidgetContext(isCopy: false, canQuery: true, backgroundQuery: true, chatType: nil, viewer: viewer, surface: .profile))
+        XCTAssertTrue(MessageWidgetMessageKind.profilePrestart.isProfile)
+        XCTAssertTrue(MessageWidgetMessageKind.profile.isProfile)
+        let others: [MessageWidgetMessageKind] = [.private, .group, .viaBot, .noQueries, .liveCopy, .copy, .preview]
+        for kind in others {
+            XCTAssertFalse(kind.isProfile, kind.rawValue)
+            XCTAssertEqual(kind.context(viewer: viewer).surface, .message, kind.rawValue)
+        }
+        XCTAssertEqual(MessageWidgetContext().surface, .message)
+    }
 }

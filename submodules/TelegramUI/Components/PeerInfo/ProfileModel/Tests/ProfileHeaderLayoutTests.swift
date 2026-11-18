@@ -188,16 +188,42 @@ final class ProfileHeaderLayoutTests: XCTestCase {
         XCTAssertEqual(l.statusBadgeFrame?.minX, 236.5)
     }
 
-    func test_balancePill_pushesTheContentDown32() {
+    func test_balancePill_takesTheMusicRow_pushesTheContentDown40() {
+        // The island's row: 27 under the status's centre, 24 tall, pushing the content down 40.
         let plain = profileHeaderLayout(input())
         var i = input()
         i.balancePillSize = CGSize(width: 150, height: 20)
         let l = profileHeaderLayout(i)
-        let pillTop: CGFloat = plain.statusCenterY + 19.0
-        XCTAssertEqual(l.balancePillFrame, CGRect(x: 126, y: pillTop, width: 150, height: 20))
-        XCTAssertEqual(zip(l.buttonFrames, plain.buttonFrames).map { $0.minY - $1.minY }, [32, 32, 32, 32])
-        XCTAssertEqual(l.cardFrame?.minY, plain.cardFrame.map { $0.minY + 32 })
-        XCTAssertEqual(l.contentBottom, plain.contentBottom + 32)
+        let pillTop: CGFloat = plain.statusCenterY + 27.0
+        XCTAssertEqual(l.balancePillFrame, CGRect(x: 126, y: pillTop, width: 150, height: 24))
+        XCTAssertEqual(zip(l.buttonFrames, plain.buttonFrames).map { $0.minY - $1.minY }, [40, 40, 40, 40])
+        XCTAssertEqual(l.cardFrame?.minY, plain.cardFrame.map { $0.minY + 40 })
+        XCTAssertEqual(l.contentBottom, plain.contentBottom + 40)
+    }
+
+    func test_balancePill_andMusicIsland_shareOneRow() {
+        // Island 160 + gap 8 + pill 120 = 288, centred on 201: from 57. The row pushes the content down 40 once.
+        let plain = profileHeaderLayout(input())
+        var i = input()
+        i.musicIslandWidth = 160
+        i.balancePillSize = CGSize(width: 120, height: 20)
+        let l = profileHeaderLayout(i)
+        let rowTop: CGFloat = plain.statusCenterY + 27.0
+        XCTAssertEqual(l.musicIslandFrame, CGRect(x: 57, y: rowTop, width: 160, height: 24))
+        XCTAssertEqual(l.balancePillFrame, CGRect(x: 225, y: rowTop, width: 120, height: 24))
+        XCTAssertEqual(l.buttonFrames.first?.minY, plain.buttonFrames.first.map { $0.minY + 40 })
+    }
+
+    func test_balancePill_andMusicIsland_narrowBand_islandGivesWay() {
+        // 370 in the row at 402: the pill keeps its 150, the island takes the rest less the gap.
+        var i = input()
+        i.musicIslandWidth = 300
+        i.balancePillSize = CGSize(width: 150, height: 20)
+        let l = profileHeaderLayout(i)
+        XCTAssertEqual(l.balancePillFrame?.width, 150)
+        XCTAssertEqual(l.musicIslandFrame?.width, 212)
+        XCTAssertEqual(l.musicIslandFrame?.minX, 16)
+        XCTAssertEqual(l.balancePillFrame?.maxX, 386)
     }
 
     func test_balancePill_narrowBand_clampsWidth() {

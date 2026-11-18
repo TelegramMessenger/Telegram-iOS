@@ -13,7 +13,10 @@ Chosen in `ChatHistoryListNodeImpl.init` and applied by
    proper, the only surface it has been built and verified against. `rotated` defaults to `false` on
    that initializer, so every list that does not name it (the overlay audio player's playlist, the
    shared-context message list, an embedded chat preview) stays on `ListViewImpl` without saying so.
-2. **`coreListChatBackend`** (Debug Settings) forces CoreList on for those non-rotated lists too.
+2. **A profile tab's embedded chat is CoreList's** (`ChatHistoryListNodeImpl(forcesCoreListBackend:)`, from
+   `ChatControllerNode.historyForcesCoreListBackend`: `.standard(.embedded(invertDirection: true))`, the profile's
+   Saved and Polls tabs, a top-down history), so its engine can join the profile page's scroll chain (below).
+3. **`coreListChatBackend`** (Debug Settings) forces CoreList on for the other non-rotated lists too.
 
 The chosen backend is published as `ChatHistoryListNodeImpl.usesCoreListBackend`. **Chat-layer code
 that is deliberately CoreList-only must read that**, not re-derive the policy: a chat controller's history is not
@@ -21,6 +24,34 @@ always rotated (an embedded chat's is not), and the Debug Settings switch moves 
 
 See the "ChatHistoryListNode composition" section of `submodules/TelegramUI/Sources/CLAUDE.md` for the backend seam
 (`ChatHistoryListViewBackend`) this conforms to.
+
+### In a profile tab: the page's scroll chain
+
+The Saved and Polls tabs link the history's engine (`ChatHistoryListViewBackend.scrollEngine`, nil on `ListViewImpl`;
+`ChatController.historyScrollEngine`) under the profile page, which drives both as one drag and one flight
+(`submodules/TelegramUI/Components/CoreList/CLAUDE.md`, "The scroll chain";
+`submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`).
+- **`scrollEnabled`** writes the engine's wish (`PhysicsScrollEngine.isScrollEnabled`) for a non-rotated history, on a
+  change only: on the chain a wish turned off ends the page's drag, so a write of the same value must not reach it
+  (`CoreListChatHistoryScrollEnabledTests`). A rotated history is untouched.
+- **The lock** (the page below the pin) is `ScrollChainLockState` in `ChatControllerNode.updateHistoryScrollLock()`:
+  unchained the history returns to its top and is blocked; chained it returns only as the lock begins (or the history
+  rejoins the chain) at rest. A focused poll add-option field holds the history (`historyScrollIsHeld`): the pane then
+  offers no engine, the page unlinks it, and the lock never moves it (the jump to the poll stays).
+- **A jump with the page below the pin** (a reply, a search result, a poll's add-option field) pins the page first
+  (`ChatController.embeddedHistoryWillJump`, from `navigateToMessage`), so the jump lands in a history that can scroll.
+- **The chain's top is the newest message, only when it is loaded**: the list's first row is the newest LOADED message,
+  so `chainTopIsFinal` is `laterId == nil && !holeLater` of each applied view. Otherwise the history bounces on its
+  loaded top (newer messages load as it nears it) and the chain does not cross into the page.
+- **The wallpaper is the profile's** (`ProfileScreen/CLAUDE.md`, "The chat tabs' wallpaper"). Profile v2 hands both
+  tabs one `WallpaperBackgroundNode` and the look to show (`ChatControllerParams.externalWallpaper`,
+  `ChatExternalWallpaper`). The chat makes its bubble and service backgrounds from that node and takes its theme and
+  wallpaper from the look, but never inserts, lays out, retints, fades or animates the node (`ChatControllerNode`'s
+  `ownsBackgroundNode`), nor takes its one `contentStatsUpdated` callback. The chat spans its whole pane, and its
+  history's top inset is the pane's (the bar and the tab strip), so messages pass under the strip as other tabs'
+  content does. At rest at its top, the first message sits at the inset and `visibleContentOffset()` is `.known(0)`
+  (`CoreListChatHistoryTopInsetTests`). Today's profile screen passes no wallpaper: its chats draw their own, cut
+  below the strip.
 
 ## Scroll trace
 

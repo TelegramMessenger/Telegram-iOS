@@ -3,6 +3,10 @@
 // steps the loop. Ruling 9 has the order.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <string>
 #include <string_view>
 
@@ -26,6 +30,6 @@ struct BootOptions {
 /// A step boundary (Ruling C1): it never throws. A stop inside it (a counted cap, the memory limit) or a native failure
 /// latches the runtime and ends the boot; a runtime that stopped before it boots nothing. The host checks
 /// Runtime::stopReason() after boot: while it is not None, the returned ParseOutcome means nothing.
-ParseOutcome boot(JSContext* ctx, const BootOptions& options);
+ParseOutcome boot(Cx* ctx, const BootOptions& options);
 
 } // namespace wr

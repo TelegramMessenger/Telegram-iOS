@@ -5,10 +5,13 @@
 // diagnostic activation-blocked.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string>
 
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 
@@ -27,14 +30,14 @@ std::optional<std::string> checkLink(LinkMethod method, const String& url);
 
 /// TelegramWidget.openLink and openTelegramLink: anything checkLink refuses (a non-string too) is a TypeError; a valid
 /// call is posted when the press allows it, else dropped with activation-blocked.
-void openLinkFromWidget(JSContext* ctx, LinkMethod method, const std::optional<Value>& url);
+void openLinkFromWidget(Cx* ctx, LinkMethod method, const std::optional<Value>& url);
 
 /// followLink: a URL the widget did not open through the SDK. Trimmed; javascript: is ignored; a Telegram host goes to
 /// openTelegramLink, another valid one to openLink (as a widget call that passed its checks); anything else is ignored
 /// with navigation-blocked. Never throws a TypeError.
-void followLink(JSContext* ctx, const String& url);
+void followLink(Cx* ctx, const String& url);
 
 /// A link's activation behaviour (`<a href>`): an empty href or a fragment does nothing, any other is followLink.
-void followAnchor(JSContext* ctx, const String& href);
+void followAnchor(Cx* ctx, const String& href);
 
 } // namespace wr

@@ -129,6 +129,7 @@ func infoItems(
         let ItemBotReport = 9001
         let ItemBotAddToChat = 9002
         let ItemBotAddToChatInfo = 9003
+        let ItemBotInviteUsers = 9005
         let ItemVerification = 9004
         let ItemAgentInfo = 9100
         let ItemAgentAddProvider = 9101
@@ -594,6 +595,20 @@ func infoItems(
                 if let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
                     items[currentPeerInfoSection]!.append(PeerInfoScreenDisclosureItem(id: ItemBotSettings, label: .none, text: presentationData.strings.Bot_Settings, icon: PresentationResourcesSettings.settings, action: {
                         interaction.openEditing()
+                    }))
+                }
+                
+                if canInviteUsersToBot(user) {
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemBotInviteUsers, text: presentationData.strings.PeerInfo_InviteToBot, color: .accent, icon: UIImage(bundleImageName: "Contact List/AddMemberIcon"), action: {
+                        guard let controller = interaction.getController() else {
+                            return
+                        }
+                        context.sharedContext.openResolvedUrl(.botInvite(peerId: user.id), context: context, urlContext: .generic, navigationController: controller.navigationController as? NavigationController, forceExternal: false, forceUpdate: false, openPeer: { _, _ in
+                        }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: nil, present: { [weak controller] c, a in
+                            controller?.present(c, in: .window(.root), with: a)
+                        }, dismissInput: { [weak controller] in
+                            controller?.view.endEditing(true)
+                        }, contentContext: nil, progress: nil, completion: nil)
                     }))
                 }
                 

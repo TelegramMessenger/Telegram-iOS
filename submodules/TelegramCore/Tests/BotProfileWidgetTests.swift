@@ -3,6 +3,8 @@ import Postbox
 import TelegramApi
 @testable import TelegramCore
 
+// The widget's Api cases, parked with the API (`TELEGRAM_BOT_PROFILE_WIDGET_API`).
+#if TELEGRAM_BOT_PROFILE_WIDGET_API
 final class BotProfileWidgetTests: XCTestCase {
     private func apiWidget(flags: Int32 = 3, publicData: String? = "pub", chatData: String? = "chat") -> Api.BotProfileWidget {
         var presence: Int32 = flags
@@ -77,4 +79,12 @@ final class BotProfileWidgetTests: XCTestCase {
         let (_, queryPayload, _) = Api.functions.bots.getProfileWidgetQueryAnswer(bot: bot, queryType: .widgetQueryTypeData(.init(flags: 0)), data: Buffer(data: Data([1])))
         XCTAssertEqual(queryPayload.makeData().prefix(4), Data([0x74, 0x80, 0x74, 0x85]))
     }
+
+    func testPollDelayIsClampedToTheServersBounds() {
+        XCTAssertEqual(botProfileWidgetPollDelay(period: 1), 5)
+        XCTAssertEqual(botProfileWidgetPollDelay(period: 30), 30)
+        XCTAssertEqual(botProfileWidgetPollDelay(period: 100000), 3600)
+        XCTAssertEqual(botProfileWidgetPollDelay(period: -4), 5)
+    }
 }
+#endif

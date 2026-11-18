@@ -161,4 +161,12 @@ final class ProfileGiftOrbitsTests: XCTestCase {
         }
         XCTAssertEqual(changes, 0)
     }
+
+    /// The final review: every profile of a kind that shows orbits now makes its (empty) orbits early, and their
+    /// interactivity flips at the page's scroll thresholds; VoiceOver hears of a layout change only with gifts shown.
+    func test_onlyGiftsPostALayoutChange() {
+        XCTAssertFalse(profileGiftOrbitsPostsLayoutChange(hasGifts: false, wasInteractive: false, isInteractive: true))
+        XCTAssertTrue(profileGiftOrbitsPostsLayoutChange(hasGifts: true, wasInteractive: false, isInteractive: true))
+        XCTAssertFalse(profileGiftOrbitsPostsLayoutChange(hasGifts: true, wasInteractive: true, isInteractive: true))
+    }
 }

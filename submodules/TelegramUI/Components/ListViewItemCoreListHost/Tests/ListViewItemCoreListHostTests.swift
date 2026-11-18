@@ -163,4 +163,35 @@ final class ListViewItemCoreListHostTests: XCTestCase {
         XCTAssertEqual(visibilities[3], .visible(1.0, CGRect(x: 0.0, y: 0.0, width: 300.0, height: 75.0)), "\(visibilities)")
         XCTAssertEqual(visibilities[4], ListViewItemNodeVisibility.none, "\(visibilities)")
     }
+
+    /// A selecting lift reports the row's identity: `ListViewItem.selected(listView:)`, where `ItemListPeerItem` runs its
+    /// action, is not called without a `ListView`, so the host maps the identity to its own action.
+    func testASelectingLiftReportsTheRowsIdentity() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let recognizer = ListViewItemCoreListSelectionRecognizer(list: list)
+        var selected: [AnyHashable] = []
+        recognizer.onSelected = { identity in
+            selected.append(identity)
+        }
+        let row = try XCTUnwrap(list.loadedItemView(at: 1) as? ListViewItemCoreListView)
+        recognizer._testSelect(row)
+        XCTAssertEqual(selected, [AnyHashable("row-1")])
+    }
+
+    /// VoiceOver focus (MediaGrid's rule): a row below the band comes in with the peek of the next row showing below it.
+    func testARevealBringsARowBelowTheBandInWithThePeek() {
+        XCTAssertEqual(coreListAccessibilityReveal(rowMinY: 900.0, rowMaxY: 960.0, bandMinY: 100.0, bandMaxY: 844.0, forward: true) ?? .nan, 138.0, accuracy: 1e-9)
+    }
+
+    func testARevealBringsARowAboveTheBandInBackward() {
+        XCTAssertEqual(coreListAccessibilityReveal(rowMinY: 40.0, rowMaxY: 100.0, bandMinY: 100.0, bandMaxY: 844.0, forward: false) ?? .nan, -82.0, accuracy: 1e-9)
+    }
+
+    func testARevealLeavesARowInsideTheBand() {
+        XCTAssertNil(coreListAccessibilityReveal(rowMinY: 300.0, rowMaxY: 360.0, bandMinY: 100.0, bandMaxY: 844.0, forward: true))
+    }
 }

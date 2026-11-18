@@ -8,6 +8,7 @@ private enum MetadataKey: Int32 {
     case RemoteContactCount = 6
     /// Set once the old unseen-tag summaries became counter keys (`convertLegacyMessageCountersIfNeeded`).
     case MessageCountersConverted = 7
+    case MediaEncryptionKey = 8
 }
 
 final class MetadataTable: Table {
@@ -30,6 +31,26 @@ final class MetadataTable: Table {
         return valueBoxKey
     }
     
+    func mediaEncryptionKey() -> MediaBoxEncryptionKey? {
+        guard let value = self.valueBox.get(self.table, key: self.key(.MediaEncryptionKey)), value.length == 4 + 32 else {
+            return nil
+        }
+        var id: UInt32 = 0
+        value.read(&id, offset: 0, length: 4)
+        let key = Data(bytes: value.memory.advanced(by: 4), count: 32)
+        return MediaBoxEncryptionKey(id: id, key: key)
+    }
+
+    func setMediaEncryptionKey(_ key: MediaBoxEncryptionKey) {
+        let buffer = WriteBuffer()
+        var id: UInt32 = key.id
+        buffer.write(&id, offset: 0, length: 4)
+        key.key.withUnsafeBytes { bytes -> Void in
+            buffer.write(bytes.baseAddress!, offset: 0, length: bytes.count)
+        }
+        self.valueBox.set(self.table, key: self.key(.MediaEncryptionKey), value: buffer)
+    }
+
     func userVersion() -> Int32? {
         if let value = self.valueBox.get(self.table, key: self.key(.UserVersion)) {
             var version: Int32 = 0

@@ -21,7 +21,7 @@ final class InProcessWidgetCoreTransport: WidgetCoreTransport {
         let timers: WidgetWakeScheduling = testTimers ?? mainTimers!
         self.timers = timers
         self.commitSink = commitSink
-        self.core = MessageWidgetCore(source: setup.source, stoppedLabel: setup.stoppedLabel, maxMessageLength: setup.maxMessageLength, locale: setup.locale, storage: setup.storage, context: setup.context, startsStopped: setup.startsStopped, commitSink: commitSink, timers: timers, scale: setup.scale, limits: setup.limits, cpuLimits: setup.cpuLimits, pinnedPageClock: setup.pinnedPageClock)
+        self.core = MessageWidgetCore(source: setup.source, stoppedLabel: setup.stoppedLabel, maxMessageLength: setup.maxMessageLength, locale: setup.locale, storage: setup.storage, context: setup.context, startsStopped: setup.startsStopped, commitSink: commitSink, timers: timers, scale: setup.scale, limits: setup.limits, cpuLimits: setup.cpuLimits, pinnedPageClock: setup.pinnedPageClock, engine: setup.engine ?? .quickJS)
         mainTimers?.fire = { [weak self] key, body in
             self?.wakeFired(key: key, body)
         }

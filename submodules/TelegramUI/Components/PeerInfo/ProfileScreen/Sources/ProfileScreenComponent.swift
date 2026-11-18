@@ -17,11 +17,13 @@ import EncryptionKeyVisualization
 import PeerInfoData
 import PeerInfoPaneNode
 import PeerInfoPanes
+import WallpaperBackgroundNode
 import AsyncDisplayKit
 import NavigationExpansionTransition
 import EdgeEffect
 import GlassBackgroundComponent
 import ProfileModel
+import CoreList
 import PeerNameColorItem
 import BoostLevelIconComponent
 import ProfileMotion
@@ -130,7 +132,7 @@ final class ProfileScreenComponent: Component {
         }
         return nil
     }
-    /// A coloured profile's switch to the colour-less look as its tabs pin, and back (the user's decision of 2026-11-12).
+    /// The pin's look switch, and back: the covered content's fade and a standard profile's plain page.
     static let lookSwitchDuration: CFTimeInterval = 0.3
 
     /// A row's id: its kind, stable across updates (row views, menus and expanded state are keyed by it).
@@ -181,6 +183,8 @@ final class ProfileScreenComponent: Component {
             return "permissions"
         case .affiliate:
             return "affiliate"
+        case .botInvite:
+            return "botInvite"
         case .peerSettings:
             return "peerSettings"
         case .members:
@@ -486,8 +490,9 @@ final class ProfileScreenComponent: Component {
         }
     }
 
-    final class View: UIView, UIScrollViewDelegate {
-        private let scrollView: ProfilePageScrollView
+    final class View: UIView {
+        /// The page scrolls on CoreList's engine (render-server motion design, plan 2): `ProfilePageScroller`.
+        private let pageScroller: ProfilePageScroller
         /// The page's content below the header (slice 2b): the buttons, the cards and the tabs. The expanded photo
         /// moves it down through its bounds origin (`applyContentShift`), so nothing inside is re-laid out per frame.
         private let pageContentView = ProfilePageContentView()
@@ -525,6 +530,28 @@ final class ProfileScreenComponent: Component {
             return self.appliedNavigationContentNode != nil
         }
         private let backdropView: ProfileBackdropView
+        /// The chat tabs' wallpaper (Saved, Polls; `ProfileChatWallpaper`), under the
+        /// backdrop while a chat pane exists (`ensureChatWallpaper`).
+        private var chatWallpaper: ProfileChatWallpaper?
+        /// The edge under the bar on a pinned chat tab, drawn from the chat tabs' wallpaper as the chat screen's is. It
+        /// lives inside the pocket, so it moves, fades and animates with it; the pocket's own colour gives way to it as
+        /// the wallpaper is revealed.
+        private var chatWallpaperEdge: WallpaperEdgeEffectNode?
+        /// How far the backdrop has faded to reveal the chat tabs' wallpaper (`profileChatWallpaperReveal`), and the look
+        /// switch dispatched for it: until that runs, layouts keep the reveal on screen (`ProfileChatRevealLatch`).
+        private var chatRevealLatch = ProfileChatRevealLatch()
+        /// Whether the open tab is a chat tab, as the last tab change left it.
+        private var appliedPaneIsChat = false
+        /// Whether the page shows a chat tab's look and reveal: follows `appliedPaneIsChat` through the look switch, so a
+        /// layout between a tab change and its switch (the tabs' own update) does not jump to the new tab's.
+        private var shownPaneIsChat = false
+        /// The pocket's colour and band from the layout: the reveal re-applies its alpha.
+        private var pocketContent: (color: UIColor, rect: CGRect)?
+        /// The islands' corner masks' colour from the layout: the reveal fades it.
+        private var islandMaskBaseColor: UIColor?
+        /// The page's size in its last layout: the view's bounds take a new size only after the update returns (a
+        /// rotation, a fold), so the wallpaper and its edge are laid out with this (the final review's I4).
+        private var pageLayoutSize: CGSize?
         private let headerView: ProfileHeaderView
         private let buttonsView: ProfileActionButtonsView
         private let infoCardView: ProfileInfoCardView
@@ -568,18 +595,17 @@ final class ProfileScreenComponent: Component {
         private var avatarActions: ProfileAvatarActions?
         /// The story viewer is preloading what it opens from the avatar: the ring spins (today's `pushLoadingStatus`).
         private var isLoadingStories = false
-        /// Today's fling hand-off: the page's last vertical velocities while a drag's fling runs, for the tab to continue.
-        private var canAddVelocity = false
-        private var previousVelocity: CGFloat = 0.0
-        private var previousVelocityM1: CGFloat = 0.0
+        /// Today's fling hand-off: a released glide that ends at the tabs' pin hands its velocity to the open tab
+        /// (`pageMotionEnded`); a programmatic scroll does not.
+        private var handsOffAtMotionEnd = false
         private var paneParams: PaneParams?
         private var isUpdating = false
         /// The coloured look's gradient is under the bar (`updateStatusBarStyle`).
         private var hasGradient = false
-        /// The user's decision (2026-11-12): once the tabs pin under the bar, a coloured profile takes the colour-less look,
-        /// header and backgrounds; back once below half the band (`PeerInfoPaneSetLatch`, the bar keys' points).
-        private var colorlessLatch = PeerInfoPaneSetLatch()
-        private var isTabsPinnedColorless = false
+        /// The tabs pinned under the bar (the content they cover fades; a standard profile's page turns plain), back once
+        /// below half the band (`PeerInfoPaneSetLatch`, the bar keys' points).
+        private var pinnedLatch = PeerInfoPaneSetLatch()
+        private var areTabsPinned = false
         /// The layout that applies the switch animates the bar's glass.
         private var isSwitchingLook = false
         /// Set around the pin to an initial pane: a switch it causes applies at once (nothing fades on opening).
@@ -598,8 +624,6 @@ final class ProfileScreenComponent: Component {
         /// settle a release decided, which the pan's end starts.
         private var collapsedScroll: CGFloat = 0.0
         private var hiddenScroll: CGFloat = 0.0
-        private var pendingSnapTarget: CGFloat?
-        private var pendingSettle: (target: CGFloat, velocity: CGFloat)?
         /// The bar's height in the last layout: the band the collapsed header hides.
         private var navigationHeight: CGFloat = 0.0
         /// The coloured look's card colour at a screen y (nil on the standard look), and where each card was last
@@ -614,10 +638,10 @@ final class ProfileScreenComponent: Component {
         private var islandSourceView: PortalSourceView?
         private let islandSourceGradient = CAGradientLayer()
         private var islandSourceKey: (look: ProfileLook, height: CGFloat, colors: [UIColor])?
-        private var cardResampleMinY: [ObjectIdentifier: CGFloat] = [:]
+        private var cardResample = ProfileCardResampleCache(edgeY: ProfileGradient.edgeY)
 
         /// The chat's expansion has the header's views: the page's layout is held until they come back.
-        private var isLentToExpansion = false
+        private(set) var isLentToExpansion = false
         /// The loan stopped a release's motion (a settle, a stretch's or an end overscroll's return) where it was.
         private var loanStoppedHeldMotion = false
         /// The page's offset when its header views were lent: the header cannot follow the page while they are away, so
@@ -628,23 +652,13 @@ final class ProfileScreenComponent: Component {
         /// end and a release's settle.
         private let motion: ProfileMotion
         private let motionDriver: ProfileMotionDriver
-        /// The drag in progress, when it began where the pull may run, and the pan's translation the pull counts from:
-        /// 0 for a drag begun in `scrollViewWillBeginDragging` (UIKit moves the page by the whole translation, slop
-        /// included), the translation at adoption for a drag adopted later.
+        /// The drag in progress, when it began where the pull may run (`pageWillBeginDragging`); the engine maps the drag
+        /// through it (`pullDragMapping`), and its toggles come from the proposed offset of each drag frame.
         private var pull: ProfilePull?
-        private var pullTranslationBase: CGFloat = 0.0
-        /// The page's end for the drag in progress, and for an overscroll past it still returning.
-        private var pullMaxOffset: CGFloat = 0.0
-        /// What holds the page after a release: the top stretch's return, the end overscroll's, or the settle at rest or
-        /// hidden. Each one's last frame, its channel stopped on its target, still holds the page where that motion ends.
-        private enum HeldMotion {
-            case stretch
-            case overscroll
-            case settle
-        }
-        private var heldMotion: HeldMotion = .stretch
-        /// A touch stopped the settle and still holds the page where it stopped.
-        private var settleIsCaught = false
+        /// The proposed offset of the pull's last drag frame (the release's `pull.end` reads it).
+        private var lastPullRaw: CGFloat = 0.0
+        /// A drag began since the last touch landed (a lift without one re-settles the page: `pageTouchUp`).
+        private var didDragSinceTouchDown = false
         private var pullHapticPrepared = false
         /// The one meaning of "expanded" for gestures and triggers: the target of the last `expandPhoto()` or
         /// `collapsePhoto()`. The chat's loan reads the shown value instead (`motion.value(.expand)`).
@@ -718,30 +732,14 @@ final class ProfileScreenComponent: Component {
 
         /// The page's scroll position, for the expansion's policy.
         var scrollOffset: CGFloat {
-            return self.scrollView.contentOffset.y
+            return self.pageScroller.offset
         }
         /// The bio and note rows expanded on this page: one-way, kept across layouts and data updates (Review Focus 5).
         private var expandedRowIds = Set<String>()
         private(set) var snapshot: ProfileSnapshot?
 
         override init(frame: CGRect) {
-            self.scrollView = ProfilePageScrollView()
-            self.scrollView.contentInsetAdjustmentBehavior = .never
-            // The pull owns the offset past the top (slice 2b), so UIKit's own bounce is off; the page still always
-            // takes a vertical pan.
-            self.scrollView.bounces = false
-            self.scrollView.alwaysBounceVertical = true
-            self.scrollView.showsVerticalScrollIndicator = false
-            self.scrollView.showsHorizontalScrollIndicator = false
-            self.scrollView.delaysContentTouches = false
-            self.scrollView.canCancelContentTouches = true
-            if #available(iOS 26.0, *) {
-                // The header draws its own top edge (slice 2); UIKit's automatic one would haze the backdrop.
-                self.scrollView.topEdgeEffect.isHidden = true
-                self.scrollView.bottomEdgeEffect.isHidden = true
-                self.scrollView.leftEdgeEffect.isHidden = true
-                self.scrollView.rightEdgeEffect.isHidden = true
-            }
+            self.pageScroller = ProfilePageScroller(frame: CGRect())
 
             self.backdropView = ProfileBackdropView()
             self.headerView = ProfileHeaderView()
@@ -754,8 +752,27 @@ final class ProfileScreenComponent: Component {
 
             super.init(frame: frame)
 
-            self.scrollView.delegate = self
-            self.scrollView.panGestureRecognizer.addTarget(self, action: #selector(self.pagePanGesture(_:)))
+            self.pageScroller.onDidScroll = { [weak self] in
+                self?.pageDidScroll()
+            }
+            self.pageScroller.onWillBeginDragging = { [weak self] in
+                self?.pageWillBeginDragging()
+            }
+            self.pageScroller.onDidEndDragging = { [weak self] in
+                self?.pageDidEndDragging()
+            }
+            self.pageScroller.onMotionEnded = { [weak self] in
+                self?.pageMotionEnded()
+            }
+            self.pageScroller.releaseDecision = { [weak self] state in
+                return self?.pageRelease(state) ?? .automatic
+            }
+            self.pageScroller.onFlightChanged = { [weak self] flight in
+                self?.pageFlightChanged(flight)
+            }
+            self.pageScroller.onFlightBraked = { [weak self] braked in
+                self?.pageFlightBraked(braked)
+            }
             // The gifts' gesture (slice 8a, F §4.2): after the edge's swipe-back, before the page's scroll.
             let giftsRecognizer = ProfileGiftOrbitsGestureRecognizer(target: self, action: #selector(self.giftOrbitsGesture(_:)))
             giftsRecognizer.canGrab = { [weak self] point in
@@ -775,7 +792,8 @@ final class ProfileScreenComponent: Component {
                 return orbits.isInSpinArea(self.convert(point, to: orbits.frontContainer))
             }
             self.addGestureRecognizer(giftsRecognizer)
-            self.scrollView.panGestureRecognizer.require(toFail: giftsRecognizer)
+            // Declared by the page's pan (it waits for the gifts), as CoreList's contract allows.
+            self.pageScroller.panGestureRecognizer.require(toFail: giftsRecognizer)
             // A horizontal drag in the gifts' area spins the rings: the navigation's swipe-back keeps only its edge there.
             self.interactiveTransitionGestureRecognizerTest = { [weak self] point in
                 guard let self, let orbits = self.giftOrbits else {
@@ -785,6 +803,7 @@ final class ProfileScreenComponent: Component {
                 return orbits.isInSpinArea(local) || orbits.canGrab(at: local)
             }
             self.motion.onFrame = { [weak self] in
+                // Only the photo's expand runs on the motion clock now; the page's offset is the engine's.
                 self?.motionFrame()
             }
             self.headerView.onAvatarTap = { [weak self] in
@@ -815,55 +834,50 @@ final class ProfileScreenComponent: Component {
                 self?.collapsePhoto()
             }
             // A sideways drag that starts on the expanded photo pages through the photos; the page's pan does not begin.
-            self.scrollView.beginsPhotoPan = { [weak self] pan in
-                guard let self, self.isPhotoExpanded, !self.photoView.isHidden, self.photoView.width > 0.0 else {
-                    return false
+            self.pageScroller.panShouldBegin = { [weak self] pan in
+                guard let self else {
+                    return true
                 }
-                let location = pan.location(in: self.photoView)
-                guard CGRect(origin: CGPoint(), size: CGSize(width: self.photoView.width, height: self.photoView.width)).contains(location) else {
-                    return false
-                }
-                return profilePhotoGesture(velocity: pan.velocity(in: self), isPhotoShown: true) == .pager
+                return !self.beginsPhotoPan(pan)
             }
-            // A touch on the page while its settle runs stops it there, as a touch stops UIKit's deceleration, and never
-            // reaches a row or a button sliding under it; lifted without a drag, the page settles again from there.
-            self.scrollView.isSettling = { [weak self] in
-                return self?.isSettlingVisibly ?? false
-            }
-            // On the tabs a touch lands on their container: its sideways pan can switch tabs while the settle runs, and
-            // still no row is hit.
-            self.scrollView.settlingTouchTarget = { [weak self] point in
+            // A touch on the moving page stops it there (the engine's catch) and never reaches a row or a button sliding
+            // under it; on the tabs it lands on their container, whose sideways pan can switch tabs meanwhile. Lifted
+            // without a drag, the page settles again from where it stopped (`pageTouchUp`).
+            self.pageScroller.movingTouchTarget = { [weak self] point in
                 guard let self, let paneContainer = self.paneContainer, paneContainer.isNodeLoaded, !paneContainer.view.isHidden, paneContainer.view.window != nil else {
                     return nil
                 }
-                let local = self.scrollView.convert(point, to: paneContainer.view)
+                // Where the tabs are on screen: a flight parks the content's model at its destination (plan 3).
+                let scrollerLayer = self.pageScroller.layer.presentation() ?? self.pageScroller.layer
+                let paneLayer = paneContainer.view.layer.presentation() ?? paneContainer.view.layer
+                let local = scrollerLayer.convert(point, to: paneLayer)
                 return paneContainer.view.bounds.contains(local) ? paneContainer.view : nil
             }
             let touchRecognizer = ProfilePageTouchRecognizer(target: nil, action: nil)
             touchRecognizer.onTouchDown = { [weak self] in
-                self?.catchSettle()
+                self?.pageTouchDown()
             }
             touchRecognizer.onTouchUp = { [weak self] in
-                self?.resumeCaughtSettle()
+                self?.pageTouchUp()
             }
-            self.scrollView.addGestureRecognizer(touchRecognizer)
-            self.addSubview(self.scrollView)
+            self.pageScroller.addGestureRecognizer(touchRecognizer)
+            self.addSubview(self.pageScroller)
             self.searchContentHost.isUserInteractionEnabled = false
             self.addSubview(self.searchContentHost.view)
             self.addSubview(self.searchBarHost.view)
             // Fixed to the screen behind the scrolling page (slice 2a), as the prototype's.
-            self.insertSubview(self.backdropView, belowSubview: self.scrollView)
-            self.scrollView.addSubview(self.photoView)
+            self.insertSubview(self.backdropView, belowSubview: self.pageScroller)
+            self.pageScroller.contentView.addSubview(self.photoView)
             self.topDimmingView.isUserInteractionEnabled = false
             self.topDimmingView.alpha = 0.0
-            self.scrollView.addSubview(self.topDimmingView)
-            self.scrollView.addSubview(self.pageContentView)
+            self.pageScroller.contentView.addSubview(self.topDimmingView)
+            self.pageScroller.contentView.addSubview(self.pageContentView)
             self.pageContentView.addSubview(self.buttonsView)
             self.pageContentView.addSubview(self.infoCardView)
             self.pageContentView.addSubview(self.sectionStackView)
             // On top of the page (slice 2a): the scrolled header draws over the cards and the tabs. It passes the touches
             // that are not its controls' through (`ProfileHeaderView.hitTest`).
-            self.scrollView.addSubview(self.headerView)
+            self.pageScroller.contentView.addSubview(self.headerView)
             self.pocketView.isUserInteractionEnabled = false
             self.pocketView.alpha = 0.0
             self.pageContentView.addSubview(self.pocketView)
@@ -887,9 +901,6 @@ final class ProfileScreenComponent: Component {
             }
             self.headerView.onStatusBadgeTap = { [weak self] in
                 self?.controller?.actionRouter.perform(.openHiddenStatusIntro, source: .none)
-            }
-            self.headerView.onBalanceTap = { [weak self] view in
-                self?.controller?.actionRouter.perform(.openWallet, source: .row("balance", view))
             }
 
             self.infoCardView.onTap = { [weak self] id, view in
@@ -992,8 +1003,8 @@ final class ProfileScreenComponent: Component {
             }
             let environment = environment[EnvironmentType.self].value
             // A size change (a rotation, a fold, a split-view resize) keeps a pinned page pinned (below, after the layout).
-            let previousViewportSize = self.scrollView.bounds.size
-            let previousOffset = self.scrollView.contentOffset.y
+            let previousViewportSize = self.pageScroller.bounds.size
+            let previousOffset = self.pageScroller.offset
             let previousPinnedOffset = self.pinnedOffset()
 
             if let data = component.data {
@@ -1008,16 +1019,28 @@ final class ProfileScreenComponent: Component {
             if self.avatarUpload?.mode == .custom {
                 self.snapshot?.editPhoto.isUploadingCustom = true
             }
+            // The pattern behind the avatar: only on a coloured page (a profile colour or a collectible), as today's cover.
+            if let peer = component.data?.peer, case .colorful = self.snapshot?.look ?? .standard, self.snapshot?.isMediaOnly != true {
+                let isSuspiciousPeer = (component.data?.cachedData as? CachedUserData)?.isSuspiciousPeer ?? false
+                self.headerPatternSpec = ProfileHeaderPatternView.pattern(peer: peer, hidesEmojiStatus: isSuspiciousPeer)
+            } else {
+                self.headerPatternSpec = nil
+            }
             // A forum root's topic exceptions (the controller subscribes; Mute's menu lists them, slice 5b).
             if let count = self.controller?.actionEnvironment.forumTopicNotificationExceptions.count, count > 0 {
                 self.snapshot?.notification.topicExceptionCount = count
             }
 
             let theme = environment.theme
-            // The page's colour: the grouped background at rest; while the tabs are pinned, the plain one, so the bar over
-            // the tabs is white as today's pinned header (the user's decision of 2026-11-12).
-            let pageColor = self.isTabsPinnedColorless ? theme.list.plainBackgroundColor : theme.list.blocksBackgroundColor
-            let look = profileLook(rest: self.snapshot?.look ?? .standard, tabsPinned: self.isTabsPinnedColorless)
+            // The profile's own look at all times (a coloured profile stays coloured with its tabs pinned: the user,
+            // 2026-11-16). The page's colour: the grouped background, or the plain one while a standard profile's tabs are
+            // pinned, so the bar over them is white as today's pinned header (2026-11-12).
+            // On a pinned chat tab the page shows the standard look over the chat's wallpaper, a coloured profile's too
+            // (`profileShownLook`, the user's decision of 2026-11-17); a tab change this layout sees first runs its switch.
+            self.syncChatTab()
+            let look = profileShownLook(self.snapshot?.look ?? .standard, tabsPinned: self.areTabsPinned, onChatTab: self.shownPaneIsChat)
+            let pageIsPlain = profilePageIsPlain(look: look, tabsPinned: self.areTabsPinned)
+            let pageColor = pageIsPlain ? theme.list.plainBackgroundColor : theme.list.blocksBackgroundColor
             let gradient: ProfileGradient?
             if case let .colorful(colors) = look {
                 gradient = ProfileGradient(colors)
@@ -1029,7 +1052,7 @@ final class ProfileScreenComponent: Component {
             // scroll: answered here, it would lay the tabs out unpinned with the previous layout, and a list tab then
             // scrolls itself to the top. The offset is settled below, after the layout (`profileContentOffsetAfterRelayout`).
             self.isUpdating = true
-            transition.setFrame(view: self.scrollView, frame: CGRect(origin: CGPoint(), size: availableSize))
+            transition.setFrame(view: self.pageScroller, frame: CGRect(origin: CGPoint(), size: availableSize))
             self.isUpdating = false
 
             // Every y is rebased on the bar's button row (spec §4.4): the back button's centre in the bar's own space (the
@@ -1087,7 +1110,7 @@ final class ProfileScreenComponent: Component {
                     let steps = 24
                     let locations = (0 ... steps).map { ProfileGradient.edgeY * CGFloat($0) / CGFloat(steps) }
                     self.updateIslandSource(look: look, colors: locations.map(colorAtScreenY), locations: locations, size: availableSize, transition: transition)
-                    let scroll = self.scrollView.contentOffset.y
+                    let scroll = self.pageScroller.offset
                     cardBackground = { cardMinY, y in
                         return colorAtScreenY(cardMinY - scroll + y)
                     }
@@ -1239,7 +1262,7 @@ final class ProfileScreenComponent: Component {
                                     infoInteractions[item.id] = interaction
                                 }
                             }
-                        case .addToGroup, .agentProvider, .agentAddProvider, .permission, .affiliate, .botSettings, .balanceTon, .balanceStars, .peerBalance, .groupSettings, .addMembers, .member, .channelAdmins, .channelSubscribers, .memberRequests, .channelSettings:
+                        case .addToGroup, .inviteToBot, .agentProvider, .agentAddProvider, .permission, .affiliate, .botSettings, .balanceTon, .balanceStars, .peerBalance, .groupSettings, .addMembers, .member, .channelAdmins, .channelSubscribers, .memberRequests, .channelSettings:
                             if let item = ProfileScreenComponent.botSectionRow(row, rowsContext: botRowsContext, contents: &botRowContents, onToggle: { [weak self] kind, isOn in
                                 self?.controller?.actionRouter.perform(.setBotPermission(kind, isOn: isOn), source: .none)
                             }) {
@@ -1383,10 +1406,10 @@ final class ProfileScreenComponent: Component {
                 if let gradient, case let .colorful(backdrop) = look {
                     let status = profileStatusColor(backdrop)
                     let levelY = layout.levelFrame?.midY ?? layout.statusCenterY
-                    colors = ProfileHeaderView.Colors(name: .white, status: UIColor(status.color, alpha: status.alpha), premiumBadge: .white, levelBackground: .white, levelForeground: UIColor(gradient.color(atY: levelY)), pillFill: UIColor(white: 1.0, alpha: 0.2), pillText: .white, pillIcon: UIColor(white: 1.0, alpha: 0.3))
+                    colors = ProfileHeaderView.Colors(name: .white, status: UIColor(status.color, alpha: status.alpha), premiumBadge: .white, levelBackground: .white, levelForeground: UIColor(gradient.color(atY: levelY)), pillFill: UIColor(white: 1.0, alpha: 0.2), pillText: .white, pillIcon: UIColor(white: 1.0, alpha: 0.3), pillGlass: .glass(tint: UIColor(gradient.color(atY: layout.statusBadgeFrame?.midY ?? layout.statusCenterY)).withAlphaComponent(0.55), isDark: theme.overallDarkAppearance))
                     ink = .white
                 } else {
-                    colors = ProfileHeaderView.Colors(name: theme.list.itemPrimaryTextColor, status: theme.list.itemSecondaryTextColor, premiumBadge: theme.list.itemAccentColor, levelBackground: theme.list.itemCheckColors.fillColor, levelForeground: theme.list.itemCheckColors.foregroundColor, pillFill: theme.list.itemBlocksBackgroundColor, pillText: theme.list.itemPrimaryTextColor, pillIcon: theme.list.itemAccentColor)
+                    colors = ProfileHeaderView.Colors(name: theme.list.itemPrimaryTextColor, status: theme.list.itemSecondaryTextColor, premiumBadge: theme.list.itemAccentColor, levelBackground: theme.list.itemCheckColors.fillColor, levelForeground: theme.list.itemCheckColors.foregroundColor, pillFill: theme.list.itemBlocksBackgroundColor, pillText: theme.list.itemPrimaryTextColor, pillIcon: theme.list.itemAccentColor, pillGlass: .glass(tint: nil, isDark: theme.overallDarkAppearance))
                     ink = theme.list.itemPrimaryTextColor
                 }
                 if self.isOverPhoto {
@@ -1398,8 +1421,9 @@ final class ProfileScreenComponent: Component {
                 if let statusBadgeTitle {
                     pills.statusBadge = (ProfileHeaderView.statusBadgeText(statusBadgeTitle, color: colors.pillText), statusBadgeTitle)
                 }
-                if let balanceAmount {
-                    pills.balance = (ProfileHeaderView.balanceContent(title: balanceTitle, amount: balanceAmount, decimalSeparator: dateTimeFormat.decimalSeparator, color: colors.pillText, iconColor: colors.pillIcon), environment.strings.Wallet_Send_Balance(balanceAmount).string)
+                // The balance pill is the page's, in the music island's row (`updateBalancePill`).
+                let balance = balanceAmount.map { amount in
+                    (content: ProfileHeaderView.balanceContent(title: balanceTitle, amount: amount, decimalSeparator: dateTimeFormat.decimalSeparator, color: colors.pillText, iconColor: colors.pillIcon), accessibilityLabel: environment.strings.Wallet_Send_Balance(amount).string)
                 }
 
                 self.restColors = (colors.name, colors.status, gradient.flatMap { UIColor($0.top, alpha: 0.55) })
@@ -1437,7 +1461,8 @@ final class ProfileScreenComponent: Component {
                 self.photoCanExpand = hasPhoto && profilePhotoExpansionFits(containerSize: availableSize, bandWidth: bandWidth)
                 self.photoView.accessibilityLabel = environment.strings.Privacy_ProfilePhoto
                 self.photoView.updateStories(self.photoStoryParams(peer: component.data?.peer))
-                self.photoView.update(context: component.context, peer: component.data?.peer, width: bandWidth, statusBarHeight: environment.statusBarHeight, isExpanded: self.isPhotoExpanded)
+                let reachesScreenTop = !(environment.controller()?._presentedInModal ?? false)
+                self.photoView.update(context: component.context, peer: component.data?.peer, width: bandWidth, statusBarHeight: environment.statusBarHeight, cutoutBottom: reachesScreenTop ? environment.deviceMetrics.cutoutFrame?.maxY : nil, isExpanded: self.isPhotoExpanded)
                 self.updateAvatarHasMenu()
                 self.photoView.listContainer?.view.isUserInteractionEnabled = self.isPhotoExpanded
                 let restCollapse = profileCollapse(restGeometry)
@@ -1458,6 +1483,7 @@ final class ProfileScreenComponent: Component {
                     return UIColor(gradient.color(atY: bandMinY + frame.midY), alpha: 0.55)
                 }, isDark: theme.overallDarkAppearance, strings: environment.strings, size: buttonsBand.size, transition: transition)
                 self.updateMusicIsland(frame: layout.musicIslandFrame, content: musicContent, gradient: gradient, ink: ink, theme: theme, strings: environment.strings, transition: transition)
+                self.updateBalancePill(frame: layout.balancePillFrame, balance: balance, gradient: gradient, isDark: theme.overallDarkAppearance, transition: transition)
 
                 for (index, card) in leadingCards.enumerated() where index < layout.leadingCardFrames.count {
                     guard let view = self.leadingCardViews[card.id] else {
@@ -1522,8 +1548,10 @@ final class ProfileScreenComponent: Component {
                     let paneContainer = self.ensurePaneContainer(component: component, controller: controller)
                     // The container made in this layout missed the look's block above (a no-op when it already has it).
                     paneContainer.updateIslandBackgroundSource(self.islandSourceView, transition: .immediate)
-                    // The islands' corner masks paint the page's colour: plain while the tabs are pinned (the page is then).
-                    paneContainer.updateIslandMaskColor(self.isTabsPinnedColorless ? theme.list.plainBackgroundColor : nil, transition: self.isSwitchingLook ? transition.containedViewLayoutTransition : .immediate)
+                    // The islands' corner masks paint the page's colour: plain while a standard profile's tabs are pinned.
+                    // They fade with the backdrop as a chat tab's wallpaper is revealed (`applyChatWallpaperReveal`).
+                    self.islandMaskBaseColor = pageIsPlain ? theme.list.plainBackgroundColor : nil
+                    paneContainer.updateIslandMaskColor(self.islandMaskBaseColor.map { $0.withMultipliedAlpha(1.0 - self.currentChatWallpaperReveal()) }, transition: self.isSwitchingLook ? transition.containedViewLayoutTransition : .immediate)
                     let paneFrame = CGRect(x: 0.0, y: contentBottom, width: availableSize.width, height: max(0.0, availableSize.height - environment.navigationHeight))
                     // The host sits at the content's origin and spans the container, which keeps its page coordinates.
                     self.paneHostNode.frame = CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: paneFrame.maxY)
@@ -1598,9 +1626,28 @@ final class ProfileScreenComponent: Component {
             // R − 14, half at R + 22, clear by R + 58; the page's top colour at 85 %.
             self.pocketHeight = rowCenterY + 58.0
             self.navigationHeight = environment.navigationHeight
-            self.pocketView.update(content: gradient.flatMap { UIColor($0.top) } ?? pageColor, blur: true, alpha: 0.85, rect: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: self.pocketHeight)), edge: .top, edgeSize: 72.0, transition: self.isSwitchingLook ? transition : .immediate)
+            // Applied with the reveal below (`applyChatWallpaperReveal`), which fades it on a pinned chat tab.
+            self.pageLayoutSize = availableSize
+            self.pocketContent = (gradient.flatMap { UIColor($0.top) } ?? pageColor, CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: self.pocketHeight)))
             transition.setFrame(view: self.backdropView, frame: CGRect(origin: CGPoint(), size: availableSize))
             self.backdropView.update(size: availableSize, look: look, pageColor: pageColor, transition: self.isSwitchingLook ? transition : .immediate)
+            // The chat tabs' wallpaper covers the screen under the backdrop while a chat pane exists, ready or loading (one
+            // animating out is still loaded); with none left it goes, and the next chat pane makes a new one.
+            if let chatWallpaper = self.chatWallpaper {
+                if let paneContainer = self.paneContainer, paneContainer.loadedPaneKeys.contains(where: { $0.isChat }) {
+                    transition.setFrame(view: chatWallpaper.view, frame: CGRect(origin: CGPoint(), size: availableSize))
+                    chatWallpaper.update(size: availableSize, transition: transition.containedViewLayoutTransition)
+                } else {
+                    chatWallpaper.view.removeFromSuperview()
+                    self.chatWallpaperEdge?.view.removeFromSuperview()
+                    self.chatWallpaperEdge = nil
+                    self.chatWallpaper = nil
+                }
+            }
+            // The page's backdrop and everything painted in its colour give way to the chat tabs' wallpaper on a pinned
+            // chat tab: over the pin's switch (0.3 s), at once while a swipe drives it.
+            let reveal = self.currentChatWallpaperReveal()
+            self.applyChatWallpaperReveal(reveal, transition: self.isSwitchingLook ? transition : self.chatRevealTransition(to: reveal))
 
             self.hasGradient = gradient != nil
             self.shownGradient = gradient
@@ -1611,16 +1658,16 @@ final class ProfileScreenComponent: Component {
             }
             if let controller = environment.controller() as? ProfileScreen {
                 if self.isSwitchingLook && !transition.animation.isImmediate {
-                    controller.fadeAppearance(to: self.barGlass, duration: ProfileScreenComponent.lookSwitchDuration, readaptsGlass: !self.isTabsPinnedColorless)
+                    controller.fadeAppearance(to: self.barGlass, duration: ProfileScreenComponent.lookSwitchDuration, readaptsGlass: !pageIsPlain)
                 } else {
                     controller.updateAppearance(glass: self.barGlass, animated: false)
                 }
             }
 
             let contentSize = CGSize(width: availableSize.width, height: contentHeight)
-            if self.scrollView.contentSize != contentSize {
+            if self.pageScroller.contentHeight != contentSize.height {
                 self.isUpdating = true
-                self.scrollView.contentSize = contentSize
+                self.pageScroller.contentHeight = contentSize.height
                 self.isUpdating = false
             }
             self.pageContentView.center = CGPoint(x: contentSize.width / 2.0, y: contentSize.height / 2.0)
@@ -1631,24 +1678,29 @@ final class ProfileScreenComponent: Component {
             // Edit mode (slice 3a, Task 4): the page scrolls clear of the keyboard. The keyboard covers the bottom safe area
             // too, and the page reserves none of its own, so the inset is the keyboard's whole height.
             let keyboardInset = self.isEditing ? environment.inputHeight : 0.0
-            if self.scrollView.contentInset.bottom != keyboardInset {
-                self.isUpdating = true
-                self.scrollView.contentInset.bottom = keyboardInset
-                self.scrollView.verticalScrollIndicatorInsets.bottom = keyboardInset
-                self.isUpdating = false
-            }
             if self.isEditing {
+                // Before the inset moves the page's end in: the page rides down with the keyboard (the scroller clamps an
+                // idle offset past a new end at once, which would snap it).
                 let maxOffset = max(0.0, contentHeight + keyboardInset - availableSize.height)
-                if self.scrollView.contentOffset.y > maxOffset {
+                if self.pageScroller.offset > maxOffset {
                     self.setEditOffset(maxOffset, transition: transition)
                 }
+            }
+            if self.pageScroller.bottomInset != keyboardInset {
+                self.isUpdating = true
+                self.pageScroller.bottomInset = keyboardInset
+                self.isUpdating = false
+            }
+            // VoiceOver's focus scrolls a page element out from under the bar, the keyboard or the home indicator.
+            self.pageScroller.accessibilityVisibleInsets = UIEdgeInsets(top: environment.navigationHeight, left: 0.0, bottom: max(keyboardInset, environment.safeInsets.bottom), right: 0.0)
+            if self.isEditing {
                 self.keepFocusedEditFieldVisible(force: false, transition: transition)
             } else if previousViewportSize.width > 0.0, previousViewportSize != availableSize || previousPinnedOffset != pinnedOffset, !self.pinsToInitialPane, !self.isLentToExpansion {
                 let offset = profileContentOffsetAfterRelayout(offset: previousOffset, previousPinnedOffset: previousPinnedOffset, pinnedOffset: pinnedOffset, maxOffset: contentHeight - availableSize.height)
-                if abs(offset - self.scrollView.contentOffset.y) > CGFloat.ulpOfOne {
-                    self.endHeldMotion()
+                if abs(offset - self.pageScroller.offset) > CGFloat.ulpOfOne {
+                    self.pageScroller.haltMotion()
                     self.isUpdating = true
-                    self.scrollView.contentOffset = CGPoint(x: 0.0, y: offset)
+                    self.pageScroller.setOffset(offset, notifies: false)
                     self.isUpdating = false
                 }
             }
@@ -1660,9 +1712,9 @@ final class ProfileScreenComponent: Component {
             }
             if self.pinsToInitialPane, let pinnedOffset = self.pinnedOffset() {
                 self.pinsToInitialPane = false
-                self.endHeldMotion()
+                self.pageScroller.haltMotion()
                 self.isUpdating = true
-                self.scrollView.contentOffset = CGPoint(x: 0.0, y: pinnedOffset)
+                self.pageScroller.setOffset(pinnedOffset, notifies: false)
                 self.isUpdating = false
                 self.switchesLookAtOnce = true
                 self.updatePaneContainer(transition: .immediate)
@@ -1671,14 +1723,14 @@ final class ProfileScreenComponent: Component {
             // A media-only page (slice 7a, review I2) holds at its stop: the tabs' pin, or without tabs the collapsed
             // header's (today's header is collapsed whatever the offset, PHN:654-660); it never scrolls.
             if self.snapshot?.isMediaOnly == true, !self.isEditing, !self.isLentToExpansion {
-                if self.scrollView.isScrollEnabled {
-                    self.scrollView.isScrollEnabled = false
+                if self.pageScroller.isScrollEnabled {
+                    self.pageScroller.isScrollEnabled = false
                 }
                 let stop = self.pinnedOffset() ?? self.collapsedScroll
-                if abs(self.scrollView.contentOffset.y - stop) > CGFloat.ulpOfOne {
-                    self.endHeldMotion()
+                if abs(self.pageScroller.offset - stop) > CGFloat.ulpOfOne {
+                    self.pageScroller.haltMotion()
                     self.isUpdating = true
-                    self.scrollView.contentOffset = CGPoint(x: 0.0, y: stop)
+                    self.pageScroller.setOffset(stop, notifies: false)
                     self.isUpdating = false
                     self.updatePaneContainer(transition: .immediate)
                 }
@@ -1690,8 +1742,14 @@ final class ProfileScreenComponent: Component {
 
         /// The cards' colour over the screen-fixed gradient at the page's current offset. A card re-samples while any of
         /// it lies over the gradient's band, once more as it leaves it, and after every layout (`force`).
-        private func resampleCardBackgrounds(scroll: CGFloat, force: Bool) {
-            self.lastCardResampleScroll = scroll
+        private func resampleCardBackgrounds(scroll: CGFloat, force: Bool, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
+            // A tick of a baked motion writes no colours (the bake does).
+            guard writer.isApplying || writer.isRecording else {
+                return
+            }
+            if writer.isApplying {
+                self.lastCardResampleScroll = scroll
+            }
             guard let colorAtScreenY = self.cardColorAtScreenY else {
                 return
             }
@@ -1713,86 +1771,296 @@ final class ProfileScreenComponent: Component {
             for card in cards where !card.isHidden && card.superview != nil {
                 let minY = card.frame.minY - scroll
                 let key = ObjectIdentifier(card)
-                if !force, let last = self.cardResampleMinY[key], last == minY || (last >= ProfileGradient.edgeY && minY >= ProfileGradient.edgeY) {
-                    continue
+                if writer.isApplying {
+                    if !self.cardResample.needsResample(key, minY: minY, force: force) {
+                        continue
+                    }
+                } else {
+                    // A bake records every vertex (a key recorded at some only is dropped) and parks the card's colours at
+                    // its destination: the next apply samples it again.
+                    self.cardResample.forget(key)
                 }
-                self.cardResampleMinY[key] = minY
                 let background: (CGFloat) -> UIColor = { y in
                     return colorAtScreenY(minY + y)
                 }
                 if let card = card as? ProfileInfoCardView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 } else if let card = card as? ProfileSectionStackView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 } else if let card = card as? ProfileLeadingCardView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 } else if let card = card as? ProfilePersonalChannelCardView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 } else if let card = card as? ProfileEditFieldsView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 } else if let card = card as? ProfileEditCardView {
-                    card.updateBackground(background)
+                    card.updateBackground(background, writer: writer)
                 }
             }
         }
 
         /// The per-scroll pass (slice 2a): the header from `profileCollapse` at the page's offset, without layout, text
         /// measuring or implicit animations. Held while the expansion has the header's views.
+        /// VoiceOver's focus on a tab's element at `rect` (this view's coordinates) off the screen pins the tabs, without
+        /// animation (today's `ensurePaneRectVisible`), unless the page holds still or a finger drags it.
+        private func pinForPaneFocus(rectInView rect: CGRect) {
+            guard self.pageScroller.isScrollEnabled, !self.pageScroller.isDragging, let pinnedOffset = self.pinnedOffset() else {
+                return
+            }
+            if profilePaneRectNeedsPinning(rectInScreen: rect, viewBounds: self.bounds), self.pageScroller.offset < pinnedOffset - CGFloat.ulpOfOne {
+                self.pageScroller.haltMotion()
+                self.pageScroller.setOffset(pinnedOffset)
+            }
+        }
+
+        /// The page's motion state now: its offset and the photo's expansion (plan 3).
+        private func currentMotionState() -> ProfileMotionState {
+            return ProfileMotionState(offset: self.pageScroller.offset, expand: self.motion.value(.expand))
+        }
+
+        /// The open tab's pinned fraction at `offset`: 1 at the pin, 0 from 32 pt before it (C §3.3), as
+        /// `updatePaneContainer` sets it; the stored value where that sets none (no tabs, edit mode).
+        private func panePinnedFraction(offset: CGFloat) -> CGFloat {
+            guard !self.isEditing, self.paneContainer != nil, self.paneParams != nil, let pinnedOffset = self.pinnedOffset() else {
+                return self.headerView.panePinnedFraction
+            }
+            let expansionDistance: CGFloat = 32.0
+            let delta = max(0.0, min(pinnedOffset - offset, expansionDistance))
+            return 1.0 - delta / expansionDistance
+        }
+
+        /// An input of the header's pass changed outside a layout (the open tab's status, the story viewer's avatar): a
+        /// bake records the running motion again with it, or its events alone would leave the old values playing.
+        private func headerInputsChanged() {
+            if self.headerBake.isBaked, !self.pageScroller.isDragging, !self.isLentToExpansion {
+                self.headerBake.rebake()
+            }
+            self.applyHeaderMotion()
+        }
+
         private func applyHeaderMotion(afterLayout: Bool = false) {
+            let state = self.currentMotionState()
+            if self.headerBake.isBaked {
+                if self.pageScroller.isDragging {
+                    // A finger owns the page: a drag applies per frame.
+                    self.endHeaderBake()
+                } else if self.pageFlight == nil, let offset = self.bakedOffset, abs(offset - state.offset) > 0.01 {
+                    // The page moved at once under a baked photo motion: the offset held at its new value.
+                    self.bakeMotion()
+                } else if afterLayout {
+                    // A layout changed the pass's functions: the running timeline recorded again.
+                    self.headerBake.rebake()
+                }
+            }
+            self.applyHeaderMotion(state: state, writer: ProfileMotionWriter(self.headerBake.isBaked ? .events : .apply), afterLayout: afterLayout)
+        }
+
+        // MARK: - The header baked on the page's motion (render-server motion, plan 3)
+
+        /// The header's pass recorded on each flight of the page and each run of the photo's spring.
+        private lazy var headerBake = ProfileHeaderBake(pass: { [weak self] state, writer in
+            self?.applyHeaderMotion(state: state, writer: writer)
+        })
+        /// The page's running flight (`.keyframe`), and whether a touch braked it.
+        private var pageFlight: ScrollFlight?
+        private var pageFlightWasBraked = false
+        /// The photo's spring as baked, while it runs (kept across the flight's re-bakes so they share its vertices).
+        private var bakedExpand: MotionTimeline?
+        /// The offset held by a bake of the photo's spring alone.
+        private var bakedOffset: CGFloat?
+
+        private func layerNow() -> CFTimeInterval {
+            return self.pageScroller.contentView.layer.convertTime(CACurrentMediaTime(), from: nil)
+        }
+
+        /// The photo's spring from now, while it runs (its channel's value, velocity, target and spring).
+        private func expandTimeline(beginTime: CFTimeInterval) -> MotionTimeline? {
+            guard self.motion.isRunning(.expand), let spring = self.motion.spring(.expand) else {
+                return nil
+            }
+            let bounce = self.motion.isReducingMotion ? 0.0 : CGFloat(spring.bounce)
+            return MotionTimeline.spring(from: self.motion.value(.expand), velocity: self.motion.velocity(.expand), to: self.motion.target(.expand), spring: ScrollSpring(duration: spring.duration, bounce: bounce), beginTime: beginTime, landing: 0.0005)
+        }
+
+        /// Bakes the header on what moves now: the page's flight, the photo's spring, or both as one timeline.
+        /// `heldFlight`: the page's last flight (a brake's cut, whose last frames the content still plays) in place of an
+        /// offset held where it rests.
+        private func bakeMotion(heldFlight: MotionTimeline? = nil) {
+            // Lent to the chat's expansion, the header's views are the expansion's (the pass records nothing then).
+            guard !self.isLentToExpansion else {
+                return
+            }
+            let now = self.layerNow()
+            if self.motion.isRunning(.expand) {
+                if self.bakedExpand == nil {
+                    self.bakedExpand = self.expandTimeline(beginTime: now)
+                }
+            } else {
+                self.bakedExpand = nil
+            }
+            let offsetTimeline: MotionTimeline
+            if let flight = self.pageFlight {
+                offsetTimeline = flight.timeline
+                self.bakedOffset = nil
+            } else if let heldFlight, let rest = heldFlight.finalState.first {
+                offsetTimeline = heldFlight
+                self.bakedOffset = rest
+            } else {
+                offsetTimeline = MotionTimeline.constant(self.pageScroller.offset, beginTime: now)
+                self.bakedOffset = self.pageScroller.offset
+            }
+            let expandTimeline = self.bakedExpand ?? MotionTimeline.constant(self.motion.value(.expand), beginTime: now)
+            let timeline = MotionTimeline.combine([offsetTimeline, expandTimeline])
+            if timeline.vertices.count < 2 {
+                self.endHeaderBake()
+            } else {
+                #if DEBUG
+                let bakeStart = CACurrentMediaTime()
+                #endif
+                self.headerBake.bake(timeline)
+                #if DEBUG
+                if Self.debugLogsBakes {
+                    NSLog("PROFILE-BAKE vertices=%ld duration=%.3f ms=%.2f", timeline.vertices.count, timeline.duration, (CACurrentMediaTime() - bakeStart) * 1000.0)
+                }
+                #endif
+            }
+        }
+
+        #if DEBUG
+        /// The bake's cost (plan 3's review I2): `TG_PROFILE_BAKE_LOG=1` logs each bake's vertices and main-thread time.
+        private static let debugLogsBakes = ProcessInfo.processInfo.environment["TG_PROFILE_BAKE_LOG"] == "1"
+        #endif
+
+        private func endHeaderBake() {
+            self.bakedExpand = nil
+            self.bakedOffset = nil
+            self.headerBake.end(at: self.currentMotionState())
+        }
+
+        private func pageFlightChanged(_ flight: ScrollFlight?) {
+            if let flight {
+                if self.pageFlight == nil {
+                    self.pageFlightWasBraked = false
+                }
+                self.pageFlight = flight
+                self.bakeMotion()
+                return
+            }
+            let ended = self.pageFlight
+            let wasBraked = self.pageFlightWasBraked
+            self.pageFlight = nil
+            self.pageFlightWasBraked = false
+            if self.motion.isRunning(.expand), !self.pageScroller.isDragging {
+                // A touch does not stop the photo's spring: it plays on with the page held where it rests, after a
+                // brake on the braked flight's last frames.
+                self.bakeMotion(heldFlight: wasBraked ? ended?.timeline : nil)
+            } else if self.headerBake.isBaked {
+                // A brake's cut plays on to the stop with the content (removed, the screen-fixed header would be at the
+                // stop a frame early: tens of points off a fast fling); a halt in place removes the bake.
+                self.bakedExpand = nil
+                self.bakedOffset = nil
+                self.headerBake.settle(at: self.currentMotionState())
+            }
+            // A flight that ran to its end (no catch, no halt) ends the page's motion: the hand-off to a pinned tab.
+            if let ended, !wasBraked, let rest = ended.timeline.finalState.first, abs(self.pageScroller.offset - rest) < 0.5 {
+                self.pageMotionEnded(arrivalVelocity: ended.stopArrival?.velocity)
+            }
+        }
+
+        private func pageFlightBraked(_ braked: ScrollFlight) {
+            self.pageFlightWasBraked = true
+            self.pageFlight = braked
+            let expandTimeline = self.bakedExpand ?? MotionTimeline.constant(self.motion.value(.expand), beginTime: braked.timeline.beginTime)
+            self.headerBake.brake(to: MotionTimeline.combine([braked.timeline, expandTimeline]))
+        }
+
+        /// The photo's spring started, was re-aimed or was set: re-baked on it (under a finger the drag applies per frame).
+        private func photoMotionChanged() {
+            self.bakedExpand = nil
+            guard !self.pageScroller.isDragging else {
+                return
+            }
+            if self.motion.isRunning(.expand) || self.headerBake.isBaked {
+                self.bakeMotion()
+            }
+        }
+
+        /// A step of the motion clock (the photo's spring, stepped on the main thread for reads and the drag).
+        private func motionFrame() {
+            if self.headerBake.isBaked, self.pageFlight == nil, !self.motion.isRunning(.expand) {
+                // The photo's spring landed with nothing else moving: the bake ends at the rest.
+                self.endHeaderBake()
+                return
+            }
+            self.applyHeaderMotion()
+        }
+
+        /// The per-scroll pass (slice 2a): the header, the photo, the dimming, the pocket, the content shift and the
+        /// cards' colours at `state`, through `writer` (plan 3: at once; recorded at a vertex of a bake; or only its
+        /// events, flags, latches and the deferred per-tick items, at a tick of a baked motion).
+        private func applyHeaderMotion(state: ProfileMotionState, writer: ProfileMotionWriter, afterLayout: Bool = false) {
             guard !self.isLentToExpansion, var input = self.headerView.restGeometry else {
                 return
             }
-            let pageScroll = self.scrollView.contentOffset.y
+            let pageScroll = state.offset
             // Edit mode does not collapse (slice 3a, Decision 3): the header keeps its rest pose and rides the page.
             input.scroll = self.isEditing ? 0.0 : pageScroll
             let collapse = profileCollapse(input)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let isSearching = (self.controller?.search.isActive ?? false) || self.isShowingPaneNavigationContent
-            // Edit mode shows only the avatar of the header (the fields take the name's place).
-            self.headerView.hidesTitleForSearch = isSearching || self.isEditing
-            let expand = self.motion.value(.expand)
+            let expand = state.expand
             let pose = profilePhoto(ProfilePhotoInput(expand: expand, scroll: input.scroll, restAvatarFrame: input.header.avatarFrame, scrolledAvatarFrame: collapse.avatarFrame, bandMinX: input.bandMinX, bandWidth: input.bandWidth, screenCornerRadius: self.screenCornerRadius, restStatusCenterY: input.header.statusCenterY, cornerFraction: self.headerView.avatarCornerFraction))
-            self.headerView.hidesAvatarForPhoto = pose.isShown
+            // Edit mode shows only the avatar of the header (the fields take the name's place). A mode, not a crossing: set
+            // in every mode, so a bake records the header as it is (search opened mid-flight, plan 3's review I4).
+            self.headerView.hidesTitleForSearch = isSearching || self.isEditing
             // The photo closing on a page that scrolls on (one pan) becomes the avatar being drawn into the island: the
-            // suction fades in as it does.
+            // suction fades in as it does. Inputs of the recorded suction, so set at every step, a bake's included.
             self.headerView.suctionVisibility = profileSuctionVisibility(photoGrowth: pose.photoGrowth, isPhotoShown: pose.isShown)
             self.headerView.suctionCircle = pose.isShown && input.scroll > 0.0 ? pose.photoRect : nil
-            self.headerView.avatarTakesTaps = self.avatarTap(scroll: input.scroll) != nil
+            writer.event {
+                self.headerView.hidesAvatarForPhoto = pose.isShown
+                self.headerView.avatarTakesTaps = self.avatarTap(scroll: input.scroll) != nil
+            }
             // The expanded photo (slice 2b): the titles and everything below them move down with it.
             var titleInput = input
             titleInput.scroll = profileTitleScroll(scroll: input.scroll, photoShift: pose.contentShift)
             let titles = pose.contentShift == 0.0 ? collapse : profileCollapse(titleInput)
-            self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, photoShift: pose.contentShift)
-            self.photoView.apply(pose, expand: expand, scroll: input.scroll)
-            self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, isSearching: isSearching)
-            self.applyContentShift(pose.contentShift)
-            self.topDimmingView.frame = CGRect(x: 0.0, y: input.scroll, width: self.scrollView.bounds.width, height: ProfileTopDimmingView.height)
-            self.topDimmingView.alpha = pose.overPhoto
-            self.topDimmingView.isHidden = pose.overPhoto <= 0.0
-            let isOverPhoto = pose.overPhoto >= 0.5
-            if isOverPhoto != self.isOverPhoto {
-                self.isOverPhoto = isOverPhoto
-                // After this pass: it relayouts the header (the level's colours) and may run inside the page's update.
-                DispatchQueue.main.async { [weak self] in
-                    self?.overPhotoChanged()
+            self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, photoShift: pose.contentShift, hidesAvatarForPhoto: pose.isShown, panePinnedFraction: self.panePinnedFraction(offset: pageScroll), writer: writer)
+            self.photoView.apply(pose, expand: expand, scroll: input.scroll, writer: writer)
+            self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, isSearching: isSearching, writer: writer)
+            self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+            self.applyContentShift(pose.contentShift, writer: writer)
+            writer.frame(self.topDimmingView, CGRect(x: 0.0, y: input.scroll, width: self.pageScroller.bounds.width, height: ProfileTopDimmingView.height))
+            writer.alpha(self.topDimmingView, pose.overPhoto)
+            writer.hidden(self.topDimmingView, pose.overPhoto <= 0.0)
+            writer.event {
+                let isOverPhoto = pose.overPhoto >= 0.5
+                if isOverPhoto != self.isOverPhoto {
+                    self.isOverPhoto = isOverPhoto
+                    // After this pass: it relayouts the header (the level's colours) and may run inside the page's update.
+                    DispatchQueue.main.async { [weak self] in
+                        self?.overPhotoChanged()
+                    }
                 }
             }
             // In the content host: a shift down moves its bounds origin up, so the pocket stays at the screen's top.
-            self.pocketView.frame = CGRect(x: 0.0, y: pageScroll + self.pageContentView.bounds.minY, width: self.scrollView.bounds.width, height: self.pocketHeight)
+            writer.frame(self.pocketView, CGRect(x: 0.0, y: pageScroll - pose.contentShift, width: self.pageScroller.bounds.width, height: self.pocketHeight))
             if isSearching {
-                self.pocketView.alpha = 0.0
+                writer.alpha(self.pocketView, 0.0)
             } else if self.isEditing {
-                self.pocketView.alpha = profileEditPocketAlpha(scroll: pageScroll)
+                writer.alpha(self.pocketView, profileEditPocketAlpha(scroll: pageScroll))
             } else {
-                self.pocketView.alpha = collapse.pocketAlpha
+                writer.alpha(self.pocketView, collapse.pocketAlpha)
             }
             // The cards sample the backdrop where they are on screen, the shift included.
-            self.resampleCardBackgrounds(scroll: pageScroll - pose.contentShift, force: afterLayout)
+            self.resampleCardBackgrounds(scroll: pageScroll - pose.contentShift, force: afterLayout, writer: writer)
             CATransaction.commit()
         }
 
         private var musicIslandView: ProfileMusicIslandView?
+        /// The wallet's balance in the music island's row, the page's (`updateBalancePill`).
+        private var balancePillView: ProfileHeaderPillView?
         /// The island fading out after its music left (0.2 s), until it is removed or comes back.
         private var departingMusicIslandView: ProfileMusicIslandView?
         private var musicIslandFadeGeneration = 0
@@ -1813,7 +2081,7 @@ final class ProfileScreenComponent: Component {
 
         /// The places before a data update that brings or takes the music island (P §2.2), and the page's scroll.
         func beginContentShift() {
-            self.contentShiftSnapshot = (self.contentShiftViews.map { ($0, $0.superview, $0.frame.minY) }, self.scrollView.contentOffset.y)
+            self.contentShiftSnapshot = (self.contentShiftViews.map { ($0, $0.superview, $0.frame.minY) }, self.pageScroller.offset)
         }
 
         /// After the update laid out at once: what was there and moved on screen slides from its old place with today's
@@ -1824,7 +2092,7 @@ final class ProfileScreenComponent: Component {
                 return
             }
             self.contentShiftSnapshot = nil
-            let offsetChange = self.scrollView.contentOffset.y - snapshot.offset
+            let offsetChange = self.pageScroller.offset - snapshot.offset
             let transition: ContainedViewLayoutTransition = .animated(duration: 0.3, curve: .spring)
             for (view, superview, minY) in snapshot.views where view.superview === superview && superview != nil && !view.isHidden {
                 let delta = minY - view.frame.minY + offsetChange
@@ -1849,6 +2117,7 @@ final class ProfileScreenComponent: Component {
         private var clubLightView: ProfileClubLightView?
         /// Where the beat last flashed: a loan takes the avatar, and the flash fades where it was.
         private var clubAvatarCenter = CGPoint()
+        private var clubAvatarRadius: CGFloat = 0.0
 
         /// The pulse source follows this peer's player: on every status and every page pass (the data's re-read
         /// notifies neither callback, 8c's advisor).
@@ -1930,15 +2199,14 @@ final class ProfileScreenComponent: Component {
             let fade = CGFloat(min(max(dt, 0.0), 0.1) / 0.2)
             self.musicShown = self.musicShown < target ? min(target, self.musicShown + fade) : max(target, self.musicShown - fade)
             let expand = self.motion.value(.expand)
-            let scroll = self.isEditing ? 0.0 : self.scrollView.contentOffset.y
+            let scroll = self.isEditing ? 0.0 : self.pageScroller.offset
             let groove = profileMusicGroove(club: self.club.value, shown: self.musicShown, expand: expand, scroll: scroll)
             self.musicGroove = groove
-            let look = profileLook(rest: self.snapshot?.look ?? .standard, tabsPinned: self.isTabsPinnedColorless)
+            let look = self.snapshot?.look ?? .standard
             let night = profileMusicNight(groove: groove, look: look)
             let reduceMotion = UIAccessibility.isReduceMotionEnabled
             let frame = pulse.current
 
-            let avatar = self.headerView.avatarContainer
             self.headerView.setAvatarBeat(self.isLentToExpansion ? 1.0 : profileAvatarPulseScale(ripple: frame.orbit.ripple(delay: 0.0), groove: groove, reduceMotion: reduceMotion))
             self.giftOrbits?.night = night
 
@@ -1954,7 +2222,9 @@ final class ProfileScreenComponent: Component {
                 // The drops' lights, from the orbits' screen-fixed containers to this view.
                 var drops: [Float] = []
                 if let orbits = self.giftOrbits {
-                    let origin = orbits.backContainer.convert(CGPoint(), to: clubLightView)
+                    // The containers are screen-fixed at the page's origin (read without their model, which a baked
+                    // motion parks at its destination).
+                    let origin = self.pageScroller.convert(CGPoint(), to: clubLightView)
                     drops = orbits.clubLights
                     var index = 0
                     while index + 6 < drops.count {
@@ -1963,15 +2233,21 @@ final class ProfileScreenComponent: Component {
                         index += 7
                     }
                 }
-                if !self.isLentToExpansion, let superview = avatar.superview {
-                    self.clubAvatarCenter = superview.convert(avatar.center, to: clubLightView)
+                if !self.isLentToExpansion, var input = self.headerView.restGeometry {
+                    // The avatar on screen at the page's state, from the collapse (a baked motion parks the avatar's
+                    // model at its destination): in content coordinates at the header's scroll, less the page's offset.
+                    let pageScroll = self.pageScroller.offset
+                    input.scroll = self.isEditing ? 0.0 : pageScroll
+                    let collapse = profileCollapse(input)
+                    self.clubAvatarCenter = self.pageScroller.convert(CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + input.scroll - pageScroll), to: clubLightView)
+                    self.clubAvatarRadius = max(0.0, collapse.avatarRadius)
                 }
                 let center = self.clubAvatarCenter
                 // `pulse.on` scales the beat and the bass (`Club.swift:52-53`): the flash eases in with the music.
                 let music = profileClubMusic(beat: frame.orbit.on * frame.orbit.beat, bass: frame.orbit.on * frame.orbit.bass, reduceMotion: reduceMotion)
                 let parameters = ProfileClubLightView.Parameters(
                     avatarCenter: center,
-                    avatarRadius: avatar.bounds.width * 0.5,
+                    avatarRadius: self.clubAvatarRadius,
                     club: night,
                     beat: CGFloat(music.beat),
                     bass: CGFloat(music.bass),
@@ -2026,6 +2302,42 @@ final class ProfileScreenComponent: Component {
             return ProfileMusicIslandView.Content(title: title ?? strings.MediaPlayer_UnknownTrack, artist: artist)
         }
 
+        /// The balance pill (a wallet's): the page's, beside the music island in its row and on its glass, tinted by the header's colour
+        /// at its height on a coloured profile. It rides the page as the island does, not the status (the user,
+        /// 2026-11-16: they are independent).
+        private func updateBalancePill(frame: CGRect?, balance: (content: ProfileHeaderPillView.Content, accessibilityLabel: String)?, gradient: ProfileGradient?, isDark: Bool, transition: ComponentTransition) {
+            guard let frame, let balance else {
+                if let view = self.balancePillView {
+                    self.balancePillView = nil
+                    view.removeFromSuperview()
+                }
+                return
+            }
+            let view: ProfileHeaderPillView
+            var pillTransition = transition
+            if let current = self.balancePillView {
+                view = current
+            } else {
+                view = ProfileHeaderPillView(frame: frame)
+                view.action = { [weak self, weak view] in
+                    guard let self, let view else {
+                        return
+                    }
+                    self.controller?.actionRouter.perform(.openWallet, source: .row("balance", view))
+                }
+                if let island = self.musicIslandView, island.superview === self.pageContentView {
+                    self.pageContentView.insertSubview(view, aboveSubview: island)
+                } else {
+                    self.pageContentView.insertSubview(view, aboveSubview: self.buttonsView)
+                }
+                self.balancePillView = view
+                pillTransition = .immediate
+            }
+            let tint = gradient.map { UIColor($0.color(atY: frame.midY)).withAlphaComponent(0.55) }
+            view.update(content: balance.content, style: ProfileHeaderPillView.balanceStyle, background: .glass(tint: tint, isDark: isDark), accessibilityLabel: balance.accessibilityLabel, transition: pillTransition)
+            pillTransition.setFrame(view: view, frame: frame)
+        }
+
         /// The music island (slice 8b, F §2.7): its glass tinted by the header's colour at its height on a coloured
         /// profile, the buttons' ink, the progress's light (`Music.swift:525-536`).
         private func updateMusicIsland(frame: CGRect?, content: ProfileMusicIslandView.Content?, gradient: ProfileGradient?, ink: UIColor, theme: PresentationTheme, strings: PresentationStrings, transition: ComponentTransition) {
@@ -2071,17 +2383,19 @@ final class ProfileScreenComponent: Component {
                 })
             } else {
                 island = ProfileMusicIslandView(frame: frame)
+                island.pagePanGestureRecognizer = self.pageScroller.panGestureRecognizer
                 island.onTap = { [weak handler] justScrubbed in
                     handler?.tap(justScrubbed: justScrubbed)
                 }
                 island.onSeek = { [weak handler] seconds in
                     handler?.seek(to: seconds)
                 }
-                island.onMenu = { [weak self, weak handler] view in
+                island.onMenu = { [weak self, weak handler, weak island] view in
                     guard let self, let component = self.component else {
                         return
                     }
-                    handler?.openMenu(sourceView: view, presentationData: component.presentationData)
+                    // The island's glass: the menu morphs out of it.
+                    handler?.openMenu(sourceView: island?.menuSourceView ?? view, presentationData: component.presentationData)
                 }
                 island.onShowPlaylist = { [weak handler] in
                     handler?.openPlaylist()
@@ -2126,6 +2440,56 @@ final class ProfileScreenComponent: Component {
         }
 
         private var giftOrbits: ProfileGiftOrbitsView?
+
+        /// The pattern behind the avatar (`ProfileHeaderPatternView`) and what it shows; nil on a standard page.
+        private var headerPattern: ProfileHeaderPatternView?
+        private var headerPatternSpec: ProfileHeaderPatternView.Pattern?
+
+        /// Screen-fixed in the content host as the gifts' containers, below the back one (the drops refract it) and the
+        /// page. As theirs, its placement rides the page's motion (one baked key) and its rings move per tick: thirty icon
+        /// layers at every vertex would about double a bake's cost (the designer's patch wrote them in the pass directly,
+        /// before the header was baked).
+        private func applyHeaderPattern(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, isSearching: Bool, writer: ProfileMotionWriter) {
+            guard let component = self.component else {
+                return
+            }
+            guard let spec = self.headerPatternSpec else {
+                if let view = self.headerPattern, !writer.isRecording {
+                    view.setPattern(nil)
+                    view.isHidden = true
+                }
+                return
+            }
+            if self.headerPattern == nil, writer.isRecording {
+                return
+            }
+            let view: ProfileHeaderPatternView
+            if let current = self.headerPattern {
+                view = current
+            } else {
+                view = ProfileHeaderPatternView(context: component.context)
+                self.headerPattern = view
+                let anchor: UIView = self.giftOrbits?.backContainer ?? self.pageContentView
+                self.pageScroller.contentView.insertSubview(view, belowSubview: anchor)
+            }
+            writer.frame(view, CGRect(x: 0.0, y: pageScroll, width: self.pageScroller.bounds.width, height: self.pageScroller.bounds.height))
+            guard !writer.isRecording else {
+                return
+            }
+            view.isHidden = false
+            view.setPattern(spec)
+            let restAvatar = input.header.avatarFrame
+            view.update(inputs: ProfileHeaderPatternView.Inputs(
+                restRadius: restAvatar.width * 0.5,
+                center: collapse.avatarCenter,
+                radius: collapse.avatarRadius,
+                suction: collapse.suction,
+                stretch: max(0.0, -pageScroll),
+                expand: expand,
+                isHidden: self.isEditing || isSearching || (self.controller?.selection.isSelectingItems ?? false),
+                hasButtons: !input.header.buttonFrames.isEmpty
+            ))
+        }
         private var giftOrbitsVisible = true
 
         @objc private func giftOrbitsGesture(_ recognizer: ProfileGiftOrbitsGestureRecognizer) {
@@ -2159,8 +2523,11 @@ final class ProfileScreenComponent: Component {
 
         /// The gifts on orbits (slice 8a, F §2.8): behind the avatar under the page, in front over it; screen-fixed, so the
         /// containers ride the scroll. Fed every header pass.
-        private func applyGiftOrbits(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, isSearching: Bool) {
+        private func applyGiftOrbits(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, contentShift: CGFloat, isSearching: Bool, writer: ProfileMotionWriter) {
             guard let component = self.component, let controller = self.controller else {
+                return
+            }
+            if self.giftOrbits == nil, writer.isRecording {
                 return
             }
             let gifts = controller.orbitGifts
@@ -2168,7 +2535,9 @@ final class ProfileScreenComponent: Component {
             if let current = self.giftOrbits {
                 orbits = current
             } else {
-                if gifts.isEmpty {
+                // A kind that shows orbits gets its (empty) containers now, so a chat-title expansion lends them and
+                // gifts that arrive while the page is lent spring in inside them.
+                if gifts.isEmpty && !controller.showsOrbitGifts {
                     return
                 }
                 orbits = ProfileGiftOrbitsView(context: component.context, motion: self.motion)
@@ -2185,34 +2554,44 @@ final class ProfileScreenComponent: Component {
                     orbitPulse.on *= Double(self.musicGroove)
                     return orbitPulse
                 }
-                self.scrollView.insertSubview(orbits.backContainer, belowSubview: self.pageContentView)
-                self.scrollView.addSubview(orbits.frontContainer)
+                self.pageScroller.contentView.insertSubview(orbits.backContainer, belowSubview: self.pageContentView)
+                self.pageScroller.contentView.addSubview(orbits.frontContainer)
                 self.giftOrbits = orbits
             }
-            let containerFrame = CGRect(x: 0.0, y: pageScroll, width: self.scrollView.bounds.width, height: self.scrollView.bounds.height)
-            orbits.backContainer.frame = containerFrame
-            orbits.frontContainer.frame = containerFrame
-            if orbits.frontContainer.superview === self.scrollView, self.scrollView.subviews.last !== orbits.frontContainer {
-                self.scrollView.bringSubviewToFront(orbits.frontContainer)
+            // Screen-fixed in the content host: their placement rides the page's motion (baked), their own animation runs per
+            // tick (deferred to a later project, the user's goal of 2026-11-16).
+            let containerFrame = CGRect(x: 0.0, y: pageScroll, width: self.pageScroller.bounds.width, height: self.pageScroller.bounds.height)
+            writer.frame(orbits.backContainer, containerFrame)
+            writer.frame(orbits.frontContainer, containerFrame)
+            guard !writer.isRecording else {
+                return
+            }
+            if orbits.frontContainer.superview === self.pageScroller.contentView, self.pageScroller.contentView.subviews.last !== orbits.frontContainer {
+                self.pageScroller.contentView.bringSubviewToFront(orbits.frontContainer)
             }
             let restAvatar = input.header.avatarFrame
             // The header above the action buttons (the status line's bottom without them).
             let spinBottom = input.header.buttonFrames.first?.minY ?? (input.header.statusCenterY + 24.0)
-            orbits.spinArea = CGRect(x: 0.0, y: 0.0, width: self.scrollView.bounds.width, height: spinBottom)
-            orbits.update(gifts: gifts, inputs: ProfileGiftOrbitsView.Inputs(
+            orbits.spinArea = CGRect(x: 0.0, y: 0.0, width: self.pageScroller.bounds.width, height: spinBottom)
+            orbits.update(gifts: gifts, intro: controller.orbitIntro, inputs: ProfileGiftOrbitsView.Inputs(
                 center: CGPoint(x: restAvatar.midX, y: restAvatar.midY),
                 avatarRadius: restAvatar.width * 0.5,
                 suckCenter: collapse.avatarCenter,
-                bounds: CGRect(x: input.bandMinX, y: 0.0, width: input.bandWidth, height: self.scrollView.bounds.height),
-                stretch: self.motion.value(.stretch),
+                bounds: CGRect(x: input.bandMinX, y: 0.0, width: input.bandWidth, height: self.pageScroller.bounds.height),
+                stretch: max(0.0, -pageScroll),
                 expand: expand,
                 isHidden: self.isEditing || isSearching || (controller.selection.isSelectingItems),
                 suction: collapse.suction,
                 scroll: input.scroll,
                 avatarCircle: expand < 0.02 ? CGRect(x: collapse.avatarCenter.x - collapse.avatarRadius, y: collapse.avatarCenter.y - collapse.avatarRadius, width: collapse.avatarRadius * 2.0, height: collapse.avatarRadius * 2.0) : nil,
                 // The action buttons' glass (the bar's keys are the navigation bar's: no glints there yet).
+                // From the layout at the state, not through the content host's model (parked at a baked motion's
+                // destination): the page's content at `(origin.x, origin.y + shift − offset)` on screen, where the
+                // containers are.
                 glassSpots: self.buttonsView.isHidden ? [] : self.buttonsView.buttonViews.map { view in
-                    let rect = view.convert(view.bounds, to: orbits.frontContainer)
+                    let inContent = view.convert(view.bounds, to: self.pageContentView)
+                    let origin = self.pageContentView.frame.origin
+                    let rect = inContent.offsetBy(dx: origin.x, dy: origin.y + contentShift - pageScroll)
                     return ProfileGiftOrbitsView.GlassSpot(rect: rect, corner: min(rect.width, rect.height) * 0.5)
                 }
             ), dateTimeFormat: component.presentationData.dateTimeFormat)
@@ -2244,14 +2623,14 @@ final class ProfileScreenComponent: Component {
             guard let component = self.component else {
                 return
             }
-            switch self.avatarTap(scroll: self.scrollView.contentOffset.y) {
+            switch self.avatarTap(scroll: self.pageScroller.offset) {
             case .openStories:
                 self.avatarActions?.openStories(peerId: component.peerId, avatarView: self.headerView.avatarContainer, setAvatarHidden: { [weak self] hidden in
                     guard let self else {
                         return
                     }
                     self.headerView.hidesAvatarForStories = hidden
-                    self.applyHeaderMotion()
+                    self.headerInputsChanged()
                 }, setLoading: { [weak self] isLoading in
                     guard let self, self.isLoadingStories != isLoading else {
                         return
@@ -2361,11 +2740,11 @@ final class ProfileScreenComponent: Component {
             if self.isPhotoExpanded || abs(self.motion.value(.expand)) > 0.0005 {
                 self.collapsePhoto(animated: false)
             }
-            self.endHeldMotion()
-            let previousOffset = self.scrollView.contentOffset.y
+            self.pageScroller.haltMotion()
+            let previousOffset = self.pageScroller.offset
             let previousPocketAlpha = self.pocketView.alpha
             let before = self.editSwitchState()
-            self.scrollView.setContentOffset(CGPoint(), animated: false)
+            self.pageScroller.setOffset(0.0)
             // The note as its field shows it (today's `chatInputStateStringWithAppliedEntities`, as the note's row).
             let note = (self.component?.data?.cachedData as? CachedUserData)?.note
             if snapshot.isMyProfile {
@@ -2408,10 +2787,10 @@ final class ProfileScreenComponent: Component {
             self.editFocusKey = nil
             self.editKeyboardInset = 0.0
             self.editNoteHeight = 0.0
-            self.endHeldMotion()
-            let previousOffset = self.scrollView.contentOffset.y
+            self.pageScroller.haltMotion()
+            let previousOffset = self.pageScroller.offset
             let previousPocketAlpha = self.pocketView.alpha
-            self.scrollView.setContentOffset(CGPoint(), animated: false)
+            self.pageScroller.setOffset(0.0)
             self.state?.updated(transition: .immediate)
             self.crossDissolveContent(before: before)
             self.animateEditSwitchScroll(from: previousOffset, pocketAlpha: previousPocketAlpha)
@@ -2823,7 +3202,7 @@ final class ProfileScreenComponent: Component {
             self.editRowContents = self.editRowContents.filter { usedEditRowContents.contains($0.key) }
             if !usesCommunityCard, let view = self.editCommunityCardView {
                 self.editCommunityCardView = nil
-                self.cardResampleMinY[ObjectIdentifier(view)] = nil
+                self.cardResample.forget(ObjectIdentifier(view))
                 view.removeFromSuperview()
             }
             if !hasNote, let view = self.editNoteCardView {
@@ -3179,7 +3558,7 @@ final class ProfileScreenComponent: Component {
             }
             let field = self.focusedEditField
             let focusKey = field.map(ObjectIdentifier.init)
-            let keyboardInset = self.scrollView.contentInset.bottom
+            let keyboardInset = self.pageScroller.bottomInset
             let noteHeight = self.editNoteCardView?.cardHeight ?? 0.0
             let changed = force || focusKey != self.editFocusKey || keyboardInset != self.editKeyboardInset || noteHeight != self.editNoteHeight
             self.editFocusKey = focusKey
@@ -3188,10 +3567,10 @@ final class ProfileScreenComponent: Component {
             guard changed, let field else {
                 return
             }
-            let frame = field.convert(field.bounds, to: self.scrollView)
-            let viewportHeight = self.scrollView.bounds.height
-            let maxOffset = self.scrollView.contentSize.height + keyboardInset - viewportHeight
-            if let target = profileEditFocusOffset(offset: self.scrollView.contentOffset.y, fieldMinY: frame.minY, fieldMaxY: frame.maxY, viewportHeight: viewportHeight, topInset: self.navigationHeight, keyboardHeight: keyboardInset, margin: 16.0, maxOffset: maxOffset) {
+            let frame = field.convert(field.bounds, to: self.pageScroller.contentView)
+            let viewportHeight = self.pageScroller.bounds.height
+            let maxOffset = self.pageScroller.contentHeight + keyboardInset - viewportHeight
+            if let target = profileEditFocusOffset(offset: self.pageScroller.offset, fieldMinY: frame.minY, fieldMaxY: frame.maxY, viewportHeight: viewportHeight, topInset: self.navigationHeight, keyboardHeight: keyboardInset, margin: 16.0, maxOffset: maxOffset) {
                 self.setEditOffset(target, transition: transition)
             }
         }
@@ -3199,17 +3578,17 @@ final class ProfileScreenComponent: Component {
         /// Moves the edit page to `offset` with `transition` (the keyboard's, or the field's focus). The soft edge,
         /// fixed to the screen's top, moves with the page's bounds so it stays there.
         private func setEditOffset(_ offset: CGFloat, transition: ComponentTransition) {
-            let previousOffset = self.scrollView.contentOffset.y
+            let previousOffset = self.pageScroller.offset
             guard abs(previousOffset - offset) > 0.5 else {
                 return
             }
             self.isUpdating = true
-            self.scrollView.contentOffset = CGPoint(x: 0.0, y: offset)
+            self.pageScroller.setOffset(offset, notifies: false)
             self.isUpdating = false
             self.applyHeaderMotion()
             if !transition.animation.isImmediate {
                 // Additive, so it adds to edit mode's switch slide still running (`animateEditSwitchScroll`).
-                transition.animateBoundsOrigin(view: self.scrollView, from: CGPoint(x: 0.0, y: previousOffset - offset), to: CGPoint(), additive: true)
+                transition.animateBoundsOrigin(view: self.pageScroller.contentView, from: CGPoint(x: 0.0, y: previousOffset - offset), to: CGPoint(), additive: true)
                 transition.animatePosition(view: self.pocketView, from: CGPoint(x: 0.0, y: previousOffset - offset), to: CGPoint(), additive: true)
             }
         }
@@ -3222,8 +3601,8 @@ final class ProfileScreenComponent: Component {
             if self.isPhotoExpanded || abs(self.motion.value(.expand)) > 0.0005 {
                 self.collapsePhoto(animated: false)
             }
-            self.endHeldMotion()
-            self.scrollView.setContentOffset(CGPoint(), animated: false)
+            self.pageScroller.haltMotion()
+            self.pageScroller.setOffset(0.0)
             self.avatarUpload = (image, mode, nil)
             self.state?.updated(transition: mode == .custom ? ComponentTransition(animation: .curve(duration: 0.2, curve: .easeInOut)) : .immediate)
         }
@@ -3239,7 +3618,7 @@ final class ProfileScreenComponent: Component {
                 if self.isPhotoExpanded || abs(self.motion.value(.expand)) > 0.0005 {
                     self.collapsePhoto(animated: false)
                 }
-                self.scrollView.setContentOffset(CGPoint(), animated: false)
+                self.pageScroller.setOffset(0.0)
                 self.state?.updated(transition: .immediate)
             }
         }
@@ -3282,6 +3661,11 @@ final class ProfileScreenComponent: Component {
                 island.isHidden = !self.isFadingOut(island)
             } else {
                 self.musicIslandView?.isHidden = false
+            }
+            if isEditing, let balancePill = self.balancePillView {
+                balancePill.isHidden = !self.isFadingOut(balancePill)
+            } else {
+                self.balancePillView?.isHidden = false
             }
             self.personalChannelCardView?.isHidden = isEditing
         }
@@ -3354,7 +3738,7 @@ final class ProfileScreenComponent: Component {
         private func removeEditViews() {
             let views = self.editViews
             for view in views {
-                self.cardResampleMinY[ObjectIdentifier(view)] = nil
+                self.cardResample.forget(ObjectIdentifier(view))
                 view.removeFromSuperview()
             }
             self.editFieldsView = nil
@@ -3801,10 +4185,10 @@ final class ProfileScreenComponent: Component {
                 UIView.transition(with: view, duration: duration, options: [.transitionCrossDissolve], animations: {
                 }, completion: nil)
             }
-            for subview in self.subviews where subview !== self.scrollView {
+            for subview in self.subviews where subview !== self.pageScroller {
                 dissolve(subview)
             }
-            for subview in self.scrollView.subviews where subview !== self.pageContentView {
+            for subview in self.pageScroller.contentView.subviews where subview !== self.pageContentView {
                 dissolve(subview)
             }
             // The page's content one view at a time, as dissolving it whole would take the glass in. A view still shown
@@ -3859,9 +4243,9 @@ final class ProfileScreenComponent: Component {
         /// dissolves where it is, so a jump of the scroll would move their old images at once).
         private func animateEditSwitchScroll(from previousOffset: CGFloat, pocketAlpha previousPocketAlpha: CGFloat) {
             let duration = View.editSwitchDuration
-            let delta = previousOffset - self.scrollView.bounds.minY
+            let delta = previousOffset - self.pageScroller.offset
             if abs(delta) > 0.5 {
-                self.scrollView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: delta)), to: NSValue(cgPoint: CGPoint()), keyPath: "bounds.origin", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
+                self.pageScroller.contentView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: delta)), to: NSValue(cgPoint: CGPoint()), keyPath: "bounds.origin", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
                 self.pocketView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: delta)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
             }
             if abs(previousPocketAlpha - self.pocketView.alpha) > 0.001 {
@@ -3875,6 +4259,9 @@ final class ProfileScreenComponent: Component {
             var views: [UIView] = [self.buttonsView, self.paneHostNode.view]
             if let island = self.musicIslandView {
                 views.append(island)
+            }
+            if let balancePill = self.balancePillView {
+                views.append(balancePill)
             }
             if let paneContainer = self.paneContainer {
                 views.append(paneContainer.view)
@@ -4044,133 +4431,110 @@ final class ProfileScreenComponent: Component {
         }
 
         /// Everything below the name moves by `shift` (the expanded photo's, slice 2b): the content host's bounds origin.
-        private func applyContentShift(_ shift: CGFloat) {
+        private func applyContentShift(_ shift: CGFloat, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
             let minY = -shift
-            if self.pageContentView.bounds.minY != minY {
-                self.pageContentView.bounds.origin.y = minY
+            if writer.isApplying {
+                if self.pageContentView.bounds.minY != minY {
+                    self.pageContentView.bounds.origin.y = minY
+                }
+            } else {
+                writer.boundsOriginY(self.pageContentView, minY)
             }
         }
 
-        // MARK: - The pull (slice 2b)
+        // MARK: - The pull (slice 2b), on the page's engine (render-server motion, plan 2)
 
-        /// Where the pull may run: not while the expansion has the header, nor while a search owns the screen.
+        /// Where the pull may run, and where a release snaps: not while the expansion has the header, nor in edit mode,
+        /// nor while a search or a tab's navigation content owns the screen.
         private var isPullAllowed: Bool {
             return !self.isLentToExpansion && !self.isEditing && self.headerView.restGeometry != nil && !(self.controller?.search.isActive ?? false) && !self.isShowingPaneNavigationContent
         }
 
-        /// The page's own pan, after UIKit's handling of it: the pull holds the page's offset for the whole drag
-        /// (`ProfilePull`), scroll and stretch alike, so passing the top never jumps (Review Focus 1).
-        @objc private func pagePanGesture(_ recognizer: UIPanGestureRecognizer) {
-            let translation = recognizer.translation(in: self).y
-            switch recognizer.state {
-            case .began:
-                // Usually begun already by `scrollViewWillBeginDragging`, before UIKit's handler first moved the page;
-                // otherwise UIKit has moved it already, and the pull counts from here.
-                if self.pull == nil {
-                    self.beginPull(translationBase: translation)
+        /// The pull as the engine's drag mapping: the live pull's offset for a proposed offset, and its inverse (a drag
+        /// that begins on a stretch or an end overscroll starts from it).
+        private func pullDragMapping() -> ScrollDragMapping {
+            return ScrollDragMapping(map: { [weak self] raw in
+                guard let self, let pull = self.pull else {
+                    return raw
                 }
-                self.pullMoved(translation: translation)
-            case .changed:
-                // A drag that began where the pull could not run (during the chat's expansion) is adopted as soon as it
-                // can: on the expanded photo it pins the page back to the top, as a drag begun there does.
-                if self.pull == nil {
-                    self.beginPull(translationBase: translation)
+                return pull.offset(forRaw: raw, isExpanded: self.isPhotoExpanded)
+            }, inverse: { [weak self] offset in
+                guard let self, let pull = self.pull else {
+                    return offset
                 }
-                self.pullMoved(translation: translation)
-            case .ended, .cancelled, .failed:
-                // A scroll released below the hidden stop settles from here, once the pull has let go
-                // (`scrollViewWillEndDragging` decided where).
-                let settle = self.pendingSettle
-                self.pendingSettle = nil
-                guard var pull = self.pull else {
-                    if let settle {
-                        self.settle(to: settle.target, velocity: settle.velocity)
+                return pull.raw(forOffset: offset)
+            })
+        }
+
+        /// Without the pull the page scrolls as the `UIScrollView` with `bounces = false` did: clamped to its edges.
+        private func clampedDragMapping() -> ScrollDragMapping {
+            return ScrollDragMapping(map: { [weak self] raw in
+                guard let self else {
+                    return raw
+                }
+                return min(max(raw, 0.0), self.pageScroller.maxOffset)
+            }, inverse: { offset in
+                return offset
+            })
+        }
+
+        /// A sideways drag that starts on the expanded photo pages through the photos; the page's pan does not begin.
+        private func beginsPhotoPan(_ pan: UIPanGestureRecognizer) -> Bool {
+            guard self.isPhotoExpanded, !self.photoView.isHidden, self.photoView.width > 0.0 else {
+                return false
+            }
+            let location = pan.location(in: self.photoView)
+            guard CGRect(origin: CGPoint(), size: CGSize(width: self.photoView.width, height: self.photoView.width)).contains(location) else {
+                return false
+            }
+            return profilePhotoGesture(velocity: pan.velocity(in: self), isPhotoShown: true) == .pager
+        }
+
+        /// Today's: a page drag cancels the long presses under it (the tabs' previews too), and the pull begins.
+        private func pageWillBeginDragging() {
+            if self.headerBake.isBaked {
+                // A finger owns the page from here: the header applies per drag frame.
+                self.endHeaderBake()
+            }
+            func cancelContextGestures(view: UIView) {
+                if let gestureRecognizers = view.gestureRecognizers {
+                    for gesture in gestureRecognizers {
+                        if let gesture = gesture as? ContextGesture {
+                            gesture.cancel()
+                        }
                     }
-                    return
                 }
+                for subview in view.subviews {
+                    cancelContextGestures(view: subview)
+                }
+            }
+            cancelContextGestures(view: self.pageScroller)
+            self.paneContainer?.currentPane?.node.cancelPreviewGestures()
+            self.didDragSinceTouchDown = true
+            self.handsOffAtMotionEnd = false
+            self.awaitsLatePostsPin = false
+            if self.isPullAllowed {
+                let offset = self.pageScroller.offset
+                // A pull may start on a stretch or an end overscroll still returning: it starts from where the page is. A
+                // page with tabs ends at their pin and does not rubber-band there (today's profile turns its bounce off).
+                let startOffset = self.isPhotoExpanded ? min(offset, 0.0) : offset
+                self.pullHapticPrepared = false
+                self.pull = ProfilePull(startOffset: startOffset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: self.pinnedOffset() == nil)
+                self.lastPullRaw = self.pull?.raw(forOffset: startOffset) ?? startOffset
+                self.pageScroller.dragMapping = self.pullDragMapping()
+            } else {
                 self.pull = nil
-                let offset = self.scrollView.contentOffset.y
-                let end = pull.end(translation: translation - self.pullTranslationBase, velocity: recognizer.velocity(in: self).y, offset: offset, isExpanded: self.isPhotoExpanded)
-                self.applyPhotoToggle(end.toggle)
-                if let settle {
-                    self.settle(to: settle.target, velocity: settle.velocity)
-                    return
-                }
-                if self.scrollView.heldOffsetY == nil {
-                    // A scroll: released to UIKit's deceleration in `scrollViewWillEndDragging`.
-                    return
-                }
-                if offset < 0.0 && end.releasesStretch {
-                    self.heldMotion = .stretch
-                    self.motion.set(.stretch, -offset)
-                    self.motion.animate(.stretch, to: 0.0, .smooth(0.42), completion: { [weak self] in
-                        guard let self, self.pull == nil else {
-                            return
-                        }
-                        self.scrollView.heldOffsetY = nil
-                    })
-                } else if offset > self.pullMaxOffset + 0.5 {
-                    // Past the end: back to it on the stretch's spring.
-                    self.motion.set(.stretch, 0.0)
-                    self.motion.set(.overscroll, offset - self.pullMaxOffset)
-                    self.heldMotion = .overscroll
-                    self.motion.animate(.overscroll, to: 0.0, .smooth(0.42), completion: { [weak self] in
-                        guard let self, self.pull == nil else {
-                            return
-                        }
-                        self.heldMotion = .stretch
-                        self.scrollView.heldOffsetY = nil
-                    })
-                } else {
-                    self.motion.set(.stretch, 0.0)
-                    self.scrollView.heldOffsetY = nil
-                }
-            default:
-                break
+                self.pageScroller.dragMapping = self.clampedDragMapping()
             }
         }
 
-        /// A drag begins: the pull takes the page's offset from before UIKit's first move (UIKit's handler calls
-        /// `scrollViewWillBeginDragging`, then moves the page, then the page's own pan target runs), and holds it from
-        /// now. The expanded photo holds the page at its top until the drag closes it; the first move of a drag begun on it
-        /// must not count as a scroll that is not the pull.
-        private func beginPull(translationBase: CGFloat = 0.0) {
-            guard self.isPullAllowed else {
-                self.pull = nil
+        /// One drag frame of the pull: its toggles, from the proposed offset the engine mapped.
+        private func pullDragged() {
+            guard var pull = self.pull, let raw = self.pageScroller.proposedDragOffset else {
                 return
             }
-            // A touch on a stretch, an end overscroll or a settle still running catches it where it is.
-            let offset = self.scrollView.contentOffset.y
-            let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
-            if self.motion.isRunning(.stretch) {
-                self.motion.set(.stretch, max(0.0, -offset))
-            }
-            if self.motion.isRunning(.overscroll) {
-                self.motion.set(.overscroll, 0.0)
-            }
-            if self.motion.isRunning(.scroll) {
-                self.motion.set(.scroll, offset)
-            }
-            self.heldMotion = .stretch
-            self.pendingSettle = nil
-            self.settleIsCaught = false
-            self.pullMaxOffset = maxOffset
-            // A drag adopted on the expanded photo counts from the top, where the photo holds the page. A page with tabs
-            // ends at their pin and does not rubber-band there (today's profile turns its bounce off with tabs).
-            let startOffset = self.isPhotoExpanded ? min(offset, 0.0) : offset
-            self.pullHapticPrepared = false
-            self.pull = ProfilePull(startOffset: startOffset, maxOffset: maxOffset, rubberBandsAtEnd: self.pinnedOffset() == nil)
-            // From `scrollViewWillBeginDragging` UIKit moves the page by the whole translation, recognition's slop
-            // included: the pull mirrors it (base 0). An adopted drag counts from its current translation.
-            self.pullTranslationBase = translationBase
-            self.scrollView.heldOffsetY = offset
-        }
-
-        private func pullMoved(translation: CGFloat) {
-            guard var pull = self.pull else {
-                return
-            }
-            let step = pull.move(translation: translation - self.pullTranslationBase, isExpanded: self.isPhotoExpanded)
+            self.lastPullRaw = raw
+            let step = pull.move(raw: raw, isExpanded: self.isPhotoExpanded)
             self.pull = pull
             if !self.pullHapticPrepared && step.offset <= 0.5 {
                 // The impacts land with the toggle, not a beat after it (F §4.4): prepared once the drag reaches the top,
@@ -4178,8 +4542,6 @@ final class ProfileScreenComponent: Component {
                 self.pullHapticPrepared = true
                 self.preparedHaptic(expand: !self.isPhotoExpanded).prepare()
             }
-            self.motion.set(.stretch, max(0.0, -step.offset))
-            self.scrollView.heldOffsetY = step.offset
             self.applyPhotoToggle(step.toggle)
         }
 
@@ -4194,85 +4556,57 @@ final class ProfileScreenComponent: Component {
             }
         }
 
-        /// The clock moved: a stretch's or an end overscroll's return, or a release's settle, holds the page at its value,
-        /// and the header follows the pose.
-        private func motionFrame() {
-            let offsetBefore = self.scrollView.contentOffset.y
-            if self.pull == nil, self.scrollView.heldOffsetY != nil {
-                switch self.heldMotion {
-                case .stretch:
-                    self.scrollView.heldOffsetY = -self.motion.value(.stretch)
-                case .overscroll:
-                    self.scrollView.heldOffsetY = self.pullMaxOffset + self.motion.value(.overscroll)
-                case .settle:
-                    let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
-                    self.scrollView.heldOffsetY = profileSettleOffset(self.motion.value(.scroll), maxOffset: maxOffset)
-                }
+        /// The release (`profilePageRelease`, decided on the photo's state before the pull's last toggle, as today's
+        /// `scrollViewWillEndDragging` ran before the pan's end): the pull's fling may toggle the photo, a stretch or
+        /// an end overscroll returns from rest on `smooth(0.42)`, a settle springs from the release on `smooth(0.45)`,
+        /// a snap above the hidden stop decelerates onto its target keeping the release velocity.
+        private func pageRelease(_ state: ScrollReleaseState) -> ScrollRelease {
+            let wasPulling = self.pull != nil
+            let release = profilePageRelease(offset: state.offset, velocity: state.velocity, projectedRest: state.projectedRest, maxOffset: self.pageScroller.maxOffset, isHeld: wasPulling, isPhotoExpanded: self.isPhotoExpanded, snaps: self.isPullAllowed, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), scrollsPastEnd: self.paneScrollLink?.sharesDrag == true)
+            if var pull = self.pull {
+                let end = pull.end(raw: self.lastPullRaw, dragVelocity: state.dragVelocity, offset: state.offset, isExpanded: self.isPhotoExpanded)
+                self.pull = nil
+                self.applyPhotoToggle(end.toggle)
             }
-            if self.scrollView.contentOffset.y == offsetBefore {
-                self.applyHeaderMotion()
+            self.pull = nil
+            switch release {
+            case .free:
+                self.handsOffAtMotionEnd = true
+                return .automatic
+            case .stop:
+                return .stop
+            case .returnToTop:
+                return .motion(.spring(target: 0.0, spring: ScrollSpring(duration: 0.42, bounce: 0.0), velocity: 0.0))
+            case let .returnToEnd(maxOffset):
+                return .motion(.spring(target: maxOffset, spring: ScrollSpring(duration: 0.42, bounce: 0.0), velocity: 0.0))
+            case let .settle(target):
+                return .motion(.spring(target: target, spring: ScrollSpring(duration: 0.45, bounce: 0.0), velocity: state.velocity))
+            case let .decelerate(target):
+                self.handsOffAtMotionEnd = true
+                return .motion(.decelerationTo(target: target, velocity: state.velocity, fallback: ScrollSpring(duration: 0.45, bounce: 0.0)))
             }
         }
 
-        /// A release settles the page at rest or hidden (F §3.7): `smooth(0.45)` from the release's velocity, so a slow
-        /// release starts slowly and the header's morph shows. The page is held at the clock's value until it lands; a new
-        /// drag or a programmatic scroll takes it where it is.
-        private func settle(to target: CGFloat, velocity: CGFloat) {
-            let offset = self.scrollView.contentOffset.y
-            self.heldMotion = .settle
-            self.scrollView.heldOffsetY = offset
-            self.motion.set(.scroll, offset)
-            self.motion.animate(.scroll, to: target, .smooth(0.45), velocity: velocity, completion: { [weak self] in
-                guard let self, self.pull == nil, self.heldMotion == .settle else {
-                    return
-                }
-                self.heldMotion = .stretch
-                self.scrollView.heldOffsetY = nil
-            })
+        private func pageDidEndDragging() {
+            // A release that launches no flight (a slow lift) while the photo's spring runs: bake it from here.
+            if self.pageFlight == nil, self.motion.isRunning(.expand) {
+                self.photoMotionChanged()
+            }
         }
 
-        /// A programmatic scroll takes the page from a release's motion still holding it (a settle, a stretch's or an end
-        /// overscroll's return), which would otherwise keep it where that motion is.
-        private func endHeldMotion() {
-            guard self.pull == nil, self.scrollView.heldOffsetY != nil else {
+        private func pageTouchDown() {
+            self.didDragSinceTouchDown = false
+        }
+
+        /// A touch that stopped the page's motion lifted without a drag: the page settles again from where it stands, so
+        /// it never rests half-collapsed (today's `resumeCaughtSettle`).
+        private func pageTouchUp() {
+            guard !self.didDragSinceTouchDown, self.pull == nil, !self.pageScroller.isDragging, !self.pageScroller.isMoving, self.isPullAllowed, self.snapshot?.isMediaOnly != true else {
                 return
             }
-            self.motion.set(.stretch, 0.0)
-            self.motion.set(.overscroll, 0.0)
-            self.motion.set(.scroll, 0.0)
-            self.heldMotion = .stretch
-            self.settleIsCaught = false
-            self.scrollView.heldOffsetY = nil
-        }
-
-        /// The page's settle is moving it visibly: its last half point, which looks at rest, lets touches through to the
-        /// page's content (a tap right after the page stops is not swallowed) and lands on its own.
-        private var isSettlingVisibly: Bool {
-            return self.pull == nil && self.heldMotion == .settle && self.motion.isRunning(.scroll) && abs(self.motion.target(.scroll) - self.scrollView.contentOffset.y) > 0.5
-        }
-
-        /// A touch on the page stops its settle where it is; the page stays held there while the touch lasts.
-        private func catchSettle() {
-            guard self.isSettlingVisibly else {
-                return
-            }
-            self.motion.set(.scroll, self.scrollView.contentOffset.y)
-            self.settleIsCaught = true
-        }
-
-        /// The touch that stopped a settle lifted without a drag: the page settles again from where it stands, so it never
-        /// rests half-collapsed.
-        private func resumeCaughtSettle() {
-            guard self.settleIsCaught, self.pull == nil else {
-                return
-            }
-            self.settleIsCaught = false
-            let offset = self.scrollView.contentOffset.y
-            let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
-            if case let .settle(target) = profileScrollSnap(offset: offset, velocity: 0.0, proposedTarget: offset, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), maxOffset: maxOffset) {
-                self.settle(to: target, velocity: 0.0)
-            } else {
-                self.endHeldMotion()
+            let offset = self.pageScroller.offset
+            if case let .settle(target) = profileScrollSnap(offset: offset, velocity: 0.0, proposedTarget: offset, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), maxOffset: self.pageScroller.maxOffset), abs(target - offset) > 0.5 {
+                self.pageScroller.play(.spring(target: target, spring: ScrollSpring(duration: 0.45, bounce: 0.0), velocity: 0.0))
             }
         }
 
@@ -4310,7 +4644,7 @@ final class ProfileScreenComponent: Component {
         /// The photo opens (F §3.5): `spring(0.38, 0.3)` from wherever the expansion is, with a rigid tap (F §4.4).
         func expandPhoto() {
             // Never from a scrolled page: the photo would open over a page left scrolled under it (final review I1).
-            guard !self.isPhotoExpanded, self.hasPhoto, self.photoFits, self.scrollView.contentOffset.y <= 0.5, !self.isLentToExpansion, !(self.controller?.search.isActive ?? false), self.snapshot?.isMediaOnly != true else {
+            guard !self.isPhotoExpanded, self.hasPhoto, self.photoFits, self.pageScroller.offset <= 0.5, !self.isLentToExpansion, !(self.controller?.search.isActive ?? false), self.snapshot?.isMediaOnly != true else {
                 return
             }
             self.isPhotoExpanded = true
@@ -4319,6 +4653,7 @@ final class ProfileScreenComponent: Component {
                 self.photoView.listContainer?.selectFirstItem()
             }
             self.motion.animate(.expand, to: 1.0, .spring(0.38, bounce: 0.3))
+            self.photoMotionChanged()
             self.preparedHaptic(expand: true).impactOccurred(intensity: 0.9)
             self.preparedHaptic(expand: false).prepare()
             self.photoView.listContainer?.view.isUserInteractionEnabled = true
@@ -4342,9 +4677,11 @@ final class ProfileScreenComponent: Component {
                 self.motion.animate(.expand, to: 0.0, .spring(0.42, bounce: 0.3), completion: { [weak self] in
                     self?.photoCollapsed()
                 })
+                self.photoMotionChanged()
                 self.preparedHaptic(expand: false).impactOccurred(intensity: 0.6)
             } else {
                 self.motion.set(.expand, 0.0)
+                self.photoMotionChanged()
                 self.photoCollapsed()
                 if pass {
                     self.applyHeaderMotion()
@@ -4618,8 +4955,128 @@ final class ProfileScreenComponent: Component {
             if self.snapshot?.isMediaOnly == true {
                 return
             }
-            self.endHeldMotion()
-            self.scrollView.setContentOffset(CGPoint(), animated: true)
+            self.pageScroller.haltMotion()
+            self.pageScroller.scroll(to: 0.0)
+        }
+
+        /// A tab change or a swipe between tabs. Crossing the chat tabs with the tabs pinned changes the reveal and, on a
+        /// coloured profile, the look (`profileTabChangeSwitchesLook`): the pin's switch runs, over 0.3 s. A swipe drives
+        /// the reveal at once; one that settles back on its tab eases it back.
+        private func chatTabMayHaveChanged() {
+            if self.syncChatTab() {
+                return
+            }
+            let reveal = self.currentChatWallpaperReveal()
+            if abs(reveal - self.chatRevealLatch.applied) > 0.001 {
+                self.applyChatWallpaperReveal(reveal, transition: self.chatRevealTransition(to: reveal))
+            }
+        }
+
+        /// How the reveal moves to `reveal` outside the look switch (`ProfileChatRevealLatch.motion`): a swipe under way
+        /// follows the finger at once; any other change (a swipe let go on its own tab, the wallpaper arriving under a
+        /// pinned chat tab) eases over the switch's duration once the screen has appeared.
+        private func chatRevealTransition(to reveal: CGFloat) -> ComponentTransition {
+            let isSwiping = self.paneContainer?.tabSwipe != nil
+            switch self.chatRevealLatch.motion(computed: reveal, isSwiping: isSwiping) {
+            case .ease where self.controller?.didAppear ?? false:
+                return ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut))
+            default:
+                return .immediate
+            }
+        }
+
+        /// Notes a change of the open tab across the chat tabs; returns whether it runs the look switch (dispatched: this
+        /// can run inside the page's update). Unpinned, nothing on screen changes, and the shown tab follows at once.
+        @discardableResult
+        private func syncChatTab() -> Bool {
+            let isChat = self.isOnChatTab
+            guard isChat != self.appliedPaneIsChat else {
+                return false
+            }
+            let wasChat = self.appliedPaneIsChat
+            self.appliedPaneIsChat = isChat
+            let look = self.snapshot?.look ?? .standard
+            let revealChanges = profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: wasChat, swipeFraction: 0.0, swipeNeighbourIsChat: false) != profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: isChat, swipeFraction: 0.0, swipeNeighbourIsChat: false)
+            guard revealChanges || profileTabChangeSwitchesLook(look: look, tabsPinned: self.areTabsPinned, fromChatTab: wasChat, toChatTab: isChat) else {
+                self.shownPaneIsChat = isChat
+                return false
+            }
+            let animated = self.controller?.didAppear ?? false
+            let generation = self.chatRevealLatch.beginSwitch()
+            Queue.mainQueue().justDispatch { [weak self] in
+                // A newer change stands this one down (it runs its own switch).
+                guard let self, self.chatRevealLatch.endSwitch(generation) else {
+                    return
+                }
+                self.shownPaneIsChat = isChat
+                self.runLookSwitch(animated: animated, animatesLayout: true, appliesContentAlpha: false)
+            }
+            return true
+        }
+
+        /// The open tab is a chat tab (Saved, Polls).
+        private var isOnChatTab: Bool {
+            return self.paneContainer?.currentPaneKey?.isChat == true
+        }
+
+        /// How far the backdrop fades to reveal the chat tabs' wallpaper now: the pin, the open tab and a swipe under way.
+        private func currentChatWallpaperReveal() -> CGFloat {
+            let computed: CGFloat
+            if self.chatWallpaper != nil, let paneContainer = self.paneContainer {
+                let swipe = paneContainer.tabSwipe
+                computed = profileChatWallpaperReveal(tabsPinned: self.areTabsPinned, onChatTab: self.shownPaneIsChat, swipeFraction: swipe?.fraction ?? 0.0, swipeNeighbourIsChat: swipe?.neighbour.isChat ?? false)
+            } else {
+                computed = 0.0
+            }
+            // Between a tab change (a swipe let go) or the pin and their dispatched switch, the reveal on screen stays: the
+            // swipe's fraction is already gone, and the switch animates on from where it left off.
+            return self.chatRevealLatch.reveal(computed: computed)
+        }
+
+        /// The reveal applied: the backdrop's alpha, the pocket's colour giving way to the wallpaper's edge, the islands'
+        /// masks, the status bar. At 0 the page is as it was before the chat tabs' wallpaper.
+        private func applyChatWallpaperReveal(_ reveal: CGFloat, transition: ComponentTransition) {
+            self.chatRevealLatch.apply(reveal)
+            transition.setAlpha(view: self.backdropView, alpha: 1.0 - reveal)
+            if let pocketContent = self.pocketContent {
+                self.pocketView.update(content: pocketContent.color, blur: true, alpha: 0.85 * (1.0 - reveal), rect: pocketContent.rect, edge: .top, edgeSize: 72.0, transition: transition)
+                if let chatWallpaper = self.chatWallpaper, let edge = self.chatWallpaperEdge {
+                    edge.frame = CGRect(origin: CGPoint(), size: pocketContent.rect.size)
+                    edge.update(rect: pocketContent.rect, edge: WallpaperEdgeEffectEdge(edge: .top, size: 72.0), alpha: chatWallpaper.edgeEffectAlpha, blur: true, containerSize: self.pageLayoutSize ?? self.bounds.size, transition: transition.containedViewLayoutTransition)
+                    transition.setAlpha(view: edge.view, alpha: reveal)
+                }
+            }
+            self.paneContainer?.updateIslandMaskColor(self.islandMaskBaseColor.map { $0.withMultipliedAlpha(1.0 - reveal) }, transition: transition.containedViewLayoutTransition)
+            self.updateStatusBarStyle()
+        }
+
+        /// The chat tabs' wallpaper, made by the first chat pane and laid out over the screen under the backdrop.
+        private func ensureChatWallpaper() -> ProfileChatWallpaper? {
+            if let chatWallpaper = self.chatWallpaper {
+                return chatWallpaper
+            }
+            guard let component = self.component else {
+                return nil
+            }
+            let chatWallpaper = ProfileChatWallpaper(context: component.context, peerId: component.peerId)
+            self.insertSubview(chatWallpaper.view, belowSubview: self.backdropView)
+            if let edge = chatWallpaper.node.makeEdgeEffectNode() {
+                edge.isUserInteractionEnabled = false
+                edge.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                edge.alpha = 0.0
+                self.pocketView.addSubview(edge.view)
+                self.chatWallpaperEdge = edge
+            }
+            // Over a chat tab's wallpaper the status bar follows the wallpaper, as the chat screen's does.
+            chatWallpaper.node.contentStatsUpdated = { [weak self] in
+                self?.updateStatusBarStyle()
+            }
+            if let size = self.pageLayoutSize ?? (self.bounds.isEmpty ? nil : self.bounds.size) {
+                chatWallpaper.view.frame = CGRect(origin: CGPoint(), size: size)
+                chatWallpaper.update(size: size, transition: .immediate)
+            }
+            self.chatWallpaper = chatWallpaper
+            return chatWallpaper
         }
 
         private func ensurePaneContainer(component: ProfileScreenComponent, controller: ProfileScreen) -> PeerInfoPaneContainerNode {
@@ -4648,6 +5105,15 @@ final class ProfileScreenComponent: Component {
             paneContainer.parentController = controller
             paneContainer.chatControllerInteraction = controller.actionEnvironment.interaction
             controller.actionEnvironment.paneContainer = paneContainer
+            // The tabs scroll their own rows into view for VoiceOver and pin the page (`ensurePaneRectVisible`).
+            self.pageScroller.accessibilityPaneView = paneContainer.view
+            self.pageScroller.onAccessibilityFocusInPanes = { [weak self] rect in
+                // `ensurePaneRectVisible`'s rule, for every pane (most have no such hook of their own).
+                guard let self else {
+                    return
+                }
+                self.pinForPaneFocus(rectInView: self.pageScroller.convert(rect, to: self))
+            }
             // A coloured profile's colour reaches every tab but the chat panes (the user's decision of 2026-11-12): they
             // are created on the colours' signal and laid out in them; the chat panes keep the theme's own.
             paneContainer.drawsBackground = false
@@ -4660,6 +5126,10 @@ final class ProfileScreenComponent: Component {
                     return nil
                 }
                 return controller.coloredPaneUpdatedPresentationData
+            }
+            // The chat tabs show the profile chat's wallpaper, which the profile owns (`ProfileChatWallpaper`).
+            paneContainer.chatExternalWallpaper = { [weak self] in
+                return self?.ensureChatWallpaper()?.external
             }
             paneContainer.presentationDataForPane = { [weak self] key, presentationData in
                 guard !profilePaneUsesProfileColor(key), let component = self?.component else {
@@ -4686,18 +5156,19 @@ final class ProfileScreenComponent: Component {
                     self.state?.updated(transition: .immediate)
                 }
                 if expand, let pinnedOffset = self.pinnedOffset() {
-                    self.endHeldMotion()
-                    self.scrollView.setContentOffset(CGPoint(x: 0.0, y: pinnedOffset), animated: true)
+                    self.pageScroller.haltMotion()
+                    self.pageScroller.scroll(to: pinnedOffset)
                 }
+                self.chatTabMayHaveChanged()
             }
             paneContainer.requestExpandTabs = { [weak self] in
                 guard let self, let pinnedOffset = self.pinnedOffset() else {
                     return false
                 }
                 self.collapsePhoto(animated: false)
-                if self.scrollView.contentOffset.y < pinnedOffset - CGFloat.ulpOfOne {
-                    self.endHeldMotion()
-                    self.scrollView.setContentOffset(CGPoint(x: 0.0, y: pinnedOffset), animated: true)
+                if self.pageScroller.offset < pinnedOffset - CGFloat.ulpOfOne {
+                    self.pageScroller.haltMotion()
+                    self.pageScroller.scroll(to: pinnedOffset)
                     return true
                 }
                 return false
@@ -4717,13 +5188,10 @@ final class ProfileScreenComponent: Component {
             }
             paneContainer.ensurePaneRectVisible = { [weak self] sourceView, rect in
                 // Today's: a tab's rect off the screen (VoiceOver focus) pins the tabs, without animation.
-                guard let self, let pinnedOffset = self.pinnedOffset() else {
+                guard let self else {
                     return
                 }
-                if profilePaneRectNeedsPinning(rectInScreen: sourceView.convert(rect, to: self), viewBounds: self.bounds), self.scrollView.contentOffset.y < pinnedOffset - CGFloat.ulpOfOne {
-                    self.endHeldMotion()
-                    self.scrollView.setContentOffset(CGPoint(x: 0.0, y: pinnedOffset), animated: false)
-                }
+                self.pinForPaneFocus(rectInView: sourceView.convert(rect, to: self))
             }
             self.paneStatusDisposable = (paneContainer.currentPaneStatus
             |> deliverOnMainQueue).startStrict(next: { [weak self] status in
@@ -4740,7 +5208,7 @@ final class ProfileScreenComponent: Component {
                 // The collapsed title shows it once the tabs pin (slice 2a).
                 let panes = self.component?.data?.availablePanes ?? []
                 self.headerView.updatePaneStatus(status.0, previousIndex: previousKey.flatMap { panes.firstIndex(of: $0) }, currentIndex: status.0?.key.flatMap { panes.firstIndex(of: $0) })
-                self.applyHeaderMotion()
+                self.headerInputsChanged()
             })
             self.paneHostNode.displayFastScrollingTooltip = { [weak controller] in
                 controller?.paneMenus.displayFastScrollingTooltip()
@@ -4854,8 +5322,8 @@ final class ProfileScreenComponent: Component {
             // selected or a tab reorders.
             // A media-only page never scrolls: its tabs stay locked at the top (today's, PIS:1399; slice 7a).
             let isScrollEnabled = self.appliedNavigationContentNode == nil && !controller.selection.holdsTabs && !(self.snapshot?.isMediaOnly ?? false)
-            if self.scrollView.isScrollEnabled != isScrollEnabled {
-                self.scrollView.isScrollEnabled = isScrollEnabled
+            if self.pageScroller.isScrollEnabled != isScrollEnabled {
+                self.pageScroller.isScrollEnabled = isScrollEnabled
             }
             return navigationHeight
         }
@@ -4934,7 +5402,8 @@ final class ProfileScreenComponent: Component {
                 if let paneContainer = self.paneContainer, result.isDescendant(of: paneContainer.headerContainer) {
                     return result
                 }
-                return self.scrollView
+                // The page's own host (where its pan sits), so the drag under the collapsed header scrolls the page.
+                return self.pageScroller.contentView
             }
             return result
         }
@@ -4953,9 +5422,9 @@ final class ProfileScreenComponent: Component {
                 return
             }
             self.collapsePhoto(animated: false)
-            if self.scrollView.contentOffset.y < pinnedOffset - CGFloat.ulpOfOne {
-                self.endHeldMotion()
-                self.scrollView.setContentOffset(CGPoint(x: 0.0, y: pinnedOffset), animated: true)
+            if self.pageScroller.offset < pinnedOffset - CGFloat.ulpOfOne {
+                self.pageScroller.haltMotion()
+                self.pageScroller.scroll(to: pinnedOffset)
             }
         }
 
@@ -4967,49 +5436,62 @@ final class ProfileScreenComponent: Component {
             return paneContainer.view.frame.minY - paneParams.navigationHeight
         }
 
-        /// The tabs pinned or unpinned: a coloured profile animates to the colour-less look or back (0.3 s), on the next
-        /// main-queue turn (this runs inside the layout). Colours animate as properties, never by a cross-fade (the user's
-        /// rule): the backdrop's gradient, the pocket, the bar's glass, the page's and the tabs' backgrounds.
-        private func updateColorlessLook(pinnedFraction: CGFloat) {
-            let isColorless = self.colorlessLatch.update(fraction: pinnedFraction)
-            guard isColorless != self.isTabsPinnedColorless else {
+        /// The tabs pinned or unpinned: the content the bar then covers fades, and a standard profile's page turns plain or
+        /// back (0.3 s), on the next main-queue turn (this runs inside the layout); a coloured profile keeps its look (the
+        /// user, 2026-11-16). Colours animate as properties, never by a cross-fade (the user's rule).
+        private func updatePinnedLook(pinnedFraction: CGFloat) {
+            let isColorless = self.pinnedLatch.update(fraction: pinnedFraction)
+            guard isColorless != self.areTabsPinned else {
                 return
             }
-            self.isTabsPinnedColorless = isColorless
+            self.areTabsPinned = isColorless
             let atOnce = self.switchesLookAtOnce
             // Before the screen has appeared, or from the pin to an initial pane, the switch applies at once: nothing
             // fades on opening.
             let animated = !atOnce && (self.controller?.didAppear ?? false)
+            let generation = self.chatRevealLatch.beginSwitch()
             Queue.mainQueue().justDispatch { [weak self] in
                 guard let self else {
                     return
                 }
-                let switchTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut)) : .immediate
-                // Any profile: the content the bar now covers fades out, so the bar shows nothing through it (the user's
-                // decision of 2026-11-12); back as the tabs unpin.
-                self.applyPinnedContentAlpha(transition: switchTransition)
-                // An animated theme update: every colour on the page animates as a property through the layout's transition
-                // (the look switch's plan: the info card, the section stack, the leading and chat cards, the strip, the
-                // panes' rows). Nothing cross-fades or is snapshotted (the user's rule, 2026-11-14).
-                // Any profile: the page's colour switches too (plain while pinned), as an animated update.
-                self.isSwitchingLook = true
-                self.state?.updated(transition: switchTransition)
-                self.isSwitchingLook = false
+                let _ = self.chatRevealLatch.endSwitch(generation)
+                // A standard profile's page turns plain while pinned (`profilePageIsPlain`), as an animated update; on a
+                // chat tab any profile's does, revealing the chat's wallpaper (`profileShownLook`). Elsewhere a coloured
+                // profile keeps its look: its layout is immediate, as an animated one eased the cards' fills from the
+                // colours they had off the screen while pinned (brighter for 0.3 s as a fling carried into the page).
+                let look = self.snapshot?.look ?? .standard
+                self.runLookSwitch(animated: animated, animatesLayout: profilePinSwitchesLook(look: look, onChatTab: self.shownPaneIsChat), appliesContentAlpha: true)
             }
+        }
+
+        /// The look switch (0.3 s when `animated`): an animated theme update in which every colour on the page animates as
+        /// a property through the layout's transition (the look switch's plan: the info card, the section stack, the
+        /// leading and chat cards, the strip, the panes' rows), and the chat tabs' wallpaper is revealed or covered.
+        /// Nothing cross-fades or is snapshotted (the user's rule, 2026-11-14). `appliesContentAlpha` (the pin): the
+        /// content the bar now covers fades out, so the bar shows nothing through it (the user's decision of 2026-11-12);
+        /// back as the tabs unpin.
+        private func runLookSwitch(animated: Bool, animatesLayout: Bool, appliesContentAlpha: Bool) {
+            let switchTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut)) : .immediate
+            if appliesContentAlpha {
+                self.applyPinnedContentAlpha(transition: switchTransition)
+            }
+            self.isSwitchingLook = true
+            self.state?.updated(transition: animatesLayout ? switchTransition : .immediate)
+            self.isSwitchingLook = false
         }
 
         /// The page's content above the tabs (the buttons' row and the cards): hidden while the tabs are pinned under the
         /// bar, which would show it through its blur. A view whose alpha is already right is left alone, so a layout
         /// during the fade does not cut it.
         private func applyPinnedContentAlpha(transition: ComponentTransition) {
-            let alpha: CGFloat = self.isTabsPinnedColorless ? 0.0 : 1.0
+            let alpha: CGFloat = self.areTabsPinned ? 0.0 : 1.0
             var views: [UIView] = [self.buttonsView, self.infoCardView, self.sectionStackView]
             views.append(contentsOf: Array(self.leadingCardViews.values) as [UIView])
             if let personalChannelCardView = self.personalChannelCardView {
                 views.append(personalChannelCardView)
             }
             for view in views {
-                view.accessibilityElementsHidden = self.isTabsPinnedColorless
+                view.accessibilityElementsHidden = self.areTabsPinned
                 if view.alpha != alpha {
                     transition.setAlpha(view: view, alpha: alpha)
                 }
@@ -5017,21 +5499,22 @@ final class ProfileScreenComponent: Component {
         }
 
         private func updatePaneContainer(transition: ContainedViewLayoutTransition) {
+            self.updatePaneScrollLink()
             guard let paneContainer = self.paneContainer, let paneParams = self.paneParams, let pinnedOffset = self.pinnedOffset() else {
                 // No tabs to pin (none, or hidden while editing): the page is not pinned.
-                self.updateColorlessLook(pinnedFraction: 0.0)
+                self.updatePinnedLook(pinnedFraction: 0.0)
                 return
             }
             // Over the last 32 pt before pinned the inner lists unlock (C §3.3).
             let expansionDistance: CGFloat = 32.0
-            let delta = max(0.0, min(pinnedOffset - self.scrollView.contentOffset.y, expansionDistance))
+            let delta = max(0.0, min(pinnedOffset - self.pageScroller.offset, expansionDistance))
             let expansionFraction = 1.0 - delta / expansionDistance
             self.headerView.panePinnedFraction = expansionFraction
-            self.updateColorlessLook(pinnedFraction: self.isEditing ? 0.0 : expansionFraction)
+            self.updatePinnedLook(pinnedFraction: self.isEditing ? 0.0 : expansionFraction)
             // The strip's glass on a coloured profile: the gradient's colour where the strip is now, as the header's buttons.
             let stripTint: GlassBackgroundView.TintColor?
             if let gradient = self.shownGradient {
-                let stripMidY = paneContainer.view.frame.minY - self.scrollView.contentOffset.y + 24.0
+                let stripMidY = paneContainer.view.frame.minY - self.pageScroller.offset + 24.0
                 stripTint = GlassBackgroundView.TintColor(kind: .custom(style: .default, color: UIColor(gradient.color(atY: stripMidY), alpha: 0.55)))
             } else {
                 stripTint = nil
@@ -5054,7 +5537,7 @@ final class ProfileScreenComponent: Component {
             } else if self.stripTintFade == nil {
                 paneContainer.tabsBackgroundTint = stripTint
             }
-            let visibleHeight = self.scrollView.contentOffset.y + self.scrollView.bounds.height - paneContainer.view.frame.minY
+            let visibleHeight = self.pageScroller.offset + self.pageScroller.bounds.height - paneContainer.view.frame.minY
             // The tabs' rows draw their avatars, thumbnails and icons in the base theme in both looks (no redraw on the
             // switch).
             paneContainer.paneBaseTheme = self.component?.presentationData.theme
@@ -5076,108 +5559,88 @@ final class ProfileScreenComponent: Component {
             }
             var panesMinY: CGFloat?
             if let paneContainer = self.paneContainer, !paneContainer.view.isHidden {
-                panesMinY = paneContainer.view.frame.minY - self.pageContentView.bounds.minY - self.scrollView.contentOffset.y
+                panesMinY = paneContainer.view.frame.minY - self.pageContentView.bounds.minY - self.pageScroller.offset
             }
             let statusBlocks = controller.validLayout?.reservedCornerRects ?? []
-            controller.updateStatusBar(isLight: profileStatusBarIsLight(hasGradient: self.hasGradient, isSearching: controller.search.isActive, panesMinY: panesMinY, statusBlocks: statusBlocks, isOverPhoto: self.isOverPhoto))
+            var isLight = profileStatusBarIsLight(hasGradient: self.hasGradient, isSearching: controller.search.isActive, panesMinY: panesMinY, statusBlocks: statusBlocks, isOverPhoto: self.isOverPhoto)
+            if self.chatRevealLatch.applied >= 0.5, !controller.search.isActive, let contentStats = self.chatWallpaper?.node.contentStats {
+                // Over a chat tab's wallpaper, as the chat screen's (`ChatControllerImpl.updateStatusBarPresentation`).
+                isLight = contentStats.isDark
+            }
+            controller.updateStatusBar(isLight: isLight)
         }
 
-        /// Today's: a page drag cancels the long presses under it (the tabs' previews too), and starts collecting velocity.
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            func cancelContextGestures(view: UIView) {
-                if let gestureRecognizers = view.gestureRecognizers {
-                    for gesture in gestureRecognizers {
-                        if let gesture = gesture as? ContextGesture {
-                            gesture.cancel()
-                        }
-                    }
+        /// Today's: a released glide that ends at the tabs' pin continues in the open tab, with the page's velocity over
+        /// its last frames (`ProfileScrollVelocity`, in place of UIKit's private `_verticalVelocity`).
+        /// The open tab's scrolling on CoreList's engine, linked to the page's (render-server motion plan 2): with the tabs
+        /// pinned, a drag down past the tab's top moves the page (and un-pins it); its release is the page's. Other tabs
+        /// keep every drag (the user's ruling, 2026-11-16: the hand-over only where CoreList scrolls).
+        private var paneScrollLink: ScrollFlightLink?
+
+        private func updatePaneScrollLink() {
+            let paneEngine = self.paneContainer?.currentPane?.node.scrollEngine
+            if paneEngine !== self.paneScrollLink?.trailer {
+                self.paneScrollLink?.invalidate()
+                self.paneScrollLink = paneEngine.map { ScrollFlightLink(leader: self.pageScroller.engine, trailer: $0) }
+            }
+            self.paneScrollLink?.boundary = self.pinnedOffset()
+        }
+
+        /// `arrivalVelocity`: the ended flight's speed at the pin's stopping edge (points per second), the exact one a tab
+        /// off the chain takes; without it (`.stepped`) the sampled frames'.
+        private func pageMotionEnded(arrivalVelocity: CGFloat? = nil) {
+            let handsOff = self.handsOffAtMotionEnd
+            self.handsOffAtMotionEnd = false
+            guard handsOff, let pinnedOffset = self.pinnedOffset() else {
+                return
+            }
+            if abs(self.pageScroller.offset - pinnedOffset) < 0.5 {
+                let pane = self.paneContainer?.currentPane?.node
+                if pane?.scrollEngine?.isChainedTrailer == true || pane?.scrollEngine?.isMoving == true {
+                    // A tab on the page's scroll chain takes its motion from the chain (`ScrollFlightLink`), never a
+                    // velocity of its own.
+                    return
                 }
-                for subview in view.subviews {
-                    cancelContextGestures(view: subview)
-                }
-            }
-            cancelContextGestures(view: scrollView)
-            self.canAddVelocity = true
-            self.paneContainer?.currentPane?.node.cancelPreviewGestures()
-            self.beginPull()
-            // The user scrolls the page: Posts arriving later doesn't pin it.
-            self.awaitsLatePostsPin = false
-        }
-
-        /// A released scroll below the hidden stop settles at rest or hidden, at the collapsed scroll's half, on the page's
-        /// own `smooth(0.45)` (F §3.7; the pan's end starts it). From above the hidden stop, UIKit decelerates to the stop
-        /// its glide would reach; within 32 pt of the tabs' pin UIKit decelerates to the pin (today's, C §3.4); elsewhere
-        /// UIKit decelerates freely (`profileScrollSnap`).
-        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-            self.pendingSnapTarget = nil
-            self.pendingSettle = nil
-            let offset = scrollView.contentOffset.y
-            // A pull holds the page (slice 2b). Ending in a stretch or on the expanded photo, the page stays where it is for
-            // the pan's end; ending in a scroll, it settles or goes to UIKit's deceleration.
-            let isHeld = self.pull != nil && self.scrollView.heldOffsetY != nil
-            if isHeld, !(offset >= 0.0 && offset <= self.pullMaxOffset + 0.5 && !self.isPhotoExpanded) {
-                targetContentOffset.pointee.y = offset
-                return
-            }
-            var snap: ProfileScrollSnap?
-            if !self.isLentToExpansion, !self.isEditing, self.headerView.restGeometry != nil, !(self.controller?.search.isActive ?? false), !self.isShowingPaneNavigationContent {
-                let maxOffset = max(0.0, scrollView.contentSize.height - scrollView.bounds.height)
-                snap = profileScrollSnap(offset: offset, velocity: velocity.y * 1000.0, proposedTarget: targetContentOffset.pointee.y, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), maxOffset: maxOffset)
-            }
-            if case let .settle(target) = snap {
-                // The page stays held, and UIKit's deceleration goes nowhere.
-                targetContentOffset.pointee.y = offset
-                self.pendingSettle = (target, velocity.y * 1000.0)
-                return
-            }
-            if isHeld {
-                self.scrollView.heldOffsetY = nil
-            }
-            if case let .decelerate(target) = snap {
-                targetContentOffset.pointee.y = target
-                self.pendingSnapTarget = target
+                pane?.transferVelocity(profileTabHandOffVelocity(arrival: arrivalVelocity, sampled: self.pageScroller.velocity.previous))
             }
         }
 
-        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            guard let target = self.pendingSnapTarget else {
+        #if DEBUG
+        /// The stall proof (plan 3): `TG_PROFILE_STALL_MS` blocks the main thread that many ms at every 4th tick while
+        /// the page moves on its own (no finger), so a recording shows what plays on the render server.
+        private static let debugStallMilliseconds: Double? = ProcessInfo.processInfo.environment["TG_PROFILE_STALL_MS"].flatMap(Double.init)
+        private var debugStallTick = 0
+
+        private func debugStallIfAsked() {
+            guard let milliseconds = Self.debugStallMilliseconds, milliseconds > 0.0, self.pageScroller.isMoving, !self.pageScroller.isDragging else {
                 return
             }
-            self.pendingSnapTarget = nil
-            if !decelerate, abs(scrollView.contentOffset.y - target) > 0.5 {
-                scrollView.setContentOffset(CGPoint(x: 0.0, y: target), animated: true)
+            self.debugStallTick += 1
+            if self.debugStallTick % 4 == 0 {
+                usleep(useconds_t(milliseconds * 1000.0))
             }
         }
+        #endif
 
-        /// Today's: a fling that ends with the tabs pinned continues in the tab.
-        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            guard let pinnedOffset = self.pinnedOffset() else {
-                return
-            }
-            if abs(scrollView.contentOffset.y - pinnedOffset) < CGFloat.ulpOfOne {
-                self.paneContainer?.currentPane?.node.transferVelocity(self.previousVelocityM1)
-            }
-        }
-
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        private func pageDidScroll() {
+            #if DEBUG
+            self.debugStallIfAsked()
+            #endif
             if self.isUpdating || self.ignoreScrolling {
                 return
             }
-            if self.canAddVelocity {
-                self.previousVelocityM1 = self.previousVelocity
-                if let value = (scrollView.value(forKey: (["_", "verticalVelocity"] as [String]).joined()) as? NSNumber)?.doubleValue {
-                    self.previousVelocity = CGFloat(value)
-                }
+            if self.pageScroller.isDragging, self.pull != nil {
+                self.pullDragged()
             }
             // While the expansion has the header's views the page waits where it was; a drag keeps tracking and moves it
             // from there once they are back.
-            if self.isLentToExpansion, let offset = self.contentOffsetWhenLent, scrollView.contentOffset.y != offset {
+            if self.isLentToExpansion, let offset = self.contentOffsetWhenLent, self.pageScroller.offset != offset {
                 self.ignoreScrolling = true
-                scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: offset)
+                self.pageScroller.setOffset(offset, notifies: false)
                 self.ignoreScrolling = false
                 return
             }
-            if self.isPhotoExpanded, self.pull == nil, !scrollView.isTracking, scrollView.contentOffset.y > 0.5 {
+            if self.isPhotoExpanded, self.pull == nil, !self.pageScroller.isDragging, self.pageScroller.offset > 0.5 {
                 // The expanded page never scrolls by the pull; any other scroll (VoiceOver's, a pointer's) closes the
                 // photo (Review Focus 3).
                 self.collapsePhoto()
@@ -5213,10 +5676,19 @@ final class ProfileScreenComponent: Component {
             guard !self.isLentToExpansion, self.snapshot != nil, !self.headerView.isHidden, let restColors = self.restColors else {
                 return nil
             }
+            // The gifts spring in with the expansion, timed on its own open spring (over the push's intro, started in this
+            // same turn): from the pattern's fade, the live orbit as it looks open.
+            let openSpring = profileExpansionOpenSpring(isPhotoPath: self.expansionPath == .photo)
+            self.controller?.startOrbitIntro(open: .expansion(dampingRatio: openSpring.dampingRatio, response: openSpring.response, height: screenView.bounds.height))
             // A release's motion still holding the page stops where it is, so the page does not move under the loan; it goes
             // on if the loan comes back with the page still the profile's (`resumeMotionAfterLoan`).
-            self.loanStoppedHeldMotion = self.pull == nil && self.scrollView.heldOffsetY != nil
-            self.endHeldMotion()
+            self.loanStoppedHeldMotion = self.pull == nil && self.pageScroller.isMoving
+            self.pageScroller.haltMotion()
+            // A bake (the photo's spring goes on through a halt) parks the header's models at its destination: the loan
+            // reads, hides and re-parents those views as they are on screen (plan 3's review I5).
+            if self.headerBake.isBaked {
+                self.endHeaderBake()
+            }
             // A scrolled page is lent as it stands (spec §4.5): the title where it is in the bar, the avatar where the
             // scroll drew it; the suction's overlay and soft copy are the scroll's own and stay out of it. The soft edge
             // fades with the list (below), so the cards under the bar never show at once.
@@ -5234,7 +5706,7 @@ final class ProfileScreenComponent: Component {
             let buttonLabels = self.buttonsView.labelViews
 
             self.isLentToExpansion = true
-            self.contentOffsetWhenLent = self.scrollView.contentOffset.y
+            self.contentOffsetWhenLent = self.pageScroller.offset
 
             // The page's colour as a view of its own, so it can fade in under the card while the page's own is clear.
             let background = UIView(frame: self.bounds)
@@ -5265,7 +5737,7 @@ final class ProfileScreenComponent: Component {
                 let listView = self.photoView.photoContentView
                 self.photoView.prepareForExpansionLoan()
                 var geometry = input
-                geometry.scroll = self.scrollView.contentOffset.y
+                geometry.scroll = self.pageScroller.offset
                 let rest = profilePhoto(ProfilePhotoInput(expand: 0.0, scroll: geometry.scroll, restAvatarFrame: input.header.avatarFrame, scrolledAvatarFrame: profileCollapse(geometry).avatarFrame, bandMinX: input.bandMinX, bandWidth: input.bandWidth, screenCornerRadius: self.screenCornerRadius, restStatusCenterY: input.header.statusCenterY, cornerFraction: self.headerView.avatarCornerFraction))
                 roundAvatarFrame = self.convert(rest.photoRect, to: screenView)
                 let frame = listView.convert(listView.bounds, to: screenView)
@@ -5290,9 +5762,12 @@ final class ProfileScreenComponent: Component {
             ]
 
             var pageViews: [UIView] = [self.buttonsView]
-            // The music island rides the page as today's strip did (P §3.1).
+            // The music island rides the page as today's strip did (P §3.1), and the balance under it with it.
             if let island = self.musicIslandView, !island.isHidden {
                 pageViews.append(island)
+            }
+            if let balancePill = self.balancePillView, !balancePill.isHidden {
+                pageViews.append(balancePill)
             }
             var listViews: [UIView] = []
             var ridingViews: [UIView] = Array(self.leadingCardViews.values)
@@ -5315,6 +5790,13 @@ final class ProfileScreenComponent: Component {
 
             listViews.append(contentsOf: photoListViews)
 
+            // The drops in front of the avatar stay in front of it: the renderer lifts the avatar above the page, and
+            // the front container with it, over the labels too (the user's report, 2026-11-17: they lay under the photo
+            // and popped in front at the return).
+            if let orbits = self.giftOrbits {
+                self.rememberHome(orbits.frontContainer)
+            }
+
             return NavigationExpansionDestinationLoan(
                 avatar: roundAvatarFrame,
                 photo: photoFrame,
@@ -5327,13 +5809,16 @@ final class ProfileScreenComponent: Component {
                 carriedEdge: statusFrame.midY + ProfileScreenComponent.carriedEdgeBelowStatus,
                 appearingViews: buttons,
                 appearingCompanions: buttonLabels.map { [$0] },
-                backgroundViews: [background, self.backdropView],
+                frontViews: self.giftOrbits.map { [$0.frontContainer] } ?? [],
+                // The chat tabs' wallpaper too, under the backdrop: inside the card it would show at full strength over
+                // the chat (the final review's I2).
+                backgroundViews: [background, self.backdropView] + (self.chatWallpaper.map { [$0.view as UIView] } ?? []),
                 listViews: listViews,
                 pageViews: pageViews,
                 // The gifts on orbits (slice 8a, P §3.1): held still while the page comes in and landing with it, fading
                 // with the pattern, as today's cover.
-                landingViews: self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? [],
-                patternViews: self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? [],
+                landingViews: (self.headerPattern.map { [$0 as UIView] } ?? []) + (self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? []),
+                patternViews: (self.headerPattern.map { [$0 as UIView] } ?? []) + (self.giftOrbits.map { [$0.backContainer, $0.frontContainer] } ?? []),
                 glassTint: isPhotoPath ? UIColor(white: 0.0, alpha: 0.1) : restColors.glassTint,
                 screenCornerRadii: screenCornerRadii,
                 backButtonFrame: backButtonFrame,
@@ -5343,6 +5828,17 @@ final class ProfileScreenComponent: Component {
                 photoShapeLayers: photoTail?.shapeLayers ?? [],
                 photoTailExtent: (photoTail?.extent ?? 0.0) * (photoFrame.map { $0.width / max(self.photoView.width, 1.0) } ?? 1.0)
             )
+        }
+
+        /// The gifts or their intro changed (gifts arriving, the open's start, the hand-off): only the orbits view takes
+        /// them, on the inputs of the page's last pass. A full layout for it held K2's main thread up to ~100 ms (debug)
+        /// at each delivery and at the hand-off; while the page is lent its layout waits for the return anyway. False: no
+        /// orbits view or no pass yet, the page must lay out.
+        func updateGiftOrbits() -> Bool {
+            guard let orbits = self.giftOrbits, let controller = self.controller else {
+                return false
+            }
+            return orbits.update(gifts: controller.orbitGifts, intro: controller.orbitIntro)
         }
 
         func returnExpansionDestination() {
@@ -5368,6 +5864,8 @@ final class ProfileScreenComponent: Component {
             }
             self.isLentToExpansion = false
             self.contentOffsetWhenLent = nil
+            // The expansion has landed: the gifts spring in with this layout.
+            self.controller?.landOrbitIntro(relayout: false)
             self.state?.updated(transition: .immediate)
             self.resumeMotionAfterLoan()
         }
@@ -5380,36 +5878,17 @@ final class ProfileScreenComponent: Component {
             // drag or lift decides (the wave's review).
             let stoppedMotion = self.loanStoppedHeldMotion
             self.loanStoppedHeldMotion = false
-            guard stoppedMotion, self.snapshot?.isMediaOnly != true, !self.scrollView.isTracking, self.pull == nil, self.scrollView.heldOffsetY == nil, !self.isEditing, self.headerView.restGeometry != nil, !(self.controller?.search.isActive ?? false), !self.isShowingPaneNavigationContent else {
+            guard stoppedMotion, self.snapshot?.isMediaOnly != true, !self.pageScroller.isDragging, self.pull == nil, !self.pageScroller.isMoving, !self.isEditing, self.headerView.restGeometry != nil, !(self.controller?.search.isActive ?? false), !self.isShowingPaneNavigationContent else {
                 return
             }
-            let offset = self.scrollView.contentOffset.y
-            let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
+            let offset = self.pageScroller.offset
+            let maxOffset = self.pageScroller.maxOffset
             if offset < -0.5 {
-                self.heldMotion = .stretch
-                self.scrollView.heldOffsetY = offset
-                self.motion.set(.stretch, -offset)
-                self.motion.animate(.stretch, to: 0.0, .smooth(0.42), completion: { [weak self] in
-                    guard let self, self.pull == nil, self.heldMotion == .stretch else {
-                        return
-                    }
-                    self.scrollView.heldOffsetY = nil
-                })
+                self.pageScroller.play(.spring(target: 0.0, spring: ScrollSpring(duration: 0.42, bounce: 0.0), velocity: 0.0))
             } else if offset > maxOffset + 0.5 {
-                self.motion.set(.stretch, 0.0)
-                self.motion.set(.overscroll, offset - maxOffset)
-                self.pullMaxOffset = maxOffset
-                self.heldMotion = .overscroll
-                self.scrollView.heldOffsetY = offset
-                self.motion.animate(.overscroll, to: 0.0, .smooth(0.42), completion: { [weak self] in
-                    guard let self, self.pull == nil, self.heldMotion == .overscroll else {
-                        return
-                    }
-                    self.heldMotion = .stretch
-                    self.scrollView.heldOffsetY = nil
-                })
+                self.pageScroller.play(.spring(target: maxOffset, spring: ScrollSpring(duration: 0.42, bounce: 0.0), velocity: 0.0))
             } else if case let .settle(target) = profileScrollSnap(offset: offset, velocity: 0.0, proposedTarget: offset, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), maxOffset: maxOffset), abs(target - offset) > 0.5 {
-                self.settle(to: target, velocity: 0.0)
+                self.pageScroller.play(.spring(target: target, spring: ScrollSpring(duration: 0.45, bounce: 0.0), velocity: 0.0))
             }
         }
     }

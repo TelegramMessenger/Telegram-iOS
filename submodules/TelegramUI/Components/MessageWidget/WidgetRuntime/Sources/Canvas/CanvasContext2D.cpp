@@ -1,3 +1,4 @@
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/CanvasContext2D.h"
 
 #include <cmath>
@@ -19,12 +20,12 @@ namespace {
 
 constexpr const char* kInterface = "CanvasRenderingContext2D";
 
-double number(JSContext* ctx, const Value& v, const char* member, int index) {
-    return convert<Unrestricted>(ctx, v.get(), ArgInfo{kInterface, member, index}).value;
+double number(Cx* ctx, const Value& v, const char* member, int index) {
+    return convert<Unrestricted>(ctx, v, ArgInfo{kInterface, member, index}).value;
 }
 
 /// [EnforceRange] long: a finite number in the long range, truncated; anything else a TypeError.
-int32_t enforcedLong(JSContext* ctx, const Value& v, const char* member, int index) {
+int32_t enforcedLong(Cx* ctx, const Value& v, const char* member, int index) {
     const double d = number(ctx, v, member, index);
     if (!std::isfinite(d) || std::trunc(d) < -2147483648.0 || std::trunc(d) > 2147483647.0) {
         throw TypeError{argumentMessage(ArgInfo{kInterface, member, index}, "is not a finite long.")};
@@ -33,8 +34,8 @@ int32_t enforcedLong(JSContext* ctx, const Value& v, const char* member, int ind
 }
 
 /// The CanvasFillRule enum: "nonzero" or "evenodd", else a TypeError.
-bool evenodd(JSContext* ctx, const Value& v, const char* member, int index) {
-    String rule = convert<String>(ctx, v.get(), ArgInfo{kInterface, member, index});
+bool evenodd(Cx* ctx, const Value& v, const char* member, int index) {
+    String rule = convert<String>(ctx, v, ArgInfo{kInterface, member, index});
     if (rule.equalsASCII("evenodd")) {
         return true;
     }
@@ -44,12 +45,12 @@ bool evenodd(JSContext* ctx, const Value& v, const char* member, int index) {
     throw TypeError{argumentMessage(ArgInfo{kInterface, member, index}, "is not a valid CanvasFillRule value")};
 }
 
-Path2D* asPath(JSContext* ctx, const Value& v) { return unwrap<Path2D>(ctx, v.get(), idl::kPath2D); }
+Path2D* asPath(Cx* ctx, const Value& v) { return unwrap<Path2D>(ctx, v, idl::kPath2D); }
 
 /// A gradient's data, in the JS heap with its stops (V5d final review, C3).
-std::shared_ptr<canvas::GradientData> newGradient(JSContext* ctx) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    return std::allocate_shared<canvas::GradientData>(JSAllocator<canvas::GradientData>(rt), rt);
+std::shared_ptr<canvas::GradientData> newGradient(Cx* ctx) {
+    MemoryAccount& memory = memoryOf(ctx);
+    return std::allocate_shared<canvas::GradientData>(Allocator<canvas::GradientData>(memory), memory);
 }
 
 canvas::TextAlign alignOf(const std::string& s) {
@@ -79,8 +80,8 @@ bool isCompositeOperation(const std::string& s) {
 
 } // namespace
 
-CanvasImageSource canvasImageSource(JSContext* ctx, const Value& value, const char* member) {
-    if (HTMLCanvasElement* canvas = unwrap<HTMLCanvasElement>(ctx, value.get(), idl::kHTMLCanvasElement)) {
+CanvasImageSource canvasImageSource(Cx* ctx, const Value& value, const char* member) {
+    if (HTMLCanvasElement* canvas = unwrap<HTMLCanvasElement>(ctx, value, idl::kHTMLCanvasElement)) {
         const uint32_t width = canvas->width(ctx), height = canvas->height(ctx);
         if (width == 0 || height == 0) {
             throw DOMError{"InvalidStateError", std::string(kInterface) + "." + member + ": the canvas has a side of 0."};
@@ -93,7 +94,7 @@ CanvasImageSource canvasImageSource(JSContext* ctx, const Value& value, const ch
         }
         return source;
     }
-    if (HTMLImageElement* img = unwrap<HTMLImageElement>(ctx, value.get(), idl::kHTMLImageElement)) {
+    if (HTMLImageElement* img = unwrap<HTMLImageElement>(ctx, value, idl::kHTMLImageElement)) {
         // HTML's "check the usability of the image argument": broken is an InvalidStateError, not yet available (no
         // src, or pending until its load or error fires: widget-sandbox v0.2.3) draws nothing.
         CanvasImageSource source;
@@ -117,9 +118,9 @@ CanvasImageSource canvasImageSource(JSContext* ctx, const Value& value, const ch
     throw TypeError{std::string(kInterface) + "." + member + ": the image is not an HTMLCanvasElement or HTMLImageElement."};
 }
 
-CanvasRenderingContext2D::CanvasRenderingContext2D(JSContext* ctx, HTMLCanvasElement& canvas, JSValueConst canvasObject)
+CanvasRenderingContext2D::CanvasRenderingContext2D(Cx* ctx, HTMLCanvasElement& canvas, const Local& canvasObject)
     : m_ctx(ctx), m_element(&canvas) {
-    m_canvasObject.set(JS_GetRuntime(ctx), JS_DupValue(ctx, canvasObject));
+    m_canvasObject.set(*this, canvasObject);
     m_serial = canvas.serial();
     m_registry = canvas::CanvasState::of(ctx).contexts();
     m_registry->bySerial[m_serial] = this;
@@ -128,24 +129,26 @@ CanvasRenderingContext2D::CanvasRenderingContext2D(JSContext* ctx, HTMLCanvasEle
 
 // State.
 
-void CanvasRenderingContext2D::copyState(JSContext* ctx, State& to, const State& from) {
-    clearState(JS_GetRuntime(ctx), to);
+void CanvasRenderingContext2D::copyState(Cx* ctx, State& to, const State& from) {
+    clearState(to);
     // The assignment copies the objects' values without a reference; each copy then takes its own.
     to = from;
-    to.fill.object.value = JS_DupValue(ctx, from.fill.object.value);
-    to.stroke.object.value = JS_DupValue(ctx, from.stroke.object.value);
+    // The copied bits are `from`'s references: forgotten, not released, before `to` takes its own.
+    to.fill.object.forgetBits();
+    to.stroke.object.forgetBits();
+    to.fill.object.set(*this, from.fill.object.get(ctx));
+    to.stroke.object.set(*this, from.stroke.object.get(ctx));
 }
 
-void CanvasRenderingContext2D::clearState(JSRuntime* rt, State& state) {
-    state.fill.object.clear(rt);
-    state.stroke.object.clear(rt);
+void CanvasRenderingContext2D::clearState(State& state) {
+    state.fill.object.clear(*this);
+    state.stroke.object.clear(*this);
 }
 
-void CanvasRenderingContext2D::resetState(JSContext* ctx, bool clearBitmap) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    clearState(rt, m_state);
+void CanvasRenderingContext2D::resetState(Cx* ctx, bool clearBitmap) {
+    clearState(m_state);
     for (State& saved : m_stack) {
-        clearState(rt, saved);
+        clearState(saved);
     }
     m_stack.clear();
     m_overflowedSaves = 0;
@@ -159,25 +162,17 @@ void CanvasRenderingContext2D::resetState(JSContext* ctx, bool clearBitmap) {
     }
 }
 
-Value CanvasRenderingContext2D::getContextAttributes(JSContext* ctx) {
-    Value out = Value::adopt(ctx, JS_NewObject(ctx));
-    if (JS_IsException(out.get())) {
-        throw Thrown{};
-    }
-    auto set = [&](const char* name, JSValue v) {
-        if (JS_SetPropertyStr(ctx, out.get(), name, v) < 0) {
-            throw Thrown{};
-        }
-    };
-    set("alpha", JS_TRUE);
-    set("colorSpace", JS_NewString(ctx, "srgb"));
-    set("colorType", JS_NewString(ctx, "unorm8"));
-    set("desynchronized", JS_FALSE);
-    set("willReadFrequently", JS_FALSE);
+Value CanvasRenderingContext2D::getContextAttributes(Cx* ctx) {
+    const Local out = ctx->newObject();
+    ctx->set(out, "alpha", ctx->boolean(true));
+    ctx->set(out, "colorSpace", ctx->string(String::fromUTF8(ctx, "srgb")));
+    ctx->set(out, "colorType", ctx->string(String::fromUTF8(ctx, "unorm8")));
+    ctx->set(out, "desynchronized", ctx->boolean(false));
+    ctx->set(out, "willReadFrequently", ctx->boolean(false));
     return out;
 }
 
-void CanvasRenderingContext2D::save(JSContext* ctx) {
+void CanvasRenderingContext2D::save(Cx* ctx) {
     if (!this->command(ctx)) {
         return;
     }
@@ -191,7 +186,7 @@ void CanvasRenderingContext2D::save(JSContext* ctx) {
     m_interpreter.save();
 }
 
-void CanvasRenderingContext2D::restore(JSContext* ctx) {
+void CanvasRenderingContext2D::restore(Cx* ctx) {
     if (!this->command(ctx)) {
         return;
     }
@@ -203,20 +198,20 @@ void CanvasRenderingContext2D::restore(JSContext* ctx) {
     if (m_stack.empty()) {
         return;
     }
-    clearState(JS_GetRuntime(ctx), m_state);
+    clearState(m_state);
     m_state = std::move(m_stack.back());
     m_stack.pop_back();
     m_fontValue.reset();
 }
 
-void CanvasRenderingContext2D::reset(JSContext* ctx) {
+void CanvasRenderingContext2D::reset(Cx* ctx) {
     if (!this->command(ctx)) {
         return;
     }
     resetState(ctx, true);
 }
 
-void CanvasRenderingContext2D::dimensionsChanged(JSContext* ctx) {
+void CanvasRenderingContext2D::dimensionsChanged(Cx* ctx) {
     // HTML: the bitmap becomes transparent at the new size and the context goes back to its defaults. The old bitmap
     // returns its pixels to the allowance at once; the new one is made on the next draw.
     const bool hadPixels = m_bitmap != nullptr;
@@ -234,7 +229,7 @@ std::shared_ptr<const HostImage> CanvasRenderingContext2D::snapshot() const {
     return m_bitmap ? m_bitmap->canvas->snapshot() : nullptr;
 }
 
-void CanvasRenderingContext2D::run(JSContext* ctx, std::vector<canvas::CanvasOp>& ops) {
+void CanvasRenderingContext2D::run(Cx* ctx, std::vector<canvas::CanvasOp>& ops) {
     if (ops.empty()) {
         return;
     }
@@ -253,7 +248,7 @@ void CanvasRenderingContext2D::run(JSContext* ctx, std::vector<canvas::CanvasOp>
     this->painted(ctx);
 }
 
-void CanvasRenderingContext2D::painted(JSContext* ctx) {
+void CanvasRenderingContext2D::painted(Cx* ctx) {
     if (HostState* state = HostState::find(ctx)) {
         if (RenderTree* render = state->render()) {
             render->canvasPainted(*m_element);
@@ -263,25 +258,25 @@ void CanvasRenderingContext2D::painted(JSContext* ctx) {
 
 // Transforms.
 
-void CanvasRenderingContext2D::scale(JSContext* ctx, Unrestricted x, Unrestricted y) {
+void CanvasRenderingContext2D::scale(Cx* ctx, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
     }
     m_interpreter.scale(x.value, y.value);
 }
-void CanvasRenderingContext2D::rotate(JSContext* ctx, Unrestricted angle) {
+void CanvasRenderingContext2D::rotate(Cx* ctx, Unrestricted angle) {
     if (!this->command(ctx)) {
         return;
     }
     m_interpreter.rotate(angle.value);
 }
-void CanvasRenderingContext2D::translate(JSContext* ctx, Unrestricted x, Unrestricted y) {
+void CanvasRenderingContext2D::translate(Cx* ctx, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
     }
     m_interpreter.translate(x.value, y.value);
 }
-void CanvasRenderingContext2D::transform(JSContext* ctx, Unrestricted a, Unrestricted b, Unrestricted c, Unrestricted d,
+void CanvasRenderingContext2D::transform(Cx* ctx, Unrestricted a, Unrestricted b, Unrestricted c, Unrestricted d,
                                          Unrestricted e, Unrestricted f) {
     if (!this->command(ctx)) {
         return;
@@ -289,9 +284,9 @@ void CanvasRenderingContext2D::transform(JSContext* ctx, Unrestricted a, Unrestr
     m_interpreter.transform(a.value, b.value, c.value, d.value, e.value, f.value);
 }
 
-Ref<DOMMatrix> CanvasRenderingContext2D::getTransform(JSContext* ctx) { return DOMMatrix::fromMatrix(ctx, m_interpreter.matrix()); }
+Ref<DOMMatrix> CanvasRenderingContext2D::getTransform(Cx* ctx) { return DOMMatrix::fromMatrix(ctx, m_interpreter.matrix()); }
 
-void CanvasRenderingContext2D::setTransform(JSContext* ctx, std::vector<Value> args) {
+void CanvasRenderingContext2D::setTransform(Cx* ctx, std::vector<Value> args) {
     if (!this->command(ctx)) {
         return;
     }
@@ -306,13 +301,13 @@ void CanvasRenderingContext2D::setTransform(JSContext* ctx, std::vector<Value> a
     if (args.size() > 1) {
         throw TypeError{"CanvasRenderingContext2D.setTransform: takes 0, 1 or 6 arguments."};
     }
-    const idl::DOMMatrix2DInit init = convert<idl::DOMMatrix2DInit>(ctx, args.empty() ? JS_UNDEFINED : args[0].get(),
+    const idl::DOMMatrix2DInit init = convert<idl::DOMMatrix2DInit>(ctx, args.empty() ? ctx->undefined() : Local(args[0]),
                                                                     ArgInfo{kInterface, "setTransform", 0});
     const canvas::Matrix m = matrixFromInit(init);
     m_interpreter.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
 }
 
-void CanvasRenderingContext2D::resetTransform(JSContext* ctx) {
+void CanvasRenderingContext2D::resetTransform(Cx* ctx) {
     if (!this->command(ctx)) {
         return;
     }
@@ -321,7 +316,7 @@ void CanvasRenderingContext2D::resetTransform(JSContext* ctx) {
 
 // Compositing, smoothing, shadows, filters.
 
-void CanvasRenderingContext2D::setGlobalAlpha(JSContext* ctx, Unrestricted alpha) {
+void CanvasRenderingContext2D::setGlobalAlpha(Cx* ctx, Unrestricted alpha) {
     if (!this->command(ctx)) {
         return;
     }
@@ -331,7 +326,7 @@ void CanvasRenderingContext2D::setGlobalAlpha(JSContext* ctx, Unrestricted alpha
     }
 }
 
-void CanvasRenderingContext2D::setGlobalCompositeOperation(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setGlobalCompositeOperation(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -342,7 +337,7 @@ void CanvasRenderingContext2D::setGlobalCompositeOperation(JSContext* ctx, Strin
     }
 }
 
-void CanvasRenderingContext2D::setImageSmoothingEnabled(JSContext* ctx, bool enabled) {
+void CanvasRenderingContext2D::setImageSmoothingEnabled(Cx* ctx, bool enabled) {
     if (!this->command(ctx)) {
         return;
     }
@@ -350,7 +345,7 @@ void CanvasRenderingContext2D::setImageSmoothingEnabled(JSContext* ctx, bool ena
     m_interpreter.setImageSmoothing(enabled);
 }
 
-void CanvasRenderingContext2D::setShadowOffsetX(JSContext* ctx, Unrestricted v) {
+void CanvasRenderingContext2D::setShadowOffsetX(Cx* ctx, Unrestricted v) {
     if (!this->command(ctx)) {
         return;
     }
@@ -359,7 +354,7 @@ void CanvasRenderingContext2D::setShadowOffsetX(JSContext* ctx, Unrestricted v) 
     }
 }
 
-void CanvasRenderingContext2D::setShadowOffsetY(JSContext* ctx, Unrestricted v) {
+void CanvasRenderingContext2D::setShadowOffsetY(Cx* ctx, Unrestricted v) {
     if (!this->command(ctx)) {
         return;
     }
@@ -368,7 +363,7 @@ void CanvasRenderingContext2D::setShadowOffsetY(JSContext* ctx, Unrestricted v) 
     }
 }
 
-void CanvasRenderingContext2D::setShadowBlur(JSContext* ctx, Unrestricted v) {
+void CanvasRenderingContext2D::setShadowBlur(Cx* ctx, Unrestricted v) {
     if (!this->command(ctx)) {
         return;
     }
@@ -377,7 +372,7 @@ void CanvasRenderingContext2D::setShadowBlur(JSContext* ctx, Unrestricted v) {
     }
 }
 
-void CanvasRenderingContext2D::setShadowColor(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setShadowColor(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -386,35 +381,34 @@ void CanvasRenderingContext2D::setShadowColor(JSContext* ctx, String value) {
     }
 }
 
-void CanvasRenderingContext2D::setFilter(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setFilter(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
     // Profile 1: read back, never applied. A CSS filter list is not validated here (the out feature's whole effect).
-    m_state.filter = makeSharedText(JS_GetRuntime(ctx), value.utf8Prefix(1024, nullptr));
+    m_state.filter = makeSharedText(ctx, value.utf8Prefix(1024, nullptr));
 }
 
 // Styles.
 
-Value CanvasRenderingContext2D::styleValue(JSContext* ctx, const Style& style) const {
+Value CanvasRenderingContext2D::styleValue(Cx* ctx, const Style& style) const {
     if (!style.object.isUndefined()) {
-        return Value::dup(ctx, style.object.value);
+        return style.object.get(ctx);
     }
-    return Value::adopt(ctx, JS_NewString(ctx, canvas::serializeColor(style.color).c_str()));
+    return ctx->string(String::fromUTF8(ctx, canvas::serializeColor(style.color)));
 }
 
-void CanvasRenderingContext2D::setStyle(JSContext* ctx, const Value& value, bool fill) {
+void CanvasRenderingContext2D::setStyle(Cx* ctx, const Value& value, bool fill) {
     if (!this->command(ctx)) {
         return;
     }
     Style& style = fill ? m_state.fill : m_state.stroke;
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    if (JS_IsString(value.get())) {
-        std::optional<canvas::Color> color = canvas::parseColor(ctx, String::fromJS(ctx, value.get()));
+    if (ctx->isString(value)) {
+        std::optional<canvas::Color> color = canvas::parseColor(ctx, ctx->toString(value));
         if (!color) {
             return;
         }
-        style.object.clear(rt);
+        style.object.clear(*this);
         style.color = *color;
         if (fill) {
             m_interpreter.setFillColor(*color);
@@ -424,15 +418,15 @@ void CanvasRenderingContext2D::setStyle(JSContext* ctx, const Value& value, bool
         return;
     }
     std::shared_ptr<const canvas::GradientData> paint;
-    if (CanvasGradient* gradient = unwrap<CanvasGradient>(ctx, value.get(), idl::kCanvasGradient)) {
+    if (CanvasGradient* gradient = unwrap<CanvasGradient>(ctx, value, idl::kCanvasGradient)) {
         paint = gradient->data();
-    } else if (unwrap<CanvasPattern>(ctx, value.get(), idl::kCanvasPattern)) {
+    } else if (unwrap<CanvasPattern>(ctx, value, idl::kCanvasPattern)) {
         // A pattern paints nothing in profile 1.
         paint = newGradient(ctx);
     } else {
         return;
     }
-    style.object.set(rt, JS_DupValue(ctx, value.get()));
+    style.object.set(*this, value);
     if (fill) {
         m_interpreter.setFillGradient(std::move(paint));
     } else {
@@ -440,7 +434,7 @@ void CanvasRenderingContext2D::setStyle(JSContext* ctx, const Value& value, bool
     }
 }
 
-Ref<CanvasGradient> CanvasRenderingContext2D::createLinearGradient(JSContext* ctx, double x0, double y0, double x1, double y1) {
+Ref<CanvasGradient> CanvasRenderingContext2D::createLinearGradient(Cx* ctx, double x0, double y0, double x1, double y1) {
     this->command(ctx);
     auto data = newGradient(ctx);
     data->kind = canvas::GradientData::Kind::Linear;
@@ -449,7 +443,7 @@ Ref<CanvasGradient> CanvasRenderingContext2D::createLinearGradient(JSContext* ct
     return create<CanvasGradient>(ctx, idl::kCanvasGradient, std::move(data));
 }
 
-Ref<CanvasGradient> CanvasRenderingContext2D::createRadialGradient(JSContext* ctx, double x0, double y0, double r0, double x1,
+Ref<CanvasGradient> CanvasRenderingContext2D::createRadialGradient(Cx* ctx, double x0, double y0, double r0, double x1,
                                                                    double y1, double r1) {
     this->command(ctx);
     if (r0 < 0 || r1 < 0) {
@@ -462,29 +456,29 @@ Ref<CanvasGradient> CanvasRenderingContext2D::createRadialGradient(JSContext* ct
     return create<CanvasGradient>(ctx, idl::kCanvasGradient, std::move(data));
 }
 
-Ref<CanvasGradient> CanvasRenderingContext2D::createConicGradient(JSContext* ctx, double, double, double) {
+Ref<CanvasGradient> CanvasRenderingContext2D::createConicGradient(Cx* ctx, double, double, double) {
     this->command(ctx);
     // Profile 1: a conic gradient paints nothing.
     return create<CanvasGradient>(ctx, idl::kCanvasGradient, newGradient(ctx));
 }
 
-Value CanvasRenderingContext2D::createPattern(JSContext* ctx, Value image, String repetition) {
+Value CanvasRenderingContext2D::createPattern(Cx* ctx, Value image, String repetition) {
     this->command(ctx);
     // HTML: a bad image (not fully decodable) gives null, before the repetition is checked (v0.2.3 review, M2).
     if (!canvasImageSource(ctx, image, "createPattern").usable) {
-        return Value::adopt(ctx, JS_NULL);
+        return ctx->null();
     }
     if (!(repetition.empty() || repetition.equalsASCII("repeat") || repetition.equalsASCII("repeat-x") ||
           repetition.equalsASCII("repeat-y") || repetition.equalsASCII("no-repeat"))) {
         throw DOMError{"SyntaxError", "CanvasRenderingContext2D.createPattern: the repetition is not one HTML defines."};
     }
     Ref<CanvasPattern> pattern = create<CanvasPattern>(ctx, idl::kCanvasPattern);
-    return Value::adopt(ctx, pattern->newRef(ctx));
+    return pattern->object(ctx);
 }
 
 // Rects.
 
-void CanvasRenderingContext2D::clearRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
+void CanvasRenderingContext2D::clearRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
     if (!this->command(ctx)) {
         return;
     }
@@ -493,7 +487,7 @@ void CanvasRenderingContext2D::clearRect(JSContext* ctx, Unrestricted x, Unrestr
     run(ctx, ops);
 }
 
-void CanvasRenderingContext2D::fillRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
+void CanvasRenderingContext2D::fillRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
     if (!this->command(ctx)) {
         return;
     }
@@ -502,7 +496,7 @@ void CanvasRenderingContext2D::fillRect(JSContext* ctx, Unrestricted x, Unrestri
     run(ctx, ops);
 }
 
-void CanvasRenderingContext2D::strokeRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
+void CanvasRenderingContext2D::strokeRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
     if (!this->command(ctx)) {
         return;
     }
@@ -513,7 +507,7 @@ void CanvasRenderingContext2D::strokeRect(JSContext* ctx, Unrestricted x, Unrest
 
 // Paths.
 
-std::pair<const canvas::PathData*, bool> CanvasRenderingContext2D::pathAndRule(JSContext* ctx, const std::optional<Value>& a,
+std::pair<const canvas::PathData*, bool> CanvasRenderingContext2D::pathAndRule(Cx* ctx, const std::optional<Value>& a,
                                                                                const std::optional<Value>& b, const char* member) {
     if (a) {
         if (Path2D* path = asPath(ctx, *a)) {
@@ -527,7 +521,7 @@ std::pair<const canvas::PathData*, bool> CanvasRenderingContext2D::pathAndRule(J
     return {nullptr, false};
 }
 
-void CanvasRenderingContext2D::fill(JSContext* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule) {
+void CanvasRenderingContext2D::fill(Cx* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule) {
     if (!this->command(ctx)) {
         return;
     }
@@ -537,7 +531,7 @@ void CanvasRenderingContext2D::fill(JSContext* ctx, std::optional<Value> pathOrF
     run(ctx, ops);
 }
 
-void CanvasRenderingContext2D::stroke(JSContext* ctx, std::optional<Value> path) {
+void CanvasRenderingContext2D::stroke(Cx* ctx, std::optional<Value> path) {
     if (!this->command(ctx)) {
         return;
     }
@@ -554,7 +548,7 @@ void CanvasRenderingContext2D::stroke(JSContext* ctx, std::optional<Value> path)
     run(ctx, ops);
 }
 
-void CanvasRenderingContext2D::clip(JSContext* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule) {
+void CanvasRenderingContext2D::clip(Cx* ctx, std::optional<Value> pathOrFillRule, std::optional<Value> fillRule) {
     if (!this->command(ctx)) {
         return;
     }
@@ -564,21 +558,21 @@ void CanvasRenderingContext2D::clip(JSContext* ctx, std::optional<Value> pathOrF
     }
 }
 
-bool CanvasRenderingContext2D::isPointInPath(JSContext* ctx, Value pathOrX, Value xOrY, std::vector<Value> rest) {
+bool CanvasRenderingContext2D::isPointInPath(Cx* ctx, Value pathOrX, Value xOrY, std::vector<Value> rest) {
     if (Path2D* path = asPath(ctx, pathOrX)) {
         if (rest.empty()) {
             throw TypeError{"CanvasRenderingContext2D.isPointInPath: a Path2D needs x and y."};
         }
         const double x = number(ctx, xOrY, "isPointInPath", 1), y = number(ctx, rest[0], "isPointInPath", 2);
-        const bool rule = rest.size() > 1 && !JS_IsUndefined(rest[1].get()) ? evenodd(ctx, rest[1], "isPointInPath", 3) : false;
+        const bool rule = rest.size() > 1 && !ctx->isUndefined(rest[1]) ? evenodd(ctx, rest[1], "isPointInPath", 3) : false;
         return m_interpreter.isPointInPath(&path->data(), x, y, rule);
     }
     const double x = number(ctx, pathOrX, "isPointInPath", 0), y = number(ctx, xOrY, "isPointInPath", 1);
-    const bool rule = !rest.empty() && !JS_IsUndefined(rest[0].get()) ? evenodd(ctx, rest[0], "isPointInPath", 2) : false;
+    const bool rule = !rest.empty() && !ctx->isUndefined(rest[0]) ? evenodd(ctx, rest[0], "isPointInPath", 2) : false;
     return m_interpreter.isPointInPath(nullptr, x, y, rule);
 }
 
-bool CanvasRenderingContext2D::isPointInStroke(JSContext* ctx, Value pathOrX, Value xOrY, std::optional<Value> y) {
+bool CanvasRenderingContext2D::isPointInStroke(Cx* ctx, Value pathOrX, Value xOrY, std::optional<Value> y) {
     if (Path2D* path = asPath(ctx, pathOrX)) {
         if (!y) {
             throw TypeError{"CanvasRenderingContext2D.isPointInStroke: a Path2D needs x and y."};
@@ -590,31 +584,31 @@ bool CanvasRenderingContext2D::isPointInStroke(JSContext* ctx, Value pathOrX, Va
     return m_interpreter.isPointInStroke(nullptr, px, py);
 }
 
-void CanvasRenderingContext2D::closePath(JSContext* ctx) {
+void CanvasRenderingContext2D::closePath(Cx* ctx) {
     if (!this->command(ctx)) {
         return;
     }
     canvas::path::closePath(m_interpreter.currentPath());
 }
-void CanvasRenderingContext2D::moveTo(JSContext* ctx, Unrestricted x, Unrestricted y) {
+void CanvasRenderingContext2D::moveTo(Cx* ctx, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
     }
     canvas::path::moveTo(m_interpreter.currentPath(), m_interpreter.matrix(), x.value, y.value);
 }
-void CanvasRenderingContext2D::lineTo(JSContext* ctx, Unrestricted x, Unrestricted y) {
+void CanvasRenderingContext2D::lineTo(Cx* ctx, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
     }
     canvas::path::lineTo(m_interpreter.currentPath(), m_interpreter.matrix(), x.value, y.value);
 }
-void CanvasRenderingContext2D::quadraticCurveTo(JSContext* ctx, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y) {
+void CanvasRenderingContext2D::quadraticCurveTo(Cx* ctx, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
     }
     canvas::path::quadraticCurveTo(m_interpreter.currentPath(), m_interpreter.matrix(), cpx.value, cpy.value, x.value, y.value);
 }
-void CanvasRenderingContext2D::bezierCurveTo(JSContext* ctx, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x,
+void CanvasRenderingContext2D::bezierCurveTo(Cx* ctx, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x,
                                              Unrestricted cp2y, Unrestricted x, Unrestricted y) {
     if (!this->command(ctx)) {
         return;
@@ -622,27 +616,27 @@ void CanvasRenderingContext2D::bezierCurveTo(JSContext* ctx, Unrestricted cp1x, 
     canvas::path::bezierCurveTo(m_interpreter.currentPath(), m_interpreter.matrix(), cp1x.value, cp1y.value, cp2x.value,
                                 cp2y.value, x.value, y.value);
 }
-void CanvasRenderingContext2D::arcTo(JSContext* ctx, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2,
+void CanvasRenderingContext2D::arcTo(Cx* ctx, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2,
                                      Unrestricted radius) {
     if (!this->command(ctx)) {
         return;
     }
     pathcalls::arcTo(m_interpreter.currentPath(), m_interpreter.matrix(), x1.value, y1.value, x2.value, y2.value, radius.value);
 }
-void CanvasRenderingContext2D::rect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
+void CanvasRenderingContext2D::rect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
     if (!this->command(ctx)) {
         return;
     }
     canvas::path::rect(m_interpreter.currentPath(), m_interpreter.matrix(), x.value, y.value, w.value, h.value);
 }
-void CanvasRenderingContext2D::roundRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h,
+void CanvasRenderingContext2D::roundRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h,
                                          std::optional<Value> radii) {
     if (!this->command(ctx)) {
         return;
     }
     pathcalls::roundRect(ctx, m_interpreter.currentPath(), m_interpreter.matrix(), x.value, y.value, w.value, h.value, radii);
 }
-void CanvasRenderingContext2D::arc(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start,
+void CanvasRenderingContext2D::arc(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start,
                                    Unrestricted end, bool counterclockwise) {
     if (!this->command(ctx)) {
         return;
@@ -650,7 +644,7 @@ void CanvasRenderingContext2D::arc(JSContext* ctx, Unrestricted x, Unrestricted 
     pathcalls::arc(m_interpreter.currentPath(), m_interpreter.matrix(), x.value, y.value, radius.value, start.value, end.value,
                    counterclockwise);
 }
-void CanvasRenderingContext2D::ellipse(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry,
+void CanvasRenderingContext2D::ellipse(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry,
                                        Unrestricted rotation, Unrestricted start, Unrestricted end, bool counterclockwise) {
     if (!this->command(ctx)) {
         return;
@@ -661,7 +655,7 @@ void CanvasRenderingContext2D::ellipse(JSContext* ctx, Unrestricted x, Unrestric
 
 // Line styles.
 
-void CanvasRenderingContext2D::setLineWidth(JSContext* ctx, Unrestricted width) {
+void CanvasRenderingContext2D::setLineWidth(Cx* ctx, Unrestricted width) {
     if (!this->command(ctx)) {
         return;
     }
@@ -671,7 +665,7 @@ void CanvasRenderingContext2D::setLineWidth(JSContext* ctx, Unrestricted width) 
     }
 }
 
-void CanvasRenderingContext2D::setLineCap(JSContext* ctx, String cap) {
+void CanvasRenderingContext2D::setLineCap(Cx* ctx, String cap) {
     if (!this->command(ctx)) {
         return;
     }
@@ -679,7 +673,7 @@ void CanvasRenderingContext2D::setLineCap(JSContext* ctx, String cap) {
     m_interpreter.setLineCap(m_state.lineCap == "round" ? 1 : m_state.lineCap == "square" ? 2 : 0);
 }
 
-void CanvasRenderingContext2D::setLineJoin(JSContext* ctx, String join) {
+void CanvasRenderingContext2D::setLineJoin(Cx* ctx, String join) {
     if (!this->command(ctx)) {
         return;
     }
@@ -687,7 +681,7 @@ void CanvasRenderingContext2D::setLineJoin(JSContext* ctx, String join) {
     m_interpreter.setLineJoin(m_state.lineJoin == "round" ? 1 : m_state.lineJoin == "bevel" ? 2 : 0);
 }
 
-void CanvasRenderingContext2D::setMiterLimit(JSContext* ctx, Unrestricted limit) {
+void CanvasRenderingContext2D::setMiterLimit(Cx* ctx, Unrestricted limit) {
     if (!this->command(ctx)) {
         return;
     }
@@ -697,13 +691,13 @@ void CanvasRenderingContext2D::setMiterLimit(JSContext* ctx, Unrestricted limit)
     }
 }
 
-void CanvasRenderingContext2D::setLineDash(JSContext* ctx, Value segments) {
+void CanvasRenderingContext2D::setLineDash(Cx* ctx, Value segments) {
     if (!this->command(ctx)) {
         return;
     }
     // A sequence<unrestricted double>: read one past the cap, so a longer one is ignored without being read whole.
     std::optional<std::vector<Value>> items =
-        JS_IsObject(segments.get()) ? sequenceValues(ctx, segments.get(), "CanvasRenderingContext2D.setLineDash",
+        ctx->isObject(segments) ? sequenceValues(ctx, segments, "CanvasRenderingContext2D.setLineDash",
                                                      canvas::CanvasInterpreter::kMaxDash + 1)
                                     : std::nullopt;
     if (!items) {
@@ -716,7 +710,7 @@ void CanvasRenderingContext2D::setLineDash(JSContext* ctx, Value segments) {
     m_interpreter.setLineDash(values);
 }
 
-std::vector<Unrestricted> CanvasRenderingContext2D::getLineDash(JSContext*) const {
+std::vector<Unrestricted> CanvasRenderingContext2D::getLineDash(Cx*) const {
     std::vector<Unrestricted> out;
     for (double v : m_interpreter.lineDash()) {
         out.push_back(Unrestricted{v});
@@ -724,7 +718,7 @@ std::vector<Unrestricted> CanvasRenderingContext2D::getLineDash(JSContext*) cons
     return out;
 }
 
-void CanvasRenderingContext2D::setLineDashOffset(JSContext* ctx, Unrestricted offset) {
+void CanvasRenderingContext2D::setLineDashOffset(Cx* ctx, Unrestricted offset) {
     if (!this->command(ctx)) {
         return;
     }
@@ -736,7 +730,7 @@ void CanvasRenderingContext2D::setLineDashOffset(JSContext* ctx, Unrestricted of
 
 // Text styles.
 
-void CanvasRenderingContext2D::setFont(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setFont(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -744,12 +738,12 @@ void CanvasRenderingContext2D::setFont(JSContext* ctx, String value) {
     if (!parsed) {
         return;
     }
-    m_state.font = makeSharedText(JS_GetRuntime(ctx), parsed->serialized);
+    m_state.font = makeSharedText(ctx, parsed->serialized);
     m_interpreter.setFont(m_state.font);
     m_fontValue = std::move(parsed);
 }
 
-void CanvasRenderingContext2D::setTextAlign(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setTextAlign(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -757,7 +751,7 @@ void CanvasRenderingContext2D::setTextAlign(JSContext* ctx, String value) {
     m_interpreter.setTextAlign(alignOf(m_state.textAlign));
 }
 
-void CanvasRenderingContext2D::setTextBaseline(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setTextBaseline(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -765,7 +759,7 @@ void CanvasRenderingContext2D::setTextBaseline(JSContext* ctx, String value) {
     m_interpreter.setTextBaseline(baselineOf(m_state.textBaseline));
 }
 
-void CanvasRenderingContext2D::setDirection(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setDirection(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -773,7 +767,7 @@ void CanvasRenderingContext2D::setDirection(JSContext* ctx, String value) {
     m_interpreter.setRightToLeft(m_state.direction == "rtl");
 }
 
-void CanvasRenderingContext2D::setLetterSpacing(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setLetterSpacing(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -783,7 +777,7 @@ void CanvasRenderingContext2D::setLetterSpacing(JSContext* ctx, String value) {
     }
 }
 
-void CanvasRenderingContext2D::setWordSpacing(JSContext* ctx, String value) {
+void CanvasRenderingContext2D::setWordSpacing(Cx* ctx, String value) {
     if (!this->command(ctx)) {
         return;
     }
@@ -804,7 +798,7 @@ std::optional<canvas::CanvasHost::Font> CanvasRenderingContext2D::font(std::stri
     return canvas::CanvasState::of(m_ctx).font(*m_fontValue);
 }
 
-bool CanvasRenderingContext2D::command(JSContext* ctx) {
+bool CanvasRenderingContext2D::command(Cx* ctx) {
     Runtime& runtime = Runtime::from(ctx);
     if (m_commandBatch != runtime.batchSerial()) {
         m_commandBatch = runtime.batchSerial();
@@ -824,7 +818,7 @@ bool CanvasRenderingContext2D::command(JSContext* ctx) {
     return true;
 }
 
-void CanvasRenderingContext2D::stopPastTextValue(JSContext* ctx, const String& text) {
+void CanvasRenderingContext2D::stopPastTextValue(Cx* ctx, const String& text) {
     // limit.text-node (widget-sandbox v0.3.0): a canvas string is a text value; past the cap the widget stops.
     const Limits& limits = Runtime::from(ctx).limits();
     if (limits.stops && text.length() > limits.textValueUnits) {
@@ -836,7 +830,7 @@ double CanvasRenderingContext2D::textWidth(const HostFont& font, std::string_vie
     return canvas::CanvasState::of(m_ctx).textWidth(font, utf8);
 }
 
-void CanvasRenderingContext2D::text(JSContext* ctx, const String& text, double x, double y, std::optional<Unrestricted> maxWidth,
+void CanvasRenderingContext2D::text(Cx* ctx, const String& text, double x, double y, std::optional<Unrestricted> maxWidth,
                                     bool stroke) {
     stopPastTextValue(ctx, text);
     const std::string utf8 = text.utf8Prefix(canvas::CanvasInterpreter::kMaxTextBytes, nullptr);
@@ -850,7 +844,7 @@ void CanvasRenderingContext2D::text(JSContext* ctx, const String& text, double x
     run(ctx, ops);
 }
 
-void CanvasRenderingContext2D::fillText(JSContext* ctx, String text, Unrestricted x, Unrestricted y,
+void CanvasRenderingContext2D::fillText(Cx* ctx, String text, Unrestricted x, Unrestricted y,
                                         std::optional<Unrestricted> maxWidth) {
     if (!this->command(ctx)) {
         return;
@@ -858,7 +852,7 @@ void CanvasRenderingContext2D::fillText(JSContext* ctx, String text, Unrestricte
     this->text(ctx, text, x.value, y.value, maxWidth, false);
 }
 
-void CanvasRenderingContext2D::strokeText(JSContext* ctx, String text, Unrestricted x, Unrestricted y,
+void CanvasRenderingContext2D::strokeText(Cx* ctx, String text, Unrestricted x, Unrestricted y,
                                           std::optional<Unrestricted> maxWidth) {
     if (!this->command(ctx)) {
         return;
@@ -866,7 +860,7 @@ void CanvasRenderingContext2D::strokeText(JSContext* ctx, String text, Unrestric
     this->text(ctx, text, x.value, y.value, maxWidth, true);
 }
 
-Ref<TextMetrics> CanvasRenderingContext2D::measureText(JSContext* ctx, String text) {
+Ref<TextMetrics> CanvasRenderingContext2D::measureText(Cx* ctx, String text) {
     stopPastTextValue(ctx, text);
     TextMetrics::Values v;
     std::optional<Font> font = this->font(textOr(m_state.font, canvas::kDefaultFont));
@@ -894,7 +888,7 @@ Ref<TextMetrics> CanvasRenderingContext2D::measureText(JSContext* ctx, String te
 
 // Images.
 
-void CanvasRenderingContext2D::drawImage(JSContext* ctx, Value image, Value a, Value b, std::vector<Value> rest) {
+void CanvasRenderingContext2D::drawImage(Cx* ctx, Value image, Value a, Value b, std::vector<Value> rest) {
     if (!this->command(ctx)) {
         return;
     }
@@ -911,7 +905,7 @@ void CanvasRenderingContext2D::drawImage(JSContext* ctx, Value image, Value a, V
     if (!source.image) {
         return;
     }
-    if (unwrap<HTMLCanvasElement>(ctx, image.get(), idl::kHTMLCanvasElement) == m_element) {
+    if (unwrap<HTMLCanvasElement>(ctx, image, idl::kHTMLCanvasElement) == m_element) {
         // Onto itself: the draw writes to the bitmap its snapshot shares, so the whole bitmap is copied whatever the
         // source rect (V5d fix-wave review, I-D).
     }
@@ -931,8 +925,8 @@ void CanvasRenderingContext2D::drawImage(JSContext* ctx, Value image, Value a, V
 
 // Image data.
 
-Ref<ImageData> CanvasRenderingContext2D::createImageData(JSContext* ctx, Value swOrImageData, std::vector<Value> rest) {
-    if (ImageData* data = unwrap<ImageData>(ctx, swOrImageData.get(), idl::kImageData)) {
+Ref<ImageData> CanvasRenderingContext2D::createImageData(Cx* ctx, Value swOrImageData, std::vector<Value> rest) {
+    if (ImageData* data = unwrap<ImageData>(ctx, swOrImageData, idl::kImageData)) {
         return ImageData::make(ctx, data->width(ctx), data->height(ctx));
     }
     if (rest.empty()) {
@@ -942,16 +936,16 @@ Ref<ImageData> CanvasRenderingContext2D::createImageData(JSContext* ctx, Value s
     return ImageData::make(ctx, uint32_t(std::abs(int64_t(sw))), uint32_t(std::abs(int64_t(sh))));
 }
 
-Ref<ImageData> CanvasRenderingContext2D::getImageData(JSContext* ctx, int32_t, int32_t, int32_t sw, int32_t sh, std::optional<Value>) {
+Ref<ImageData> CanvasRenderingContext2D::getImageData(Cx* ctx, int32_t, int32_t, int32_t sw, int32_t sh, std::optional<Value>) {
     // Profile 1: read back as transparent pixels.
     return ImageData::make(ctx, uint32_t(std::abs(int64_t(sw))), uint32_t(std::abs(int64_t(sh))));
 }
 
-void CanvasRenderingContext2D::putImageData(JSContext* ctx, Value imageData, Value dx, Value dy, std::vector<Value> dirty) {
+void CanvasRenderingContext2D::putImageData(Cx* ctx, Value imageData, Value dx, Value dy, std::vector<Value> dirty) {
     if (!this->command(ctx)) {
         return;
     }
-    if (!unwrap<ImageData>(ctx, imageData.get(), idl::kImageData)) {
+    if (!unwrap<ImageData>(ctx, imageData, idl::kImageData)) {
         throw TypeError{argumentMessage(ArgInfo{kInterface, "putImageData", 0}, "is not an ImageData.")};
     }
     if (!dirty.empty() && dirty.size() != 4) {
@@ -967,25 +961,25 @@ void CanvasRenderingContext2D::putImageData(JSContext* ctx, Value imageData, Val
 
 // Lifetime.
 
-void CanvasRenderingContext2D::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_canvasObject.mark(rt, mark);
-    m_state.fill.object.mark(rt, mark);
-    m_state.stroke.object.mark(rt, mark);
+void CanvasRenderingContext2D::trace(Tracer& t) const {
+    m_canvasObject.mark(t);
+    m_state.fill.object.mark(t);
+    m_state.stroke.object.mark(t);
     for (const State& saved : m_stack) {
-        saved.fill.object.mark(rt, mark);
-        saved.stroke.object.mark(rt, mark);
+        saved.fill.object.mark(t);
+        saved.stroke.object.mark(t);
     }
 }
 
-void CanvasRenderingContext2D::dispose(JSRuntime* rt) {
+void CanvasRenderingContext2D::dispose() {
     if (m_registry) {
         m_registry->bySerial.erase(m_serial);
         m_registry.reset();
     }
-    m_canvasObject.clear(rt);
-    clearState(rt, m_state);
+    m_canvasObject.clear(*this);
+    clearState(m_state);
     for (State& saved : m_stack) {
-        clearState(rt, saved);
+        clearState(saved);
     }
     m_stack.clear();
     m_bitmap.reset();

@@ -106,6 +106,17 @@ public final class ProfileMotion {
         return self.channels[key]?.spring != nil
     }
 
+    /// The spring a moving channel runs on (nil when it is still): with its value, velocity and target, the channel's
+    /// whole path ahead (the header baked on the page's timeline, plan 3). Under Reduce Motion it runs without bounce.
+    public func spring(_ key: Key) -> ProfileSpring? {
+        return self.channels[key]?.spring
+    }
+
+    /// Whether springs run without bounce now (Reduce Motion).
+    public var isReducingMotion: Bool {
+        return self.reduceMotion()
+    }
+
     public var isRunning: Bool {
         return self.channels.values.contains(where: { $0.spring != nil }) || self.tickers.contains(where: { $0.isActive })
     }

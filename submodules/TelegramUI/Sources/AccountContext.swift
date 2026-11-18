@@ -117,13 +117,9 @@ private final class DeviceSpecificContactImportContexts {
 }
 
 /// One account's widget switches from its app configuration (read once per configuration: `getAppConfigValue` is
-/// expensive).
+/// expensive), through MessageWidget's one builder, which its tests use too.
 private func messageWidgetSwitches(_ data: JSON?) -> MessageWidgetAppConfiguration.Switches {
-    return MessageWidgetAppConfiguration.Switches(
-        killSwitch: data?[MessageWidgetKillSwitch.appConfigurationKey] != nil,
-        isolation: MessageWidgetIsolation.Mode(configurationValue: data?[MessageWidgetIsolation.appConfigurationKey]),
-        log: data?[MessageWidgetIsolationLog.appConfigurationKey] != nil
-    )
+    return MessageWidgetAppConfiguration.Switches(lookup: { data?[$0] })
 }
 
 public final class AccountContextImpl: AccountContext {
@@ -401,6 +397,7 @@ public final class AccountContextImpl: AccountContext {
         self.animationRenderer = DCTMultiAnimationRendererImpl()
         (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = sharedContext.immediateExperimentalUISettings.compressedEmojiCache
         MessageWidgetIsolation.usesExtension = sharedContext.immediateExperimentalUISettings.widgetsInExtension
+        MessageWidgetEngine.debugOverride = MessageWidgetEngine.Override(rawValue: sharedContext.immediateExperimentalUISettings.widgetEngine) ?? .server
         
         let updatedLimitsConfiguration = self.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.limitsConfiguration))
         |> map { preferences -> LimitsConfiguration in
@@ -650,6 +647,7 @@ public final class AccountContextImpl: AccountContext {
             (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = settings.compressedEmojiCache
             // Debug Settings ▸ "Widgets in the runtime extension": widgets booted from now on.
             MessageWidgetIsolation.usesExtension = settings.widgetsInExtension
+            MessageWidgetEngine.debugOverride = MessageWidgetEngine.Override(rawValue: settings.widgetEngine) ?? .server
         })
 
         self.twoStepAuthData.set(

@@ -486,6 +486,7 @@ public func profileContent(_ s: ProfileSnapshot) -> ProfileContent {
     var trailingFooter: ProfileSectionFooter?
     var permissionsSection: ProfileSection?
     var balancesSection: ProfileSection?
+    var inviteSection: ProfileSection?
     if s.reaction == nil {
         // Today's order: the balances' card, the permissions' card, then Bot Settings (an own bot) or Report (another's)
         // into the current card.
@@ -500,6 +501,9 @@ public func profileContent(_ s: ProfileSnapshot) -> ProfileContent {
             balancesSection = ProfileSection(id: .balances, header: .balance, rows: balanceRows, footer: nil)
         }
         trailingRows.append(bot.isOwn ? .botSettings : .action(.report))
+        if bot.isOwn {
+            inviteSection = ProfileSection(id: .botInvite, header: nil, rows: [.inviteToBot], footer: nil)
+        }
         if showsVerificationFooter {
             trailingFooter = .verification
         } else if bot.worksWithGroups {
@@ -532,6 +536,10 @@ public func profileContent(_ s: ProfileSnapshot) -> ProfileContent {
     }
     if let affiliateSection {
         sections.append(affiliateSection)
+    }
+    // An own bot's Invite to Bot: a card of its own, the last.
+    if let inviteSection {
+        sections.append(inviteSection)
     }
     return ProfileContent(leadingCards: leadingCards, infoRows: infoRows, infoFooter: infoFooter, sections: sections)
 }

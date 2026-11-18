@@ -3521,6 +3521,14 @@ renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart
      neither came and the caches grew with every widget the process ever laid out (10.8 MB idle to 30 MB with one widget
      at a time, 279 corpus documents, on the simulator), past the extension's budget. The extension purges when a widget's
      close leaves it above a third of its budget (`WidgetExtensionService`).
+208. **An SVG's raster covers only what the tile shows, and its groups hold at most 16 transparency layers open**
+     (`LHContainer::draw_cached`, `draw_isolated`: the raster rect is the box's device rect intersected with the clip,
+     `VisibleIntegralDeviceRect`; `begin_group`: `kMaxRasterTransparencyLayers`). Each layer a group opens is a bitmap
+     of the raster's size, which iOS 18.6 and 26.0 allocate at once (26.5 and later did not): a widget's 360 × 600 SVG
+     nesting 240 `<g opacity>` (an SVG's shapes count nothing against the paint limit) took 119 MB to paint one 128 pt
+     tile at 3x, the whole SVG rasterized for each tile. Past the cap a group gets no layer: it paints at full opacity,
+     or not at all at 0, as the host's `LayerTreePainter` does past its own 16 (`HostileTreeTests`, on the matrix's
+     simulators). The cached SVG raster is now one per visible region, its key the region's offset and size.
 
 ## The iOS font resolver
 

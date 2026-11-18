@@ -35,6 +35,12 @@ final class ProfileActionButtonsView: UIView {
             self.glass.contentView.addSubview(self.iconView)
             self.source.addSubview(self.container)
             self.source.addSubview(self.label)
+            // The button's menus (More, Mute, Voice Chat, Live Stream) morph out of its glass, which holds the icon
+            // (`docs/context-menu-liquid-morph.md`): the glass is the menus' reference view, never its wrapper, which
+            // would leave the glass behind. The column's press scale stays off, as the legacy action row's and the bar
+            // pills' do: a long press would hand the morph a scaled source.
+            self.glass.morphsIntoContextMenu = true
+            self.source.animateScale = false
             // The label takes no touches, so a tap on it lands on the column, whose layer renders nothing: such a view
             // gets no real touches on iOS 26/27 (root CLAUDE.md, "iOS 26/27 windows and touch delivery").
             self.source.layer.contents = ProfileActionButtonsView.transparentContents
@@ -92,7 +98,7 @@ final class ProfileActionButtonsView: UIView {
                     gesture.cancel()
                     return
                 }
-                self.onLongPress?(kind, button.container, gesture)
+                self.onLongPress?(kind, button.glass, gesture)
             }
             self.buttons.append(button)
         }
@@ -166,7 +172,7 @@ final class ProfileActionButtonsView: UIView {
         guard recognizer.state == .ended, let button = self.buttons.first(where: { $0.source === recognizer.view }), let kind = button.kind else {
             return
         }
-        self.onTap?(kind, button.container)
+        self.onTap?(kind, button.glass)
     }
 
     /// Dims every button but `kind` (nil: none), as today while a button's menu is open.

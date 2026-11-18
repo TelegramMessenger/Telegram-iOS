@@ -16,6 +16,7 @@ import TelegramNotices
 import TelegramStringFormatting
 import PeerInfoPaneNode
 import MediaGrid
+import CoreList
 
 private final class MediaGridPaneHostNode: ASDisplayNode {
     let gridView: MediaGridView
@@ -33,6 +34,11 @@ private final class MediaGridPaneHostNode: ASDisplayNode {
 }
 
 public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMediaPane, MediaGridPaneCellProvider, SparseItemGridScrollingTarget {
+    /// The grid's engine: the profile page links to it (render-server motion plan 2).
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.gridView.scrollEngine
+    }
+
     private let context: AccountContext
     private let peerId: EnginePeer.Id
     private let chatLocation: ChatLocation

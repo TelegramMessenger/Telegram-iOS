@@ -700,12 +700,12 @@ private func userProfilePhoto(_ photo: Api.Photo) -> Api.UserProfilePhoto? {
 private func copyDownloadedPhotoSizes(mediaBox: MediaBox, representations: [TelegramMediaImageRepresentation], videoRepresentations: [TelegramMediaImage.VideoRepresentation], to image: TelegramMediaImage, peerPhoto: [TelegramMediaImageRepresentation]) {
     var downloadedPaths: [String: String] = [:]
     for resource in representations.map({ $0.resource }) + videoRepresentations.map({ $0.resource }) {
-        if let resource = resource as? CloudPhotoSizeMediaResource, let path = mediaBox.completedResourcePath(id: resource.id) {
+        if let resource = resource as? CloudPhotoSizeMediaResource, let path = mediaBox.completedResourceStoragePath(id: resource.id) {
             downloadedPaths[resource.sizeSpec] = path
         }
     }
     func store(_ id: MediaResourceId, sizeSpec: String) {
-        guard let path = downloadedPaths[sizeSpec], mediaBox.completedResourcePath(id: id) == nil, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        guard let path = downloadedPaths[sizeSpec], mediaBox.completedResourceStoragePath(id: id) == nil, let data = MediaBoxContent.read(path: path) else {
             return
         }
         mediaBox.storeResourceData(id, data: data, synchronous: true)

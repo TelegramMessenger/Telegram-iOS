@@ -177,6 +177,8 @@ public func profileSectionRowInteraction(_ row: ProfileSectionRow) -> ProfileRow
         return ProfileRowInteraction(tap: .perform(.openAffiliateProgram), menu: [])
     case .addToGroup:
         return ProfileRowInteraction(tap: .perform(.addBotToGroup), menu: [])
+    case .inviteToBot:
+        return ProfileRowInteraction(tap: .perform(.inviteUsersToBot), menu: [])
     case .permission:
         return ProfileRowInteraction(tap: .none, menu: [])
     case .botSettings:

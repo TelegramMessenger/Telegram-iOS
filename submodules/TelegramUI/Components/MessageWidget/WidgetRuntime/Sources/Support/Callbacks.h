@@ -6,10 +6,15 @@
 #include <cassert>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 
-#include "quickjs.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/Errors.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -34,52 +39,47 @@ class CallbackInterface : public Value {
 public:
     CallbackInterface() = default;
     explicit CallbackInterface(Value v) : Value(std::move(v)) {}
-    bool isFunction(JSContext* ctx) const { return JS_IsFunction(ctx, this->get()); }
+    bool isFunction(Cx* ctx) const { return ctx->isFunction(*this); }
 };
 
-/// A callback kept by a payload or by host state: one counted reference. It is released with the runtime (no context
-/// needed) and reported in trace(). It is move-only, so a list of them can never release one value twice. Like Held,
-/// it has no destructor: its owner clears it in dispose(), or before dropping it. Moving into a non-empty HeldCallback
-/// is a programming error (asserted), because it would leak the value it overwrites.
+/// A callback kept by a payload or by host state: one counted reference, an edge of its owner (or, set through a heap,
+/// a root). It is released with the runtime (no context needed) and reported in trace(). It is move-only, so a list
+/// of them can never release one value twice. Like Held, it has no destructor: its owner clears it in dispose(), or
+/// before dropping it. Moving into a non-empty HeldCallback is a programming error (asserted), because it would leak
+/// the value it overwrites.
 class HeldCallback {
 public:
     HeldCallback() = default;
-    HeldCallback(HeldCallback&& other) noexcept : m_value(other.m_value) { other.m_value = JS_UNDEFINED; }
+    HeldCallback(HeldCallback&& other) noexcept : m_held(other.m_held) { other.m_held.forgetBits(); }
     HeldCallback& operator=(HeldCallback&& other) noexcept {
         if (this != &other) {
-            assert(JS_IsUndefined(m_value) && "assigning over a held callback leaks it: clear it first");
-            m_value = other.m_value;
-            other.m_value = JS_UNDEFINED;
+            assert(m_held.isUndefined() && "assigning over a held callback leaks it: clear it first");
+            m_held = other.m_held;
+            other.m_held.forgetBits();
         }
         return *this;
     }
     HeldCallback(const HeldCallback&) = delete;
     HeldCallback& operator=(const HeldCallback&) = delete;
 
-    /// Replaces the value, taking over `owned` and releasing the old one.
-    void set(JSRuntime* rt, JSValue owned) {
-        JSValue old = m_value;
-        m_value = owned;
-        JS_FreeValueRT(rt, old);
-    }
-    void clear(JSRuntime* rt) { this->set(rt, JS_UNDEFINED); }
-    void mark(JSRuntime* rt, JS_MarkFunc* markFunc) const { JS_MarkValue(rt, m_value, markFunc); }
-    /// Borrowed.
-    JSValueConst get() const { return m_value; }
-    bool empty() const { return JS_IsUndefined(m_value); }
+    /// Replaces the value, releasing the old one: an edge of `owner`, or (with a heap) a root.
+    void set(PlatformObject& owner, Value value) { m_held.set(owner, std::move(value)); }
+    void set(Heap& heap, Value value) { this->asRoot().set(heap, std::move(value)); }
+    void clear(PlatformObject& owner) { m_held.clear(owner); }
+    void clear(Heap& heap) { this->asRoot().clear(heap); }
+    void mark(Tracer& tracer) const { m_held.mark(tracer); }
+    /// A new reference, for a call.
+    Local get(Cx* ctx) const { return m_held.get(ctx); }
+    const ValueBits& bits() const { return m_held.bits(); }
+    bool empty() const { return m_held.isUndefined(); }
+    /// Backends.
+    Held& held() { return m_held; }
 
 private:
-    JSValue m_value = JS_UNDEFINED;
-};
+    /// A Held and a Root have one representation (the engine's bits); the heap form treats the value as a root.
+    Root& asRoot() { return reinterpret_cast<Root&>(m_held); }
 
-template <> Callback Converter<Callback>::from(JSContext*, JSValueConst, const ArgInfo&);
-template <> CallbackInterface Converter<CallbackInterface>::from(JSContext*, JSValueConst, const ArgInfo&);
-
-/// [LegacyTreatNonObjectAsNull]: a non-object (undefined, null, a number, a string) converts to null; any object is
-/// kept, callable or not.
-template <>
-struct Converter<std::optional<LegacyCallback>> {
-    static std::optional<LegacyCallback> from(JSContext* ctx, JSValueConst v, const ArgInfo& info);
+    Held m_held;
 };
 
 enum class CallStatus : uint8_t { Returned, Threw };
@@ -93,28 +93,22 @@ struct CallResult {
 
 /// Calls `fn` with `thisArg` and the arguments. Counts as a call into JS (Runtime::scriptDepth); when it is the
 /// outermost one the host's cleanup hook (the microtask checkpoint) runs before it returns. Throws Aborted when the
-/// runtime is stopped or the call stops it.
-/// `fn`, `thisArg` and the arguments are borrowed, and QuickJS does not take a reference to them for the call: pass
-/// values the caller owns for the whole call. A HeldCallback's get() is not one (script the call runs can clear the
-/// callback and free the running function): duplicate it into a Value first.
-CallResult callFunction(JSContext* ctx, JSValueConst fn, JSValueConst thisArg, int argc, JSValueConst* argv);
+/// runtime is stopped or the call stops it. The arguments' span is backed by stack storage or rooted Values (design
+/// D14), held for the whole call: a HeldCallback's value is called through a reference of the caller's own (script
+/// the call runs can clear the callback).
+CallResult callFunction(Cx* ctx, const Local& fn, const Local& thisArg, std::span<const Local> args);
+/// callFunction with arguments the caller keeps rooted (Cx::callWithValues).
+CallResult callFunctionWithValues(Cx* ctx, const Local& fn, const Local& thisArg, std::span<const Value> args);
 
 /// WebIDL "call a user object's operation": a callable `object` is called with `thisArg`; otherwise its `name`
 /// property is read (a JS-visible Get, the one WebIDL mandates, inside the same call) and called with the object as
-/// `this`, a TypeError result when it is not callable. Counted and aborting as callFunction, and borrowing its values
-/// as callFunction does: the caller owns `object` for the whole call.
-CallResult callInterface(JSContext* ctx, JSValueConst object, const char* name, JSValueConst thisArg, int argc, JSValueConst* argv);
-
-/// For an exception that reached C++ other than through callFunction/callInterface (a job's failure, a failed JS_Eval,
-/// JS_ToString or JS_GetProperty): throws Aborted, latching the runtime, when it cannot be caught (the runtime has
-/// stopped, QuickJS's out of memory, an uncatchable error); otherwise returns, and the caller reports it. Borrows
-/// `exception`. Forwards to Runtime::throwIfFatal.
-void throwIfFatal(JSContext* ctx, JSValueConst exception);
+/// `this`, a TypeError result when it is not callable. Counted and aborting as callFunction.
+CallResult callInterface(Cx* ctx, const Local& object, const char* name, const Local& thisArg, std::span<const Local> args);
 
 /// Inside a catch block, for a native path that may throw only Aborted (the report, the microtask checkpoint): latches
 /// what the C++ exception being handled means and throws Aborted. Aborted passes on as it is; Thrown is classified by its
 /// pending exception, a catchable one latching Internal; std::bad_alloc latches Memory; anything else Internal. Forwards
 /// to Runtime::abortForCaughtException.
-[[noreturn]] void abortForCaughtException(JSContext* ctx);
+[[noreturn]] void abortForCaughtException(Cx* ctx);
 
 } // namespace wr

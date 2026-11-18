@@ -28,7 +28,7 @@ void putUTF8(std::string& out, uint32_t c) {
 } // namespace
 
 std::string cssInput(const String& text, uint32_t limit) {
-    JSStringView v = text.view();
+    StringView v = text.view();
     auto unit = [&v](uint32_t i) -> uint32_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
     const uint32_t length = std::min(v.length, limit);
     std::string out;
@@ -81,7 +81,7 @@ BlockShape blockShape(const litehtml::css_token_vector& tokens) {
     return shape;
 }
 
-std::optional<litehtml::css_token_vector> componentValues(JSContext* ctx, const String& text) {
+std::optional<litehtml::css_token_vector> componentValues(Cx* ctx, const String& text) {
     if (text.length() > kMaxSelectorUnits) {
         return std::nullopt;
     }

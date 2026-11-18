@@ -1,7 +1,17 @@
-# widget-sandbox v0.6.5 (vendored)
+# widget-sandbox v0.6.5 + the bot's profile page (vendored)
 
 Taken from widget-sandbox (github.com/TelegramMessenger/widget-sandbox) at the tag **`v0.6.5`** (`1cde006`,
-2026-11-12).
+2026-11-12), with the files the branch **`bot-profile`** changes taken at its commit **`733594c`** (2026-11-15), before
+a tag has them: re-vendor everything at the release tag that carries the page.
+- **bot-profile (`733594c`, feature commit `fcb001d`):** the bot's profile page (sdk-v1 §2.17, §2.19, §5.15,
+  `P1-profile`): `context.surface` (`message` | `profile`) and `TelegramWidget.surface`; the device's edges as a second
+  safe-area layer (`--tg-safe-area-inset-*`, `TelegramWidget.safeAreaInset`, `safeAreaChanged`), 0 in a bubble and with
+  no ranges on a page; `env(safe-area-inset-*)` as the sum of both layers; the UA layer's body padding on all four
+  sides; `--tg-viewport-height` on a page; the geometry of each place (`tables.surfaces`: a bubble 50–600, a page at
+  least the viewport and at most 4000, provisional); no chat type on a page. Taken: `profile.json`, the policy headers
+  (`sdk_policy.h`: `WidgetSurface`; `json.h`: `asInt` at the ends of `int`) and the conformance set (`auto/46`–`48`,
+  run on a page, never as a message: `MessageWidgetChannel` and the harness's automatic set leave them out). Not taken:
+  the branch's QuickJS pin `fbc91d8`, which is separate work; nothing under `corpus/`, `stress/` or `fixtures/` changed.
 - **v0.6.5:** a nesting-depth cap. Upstream's validator stops a widget whose document nests more than 1024 deep
   (`<html>` 1, `<body>` 2, every node a level: "Nesting depth limit exceeded: N levels (max 1024)"), counted after each
   batch over the attached tree, after the node cap (`limit.nesting`, decision L3, in `profile.json` and the catalogue).

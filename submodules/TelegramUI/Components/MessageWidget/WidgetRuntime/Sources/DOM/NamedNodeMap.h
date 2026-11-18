@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Element.h"
 
 namespace wr {
@@ -8,19 +9,19 @@ namespace wr {
 /// a counted, traced reference, as the element holds it.
 class NamedNodeMap : public PlatformObject {
 public:
-    NamedNodeMap(JSContext* ctx, Element& element) : m_element(&element) { m_elementRef.value = JS_DupValue(ctx, element.object()); }
-    uint32_t length(JSContext*) { return uint32_t(m_element->attributeCount()); }
-    Attr* item(JSContext* ctx, uint32_t index) { return index < m_element->attributeCount() ? m_element->attrAt(ctx, index) : nullptr; }
+    NamedNodeMap(Cx* ctx, Element& element) : m_element(&element) { m_elementRef.set(*this, element.object(ctx)); }
+    uint32_t length(Cx*) { return uint32_t(m_element->attributeCount()); }
+    Attr* item(Cx* ctx, uint32_t index) { return index < m_element->attributeCount() ? m_element->attrAt(ctx, index) : nullptr; }
     /// For IndexedExotic: `index` is below length().
-    JSValue indexedValue(JSContext* ctx, uint32_t index);
-    Attr* getNamedItem(JSContext* ctx, String qualifiedName) { return m_element->getAttributeNode(ctx, std::move(qualifiedName)); }
-    Attr* getNamedItemNS(JSContext* ctx, std::optional<String> ns, String localName) { return m_element->getAttributeNodeNS(ctx, std::move(ns), std::move(localName)); }
-    Ref<Attr> setNamedItem(JSContext* ctx, Attr* attr) { return m_element->setAttributeNode(ctx, attr); }
-    Ref<Attr> setNamedItemNS(JSContext* ctx, Attr* attr) { return m_element->setAttributeNode(ctx, attr); }
-    Ref<Attr> removeNamedItem(JSContext* ctx, String qualifiedName);
-    Ref<Attr> removeNamedItemNS(JSContext* ctx, std::optional<String> ns, String localName);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override { m_elementRef.clear(rt); }
+    Value indexedValue(Cx* ctx, uint32_t index);
+    Attr* getNamedItem(Cx* ctx, String qualifiedName) { return m_element->getAttributeNode(ctx, std::move(qualifiedName)); }
+    Attr* getNamedItemNS(Cx* ctx, std::optional<String> ns, String localName) { return m_element->getAttributeNodeNS(ctx, std::move(ns), std::move(localName)); }
+    Ref<Attr> setNamedItem(Cx* ctx, Attr* attr) { return m_element->setAttributeNode(ctx, attr); }
+    Ref<Attr> setNamedItemNS(Cx* ctx, Attr* attr) { return m_element->setAttributeNode(ctx, attr); }
+    Ref<Attr> removeNamedItem(Cx* ctx, String qualifiedName);
+    Ref<Attr> removeNamedItemNS(Cx* ctx, std::optional<String> ns, String localName);
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override { m_elementRef.clear(*this); }
 
 private:
     Element* m_element;

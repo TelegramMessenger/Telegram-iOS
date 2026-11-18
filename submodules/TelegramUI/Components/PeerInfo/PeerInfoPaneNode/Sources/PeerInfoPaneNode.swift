@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import UIKit
 import Display
 import TelegramPresentationData
+import CoreList
 
 public enum PeerInfoPaneKey: Int32 {
     case botPreview
@@ -117,10 +118,17 @@ public protocol PeerInfoPaneNode: ASDisplayNode {
     func updateHiddenMedia()
     func updateSelectedMessages(animated: Bool)
     func ensureMessageIsVisible(id: EngineMessage.Id)
+
+    /// The tab's scrolling on CoreList's engine, if it has one (the profile page links to it: a pinned tab dragged
+    /// down past its top moves the page, render-server motion plan 2). Nil: the tab keeps every drag.
+    var scrollEngine: PhysicsScrollEngine? { get }
 }
 
 public extension PeerInfoPaneNode {
     var navigationContentNode: PeerInfoPanelNodeNavigationContentNode? {
+        return nil
+    }
+    var scrollEngine: PhysicsScrollEngine? {
         return nil
     }
     var externalDataUpdated: ((ContainedViewLayoutTransition) -> Void)? {

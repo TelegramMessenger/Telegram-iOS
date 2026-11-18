@@ -12,6 +12,10 @@ public enum WidgetCoreTask: Equatable {
     case setMaximumHeight(CGFloat)
     /// What the bubble draws over the widget (sdk-v1 §2.17).
     case setContentSafeArea(MessageWidgetContentSafeArea)
+    /// The device's edges under the client's chrome, a page's (sdk-v1 §2.17, §2.19).
+    case setSafeArea(MessageWidgetSafeArea)
+    /// A page's whole area edge to edge, `--tg-viewport-height` (sdk-v1 §2.19).
+    case setViewportHeight(CGFloat)
     case setTheme(MessageWidgetTheme)
     /// The system's Reduce Motion (prefers-reduced-motion).
     case setReducedMotion(Bool)
@@ -39,7 +43,7 @@ public enum WidgetCoreTask: Equatable {
         switch self {
         case .boot:
             return .boot
-        case .setWidth, .setMaximumHeight, .setContentSafeArea:
+        case .setWidth, .setMaximumHeight, .setContentSafeArea, .setSafeArea, .setViewportHeight:
             return .layout
         case .setTheme, .setReducedMotion:
             return .theme
@@ -73,8 +77,11 @@ public struct WidgetCoreBoot: Equatable {
     public var contentSafeArea: MessageWidgetContentSafeArea
     /// The bot's state the boot starts with.
     public var state: MessageWidgetState
+    /// A page's device edges and viewport (sdk-v1 §2.19): none and 0 for a bubble.
+    public var safeArea: MessageWidgetSafeArea
+    public var viewportHeight: CGFloat
 
-    public init(width: CGFloat, maximumHeight: CGFloat, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool, contentSafeArea: MessageWidgetContentSafeArea, state: MessageWidgetState) {
+    public init(width: CGFloat, maximumHeight: CGFloat, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool, contentSafeArea: MessageWidgetContentSafeArea, state: MessageWidgetState, safeArea: MessageWidgetSafeArea = .none, viewportHeight: CGFloat = 0.0) {
         self.width = width
         self.maximumHeight = maximumHeight
         self.theme = theme
@@ -82,6 +89,8 @@ public struct WidgetCoreBoot: Equatable {
         self.reducedMotion = reducedMotion
         self.contentSafeArea = contentSafeArea
         self.state = state
+        self.safeArea = safeArea
+        self.viewportHeight = viewportHeight
     }
 }
 
@@ -104,6 +113,13 @@ public struct WidgetCoreTouch: Equatable {
     }
 }
 
+/// The JavaScript engine a widget's core runs (spec M3, §9): QuickJS, or JavaScriptCore where the session finds it
+/// available (`WRSession.jscAvailable`). The extension's cores always run QuickJS (D3).
+public enum MessageWidgetEngineKind: String, Codable, Equatable {
+    case quickJS = "quickjs"
+    case jsc
+}
+
 /// What a widget's core is made with, fixed for its life.
 public struct WidgetCoreSetup {
     public var source: String
@@ -122,8 +138,11 @@ public struct WidgetCoreSetup {
     /// Tests only: the page clock (Date.now) and Math.random's seed, fixed (`-[WRSession pinClockForSelfTest:seed:]`), so
     /// that two runs of a widget compare equal.
     public var pinnedPageClock: WidgetPinnedClock?
+    /// The engine an in-app core runs (MessageWidgetEngine decides it); the extension ignores it (D3). Optional so the
+    /// setup the app sends the extension decodes without it (nil is QuickJS), as before it existed.
+    public var engine: MessageWidgetEngineKind?
 
-    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String, storage: MessageWidgetStorage, context: MessageWidgetContext, startsStopped: Bool, scale: CGFloat, limits: MessageWidgetLimitPolicy, cpuLimits: MessageWidgetCpuLimits, pinnedPageClock: WidgetPinnedClock? = nil) {
+    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String, storage: MessageWidgetStorage, context: MessageWidgetContext, startsStopped: Bool, scale: CGFloat, limits: MessageWidgetLimitPolicy, cpuLimits: MessageWidgetCpuLimits, pinnedPageClock: WidgetPinnedClock? = nil, engine: MessageWidgetEngineKind = .quickJS) {
         self.source = source
         self.stoppedLabel = stoppedLabel
         self.maxMessageLength = maxMessageLength
@@ -135,6 +154,7 @@ public struct WidgetCoreSetup {
         self.limits = limits
         self.cpuLimits = cpuLimits
         self.pinnedPageClock = pinnedPageClock
+        self.engine = engine
     }
 }
 

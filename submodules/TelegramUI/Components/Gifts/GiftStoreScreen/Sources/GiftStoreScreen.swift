@@ -30,7 +30,12 @@ import EdgeEffect
 import GlassBackgroundComponent
 import ContextUI
 
+// Debug builds show the filters whatever the number of listings.
+#if DEBUG
+private let minimumCountToDisplayFilters = 0
+#else
 private let minimumCountToDisplayFilters = 18
+#endif
 
 public final class GiftStoreContentComponent: Component {
     let context: AccountContext
@@ -321,6 +326,23 @@ public final class GiftStoreContentComponent: Component {
                                                         return self.starGiftsContext?.updateStarGiftResellPrice(slug: uniqueGift.slug, price: price) ?? .complete()
                                                     }
                                                 )
+                                                // Bought from the wallet, not through the context's buyStarGift: the lot
+                                                // leaves the list here (the page swipes between gifts, so the one bought
+                                                // is the one reported).
+                                                giftController.onchainPurchaseSent = { [weak self] boughtGift in
+                                                    guard let self else {
+                                                        return
+                                                    }
+                                                    // The list's own copy, by slug: the page may hold a refreshed one, and
+                                                    // the context removes by equality.
+                                                    let listedGift = self.effectiveGifts?.first(where: { gift in
+                                                        if case let .unique(uniqueGift) = gift {
+                                                            return uniqueGift.slug == boughtGift.slug
+                                                        }
+                                                        return false
+                                                    })
+                                                    self.starGiftsContext?.removeStarGift(gift: listedGift ?? .unique(boughtGift))
+                                                }
                                                 mainController.push(giftController)
                                             }
                                         }
@@ -517,8 +539,8 @@ public final class GiftStoreContentComponent: Component {
             component.scrollToTop()
         }
         
-        /// Toggles one listing category. The empty filter is the server default, stars and TON, so it shows those two as
-        /// checked; unchecking one of them from there keeps the other.
+        /// Toggles one listing category. The request names every checked category: Stars and TON together are not the
+        /// same as the empty filter, which leaves out the on-chain fixed sales held in wallets (`ton_only` brings them).
         func toggleCurrencyFilter(_ item: ResaleGiftsContext.CurrencyFilter) {
             guard let component = self.component else {
                 return
@@ -533,9 +555,6 @@ public final class GiftStoreContentComponent: Component {
             // category stays checked.
             if filter.isEmpty {
                 return
-            }
-            if filter == [.stars, .ton] {
-                filter = []
             }
             self.updateCurrencyFilter(filter)
         }
@@ -584,7 +603,7 @@ public final class GiftStoreContentComponent: Component {
             
             items.append(.separator)
             let displayedFilter = displayedCurrencyFilter(component.resaleGiftsContext.currentState?.currencyFilter ?? [])
-            let offeredFilter = offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting)
+            let offeredFilter = offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting, peerId: component.peerId)
             let filterItems: [(ResaleGiftsContext.CurrencyFilter, String)] = [
                 (.stars, presentationData.strings.Gift_Store_Filter_Stars),
                 (.ton, presentationData.strings.Gift_Store_Filter_Ton),
@@ -958,7 +977,9 @@ public final class GiftStoreContentComponent: Component {
                     let previousItems = self.starGiftsState?.gifts
                     self.starGiftsState = state
                     
-                    if case .loading = state.dataState, case let .ready(_, nextOffset) = previousDataState, nextOffset != nil {
+                    // Loading the next page keeps the list on screen, so no shimmer. A currency filter change goes
+                    // straight to `.loading` too, from a state that still has an offset, but with the list emptied.
+                    if case .loading = state.dataState, case let .ready(_, nextOffset) = previousDataState, nextOffset != nil, !state.gifts.isEmpty {
                         self.showLoading = false
                     }
                     
@@ -1142,7 +1163,13 @@ public final class GiftStoreContentComponent: Component {
                 }
                 transition.setFrame(view: filterSelectorView, frame: CGRect(origin: CGPoint(x: floor((availableSize.width - filterSize.width) / 2.0), y: topInset + 60.0 + 18.0), size: filterSize))
                 
-                if let initialCount = self.initialCount, initialCount >= minimumCountToDisplayFilters {
+                #if DEBUG
+                // With no listings at all `initialCount` stays nil: the filters are shown then as well.
+                let displaysFilters = true
+                #else
+                let displaysFilters = (self.initialCount ?? 0) >= minimumCountToDisplayFilters
+                #endif
+                if displaysFilters {
                     loadingTransition.setAlpha(view: filterSelectorView, alpha: 1.0)
                     showingFilters = true
                 }
@@ -1556,7 +1583,7 @@ final class GiftStoreScreenComponent: Component {
                 transition.setFrame(view: subtitleView, frame: subtitleFrame)
             }
             
-            if let gramsBalance = self.gramsBalance, gramsBalance == 0, offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting).contains(.stars) {
+            if let gramsBalance = self.gramsBalance, gramsBalance == 0, offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting, peerId: component.peerId).contains(.stars) {
                 let starsFilterSize = self.starsFilter.update(
                     transition: transition,
                     component: AnyComponent(
@@ -1565,7 +1592,7 @@ final class GiftStoreScreenComponent: Component {
                                 return
                             }
                             if let contentView = self.content.view as? GiftStoreContentComponent.View {
-                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : initialResaleCurrencyFilter(context: component.context))
+                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : initialResaleCurrencyFilter(context: component.context, peerId: component.peerId))
                             }
                         })
                     ),
@@ -1633,8 +1660,8 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
         self.context = context
         self.overNavigationContainer = SparseContainerView()
         
-        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context)
-        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter)
+        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context, peerId: peerId)
+        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter, onchainFixedSalesOnly: false)
         
         super.init(context: context, component: GiftStoreScreenComponent(
             context: context,
@@ -1699,11 +1726,14 @@ private final class GiftStoreReferenceContentSource: ContextReferenceContentSour
 
 /// The listing categories the catalog's filter menu offers: Stars and TON unless the app config hides them
 /// (`stargifts_stars_resale`, `stargifts_ton_resale`), Fragment with `stargifts_fragment_resale_enabled`. Crafting
-/// offers Stars and TON only, whatever the config.
-private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool) -> ResaleGiftsContext.CurrencyFilter {
+/// offers Stars and TON only, whatever the config. Fragment lots are bought into the user's own wallet only, so a gift
+/// for someone else (`peerId` not the user) never offers them either; the on-chain fixed sales, which can be bought
+/// for someone else, come with TON.
+private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool, peerId: EnginePeer.Id) -> ResaleGiftsContext.CurrencyFilter {
     if forCrafting {
         return [.stars, .ton]
     }
+    let allowsFragment = peerId == context.account.peerId
     let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     var result: ResaleGiftsContext.CurrencyFilter = []
     if configuration.starGiftStarsResaleFilter != .hidden {
@@ -1712,7 +1742,7 @@ private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: B
     if configuration.starGiftTonResaleFilter != .hidden {
         result.insert(.ton)
     }
-    if configuration.starGiftFragmentResaleEnabled {
+    if configuration.starGiftFragmentResaleEnabled && allowsFragment {
         result.insert(.fragment)
     }
     return result
@@ -1721,7 +1751,8 @@ private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: B
 /// The filter the catalog opens with: Stars and TON when the config makes them `default`, Fragment when it is enabled.
 /// With none of them, every offered category, so the catalog never opens empty; with nothing offered, the server
 /// default (the empty filter).
-private func initialResaleCurrencyFilter(context: AccountContext) -> ResaleGiftsContext.CurrencyFilter {
+private func initialResaleCurrencyFilter(context: AccountContext, peerId: EnginePeer.Id) -> ResaleGiftsContext.CurrencyFilter {
+    let allowsFragment = peerId == context.account.peerId
     let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     var result: ResaleGiftsContext.CurrencyFilter = []
     if configuration.starGiftStarsResaleFilter == .default {
@@ -1730,20 +1761,19 @@ private func initialResaleCurrencyFilter(context: AccountContext) -> ResaleGifts
     if configuration.starGiftTonResaleFilter == .default {
         result.insert(.ton)
     }
-    if configuration.starGiftFragmentResaleEnabled {
+    if configuration.starGiftFragmentResaleEnabled && allowsFragment {
         result.insert(.fragment)
     }
     if result.isEmpty {
-        result = offeredResaleCurrencyFilter(context: context, forCrafting: false)
+        result = offeredResaleCurrencyFilter(context: context, forCrafting: false, peerId: peerId)
     }
-    // The empty filter is the server default, Stars and TON, so the same request either way.
-    if result == [.stars, .ton] {
-        result = []
-    }
+    // Stars and TON stay explicit in the request: the empty filter is not the same list (measured 2026-11-18, it
+    // leaves out the on-chain fixed sales held in wallets, which `ton_only` brings).
     return result
 }
 
-/// The categories a filter shows checked: the empty filter is the server default, stars and TON listings.
+/// The categories a filter shows checked. The empty filter (nothing offered by the config) is the server default,
+/// which shows as Stars and TON.
 private func displayedCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) -> ResaleGiftsContext.CurrencyFilter {
     return filter.isEmpty ? [.stars, .ton] : filter
 }

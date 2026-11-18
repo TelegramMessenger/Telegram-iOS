@@ -121,21 +121,7 @@ public final class TelegramMediaWidget: Media, Equatable {
     /// The widget's HTML: the payload inflated (strictly: nil on any inflate error or an unfinished stream), nil unless
     /// it is zlib or gzip and UTF-8.
     public func html() -> String? {
-        guard self.payload.count >= 2 else {
-            return nil
-        }
-        let first = self.payload[self.payload.startIndex]
-        let second = self.payload[self.payload.startIndex + 1]
-        // gzip's magic, or a zlib header (RFC 1950): deflate, and CMF·256 + FLG a multiple of 31. MTGzip inflates both.
-        let isGzip = first == 0x1f && second == 0x8b
-        let isZlib = first & 0x0f == 8 && (UInt16(first) << 8 | UInt16(second)) % 31 == 0
-        guard isGzip || isZlib else {
-            return nil
-        }
-        guard let data = MTGzip.decompress(self.payload) else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
+        return widgetPayloadHTML(self.payload)
     }
 
     public static func ==(lhs: TelegramMediaWidget, rhs: TelegramMediaWidget) -> Bool {
@@ -163,4 +149,24 @@ public final class TelegramMediaWidget: Media, Equatable {
     public func forwardedCopy() -> TelegramMediaWidget {
         return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: true, canQuery: false, backgroundQuery: false, chatData: nil, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId, invertMedia: self.invertMedia)
     }
+}
+
+/// A widget's payload as the server sends it (a message's `messageMediaWidget`, a bot's `botProfileWidget`), inflated:
+/// nil unless it is zlib or gzip (the header checked first), inflates whole and is UTF-8.
+func widgetPayloadHTML(_ payload: Data) -> String? {
+    guard payload.count >= 2 else {
+        return nil
+    }
+    let first = payload[payload.startIndex]
+    let second = payload[payload.startIndex + 1]
+    // gzip's magic, or a zlib header (RFC 1950): deflate, and CMF·256 + FLG a multiple of 31. MTGzip inflates both.
+    let isGzip = first == 0x1f && second == 0x8b
+    let isZlib = first & 0x0f == 8 && (UInt16(first) << 8 | UInt16(second)) % 31 == 0
+    guard isGzip || isZlib else {
+        return nil
+    }
+    guard let data = MTGzip.decompress(payload) else {
+        return nil
+    }
+    return String(data: data, encoding: .utf8)
 }

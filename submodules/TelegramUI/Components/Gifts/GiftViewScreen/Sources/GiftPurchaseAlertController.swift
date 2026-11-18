@@ -116,6 +116,8 @@ public func giftPurchaseAlertController(
             }
         case .ton:
             if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
+                // The listed price, as on the gift's Buy button. An on-chain fixed sale's royalty comes on top of it
+                // in the wallet's transaction (`onchainSalePayAmount`) and is not shown here.
                 priceString = "**\(formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams))**"
             }
         }

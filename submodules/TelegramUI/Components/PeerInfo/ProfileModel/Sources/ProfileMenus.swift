@@ -145,6 +145,13 @@ public enum ProfileMenuItemKind: Equatable {
     case addStories
     case shareStoryAlbum
     case deleteStoryAlbum
+    /// The bot's profile page's ⋯ (the bot-profile widget design, §6.2), for what the page hides from the header:
+    /// `PeerInfo_ButtonMessage`, `PeerInfo_ButtonMute` (the mute menu as a submenu), `PeerInfo_ButtonStop`,
+    /// `Bot_AddToChat`.
+    case message
+    case mute
+    case stopBot
+    case addToGroup
 }
 
 public struct ProfileMenuItem: Equatable {
@@ -444,4 +451,72 @@ public func profileChatPreviewMenu(peerId: Int64, isRecommended: Bool, isChannel
         entries.append(.item(ProfileMenuItem(kind: .joinSimilarChannel, action: .joinSimilarChannel(peerId: peerId))))
     }
     return entries
+}
+
+/// The bot's profile page's ⋯ (the bot-profile widget design, §6.2): the page shows only its widget and its button, so
+/// what it hides from the header leads, then the bot's More menu, in its own order. Message, when the button opens the
+/// bot's app instead; Mute (the header's mute menu) or Unmute; Stop Bot while the header offers it (a blocked bot's
+/// button is Restart); Add to Group when the bot works with groups.
+public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: ProfileNotificationState, moreMenu: ProfileMoreMenuInput, buttonOpensApp: Bool, canAddToGroup: Bool) -> [ProfileMenuEntry] {
+    var hidden: [ProfileMenuEntry] = []
+    if buttonOpensApp {
+        hidden.append(entry(.message, .openChat))
+    }
+    for button in buttons {
+        if case let .mute(isMuted) = button {
+            hidden.append(isMuted ? entry(.unmute, .unmute) : entry(.mute, nil, submenu: profileMuteMenu(notification)))
+        }
+    }
+    if buttons.contains(.stop) {
+        hidden.append(entry(.stopBot, .stopBot))
+    }
+    if canAddToGroup {
+        hidden.append(entry(.addToGroup, .addBotToGroup))
+    }
+    let more = profileUserMoreMenu(moreMenu)
+    if hidden.isEmpty || more.isEmpty {
+        return hidden + more
+    }
+    return hidden + [.separator] + more
+}
+
+/// The bot's profile page's next poll of the bot's shared state (`bots.getProfileWidgetPublicData`; the bot-profile
+/// widget design, §6.4): after the answer's period, held to 5…3600 s; 30 s after a failure (`period` nil).
+public func profileWidgetPublicDataPollDelay(period: Int32?) -> Double {
+    guard let period else {
+        return 30.0
+    }
+    return min(max(Double(period), 5.0), 3600.0)
+}
+
+/// How long after its polling starts again (the page hidden and shown) the page polls: when the poll its last answer
+/// scheduled is due (`due`, on the clock of `now`), so a page shown again within an answer's period keeps it; at once
+/// with nothing scheduled (its first start, or a poll still unanswered when the page was hidden) or past due.
+public func profileWidgetPublicDataPollStartDelay(now: Double, due: Double?) -> Double {
+    guard let due else {
+        return 0.0
+    }
+    return max(0.0, due - now)
+}
+
+/// What the bot's profile page's bottom button does (the bot-profile widget design, §4 and §6.4).
+public enum ProfileWidgetPagePhase: Equatable {
+    case start
+    case restart
+    case openApp
+    case message
+}
+
+/// The page's button: Restart for a blocked bot (the chat's rule); Start before Start, which needs both the server's
+/// word (no `can_query` on the cached widget) and the chat's (empty: a started bot's chat may hold nothing on a new
+/// device, and the page must not offer a Start that posts a visible `/start`); then Open App with a main app, else
+/// Message.
+public func profileWidgetPagePhase(canQuery: Bool, chatIsEmpty: Bool, isBlocked: Bool, hasMainApp: Bool) -> ProfileWidgetPagePhase {
+    if isBlocked {
+        return .restart
+    }
+    if !canQuery && chatIsEmpty {
+        return .start
+    }
+    return hasMainApp ? .openApp : .message
 }

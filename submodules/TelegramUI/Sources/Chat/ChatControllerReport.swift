@@ -187,10 +187,16 @@ extension ChatControllerImpl {
                     if let _ = chatPeer as? TelegramSecretChat {
                         let _ = strongSelf.context.engine.peers.terminateSecretChat(peerId: chatPeer.id, requestRemoteHistoryRemoval: true).startStandalone()
                     }
+                    // A bot the account was invited to: the report is on the user who invited (the server reads the
+                    // inviter from the dialog), the bot is only blocked.
+                    let isBotInvitation = strongSelf.presentationInterfaceState.contactStatus?.peerStatusSettings?.botInviterId != nil
+                    if isBotInvitation && reportSpam {
+                        let _ = strongSelf.context.engine.peers.reportBotInvitationSpam(botPeerId: peer.id).startStandalone()
+                    }
                     if deleteChat {
-                        let _ = strongSelf.context.engine.peers.removePeerChat(peerId: chatPeer.id, reportChatSpam: reportSpam).startStandalone()
+                        let _ = strongSelf.context.engine.peers.removePeerChat(peerId: chatPeer.id, reportChatSpam: reportSpam && !isBotInvitation).startStandalone()
                         strongSelf.effectiveNavigationController?.filterController(strongSelf, animated: true)
-                    } else if reportSpam {
+                    } else if reportSpam && !isBotInvitation {
                         let _ = strongSelf.context.engine.peers.reportPeer(peerId: peer.id, reason: .spam, message: "").startStandalone()
                     }
                 }

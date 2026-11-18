@@ -38,6 +38,7 @@ swift_library(
     ]),
     deps = [
         ":ChatHistoryListViewBackend",
+        "//submodules/TelegramUI/Components/CoreList:CoreList",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/Display:Display",

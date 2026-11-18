@@ -1,9 +1,12 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string_view>
 
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 
@@ -20,6 +23,6 @@ inline constexpr std::string_view kXMLNSNamespace = "http://www.w3.org/2000/xmln
 /// The namespace an URI names (None for null or "").
 Namespace namespaceOf(const std::optional<String>& uri);
 /// The URI of a namespace (nullopt for None; `other` for Other).
-std::optional<String> namespaceURIOf(JSContext* ctx, Namespace ns, JSAtom other);
+std::optional<String> namespaceURIOf(Cx* ctx, Namespace ns, AtomId other);
 
 } // namespace wr

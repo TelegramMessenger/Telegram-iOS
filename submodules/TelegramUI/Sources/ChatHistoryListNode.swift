@@ -28,6 +28,7 @@ import ChatInputPanelNode
 import ChatBotInfoItem
 import ChatUserInfoItem
 import ChatMessageItem
+import CoreList
 import ChatMessageItemImpl
 import ChatMessageItemView
 import ChatMessageItemCommon
@@ -922,6 +923,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         selectedMessages: Signal<Set<MessageId>?, NoError>,
         mode: ChatHistoryListMode = .bubbles,
         rotated: Bool = false,
+        forcesCoreListBackend: Bool = false,
         isChatPreview: Bool,
         messageTransitionNode: @escaping () -> ChatMessageTransitionNodeImpl?
     ) {
@@ -1064,7 +1066,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         // has been built and verified against. `rotated` is `false` by default on this initializer, so
         // every other list built from it (the overlay audio player's playlist, the shared-context message
         // list, an embedded chat preview) keeps `ListViewImpl` without naming it.
-        var useCoreListBackend = rotated
+        // `forcesCoreListBackend`: a top-down history that joins a profile tab's scroll chain (the Saved and Polls tabs'
+        // embedded chats), which only CoreList's engine can.
+        var useCoreListBackend = rotated || forcesCoreListBackend
         // The Debug Settings switch forces CoreList on for the non-rotated lists above as well.
         if context.sharedContext.immediateExperimentalUISettings.coreListChatBackend {
             useCoreListBackend = true
@@ -4685,7 +4689,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 
                 strongSelf.historyView = transition.historyView
-                
+                // The list's first row is the newest loaded message: the history's top only when nothing newer is left to
+                // load. A profile tab's scroll chain (the history's engine linked under the page) must not cross a loaded
+                // top into the page before the newest messages arrive (final review I2); no other history is chained.
+                strongSelf.listView.scrollEngine?.chainTopIsFinal = transition.historyView.originalView.laterId == nil && !transition.historyView.originalView.holeLater
+
                 let loadState: ChatHistoryNodeLoadState
                 var alwaysHasMessages = false
                 if case .custom = strongSelf.source {
@@ -5873,6 +5881,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     public var scrollGestureHostView: UIView {
         return self.listView.scrollGestureHostView
     }
+    /// The history's scroll engine on the CoreList backend (nil on `ListViewImpl`): a profile tab links it under the page.
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.listView.scrollEngine
+    }
+
     public var scrollEnabled: Bool {
         get { self.listView.scrollEnabled }
         set { self.listView.scrollEnabled = newValue }

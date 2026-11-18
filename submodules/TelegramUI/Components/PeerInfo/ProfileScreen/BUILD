@@ -1,4 +1,7 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@build_bazel_rules_apple//apple:ios.bzl", "ios_application", "ios_unit_test")
+load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load(
     "@build_bazel_rules_apple//apple:resources.bzl",
     "apple_resource_bundle",
@@ -53,6 +56,10 @@ swift_library(
     ],
     deps = [
         "//submodules/AccountContext",
+        "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+        "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode",
+        "//submodules/SolidRoundedButtonNode",
         "//submodules/AppBundle",
         "//submodules/AttachmentUI",
         "//submodules/Markdown",
@@ -135,11 +142,13 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent",
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileLevelInfoScreen",
+        "//submodules/TelegramUI/Components/CoreList",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileMotion",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileMusicAnalysis",
         "//submodules/AudioFeatureExtraction",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
+        "//submodules/Utils/LokiRng",
         "//submodules/TelegramUI/Components/MediaManager/PeerMessagesMediaPlaylist",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
         "//submodules/TelegramUI/Components/TextProcessingScreen",
@@ -154,6 +163,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerReportScreen",
         "//submodules/GalleryUI",
         "//submodules/TelegramUIPreferences",
+        "//submodules/WallpaperBackgroundNode",
         "//submodules/TextFormat",
         "//submodules/TelegramUI/Components/TextFieldComponent",
         "//submodules/TelegramUI/Components/MediaEditor",
@@ -173,6 +183,100 @@ swift_library(
         "//submodules/TelegramUI/Components/Settings/PeerSelectionScreen",
         "//submodules/UrlWhitelist",
         "//submodules/WalletContext",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)
+
+# The page's scroll facade on its own: ProfileScreen links AccountContext, which a test process cannot, so the test
+# library compiles the facade's one file with its tests (it imports only UIKit, CoreList and ProfileModel).
+swift_library(
+    name = "ProfilePageScrollerTestsLib",
+    testonly = True,
+    srcs = [
+        "Sources/ProfilePageScroller.swift",
+        "Sources/ProfileMotionWriter.swift",
+        "Sources/ProfileHeaderBake.swift",
+        "Sources/ProfilePhotoMaskPath.swift",
+        "Sources/ProfileCardResampleCache.swift",
+    ] + glob([
+        "Tests/**/*.swift",
+    ]),
+    deps = [
+        "//submodules/TelegramUI/Components/CoreList",
+        "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
+    ],
+)
+
+swift_library(
+    name = "ProfilePageScrollerTestHostLib",
+    testonly = True,
+    srcs = [
+        "TestHost/ProfilePageScrollerTestHost.swift",
+    ],
+    deps = [
+        "//submodules/TelegramUI/Components/CoreList",
+        "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
+    ],
+)
+
+plist_fragment(
+    name = "ProfilePageScrollerTestHostInfoPlist",
+    extension = "plist",
+    template = """
+    <key>CFBundleIdentifier</key>
+    <string>org.telegram.ProfilePageScrollerTestHost</string>
+    <key>CFBundleName</key>
+    <string>ProfilePageScrollerTestHost</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>UILaunchScreen</key>
+    <dict/>
+    """
+)
+
+ios_application(
+    name = "ProfilePageScrollerTestHost",
+    testonly = True,
+    bundle_id = "org.telegram.ProfilePageScrollerTestHost",
+    families = ["iphone"],
+    minimum_os_version = "15.0",
+    infoplists = [":ProfilePageScrollerTestHostInfoPlist"],
+    deps = [
+        "//Tests/Common:Main",
+        ":ProfilePageScrollerTestHostLib",
+    ],
+)
+
+# The reused test simulator would otherwise keep the previous host build, and with it the previous code under test.
+sh_binary(
+    name = "UninstallProfilePageScrollerTestHost",
+    srcs = ["TestHost/uninstall_test_host.sh"],
+)
+
+ios_test_runner(
+    name = "ProfilePageScrollerTestRunner",
+    pre_action = ":UninstallProfilePageScrollerTestHost",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "ProfilePageScrollerTests",
+    # A hosted test boots its simulator and launches the host: xctestrunner retries a stuck launch up to three times,
+    # which the default 300 s cut short on a busy machine.
+    timeout = "long",
+    minimum_os_version = "15.0",
+    # One reused simulator ("BAZEL_TEST_<device>_<os>") instead of a fresh one per run: a fresh one cost minutes per run
+    # (a 60 s boot wait and stuck xcodebuild launches retried at 150 s each) for under a second of tests.
+    env = {"REUSE_GLOBAL_SIMULATOR": "1"},
+    runner = ":ProfilePageScrollerTestRunner",
+    test_host = ":ProfilePageScrollerTestHost",
+    deps = [
+        ":ProfilePageScrollerTestsLib",
     ],
     visibility = [
         "//visibility:public",

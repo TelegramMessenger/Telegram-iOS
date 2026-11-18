@@ -77,7 +77,7 @@ final class WalletCollectiblesGridView: UIView {
             let ribbon: GiftItemComponent.Ribbon?
             if listedPrice != nil {
                 // As on a profile tile: a listed gift carries the green Sale ribbon instead of its number.
-                ribbon = GiftItemComponent.Ribbon(text: strings.PeerInfo_Gifts_Sale, font: .larger, color: .green, outline: theme.list.blocksBackgroundColor)
+                ribbon = GiftItemComponent.Ribbon(text: strings.PeerInfo_Gifts_Sale, font: .larger, color: .green)
             } else {
                 ribbon = number.map { GiftItemComponent.Ribbon(text: "#\($0)", font: .monospaced,
                     color: style.map { .custom($0.outerColor, $0.innerColor) } ?? .blue) }
@@ -142,11 +142,11 @@ final class WalletCollectiblesGridView: UIView {
     private var giftStyles: [String: WalletContext.CardGiftStyle] = [:]
     private static let cornerRadius: CGFloat = 16
     private var viewport = CGRect.zero
-    /// Gifts listed for sale on-chain, with their TON price: shown first, but held by the market contract, so
-    /// never a card sticker.
+    /// Gifts listed for sale on-chain, with their TON price (the Sale ribbon). They can be card stickers too: the card
+    /// shows what the user owns, and a lot on sale is still theirs.
     private var listedPrices: [String: Int64] = [:]
     var visibleGifts: [WalletContext.Collectible] {
-        self.items.filter { $0.kind == .gift && !self.listedPrices.keys.contains($0.address) && self.itemViews[$0.address] != nil }
+        self.items.filter { $0.kind == .gift && self.itemViews[$0.address] != nil }
     }
 
     func setStickers(occupied: Set<String>, lifted: Set<String> = [], styles: [String: WalletContext.CardGiftStyle], media: [String: WalletGiftStickerMedia]) {
@@ -170,7 +170,7 @@ final class WalletCollectiblesGridView: UIView {
         guard self.superview != nil, !self.isHidden, self.alpha > 0.01 else { return nil }
         let local = self.convert(point, from: host)
         guard self.viewport.contains(local) else { return nil }
-        for item in self.items where item.kind == .gift && !self.listedPrices.keys.contains(item.address) {
+        for item in self.items where item.kind == .gift {
             if let view = self.itemViews[item.address], view.frame.contains(local) {
                 return (item, self.convert(view.layer.presentation()?.frame ?? view.frame, to: host))
             }

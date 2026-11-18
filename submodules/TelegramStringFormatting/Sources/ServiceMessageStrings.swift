@@ -1330,7 +1330,19 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                                 }
                             }
                         } else {
-                            if fromOffer, let resaleStars {
+                            if message.id.peerId == accountPeerId, assigned, let resaleStars {
+                                // An on-chain purchase (a fixed sale, or an accepted on-chain offer, `from_offer`): the
+                                // gift is assigned to the profile and carries what it was bought for. Without the
+                                // amount, `assigned` is only the gift being attached to the profile.
+                                let starsString: String
+                                switch resaleStars.currency {
+                                case .stars:
+                                    starsString = strings.Notification_StarsGift_Bought_Stars(Int32(clamping: resaleStars.amount.value))
+                                case .ton:
+                                    starsString = formatTonAmountText(resaleStars.amount.value, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                                }
+                                attributedString = addAttributesToStringWithRanges(strings.Notification_StarsGift_BoughtForYouself(starsString)._tuple, body: bodyAttributes, argumentAttributes: [0: boldAttributes])
+                            } else if fromOffer, let resaleStars {
                                 let starsString: String
                                 switch resaleStars.currency {
                                 case .stars:
@@ -1858,13 +1870,14 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 }
             case let .botInvite(inviterId):
                 let inviter = message.peers[inviterId].map { EnginePeer($0).compactDisplayTitle }
-                let text: String
-                if (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil {
-                    text = inviter.map { "\($0) invited you to this bot." } ?? "You were invited to this bot." //TODOLANG
+                let isBotChat = (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil
+                if let inviter {
+                    let attributes = peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, inviterId)])
+                    let resultString = isBotChat ? strings.Notification_BotInvite_Invited(inviter) : strings.Notification_BotInvite_UserInvited(inviter)
+                    attributedString = addAttributesToStringWithRanges(resultString._tuple, body: bodyAttributes, argumentAttributes: attributes)
                 } else {
-                    text = inviter.map { "\($0) invited this user to the bot." } ?? "This user was invited to the bot." //TODOLANG
+                    attributedString = NSAttributedString(string: isBotChat ? strings.Notification_BotInvite_InvitedUnknown : strings.Notification_BotInvite_UserInvitedUnknown, font: titleFont, textColor: primaryTextColor)
                 }
-                attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
             case let .managedBotCreated(botId):
                 let peerName = message.peers[botId].flatMap { EnginePeer($0) }?.compactDisplayTitle ?? ""
                 let peerIds: [(Int, EnginePeer.Id?)] = [(0, botId)]
@@ -2017,7 +2030,26 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 var attributes: [Int: MarkdownAttributeSet] = [:]
                 attributes[0] = boldAttributes
                 attributes[1] = boldAttributes
-                if offer.flags.contains(.buyer) {
+                // A finished offer reads as its outcome, the line the chat shows with its card (the offer is one
+                // message that changes state); an open one as the offer itself.
+                let isBuyer = offer.flags.contains(.buyer)
+                let outcomeString: String?
+                if offer.flags.contains(.accepted) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Sold(giftTitle, priceString).string
+                } else if offer.flags.contains(.settled) {
+                    outcomeString = nil
+                } else if offer.flags.contains(.declined) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Declined
+                } else if offer.flags.contains(.cancelled) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(priceString, giftTitle).string
+                } else if offer.flags.contains(.expired) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Expired(priceString, giftTitle).string
+                } else {
+                    outcomeString = nil
+                }
+                if let outcomeString {
+                    attributedString = parseMarkdownIntoAttributedString(outcomeString, attributes: MarkdownAttributes(body: bodyAttributes, bold: boldAttributes, link: bodyAttributes, linkAttribute: { _ in return nil }))
+                } else if isBuyer {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOfferYou(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
                 } else {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOffer(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)

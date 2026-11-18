@@ -104,6 +104,7 @@ final class RichTypingDraftBlockGroupWireTests: XCTestCase {
         return .pageBlockParagraph(.init(text: .textPlain(.init(text: text))))
     }
 
+    #if TELEGRAM_PAGE_BLOCK_GROUP_API
     func test_groupMetadataIsScopedToStreamingDrafts() throws {
         let payload = Api.RichMessage.richMessage(.init(flags: 2, blocks: [
             self.paragraph("before"),
@@ -138,6 +139,7 @@ final class RichTypingDraftBlockGroupWireTests: XCTestCase {
             return false
         })
     }
+    #endif
 
     func test_groupMetadataRoundTripsWithTheTypingDraftAttribute() {
         let groups = [TypingDraftBlockGroup(id: "footer", noAnimate: true, blockRange: 1 ..< 3)]

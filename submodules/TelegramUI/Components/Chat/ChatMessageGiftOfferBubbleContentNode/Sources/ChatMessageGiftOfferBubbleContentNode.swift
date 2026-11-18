@@ -23,6 +23,7 @@ import ChatMessageBubbleContentNode
 import ChatMessageItemCommon
 import TextNodeWithEntities
 import GiftItemComponent
+import TextLoadingEffect
 
 private func attributedServiceMessageString(theme: ChatPresentationThemeData, strings: PresentationStrings, nameDisplayOrder: PresentationPersonNameOrder, dateTimeFormat: PresentationDateTimeFormat, message: EngineMessage, accountPeerId: EnginePeer.Id) -> NSAttributedString? {
     return universalServiceMessageString(presentationData: (theme.theme, theme.wallpaper), strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: false, forForumOverview: false, forAdditionalServiceMessage: true)
@@ -37,6 +38,14 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     private let buttonNode: HighlightTrackingButtonNode
     private let buttonStarsNode: PremiumStarsNode
     private let buttonTitleNode: TextNode
+    /// The shimmer over the button while the card's action is being prepared (an on-chain offer's withdrawal), the
+    /// one inline keyboard buttons show while they load.
+    private var buttonLoadingEffectView: TextLoadingEffectView?
+    
+    /// The outcome of an on-chain offer (accepted, declined, withdrawn, expired): service lines under the card, drawn
+    /// as the line above a gift's card is. The offer is one message that changes state, so no service message
+    /// follows it. The owner's accepted offer has two: "you accepted the offer" and what the gift sold for.
+    private let outcomeLines: [OfferOutcomeLine] = [OfferOutcomeLine(), OfferOutcomeLine()]
         
     private var absoluteRect: (CGRect, CGSize)?
     
@@ -110,12 +119,21 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         
         self.addSubnode(self.titleNode)
         self.addSubnode(self.subtitleNode.textNode)
+        for outcomeLine in self.outcomeLines {
+            self.addSubnode(outcomeLine.labelNode)
+        }
         self.addSubnode(self.buttonNode)
         self.buttonNode.addSubnode(self.buttonStarsNode)
         self.buttonNode.addSubnode(self.buttonTitleNode)
         
         self.buttonNode.highligthedChanged = { [weak self] highlighted in
             if let self {
+                // While its action is being prepared the button shimmers and does not react to touches.
+                if let item = self.item, item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
+                    self.buttonNode.layer.removeAnimation(forKey: "opacity")
+                    self.buttonNode.alpha = 1.0
+                    return
+                }
                 if highlighted {
                     self.buttonNode.layer.removeAnimation(forKey: "opacity")
                     self.buttonNode.alpha = 0.4
@@ -139,6 +157,9 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     
     @objc private func buttonPressed() {
         guard let item = self.item else {
+            return
+        }
+        if item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
             return
         }
         let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
@@ -184,6 +205,8 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeSubtitleLayout = TextNodeWithEntities.asyncLayout(self.subtitleNode)
         let makeButtonTitleLayout = TextNode.asyncLayout(self.buttonTitleNode)
+        let makeOutcomeLabelLayouts = self.outcomeLines.map { TextNode.asyncLayout($0.labelNode) }
+        let cachedOutcomeMaskImages = self.outcomeLines.map { $0.cachedMaskImage }
                             
         return { [weak self] item, layoutConstants, _, _, _, _ in
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 0.0, hidesBackground: .always, forceFullCorners: false, forceAlignment: .center)
@@ -208,6 +231,7 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 var buttonTitle: String?
                 var isSold = false
                 var isOnchainOffer = false
+                var outcomeTexts: [String] = []
                 
                 var hasActionButtons = false
                 if let action = item.message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftPurchaseOffer(gift, amount, expireDate, isAccepted, isDeclined) = action.action {
@@ -284,21 +308,44 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         }
                     }
                     
+                    // The amount and the gift's name stay whole when the line under the card wraps.
+                    let outcomePriceString = priceString.replacingOccurrences(of: " ", with: "\u{00a0}")
+                    let outcomeGiftTitle = giftTitle.replacingOccurrences(of: " ", with: "\u{00a0}")
                     if offer.flags.contains(.accepted) {
+                        // Accepted, as declined, is told by the line under the card only.
                         if isBuyer {
-                            additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(outcomePriceString, outcomeGiftTitle).string]
                         } else {
                             isSold = true
+                            outcomeTexts = [
+                                strings.Notification_StarGiftOnchainOffer_Outcome_Accepted,
+                                strings.Notification_StarGiftOnchainOffer_Outcome_Sold(outcomeGiftTitle, outcomePriceString).string
+                            ]
                         }
                     } else if offer.flags.contains(.settled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Settling
                         isSold = !isBuyer
                     } else if offer.flags.contains(.declined) {
-                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Declined
+                        // Declined is told by the line under the card only.
+                        if isBuyer {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(outcomePriceString, outcomeGiftTitle).string]
+                        } else {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Declined]
+                        }
                     } else if offer.flags.contains(.cancelled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Withdrawn
+                        if isBuyer {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(outcomePriceString, outcomeGiftTitle).string]
+                        } else {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(outcomePriceString, outcomeGiftTitle).string]
+                        }
                     } else if offer.flags.contains(.expired) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
+                        if isBuyer {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(outcomePriceString, outcomeGiftTitle).string]
+                        } else {
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Expired(outcomePriceString, outcomeGiftTitle).string]
+                        }
                     } else if offer.flags.contains(.cancelling) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
                     } else if offer.expiresAt > currentTimestamp {
@@ -351,7 +398,34 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     giftSize.height = titleLayout.size.height + subtitleLayout.size.height + 162.0
                 }
                 
-                let backgroundSize = CGSize(width: giftSize.width, height: giftSize.height + 4.0)
+                let outcomeMarkdownAttributes = MarkdownAttributes(
+                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
+                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: textColor),
+                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
+                    linkAttribute: { _ in
+                        return nil
+                    }
+                )
+                let outcomeMaxWidth = min(270.0, constrainedSize.width - 32.0)
+                var outcomeLayouts: [OfferOutcomeLineLayout?] = []
+                for index in 0 ..< makeOutcomeLabelLayouts.count {
+                    if index < outcomeTexts.count {
+                        outcomeLayouts.append(layoutOfferOutcomeLine(
+                            text: parseMarkdownIntoAttributedString(outcomeTexts[index], attributes: outcomeMarkdownAttributes, textAlignment: .center),
+                            maxWidth: outcomeMaxWidth,
+                            makeLayout: makeOutcomeLabelLayouts[index],
+                            cachedMaskImage: cachedOutcomeMaskImages[index]
+                        ))
+                    } else {
+                        outcomeLayouts.append(nil)
+                    }
+                }
+                
+                var backgroundSize = CGSize(width: giftSize.width, height: giftSize.height + 4.0)
+                for case let outcomeLayout? in outcomeLayouts {
+                    // A gap, the line's plate (3pt taller than the text on each side), and the space under it.
+                    backgroundSize.height += outcomeLayout.layout.size.height + offerOutcomeLineSpacing
+                }
                 
                 return (backgroundSize.width, { [weak self] boundingWidth in
                     return (backgroundSize, { [weak self] animation, synchronousLoads, info in
@@ -372,6 +446,15 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                                 attemptSynchronous: synchronousLoads
                             ))
                             let _ = buttonTitleApply()
+                            
+                            var outcomeOriginY = mediaBackgroundFrame.maxY + 11.0
+                            for index in 0 ..< strongSelf.outcomeLines.count {
+                                let outcomeLayout = outcomeLayouts[index]
+                                applyOfferOutcomeLine(strongSelf.outcomeLines[index], layout: outcomeLayout, parent: strongSelf, item: item, boundingWidth: boundingWidth, originY: outcomeOriginY, animation: animation)
+                                if let outcomeLayout {
+                                    outcomeOriginY += outcomeLayout.layout.size.height + offerOutcomeLineSpacing
+                                }
+                            }
                                                         
                             let textFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0), y: mediaBackgroundFrame.minY + 126.0), size: subtitleLayout.size)
                             strongSelf.subtitleNode.textNode.frame = textFrame
@@ -401,6 +484,27 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                             animation.animator.updateFrame(layer: strongSelf.buttonNode.layer, frame: buttonFrame, completion: nil)
                             strongSelf.buttonStarsNode.frame = CGRect(origin: .zero, size: buttonSize)
                             strongSelf.buttonTitleNode.frame = CGRect(origin: CGPoint(x: 19.0, y: 8.0), size: buttonTitleLayout.size)
+                            
+                            let buttonInProgress = buttonTitle != nil && item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id)
+                            if buttonInProgress {
+                                let loadingEffectView: TextLoadingEffectView
+                                if let current = strongSelf.buttonLoadingEffectView {
+                                    loadingEffectView = current
+                                } else {
+                                    loadingEffectView = TextLoadingEffectView(frame: CGRect())
+                                    loadingEffectView.isUserInteractionEnabled = false
+                                    strongSelf.buttonLoadingEffectView = loadingEffectView
+                                    strongSelf.buttonNode.view.insertSubview(loadingEffectView, at: 0)
+                                }
+                                let loadingRect = CGRect(origin: .zero, size: buttonSize)
+                                loadingEffectView.frame = loadingRect
+                                loadingEffectView.update(color: UIColor(white: 1.0, alpha: 1.0), rect: loadingRect, path: UIBezierPath(roundedRect: loadingRect, cornerRadius: buttonSize.height / 2.0).cgPath)
+                            } else if let loadingEffectView = strongSelf.buttonLoadingEffectView {
+                                strongSelf.buttonLoadingEffectView = nil
+                                loadingEffectView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak loadingEffectView] _ in
+                                    loadingEffectView?.removeFromSuperview()
+                                })
+                            }
                             
                             if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                 backgroundContent.clipsToBounds = true
@@ -512,4 +616,130 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     
     private func updateVisibility() {
     }
+}
+
+/// From one outcome line's text to the next one's: 3pt of plate under the text, an 8pt gap, 3pt of plate above.
+private let offerOutcomeLineSpacing: CGFloat = 14.0
+
+/// A service line under the offer's card and its plate.
+private final class OfferOutcomeLine {
+    let labelNode: TextNode
+    var backgroundNode: WallpaperBubbleBackgroundNode?
+    let backgroundMaskNode: ASImageNode
+    var cachedMaskImage: (CGPoint, UIImage, [CGRect])?
+    
+    init() {
+        self.labelNode = TextNode()
+        self.labelNode.isUserInteractionEnabled = false
+        self.labelNode.displaysAsynchronously = false
+        
+        self.backgroundMaskNode = ASImageNode()
+    }
+}
+
+private struct OfferOutcomeLineLayout {
+    let layout: TextNodeLayout
+    let apply: () -> TextNode
+    let rects: [CGRect]
+    let maskImage: (CGPoint, UIImage)
+    let maskUpdated: Bool
+}
+
+private func layoutOfferOutcomeLine(text: NSAttributedString, maxWidth: CGFloat, makeLayout: (TextNodeLayoutArguments) -> (TextNodeLayout, () -> TextNode), cachedMaskImage: (CGPoint, UIImage, [CGRect])?) -> OfferOutcomeLineLayout? {
+    func layoutText(_ width: CGFloat) -> (TextNodeLayout, () -> TextNode) {
+        return makeLayout(TextNodeLayoutArguments(attributedString: text, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+    }
+    var (layout, apply) = layoutText(maxWidth)
+    if layout.numberOfLines > 1 {
+        // Lines of even length rather than a full line and a stray word: the narrowest width that keeps the line count.
+        let lineCount = layout.numberOfLines
+        var lowWidth = floor(maxWidth / CGFloat(lineCount))
+        var highWidth = maxWidth
+        for _ in 0 ..< 6 {
+            if highWidth - lowWidth < 4.0 {
+                break
+            }
+            let width = floor((lowWidth + highWidth) / 2.0)
+            let (narrowerLayout, narrowerApply) = layoutText(width)
+            if narrowerLayout.numberOfLines <= lineCount {
+                highWidth = width
+                layout = narrowerLayout
+                apply = narrowerApply
+            } else {
+                lowWidth = width
+            }
+        }
+    }
+    
+    // The plate: one rounded rect per line, as a service message's.
+    var rects = layout.linesRects()
+    if rects.count > 1 {
+        let sortedIndices = (0 ..< rects.count).sorted(by: { rects[$0].width > rects[$1].width })
+        for i in 0 ..< sortedIndices.count {
+            let index = sortedIndices[i]
+            for j in -1 ... 1 {
+                if j != 0 && index + j >= 0 && index + j < sortedIndices.count {
+                    if abs(rects[index + j].width - rects[index].width) < 40.0 {
+                        rects[index + j].size.width = max(rects[index + j].width, rects[index].width)
+                        rects[index].size.width = rects[index + j].size.width
+                    }
+                }
+            }
+        }
+    }
+    for i in 0 ..< rects.count {
+        rects[i] = rects[i].insetBy(dx: -7.0, dy: floor((rects[i].height - 22.0) / 2.0))
+        rects[i].size.height = 22.0
+        rects[i].origin.x = floor((layout.size.width - rects[i].width) / 2.0)
+    }
+    if let (currentOffset, currentImage, currentRects) = cachedMaskImage, currentRects == rects {
+        return OfferOutcomeLineLayout(layout: layout, apply: apply, rects: rects, maskImage: (currentOffset, currentImage), maskUpdated: false)
+    } else if let maskImage = LinkHighlightingNode.generateImage(color: .black, inset: 0.0, innerRadius: 11.0, outerRadius: 11.0, rects: rects, useModernPathCalculation: false) {
+        return OfferOutcomeLineLayout(layout: layout, apply: apply, rects: rects, maskImage: maskImage, maskUpdated: true)
+    } else {
+        return nil
+    }
+}
+
+/// Places the line with its text's top at `originY`, or hides it when the card has no such line.
+private func applyOfferOutcomeLine(_ line: OfferOutcomeLine, layout: OfferOutcomeLineLayout?, parent: ASDisplayNode, item: ChatMessageBubbleContentItem, boundingWidth: CGFloat, originY: CGFloat, animation: ListViewItemUpdateAnimation) {
+    guard let layout else {
+        line.labelNode.isHidden = true
+        if let backgroundNode = line.backgroundNode {
+            line.backgroundNode = nil
+            backgroundNode.removeFromSupernode()
+        }
+        line.cachedMaskImage = nil
+        return
+    }
+    let _ = layout.apply()
+    let labelFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - layout.layout.size.width) / 2.0), y: originY), size: layout.layout.size)
+    line.labelNode.frame = labelFrame
+    line.labelNode.isHidden = false
+    
+    var maskUpdated = layout.maskUpdated
+    if line.backgroundNode == nil, let backgroundNode = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
+        line.backgroundNode = backgroundNode
+        parent.insertSubnode(backgroundNode, at: 0)
+        maskUpdated = true
+    }
+    let (offset, image) = layout.maskImage
+    if let backgroundNode = line.backgroundNode {
+        if maskUpdated {
+            if layout.rects.count == 1 {
+                backgroundNode.clipsToBounds = true
+                backgroundNode.cornerRadius = layout.rects[0].height / 2.0
+                backgroundNode.view.mask = nil
+            } else {
+                backgroundNode.clipsToBounds = false
+                backgroundNode.cornerRadius = 0.0
+                backgroundNode.view.mask = line.backgroundMaskNode.view
+            }
+        }
+        let baseFrame = labelFrame.offsetBy(dx: 0.0, dy: -11.0)
+        animation.animator.updateFrame(layer: backgroundNode.layer, frame: CGRect(origin: CGPoint(x: baseFrame.minX + offset.x, y: baseFrame.minY + offset.y), size: image.size), completion: nil)
+    }
+    line.backgroundMaskNode.image = image
+    line.backgroundMaskNode.frame = CGRect(origin: CGPoint(), size: image.size)
+    line.cachedMaskImage = (offset, image, layout.rects)
 }

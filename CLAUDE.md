@@ -91,6 +91,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/GalleryUI:GalleryUITests`,
 `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
+`//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
 `//submodules/PeerInfoUI:PeerInfoUITests`,
@@ -110,6 +111,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
 `//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
+`//submodules/SparseItemGrid:SparseItemGridTests`,
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests`,
 `//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
 `//submodules/TranslateUI:TranslateUITests`,
@@ -182,6 +184,13 @@ Do **not** fall back to `cliclick` / `osascript` / `screencapture -R` for this. 
 
 If the `mcp__XcodeBuildMCP__*` tools are absent from a session's tool list (the server can be configured without its tools being exposed), say so and hand the interactive checks to the user rather than attempting the privilege-blocked fallbacks.
 
+**Simulators get slow with time and need periodic restarts.** After hours of use (installs, test runs, recordings) a
+simulator's input path slows down: on 2026-11-16 every axe event on K2 took about a second, so a scripted 60 Hz drag
+arrived as one move per second and a "fling" as a slow drag, while nothing on screen looked wrong. Restart it
+(`xcrun simctl shutdown <udid>; xcrun simctl boot <udid>`, after checking that nobody is using it) before gesture or
+timing checks and whenever a single `axe touch` takes more than a fraction of a second (`time axe touch …`), and read a
+gesture check's recorded frames, not only where the content came to rest.
+
 ### Streaming a connected device's log
 
 Telegram's log files (app and call logs) live in the app group container, which `xcrun devicectl device copy from`
@@ -248,8 +257,9 @@ subsystem from elsewhere.
   `RichTextInputDecObjC/` (edit them here; their own tests are in `RichTextEditor/Host/Engine/`). Guides there and in
   `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
 - **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
-  `import TelegramApi`; elsewhere it would still compile. The news feed and agent APIs sit behind `#if` conditions there,
-  both on ("Parking an API"); News and an agent bot's provider rows follow them.
+  `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
+  APIs sit behind `#if` conditions there, all four parked since 2026-11-18 ("Parking an API"); News, an agent bot's
+  provider rows and a bot's widget page follow them.
 - **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
   the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
   [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
@@ -272,7 +282,8 @@ subsystem from elsewhere.
 - **Message widgets** (incl. `ChatMessageWidgetBubbleContentNode`):
   `submodules/TelegramUI/Components/MessageWidget/CLAUDE.md`,
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
-  [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md).
+  [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
+  `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
 - **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
   `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:
@@ -303,6 +314,9 @@ subsystem from elsewhere.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
+- **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
+  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
+  Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
 - **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):

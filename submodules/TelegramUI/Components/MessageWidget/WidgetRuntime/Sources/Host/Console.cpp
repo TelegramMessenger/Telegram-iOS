@@ -4,9 +4,11 @@
 #include <string>
 #include <string_view>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/Errors.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
@@ -21,27 +23,28 @@ bool appendASCII(std::string& out, std::string_view ascii) {
     return ascii.size() < room;
 }
 
-/// The text of a value that is not a symbol: ToString(v), QuickJS's own conversion (it can run the value's toString,
+/// The text of a value that is not a symbol: ToString(v), the engine's own conversion (it can run the value's toString,
 /// as a script's String(v) does), then as much of its UTF-8 as fits (utf8Prefix stops at the first character that does
 /// not fit, so it visits at most `room` + 1 units).
-bool appendText(JSContext* ctx, std::string& out, JSValueConst v) {
-    String text = String::adopt(ctx, checked(ctx, JS_ToString(ctx, v)));
+bool appendText(Cx* ctx, std::string& out, const Local& v) {
     size_t room = kMaxDiagnosticBytes - out.size();
+    // Only what can fit is copied out of the engine: a 4 MiB string logged costs no 4 MiB copy (spec §6).
+    String text = ctx->toStringPrefix(v, room + 1);
     bool cut = false;
     out += text.utf8Prefix(room, &cut);
     return !cut && out.size() < kMaxDiagnosticBytes;
 }
 
 /// One argument's text: String(v), with a symbol written Symbol(description). It runs as part of the script's own call.
-bool appendArgument(JSContext* ctx, std::string& out, JSValueConst v) {
-    if (JS_IsSymbol(v)) {
-        Value description = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, v, "description")));
+bool appendArgument(Cx* ctx, std::string& out, const Local& v) {
+    if (ctx->isSymbol(v)) {
+        const Local description = ctx->get(v, "description");
         if (!appendASCII(out, "Symbol(")) {
             return false;
         }
         // As text, never as another argument: a script can make every symbol's description a symbol (a data
         // property on Symbol.prototype), and that recursion would have no bound. ToString refuses a symbol.
-        if (!JS_IsUndefined(description.get()) && !appendText(ctx, out, description.get())) {
+        if (!ctx->isUndefined(description) && !appendText(ctx, out, description)) {
             return false;
         }
         return appendASCII(out, ")");
@@ -49,27 +52,25 @@ bool appendArgument(JSContext* ctx, std::string& out, JSValueConst v) {
     return appendText(ctx, out, v);
 }
 
-JSValue consoleMethod(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int level) {
-    return glue(ctx, [&]() -> JSValue {
-        std::string line;
-        // Once the line is full, the remaining arguments are not converted.
-        for (int i = 0; i < argc; i++) {
-            if (i > 0 && !appendASCII(line, " ")) {
-                break;
-            }
-            if (!appendArgument(ctx, line, argv[i])) {
-                break;
-            }
+Local consoleMethod(Cx* ctx, const Local&, std::span<const Local> args, int level) {
+    std::string line;
+    // Once the line is full, the remaining arguments are not converted.
+    for (size_t i = 0; i < args.size(); i++) {
+        if (i > 0 && !appendASCII(line, " ")) {
+            break;
         }
-        Runtime::from(ctx).host().log(LogLevel(level), line);
-        return JS_UNDEFINED;
-    });
+        if (!appendArgument(ctx, line, args[i])) {
+            break;
+        }
+    }
+    Runtime::from(ctx).host().log(LogLevel(level), line);
+    return ctx->undefined();
 }
 
 } // namespace
 
-void installConsole(JSContext* ctx) {
-    Value console = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+void installConsole(Cx* ctx) {
+    const Local console = ctx->newObject();
     static const struct {
         const char* name;
         LogLevel level;
@@ -77,11 +78,10 @@ void installConsole(JSContext* ctx) {
         {"log", LogLevel::Log}, {"info", LogLevel::Info}, {"warn", LogLevel::Warn}, {"error", LogLevel::Error}, {"debug", LogLevel::Debug},
     };
     for (const auto& m : kMethods) {
-        JSValue fn = checked(ctx, JS_NewCFunctionMagic(ctx, consoleMethod, m.name, 0, JS_CFUNC_generic_magic, int(m.level)));
-        check(ctx, JS_DefinePropertyValueStr(ctx, console.get(), m.name, fn, JS_PROP_C_W_E));
+        ctx->defineData(console, m.name, ctx->newFunction(consoleMethod, m.name, 0, int(m.level)), Writable | Enumerable | Configurable);
     }
     // A namespace on the global: writable, configurable, not enumerable (WebIDL).
-    Runtime::from(ctx).setGlobal("console", console.release());
+    ctx->setGlobal("console", console, false);
 }
 
 } // namespace wr

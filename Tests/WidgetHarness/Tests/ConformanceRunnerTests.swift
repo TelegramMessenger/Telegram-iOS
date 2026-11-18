@@ -127,6 +127,18 @@ final class ConformanceRunnerTests: XCTestCase {
         XCTAssertTrue(focus.focusChat)
     }
 
+    /// widget-sandbox bot-profile (733594c): the profile page's cases (`"surface": "profile"`) run on a page host, never
+    /// in the bubble's automatic set.
+    func testTheProfileCasesAreTheirOwnSet() throws {
+        let automatic = try ConformanceManifest.loadAutomaticSet()
+        XCTAssertFalse(automatic.contains { $0.surface == "profile" })
+        XCTAssertTrue(automatic.allSatisfy { $0.surface == "message" })
+        let profile = try ConformanceManifest.loadProfileSet()
+        XCTAssertEqual(profile.map(\.id), ["auto/46-profile-safe-area", "auto/47-profile-page-height", "auto/48-profile-before-start"])
+        XCTAssertTrue(profile.allSatisfy { $0.surface == "profile" && $0.message?.kind == .profilePrestart })
+        XCTAssertEqual(profile.last?.actions.count, 1)
+    }
+
     func testAWidgetThatPublishesIsRead() throws {
         let run = try self.runner().run(self.fixture("conformance-done"), theme: "light", timeout: 5.0)
         XCTAssertTrue(run.loaded)

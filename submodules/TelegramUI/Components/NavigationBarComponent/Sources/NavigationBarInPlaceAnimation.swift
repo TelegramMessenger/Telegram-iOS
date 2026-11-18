@@ -479,6 +479,12 @@ extension NavigationBarComponent.View {
         }
         capsule.maxScale = self.inPlaceMotion.materializeScale(size: capsule.targetFrame.size)
         capsule.dematerialization.animate(to: 1.0, spring: NavigationBarGlassSettings.materialize)
+        if capsule.matched == nil, capsule.lentGlass == nil, self.glassMergesShapes() {
+            // A pill leaving alone fades in a glass container of its own: UIKit's animated change of a glass's visibility
+            // re-renders the other shapes of its container from light, which lit the bar's back button for the fade (Edit
+            // leaving as a coloured profile's tabs pin, K2 2026-11-17).
+            self.lendInPlaceGlass(capsule, alone: true)
+        }
         let currentFrame = capsule.frame(at: self.inPlaceTime)
         container.update(size: currentFrame.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: currentFrame.height * 0.5), isDark: capsule.isDark, tintColor: capsule.tintColor, isInteractive: true, isVisible: false, transition: NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
 
@@ -638,7 +644,7 @@ extension NavigationBarComponent.View {
 
     /// Lends `capsule`'s glass to the merging container, carrying on a press UIKit is drawing on it as a spring (on top of
     /// one the bar is already releasing, when the glass was lent before: a tap before the last change settled).
-    private func lendInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule) {
+    private func lendInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule, alone: Bool = false) {
         let press = self.inPlacePressAtChange[ObjectIdentifier(capsule.container)] ?? self.inPlacePressReader(capsule.container)
         if abs(press.scale - 1.0) > 0.0005 {
             let current = capsule.press?.value(at: self.inPlaceTime) ?? 1.0
@@ -650,12 +656,16 @@ extension NavigationBarComponent.View {
             return
         }
         let mergeContainer: GlassBackgroundContainerView
-        if let current = self.inPlaceMergeContainer {
+        if let current = alone ? self.inPlaceSoloContainer : self.inPlaceMergeContainer {
             mergeContainer = current
         } else {
-            mergeContainer = GlassBackgroundContainerView(spacing: NavigationBarGlassSettings.platterSmoothness)
+            mergeContainer = alone ? GlassBackgroundContainerView() : GlassBackgroundContainerView(spacing: NavigationBarGlassSettings.platterSmoothness)
             mergeContainer.isUserInteractionEnabled = false
-            self.inPlaceMergeContainer = mergeContainer
+            if alone {
+                self.inPlaceSoloContainer = mergeContainer
+            } else {
+                self.inPlaceMergeContainer = mergeContainer
+            }
             self.insertSubview(mergeContainer, aboveSubview: self.underButtonsView)
         }
         mergeContainer.frame = self.bounds
@@ -675,21 +685,25 @@ extension NavigationBarComponent.View {
             matched.retarget(to: partnerCapsule.targetFrame, at: self.inPlaceTime, spring: self.inPlaceMotion.transition)
             capsule.setFrame(partnerCapsule.targetFrame)
         }
-        if let mergeContainer = self.inPlaceMergeContainer {
-            mergeContainer.frame = CGRect(origin: CGPoint(), size: barSize)
-            mergeContainer.update(size: barSize, isDark: isDark, transition: .immediate)
+        for container in [self.inPlaceMergeContainer, self.inPlaceSoloContainer] {
+            if let container {
+                container.frame = CGRect(origin: CGPoint(), size: barSize)
+                container.update(size: barSize, isDark: isDark, transition: .immediate)
+            }
         }
     }
 
-    /// Gives `capsule`'s glass back; the merging container goes when nothing is lent to it.
+    /// Gives `capsule`'s glass back; the merging and solo containers go when nothing is lent to them.
     private func reclaimInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule) {
         if capsule.lentGlass != nil {
             capsule.lentGlass = nil
             capsule.container.reclaimGlass()
         }
-        if let mergeContainer = self.inPlaceMergeContainer, !self.inPlaceCapsules.contains(where: { $0.lentGlass != nil }) {
-            mergeContainer.removeFromSuperview()
+        if !self.inPlaceCapsules.contains(where: { $0.lentGlass != nil }) {
+            self.inPlaceMergeContainer?.removeFromSuperview()
             self.inPlaceMergeContainer = nil
+            self.inPlaceSoloContainer?.removeFromSuperview()
+            self.inPlaceSoloContainer = nil
         }
     }
 
@@ -909,6 +923,18 @@ extension NavigationBarComponent.View {
     /// The views of the items leaving `slot`'s capsule.
     func inPlaceLeavingViewsForTesting(slot: NavigationBarCapsuleSlot) -> [UIView] {
         return self.inPlaceCapsules.first(where: { $0.slot == slot })?.leaving.map { $0.view } ?? []
+    }
+
+    /// The spacing of the glass container `slot`'s lent glass is drawn in (nil while it is not lent).
+    func inPlaceLentGlassSpacingForTesting(slot: NavigationBarCapsuleSlot) -> CGFloat? {
+        var view = self.inPlaceCapsules.first(where: { $0.slot == slot })?.lentGlass?.superview
+        while let current = view {
+            if let container = current as? GlassBackgroundContainerView {
+                return container.spacing
+            }
+            view = current.superview
+        }
+        return nil
     }
 
     func inPlaceStateForTesting(isLeft: Bool) -> InPlaceState? {

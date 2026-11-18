@@ -49,7 +49,7 @@ public func requestUpdatesXml(account: Account, source: String) -> Signal<Data, 
                                         
                                         let dataDisposable = account.postbox.mediaBox.resourceData(media.resource, option: .complete(waitUntilFetchStatus: true)).start(next: { data in
                                             if data.complete {
-                                                if let data = try? Data(contentsOf: URL.init(fileURLWithPath: data.path)) {
+                                                if let data = data.read() {
                                                     subscriber.putNext(data)
                                                     subscriber.putCompletion()
                                                 } else {
@@ -149,8 +149,14 @@ public func downloadAppUpdate(account: Account, source: String, messageId: Int32
                                         
                                         dataDisposable = account.postbox.mediaBox.resourceData(media.resource, option: .complete(waitUntilFetchStatus: true)).start(next: { data in
                                             if data.complete {
-                                                subscriber.putNext(.finished(data.path))
-                                                subscriber.putCompletion()
+                                                let directory = (NSTemporaryDirectory() as NSString).appendingPathComponent("tg-update-\(UUID().uuidString)")
+                                                let path = (directory as NSString).appendingPathComponent((data.storagePath as NSString).lastPathComponent)
+                                                if (try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: nil)) != nil, data.export(to: path) {
+                                                    subscriber.putNext(.finished(path))
+                                                    subscriber.putCompletion()
+                                                } else {
+                                                    subscriber.putError(.archiveLoad)
+                                                }
                                             }
                                         })
                                     })

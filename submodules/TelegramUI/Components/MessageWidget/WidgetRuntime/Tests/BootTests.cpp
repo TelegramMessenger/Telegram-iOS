@@ -19,12 +19,11 @@ namespace {
 /// task, with a catchable error pending. Any other URL it serves from `sources`.
 class FailingLoader : public wr_test::MapScriptLoader {
 public:
-    JSContext* ctx = nullptr;
+    wr::Cx* ctx = nullptr;
     std::string failing;
     std::optional<wr::ScriptSource> load(std::string_view url) override {
         if (url == failing) {
-            JS_ThrowRangeError(ctx, "invalid string length");
-            throw wr::Thrown{};
+            ctx->throwError(wr::ErrorKind::RangeError, "invalid string length");
         }
         return MapScriptLoader::load(url);
     }
@@ -256,10 +255,7 @@ WR_TEST(testABootThatHitsTheMemoryLimitStops) {
     bool threw = false;
     try {
         env = wr_test::HostEnv::booted(options, 1, [](wr_test::HostEnv& e) {
-            JSRuntime* rt = e.runtime().jsRuntime();
-            JSMemoryUsage usage;
-            JS_ComputeMemoryUsage(rt, &usage);
-            JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + 256 * 1024);
+            e.runtime().setMemoryLimitForTesting(e.runtime().memoryUsedForTesting() + 256 * 1024);
         });
     } catch (...) {
         threw = true;

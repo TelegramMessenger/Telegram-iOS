@@ -259,7 +259,7 @@ WR_TEST(testErrorMessagesQuoteAtMost160BytesOfAName) {
 namespace {
 
 /// What running `code` leaves behind once a full GC has collected everything it dropped (as MutationTests.cpp's
-/// leftoverAfter): counters, not JS_FreeRuntime's assert.
+/// leftoverAfter): counters, not the engine's own leak check at teardown.
 struct Leftover {
     int64_t objects;
     int64_t allocations;
@@ -268,17 +268,15 @@ struct Leftover {
 };
 
 Leftover leftoverAfter(DOMEnv& env, const char* code) {
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
     env.eval(code);
-    JS_RunGC(rt);
-    JSMemoryUsage before;
-    JS_ComputeMemoryUsage(rt, &before);
+    ctx->collectGarbage();
+    const wr::HeapStatistics before = ctx->heapStatistics();
     size_t live = env.runtime().liveObjects();
     env.eval(code);
-    JS_RunGC(rt);
-    JSMemoryUsage after;
-    JS_ComputeMemoryUsage(rt, &after);
-    return {after.obj_count - before.obj_count, after.malloc_count - before.malloc_count, after.malloc_size - before.malloc_size,
+    ctx->collectGarbage();
+    const wr::HeapStatistics after = ctx->heapStatistics();
+    return {after.objects - before.objects, after.allocations - before.allocations, after.bytes - before.bytes,
             int64_t(env.runtime().liveObjects()) - int64_t(live)};
 }
 
@@ -318,12 +316,12 @@ namespace {
 
 class AttributeRecorder : public wr::MutationListener {
 public:
-    explicit AttributeRecorder(JSContext* ctx) : m_ctx(ctx) {}
+    explicit AttributeRecorder(wr::Cx* ctx) : m_ctx(ctx) {}
     std::string log;
-    void attributeChanged(wr::Element&, JSAtom localName, wr::Namespace) override { log += wr::String::fromAtom(m_ctx, localName).utf8() + " "; }
+    void attributeChanged(wr::Element&, wr::AtomId localName, wr::Namespace) override { log += m_ctx->atomToString(localName).utf8() + " "; }
 
 private:
-    JSContext* m_ctx;
+    wr::Cx* m_ctx;
 };
 
 } // namespace

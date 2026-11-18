@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <vector>
 
 #include "Sources/DOM/Element.h"
@@ -13,37 +14,38 @@ namespace wr {
 class DOMTokenList : public PlatformObject {
 public:
     /// `attribute` is borrowed.
-    DOMTokenList(JSContext* ctx, Element& element, JSAtom attribute);
-    uint32_t length(JSContext* ctx) { return uint32_t(this->tokens(ctx).size()); }
-    std::optional<String> item(JSContext* ctx, uint32_t index);
+    DOMTokenList(Cx* ctx, Element& element, AtomId attribute);
+    uint32_t length(Cx* ctx) { return uint32_t(this->tokens(ctx).size()); }
+    std::optional<String> item(Cx* ctx, uint32_t index);
     /// For IndexedExotic: `index` is below length().
-    JSValue indexedValue(JSContext* ctx, uint32_t index) { return JS_DupValue(ctx, this->tokens(ctx)[index].value); }
-    bool contains(JSContext* ctx, String token);
-    void add(JSContext* ctx, std::vector<String> tokens);
-    void remove(JSContext* ctx, std::vector<String> tokens);
-    bool toggle(JSContext* ctx, String token, std::optional<bool> force);
-    bool replace(JSContext* ctx, String token, String newToken);
-    bool supports(JSContext* ctx, String token);
-    String value(JSContext* ctx);
-    void setValue(JSContext* ctx, String value);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override;
+    Value indexedValue(Cx* ctx, uint32_t index) { return this->tokens(ctx)[index].get(ctx); }
+    bool contains(Cx* ctx, String token);
+    void add(Cx* ctx, std::vector<String> tokens);
+    void remove(Cx* ctx, std::vector<String> tokens);
+    bool toggle(Cx* ctx, String token, std::optional<bool> force);
+    bool replace(Cx* ctx, String token, String newToken);
+    bool supports(Cx* ctx, String token);
+    String value(Cx* ctx);
+    void setValue(Cx* ctx, String value);
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override;
 
 private:
     /// The token set of the attribute's current value.
-    const Vector<Held>& tokens(JSContext* ctx);
-    void parse(JSContext* ctx, const String& value);
-    void clearTokens(JSRuntime* rt);
+    const Vector<Held>& tokens(Cx* ctx);
+    void parse(Cx* ctx, const String& value);
+    void clearTokens();
     /// The token set as Strings, to edit.
-    Vector<String> copyOfTokens(JSContext* ctx);
+    Vector<String> copyOfTokens(Cx* ctx);
     /// The DOM's "update steps": the attribute becomes `set` serialized, and `set` the token set of that value.
-    void update(JSContext* ctx, const Vector<String>& set);
+    void update(Cx* ctx, const Vector<String>& set);
 
     Element* m_element;
     Held m_elementRef;
-    HeldAtom m_attribute;
-    /// The value the tokens were parsed from (undefined for no attribute), while m_parsed.
-    Held m_parsedFrom;
+    Atom m_attribute;
+    /// The value the tokens were parsed from (nullopt for no attribute), while m_parsed: the attribute's own String, so
+    /// the same stored value shares its buffer.
+    std::optional<String> m_parsedFrom;
     bool m_parsed = false;
     Vector<Held> m_tokens;
 };

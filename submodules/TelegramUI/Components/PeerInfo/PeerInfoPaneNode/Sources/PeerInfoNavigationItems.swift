@@ -51,7 +51,7 @@ public final class PeerInfoNavigationItems {
 
     /// The key the slot shows in the applied set, nil when the set has none.
     public var appliedSlotKey: PeerInfoHeaderNavigationButtonKey? {
-        return self.appliedSet?.right.first(where: peerInfoNavigationKeyUsesSlot)
+        return self.appliedSet?.slotKey
     }
 
     /// Whether the slot is the applied set's rightmost button, the place a search bar's close (X) takes.

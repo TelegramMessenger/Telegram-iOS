@@ -67,7 +67,7 @@ bool isASCIIWhitespace(char16_t c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
 }
 
-String trimmed(JSContext* ctx, const String& s) {
+String trimmed(Cx* ctx, const String& s) {
     uint32_t begin = 0;
     uint32_t end = s.length();
     while (begin < end && isASCIIWhitespace(s.at(begin))) {
@@ -79,7 +79,7 @@ String trimmed(JSContext* ctx, const String& s) {
     return begin == 0 && end == s.length() ? s : s.substring(ctx, begin, end);
 }
 
-void postLink(JSContext* ctx, LinkMethod method, const std::string& url) {
+void postLink(Cx* ctx, LinkMethod method, const std::string& url) {
     const char* name = method == LinkMethod::OpenLink ? "openLink" : "openTelegramLink";
     // The glue's order: the URL's check, then a preview's refusal, then the press.
     if (refusedInPreview(ctx, name)) {
@@ -203,10 +203,10 @@ std::optional<std::string> checkLink(LinkMethod method, const String& url) {
     return out;
 }
 
-void openLinkFromWidget(JSContext* ctx, LinkMethod method, const std::optional<Value>& url) {
+void openLinkFromWidget(Cx* ctx, LinkMethod method, const std::optional<Value>& url) {
     std::optional<std::string> checked;
-    if (url && JS_IsString(url->get())) {
-        const String text = String::adopt(ctx, JS_DupValue(ctx, url->get()));
+    if (url && ctx->isString(*url)) {
+        const String text = ctx->toString(*url);
         checked = checkLink(method, text);
     }
     if (!checked) {
@@ -219,7 +219,7 @@ void openLinkFromWidget(JSContext* ctx, LinkMethod method, const std::optional<V
     postLink(ctx, method, *checked);
 }
 
-void followLink(JSContext* ctx, const String& url) {
+void followLink(Cx* ctx, const String& url) {
     // The trim scans the whitespace (the final review's I3); checkLink reads at most kMaxLinkLength + 1 units after it.
     const String link = trimmed(ctx, url);
     HostState& state = HostState::of(ctx);
@@ -239,7 +239,7 @@ void followLink(JSContext* ctx, const String& url) {
                                    link.utf8Prefix(200, &cut, true));
 }
 
-void followAnchor(JSContext* ctx, const String& href) {
+void followAnchor(Cx* ctx, const String& href) {
     const String link = trimmed(ctx, href);
     if (link.empty() || link.at(0) == '#') {
         return;

@@ -109,6 +109,11 @@ extension ChatControllerImpl {
             completion?()
             return
         }
+        if self.chatDisplayNode.isScrollingLockedAtTop {
+            // An embedded history whose host locks it (a profile tab with the page below the pin): the host pins the page
+            // first, so the history can scroll to the message.
+            self.embeddedHistoryWillJump?()
+        }
         var fromIndex: EngineMessage.Index?
         
         var fromMessage: EngineMessage?

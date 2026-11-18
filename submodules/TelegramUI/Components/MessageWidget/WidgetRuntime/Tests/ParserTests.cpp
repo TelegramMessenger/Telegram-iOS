@@ -10,6 +10,7 @@
 
 #include "Sources/DOM/DOM.h"
 #include "Sources/DOM/ParserInternal.h"
+#include "Tests/JSHarness.h"
 #include "Tests/DOMHarness.h"
 
 using wr_test::DOMEnv;
@@ -106,7 +107,7 @@ WR_TEST(testTemplateContents) {
 
 WR_TEST(testScriptFlags) {
     DOMEnv env("<script>1</script>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* script = static_cast<wr::HTMLScriptElement*>(head->firstChildNode());
@@ -121,7 +122,7 @@ WR_TEST(testScriptFlags) {
 // makes is already started wherever it goes.
 WR_TEST(testScriptsInTemplateContents) {
     DOMEnv env("<template><script>1</script></template><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* t = static_cast<wr::HTMLTemplateElement*>(head->firstChildNode());
@@ -138,7 +139,7 @@ WR_TEST(testScriptsInTemplateContents) {
 // inert, alone or inside a cloned parent), and never "parser-inserted".
 WR_TEST(testScriptCloningKeepsAlreadyStarted) {
     DOMEnv env("<script>1</script><body><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* parsed = static_cast<wr::HTMLScriptElement*>(head->firstChildNode());
@@ -172,7 +173,7 @@ WR_TEST(testAdjacentTextIsOneNode) {
     }
     {
         DOMEnv env("<div></div>");
-        JSContext* ctx = env.ctx();
+        wr::Cx* ctx = env.ctx();
         auto* body = wr::globalDocument(ctx).documentElementNode()->lastChildNode();
         wr::Ref<wr::DocumentFragment> fragment = wr::parseFragment(ctx, *static_cast<wr::Element*>(body), "<table>D<td>E</td>F</table>");
         CHECK(fragment->childCount() == 2 && fragment->firstChildNode()->type() == wr::NodeType::Text &&
@@ -182,7 +183,7 @@ WR_TEST(testAdjacentTextIsOneNode) {
 
 WR_TEST(testFragmentContexts) {
     DOMEnv env("<table></table><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* body = static_cast<wr::Element*>(document.documentElementNode()->lastChildNode());
     auto* table = static_cast<wr::Element*>(body->firstChildNode());
@@ -217,7 +218,7 @@ WR_TEST(testNodeLimitIsReported) {
         html += "<div><b a=" + std::to_string(i) + "></div>";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     CHECK(wr::parseDocumentInto(ctx, *stopped, html).stoppedAtNodeLimit);
     wr::Ref<wr::Document> whole = wr::Document::createHTML(ctx);
@@ -237,7 +238,7 @@ WR_TEST(testAttributeLimitIsReported) {
         html += ">";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     wr::ParseOutcome outcome = wr::parseDocumentInto(ctx, *stopped, html);
     CHECK(outcome.stoppedAtAttributeLimit && !outcome.stoppedAtNodeLimit);
@@ -255,7 +256,7 @@ WR_TEST(testAttributeByteLimitIsReported) {
         html += "<p>x</p>";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     wr::ParseOutcome outcome = wr::parseDocumentInto(ctx, *stopped, html);
     CHECK(outcome.stoppedAtAttributeLimit && !outcome.stoppedAtNodeLimit);
@@ -550,20 +551,30 @@ WR_TEST(testLoneSurrogatesBecomeOneReplacement) {
 }
 
 /// Whether running `action` a second time, after a warm-up run, leaves nothing once a full GC has collected what it
-/// dropped: counters, not JS_FreeRuntime's assert.
+/// dropped: counters, not the engine's own leak check at teardown.
 template <class F>
 static bool nothingLeftAfter(DOMEnv& env, F&& action) {
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
     action();
-    JS_RunGC(rt);
-    JSMemoryUsage before;
-    JS_ComputeMemoryUsage(rt, &before);
+    wr_test::clobberStack();
+    ctx->collectGarbage();
+    const wr::HeapStatistics before = ctx->heapStatistics();
     size_t live = env.runtime().liveObjects();
     action();
-    JS_RunGC(rt);
-    JSMemoryUsage after;
-    JS_ComputeMemoryUsage(rt, &after);
-    return after.obj_count == before.obj_count && after.malloc_count == before.malloc_count && after.malloc_size == before.malloc_size &&
+    wr_test::clobberStack();
+    ctx->collectGarbage();
+    const wr::HeapStatistics after = ctx->heapStatistics();
+    if (ctx->kind() != wr::EngineKind::QuickJS) {
+        // JSC: the counts within its collector's slack (a stale slot of a live frame may keep a few: Tests/JSC/
+        // Expectations.md); its heap statistics are the account's, whose bytes such an object holds too.
+        const bool matched = wr_test::countsMatch(ctx, after.objects, before.objects) && wr_test::countsMatch(ctx, env.runtime().liveObjects(), live);
+        if (!matched) {
+            std::printf("  objects %zu (before %zu), live %zu (before %zu)\n", size_t(after.objects), size_t(before.objects),
+                        env.runtime().liveObjects(), live);
+        }
+        return matched;
+    }
+    return after.objects == before.objects && after.allocations == before.allocations && after.bytes == before.bytes &&
            env.runtime().liveObjects() == live;
 }
 
@@ -574,7 +585,7 @@ static bool nothingLeftAfter(DOMEnv& env, F&& action) {
 // count alone, so the last case pins that it releases its template contents owner.
 WR_TEST(testParsedTreesAreCollected) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     CHECK(nothingLeftAfter(env, [&] {
         wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
         wr::parseDocumentInto(ctx, *document, "<!DOCTYPE html><template><p>a<template><b c=d>b</b></template></p></template><svg><use xlink:href=#x /></svg><script>1</script>");
@@ -594,25 +605,25 @@ WR_TEST(testParsedTreesAreCollected) {
 
 static double secondsToParse(const std::string& html) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     double best = 1e9;
     for (int run = 0; run < 3; run++) {
         {
             wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
-            auto start = std::chrono::steady_clock::now();
+            double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
             wr::parseDocumentInto(ctx, *document, html);
-            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+            best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
         }
         // A tree is a cycle (node to document and back), freed only by the collector: run it, or three
         // 100,000-node documents meet the test runtime's 64 MB limit.
-        JS_RunGC(JS_GetRuntime(ctx));
+        ctx->collectGarbage();
     }
     return best;
 }
 
 // Review Focus 1, at the DOM: gumbo is linear (Task 14), and building the DOM from its tree must add nothing
 // worse. 4x the input in at most 8x the time, and 256 KiB in at most 10x what plain paragraphs take.
-WR_TEST(testPathologicalMarkupParsesLinearly) {
+WR_TEST_IN(timing, testPathologicalMarkupParsesLinearly) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     const double plain = secondsToParse(repeat("<p>text</p>", 256 * 1024));

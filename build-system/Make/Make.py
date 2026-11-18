@@ -17,7 +17,9 @@ import RemoteBuild
 import TartBuild
 import GenerateProfiles
 import ICUImportCheck
+import JSCImportCheck
 import PostboxImportCheck
+import QuickJSImportCheck
 
 
 class ResolvedCodesigningData:
@@ -199,6 +201,10 @@ class BazelCommandLine:
             ] + self.common_release_args
         else:
             raise Exception('Unknown configuration {}'.format(configuration))
+        # The message-widget runtime's JSC backend, in every configuration: JSC ships (spec D11, the user's decision of
+        # 2026-11-17); the server's ios_widgets_engine selects it. JSCImportCheck.py checks the built .ipa.
+        if JSCImportCheck.switch_set(configuration):
+            self.configuration_args.append(JSCImportCheck.SWITCH_DEFINE)
 
     def set_watch_app(self, api_id, api_hash, signing_identity, provisioning_profile):
         self.embed_watch_app = True
@@ -619,6 +625,8 @@ def resolve_watch_provisioning_profile(arguments, base_path):
 def build(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
+    if QuickJSImportCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
 
     bazel_command_line = BazelCommandLine(
         bazel=bazel,
@@ -671,6 +679,9 @@ def build(bazel, arguments):
     # bazel-bin is this build's configuration now; a --target build makes no .ipa.
     built_ipa_path = 'bazel-bin/Telegram/Telegram.ipa'
     if os.path.exists(built_ipa_path) and ICUImportCheck.run([built_ipa_path]) != 0:
+        sys.exit(1)
+    # JavaScriptCore only where the JSC switch is set, and the backend's private functions weak there (spec D11).
+    if os.path.exists(built_ipa_path) and JSCImportCheck.run(arguments.configuration, [built_ipa_path]) != 0:
         sys.exit(1)
 
     if arguments.outputBuildArtifactsPath is not None:
@@ -727,6 +738,8 @@ TEST_SUITE_JOBS = 4
 
 def test(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
+    if QuickJSImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
 
     bazel_command_line = BazelCommandLine(

@@ -16,6 +16,8 @@ private enum ApplicationSpecificPreferencesKeyValues: Int32 {
     case dictationLanguageUsage = 27
     /// Retired: "Always use in this chat" lives on the server now (`AiComposeChatStyle`). Not to be reused.
     case textProcessingAlwaysUse = 28
+    case messageWidgetBotProfileStorage = 29
+    case messageWidgetBotProfileStorageIndex = 30
 }
 
 public struct ApplicationSpecificPreferencesKeys {
@@ -30,6 +32,16 @@ public struct ApplicationSpecificPreferencesKeys {
     /// The messages whose derived data holds a message widget's storage (MessageWidgetStorage), for "Clear cache".
     public static let messageWidgetStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetStorageIndex.rawValue)
     public static let dictationLanguageUsage: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.dictationLanguageUsage.rawValue)
+    /// The bots whose profile page stored a widget area (MessageWidgetStorage), for "Clear cache".
+    public static let messageWidgetBotProfileStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetBotProfileStorageIndex.rawValue)
+
+    /// A bot's profile page's widget area (MessageWidgetStorage), per account and bot.
+    public static func messageWidgetBotProfileStorage(botId: EnginePeer.Id) -> EngineDataBuffer {
+        let key = EngineDataBuffer(length: 4 + 8)
+        key.setInt32(0, value: ApplicationSpecificPreferencesKeyValues.messageWidgetBotProfileStorage.rawValue)
+        key.setInt64(4, value: botId.toInt64())
+        return key
+    }
     
     public static func qrStudioPeerLook(peerId: EnginePeer.Id) -> EngineDataBuffer {
         let key = EngineDataBuffer(length: 4 + 8)

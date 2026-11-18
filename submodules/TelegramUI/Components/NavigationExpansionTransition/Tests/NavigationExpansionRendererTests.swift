@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import AsyncDisplayKit
 import Display
 import GlassBackgroundComponent
 @testable import NavigationExpansionTransition
@@ -38,7 +39,7 @@ private final class FakeSource: NavigationExpansionSourceProviding {
         screen.addSubview(self.home)
     }
 
-    let expansionBarExclusions = NavigationBarTransitionExclusions.none
+    var expansionBarExclusions = NavigationBarTransitionExclusions.none
 
     func lendExpansionSource(in screenView: UIView) -> NavigationExpansionSourceLoan? {
         self.lends += 1
@@ -71,6 +72,8 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     let home = UIView()
     /// Content that lies on the photo (the profile's header content on the photo path).
     var overlays: [UIView] = []
+    /// Content in front of the avatar, over the labels too (the profile's gifts on the near side of their orbits).
+    var fronts: [UIView] = []
     /// Views around the status that keep their place beside it (the profile's level, username, balance).
     var statusFollowers: [UIView] = []
     /// Followers that also cross-fade with the status (the profile's level, which the chat's status does not show).
@@ -90,6 +93,10 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var screenCornerRadii = makeExpansionGeometry().screenCornerRadii
     /// The avatar's corner radius over its side (a forum's is a rounded square).
     var avatarCornerFraction: CGFloat = 0.5
+    /// As a bot's profile page: its bar has a button of its own where the chat has its avatar.
+    var keepsCompanionInBar = false
+    /// As a bot's profile page: its header is the chat's, at the same place.
+    var holdsHeader = false
     var lends = 0
     var returns = 0
     private(set) weak var top: UIView?
@@ -121,7 +128,7 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 79.0, y: 17.0), textSize: CGSize(width: 158.0, height: 34.0), screenCenter: g.labels[0].destinationCenter, coloring: .multiply([self.titleView.layer], .white)),
             NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers, fadingFollowers: self.statusFadingFollowers)
-        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent)
+        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, frontViews: self.fronts, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent, holdsHeader: self.holdsHeader)
     }
 
     func returnExpansionDestination() {
@@ -130,6 +137,9 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         self.home.addSubview(self.statusView)
         for overlay in self.overlays {
             self.top?.addSubview(overlay)
+        }
+        for front in self.fronts {
+            self.top?.addSubview(front)
         }
         // The renderer takes the avatar out; its provider puts it back at rest, as the profile's does.
         self.top?.addSubview(self.avatarView)
@@ -392,6 +402,43 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(renderer.overlayMaskFrameForTesting, makeExpansionGeometry().origin)
         renderer.end(atTop: true)
         XCTAssertFalse(overlay.isDescendant(of: renderer.view))
+    }
+
+    // Content in front of the avatar (the profile's gifts on the near side of their orbits) stays in front of the flying
+    // photo and of the labels, cut by the card, and lands with the page as a landing view does, keeping its own
+    // transform; it leaves the renderer when the expansion ends. Left in the page it lay under the photo and popped in
+    // front of it at the return (the user's report, 2026-11-17).
+    func test_fronts_lieOverThePhotoAndTheLabels_landingWithThePage() {
+        var front: UIView?
+        var rest: CGRect?
+        let (renderer, container, _, _, _) = self.make(configure: { destination in
+            let view = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 402.0, height: 360.0))
+            view.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+            destination.top!.addSubview(view)
+            destination.landingViews = [view]
+            destination.fronts = [view]
+            front = view
+            rest = view.convert(view.bounds, to: destination.top!.superview!)
+        })
+        guard let front, let rest else {
+            return XCTFail()
+        }
+        XCTAssertTrue(front.isDescendant(of: renderer.view))
+        XCTAssertEqual(front.convert(front.bounds, to: container), rest)
+        XCTAssertTrue(renderer.frontsAreOverThePhotoAndTheLabelsForTesting)
+        XCTAssertEqual(renderer.frontMaskFrameForTesting, makeExpansionGeometry().origin)
+        renderer.update(time: 1.04, isOpening: true, pose: .none)
+        guard let host = renderer.destinationLabelHostsForTesting.last else {
+            return XCTFail("no status host")
+        }
+        let delta = host.layer.position.y - makeExpansionGeometry().labels[1].destinationCenter.y
+        XCTAssertGreaterThan(delta, 2.0, "the page goes past its place")
+        let now = front.convert(front.bounds, to: container)
+        XCTAssertEqual(now.minY - rest.minY, delta, accuracy: 0.01, "it lands with the page")
+        XCTAssertEqual(now.height, rest.height, accuracy: 0.01, "its own transform is kept")
+        renderer.end(atTop: true)
+        XCTAssertFalse(front.isDescendant(of: renderer.view))
+        XCTAssertEqual(front.transform, CGAffineTransform(scaleX: 0.9, y: 0.9))
     }
 
     // The upper screen is a card around the touch (spec, swipe back) and the avatar is the profile's, so it rides the
@@ -1207,6 +1254,57 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(source.avatarView.frame, home)
         XCTAssertTrue(source.avatarView.transform.isIdentity)
         XCTAssertEqual(source.avatarView.alpha, 1.0)
+    }
+
+    // A destination whose bar has a button of its own where the chat has its avatar (a bot's profile page: ⋯) keeps the
+    // avatar in the bar, whose own morph turns one capsule into the other: the expansion takes neither the avatar's node
+    // from the bar nor its view, flies no circle, and leaves the avatar shown through the clock.
+    func test_companionKeptInTheBar_isNeitherExcludedNorLent() {
+        let node = ASDisplayNode()
+        for opening in [true, false] {
+            let (renderer, _, _, source, _) = self.make(opening: opening, configureSource: { source in
+                source.expansionBarExclusions = NavigationBarTransitionExclusions(titlePill: true, nodes: [node])
+            }, configure: { destination in
+                destination.keepsCompanionInBar = true
+            })
+            XCTAssertTrue(renderer.barExclusions.titlePill, "the pill is still the expansion's")
+            XCTAssertTrue(renderer.barExclusions.nodes.isEmpty)
+            XCTAssertTrue(source.avatarView.superview === source.home, "not lent")
+            XCTAssertEqual(source.avatarView.alpha, 1.0, accuracy: 0.001)
+            renderer.animate(timeline: self.timeline(from: opening ? 0.0 : 1.0, to: opening ? 1.0 : 0.0, opening: opening))
+            XCTAssertNil(source.avatarView.layer.animation(forKey: "navigationExpansion.opacity"))
+            XCTAssertEqual(source.avatarView.alpha, 1.0, accuracy: 0.001)
+            renderer.end(atTop: opening)
+        }
+    }
+
+    // A held header's labels ride the swipe's card, the chat's with the page's: under a pose the chat's title stands where
+    // the page's does, so it never waits at the pill while the card flies to it.
+    func test_heldHeader_sourceLabelsRideTheSwipesCard() {
+        let (renderer, container, _, source, destination) = self.make(opening: false, configure: { destination in
+            destination.holdsHeader = true
+        })
+        let pose = NavigationExpansionCardPose(dx: 120.0, dy: 40.0, anchor: CGPoint(x: 10.0, y: 400.0), weight: 1.0)
+        for time: CGFloat in [0.9, 0.5, 0.2] {
+            renderer.update(time: time, isOpening: false, pose: pose)
+            for (sourceView, destinationView) in [(source.titleView, destination.titleView), (source.statusView, destination.statusView)] {
+                let sourceCenter = sourceView.convert(CGPoint(x: sourceView.bounds.midX, y: sourceView.bounds.midY), to: container)
+                let destinationCenter = destinationView.convert(CGPoint(x: destinationView.bounds.midX, y: destinationView.bounds.midY), to: container)
+                XCTAssertEqual(sourceCenter.x, destinationCenter.x, accuracy: 0.5, "t \(time)")
+                XCTAssertEqual(sourceCenter.y, destinationCenter.y, accuracy: 0.5, "t \(time)")
+            }
+        }
+        renderer.end(atTop: false)
+    }
+
+    // Without the request the chat's avatar is the expansion's, as before: its node is left out of the bar's morph.
+    func test_companionNotKept_isExcludedFromTheBar() {
+        let node = ASDisplayNode()
+        let (renderer, _, _, _, _) = self.make(configureSource: { source in
+            source.expansionBarExclusions = NavigationBarTransitionExclusions(titlePill: true, nodes: [node])
+        })
+        XCTAssertEqual(renderer.barExclusions.nodes.count, 1)
+        renderer.end(atTop: true)
     }
 }
 

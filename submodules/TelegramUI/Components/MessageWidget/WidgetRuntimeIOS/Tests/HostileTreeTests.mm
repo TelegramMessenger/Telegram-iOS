@@ -385,6 +385,36 @@ std::array<uint8_t, 4> pixelAt(CGImageRef image, size_t x, size_t y) {
     XCTAssertLessThan(growth, uint64_t(64) << 20);
 }
 
+/// Inside an SVG's raster too (twidget edit 208): past the 16 layers its groups may hold, a group at opacity 0 still
+/// draws nothing, and one below 1 still draws.
+- (void)testAnSVGGroupPastTheLayerCapAtOpacityZeroDrawsNothing {
+    for (NSString* innermost in @[@"0", @"0.5"]) {
+        NSMutableString* html = [NSMutableString stringWithString:@"<!doctype html><body style='margin:0'><svg width='100' height='100'>"];
+        for (int k = 0; k < 20; k++) {
+            [html appendString:@"<g opacity='.99'>"];
+        }
+        [html appendFormat:@"<g opacity='%@'><rect width='100' height='100' fill='red'/></g>", innermost];
+        for (int k = 0; k < 20; k++) {
+            [html appendString:@"</g>"];
+        }
+        [html appendString:@"</svg></body>"];
+        WRSession* session = [[WRSession alloc] initWithWidth:100 dark:NO scale:1 delegate:nil];
+        XCTAssertTrue([session bootWithSource:html]);
+        CGImageRef image = [[session tree] copyImageOfRect:CGRectMake(0, 0, 100, 100) scale:1 effects:nil];
+        XCTAssertTrue(image != nullptr);
+        if (!image) {
+            continue;
+        }
+        const auto pixel = pixelAt(image, 50, 50);
+        CGImageRelease(image);
+        if ([innermost isEqualToString:@"0"]) {
+            XCTAssertLessThan(pixel[2] - pixel[1], 16, @"no red at opacity 0 (red %d, green %d)", pixel[2], pixel[1]);
+        } else {
+            XCTAssertGreaterThan(pixel[2] - pixel[1], 64, @"red at opacity .5 (red %d, green %d)", pixel[2], pixel[1]);
+        }
+    }
+}
+
 /// A group at opacity 0 past the cap still draws nothing (painted without its own layer, it would show at full opacity).
 - (void)testAnInvisibleGroupPastTheCapStaysInvisible {
     wr::Layer root;

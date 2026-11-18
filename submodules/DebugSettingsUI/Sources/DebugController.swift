@@ -1,9 +1,11 @@
 import Foundation
 import UIKit
+import MessageWidget
 import MessageWidgetStress
 import Display
 import SwiftSignalKit
 import TelegramCore
+import MessageWidget
 import MtProtoKit
 import MessageUI
 import TelegramPresentationData
@@ -683,6 +685,7 @@ private enum DebugLogAction {
 private enum DebugControllerSection: Int32 {
     case appInfo
     case logs
+    case simBinding
     case accounts
     case resetApp
     case sticker
@@ -697,6 +700,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case testStickerImport(PresentationTheme)
     case logsHeader(PresentationTheme)
     case logsInfo(PresentationTheme)
+    case simBindingHeader
+    case simPlanStatusCheck
+    case simPlanStatusInfo
     case resetAppHeader(PresentationTheme)
     case experimentsHeader(PresentationTheme)
     case sendLogs(PresentationTheme)
@@ -749,6 +755,10 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case showWidgetWalletWindow
     case widgetExtensionSelfTest
     case widgetsInExtension(Bool)
+    case widgetEngine(Int32)
+    case openWidgetProfilePage
+    case profileV2(Bool)
+    case chatDictation(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -795,6 +805,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.sticker.rawValue
         case .logsHeader, .logsInfo, .sendLogs:
             return DebugControllerSection.logs.rawValue
+        case .simBindingHeader, .simPlanStatusCheck, .simPlanStatusInfo:
+            return DebugControllerSection.simBinding.rawValue
         case .accounts:
             return DebugControllerSection.accounts.rawValue
         case .crashReports:
@@ -807,7 +819,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatDictation:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -997,6 +1009,17 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 87
         case .widgetsInExtension:
             return 88
+        case .widgetEngine:
+            return 89
+        case .openWidgetProfilePage:
+            // Appended right after `widgetEngine`, before 104 in the same section.
+            return 90
+        case .profileV2:
+            // Appended right after `openWidgetProfilePage`; see the ordering note above.
+            return 91
+        case .chatDictation:
+            // Appended right after `profileV2`; see the ordering note above.
+            return 92
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1019,6 +1042,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .exportSyncRecording:
             // Right after `useLeanSyncCore`, in the same section.
             return 117
+        case .simBindingHeader:
+            return 118
+        case .simPlanStatusCheck:
+            return 119
+        case .simPlanStatusInfo:
+            return 120
         case .hostInfo:
             return 109
         case .versionInfo:
@@ -1080,6 +1109,19 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "LOGS", sectionId: self.section)
         case .logsInfo:
             return ItemListTextItem(presentationData: presentationData, text: .plain("When enabled, your message text and other sensitive information are excluded from logs."), sectionId: self.section)
+        case .simBindingHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "SIM BINDING", sectionId: self.section)
+        case .simPlanStatusCheck:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "SIM Plan Check", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                presentSimPlanStatusCheck(context: context, present: { controller in
+                    arguments.presentController(controller, nil)
+                })
+            })
+        case .simPlanStatusInfo:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Asks iOS whether this iPhone has an active mobile plan for your number, as India's SIM binding requires. iOS 27 or later."), sectionId: self.section)
         case .resetAppHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "RESET APP", sectionId: self.section)
         case .experimentsHeader:
@@ -1482,6 +1524,22 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .widgetEngine(value):
+            // The message widget runtime's engine (replaceable-engine design §9) for widgets booted in the app from now
+            // on: the server's key (JSC by default), QuickJS, or JavaScriptCore. The engine chosen is the engine run: where
+            // JSC cannot run (its private functions missing) a widget on it fails to start, and the row says so.
+            // Widgets in the runtime extension always run QuickJS. A tap moves to the next.
+            let choices: Int32 = 3
+            let titles = ["Server", "QuickJS", MessageWidgetEngine.jscAvailable ? "JSC" : "JSC (unavailable here)"]
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Widget engine", label: titles[Int(max(0, min(2, value)))], sectionId: self.section, style: .blocks, action: {
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.widgetEngine = settings.widgetEngine + 1 < choices ? settings.widgetEngine + 1 : 0
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
         case let .inputDecEngineEditor(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Input V3", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -1582,6 +1640,26 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .chatDictation(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: voice dictation", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.chatDictation = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .profileV2(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Profile v2", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.profileV2 = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
         case let .springSendAnimation(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: spring send animation", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -1658,6 +1736,29 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     controller?.present(share, animated: true)
                 }
                 presenter.present(controller, animated: true)
+            })
+        case .openWidgetProfilePage:
+            // The bot-profile widget design's debug path (§6.8): a conformance case on a page (`auto/46`–`48`, whose
+            // header says `"surface": "profile"`) shows on the next bot profile opened, in place of the server's widget.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Open widget profile page", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                let cases = widgetProfilePageDebugCases()
+                let present: (String) -> Void = { text in
+                    let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget profile page", text: text, actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                    arguments.presentController(controller, nil)
+                }
+                if cases.isEmpty {
+                    present("No profile cases in this build (WidgetConformance.bundle)")
+                    return
+                }
+                var actions = cases.map { item -> TextAlertAction in
+                    return TextAlertAction(type: .genericAction, title: item.name, action: {
+                        MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                        present("Open a bot's profile: it shows \(item.name) before Start, its button inert, once.")
+                    })
+                }
+                actions.append(TextAlertAction(type: .defaultAction, title: "Cancel", action: {}))
+                let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget profile page", text: "Show on the next bot profile opened", actions: actions, actionLayout: .vertical)
+                arguments.presentController(controller, nil)
             })
         case .widgetExtensionSelfTest:
             // The message widget runtime extension (design 2026-11-12, M1): launches it, boots the widget games in it and
@@ -2237,6 +2338,12 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     entries.append(.redactSensitiveData(presentationData.theme, loggingSettings.redactSensitiveData))
     entries.append(.logsInfo(presentationData.theme))
 
+    if isMainApp, context != nil {
+        entries.append(.simBindingHeader)
+        entries.append(.simPlanStatusCheck)
+        entries.append(.simPlanStatusInfo)
+    }
+
     if isMainApp {
         entries.append(.accounts(presentationData.theme))
     }
@@ -2361,6 +2468,12 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.widgetExtensionSelfTest)
         #endif
         entries.append(.widgetsInExtension(experimentalSettings.widgetsInExtension))
+        entries.append(.widgetEngine(experimentalSettings.widgetEngine))
+        #if DEBUG
+        entries.append(.openWidgetProfilePage)
+        #endif
+        entries.append(.profileV2(experimentalSettings.profileV2))
+        entries.append(.chatDictation(experimentalSettings.chatDictation))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

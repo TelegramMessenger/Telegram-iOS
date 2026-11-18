@@ -8,6 +8,11 @@ import TelegramPresentationData
 import ProfileModel
 import ProfileMotion
 
+#if DEBUG
+/// `TG_PROFILE_GIFTS_LOG=1` (DEBUG): the gifts' intro logs (arrival, landing, warm-up, first ticks), read once.
+let profileGiftsLogEnabled: Bool = ProcessInfo.processInfo.environment["TG_PROFILE_GIFTS_LOG"] == "1"
+#endif
+
 /// The gifts on orbits around the avatar (slice 8a, F §2.8): two containers, one under the header (the drops behind the
 /// avatar) and one over the page (those in front); each frame a drop goes to the one its depth calls for. The orbits step
 /// on the page's motion clock; the page feeds the avatar, the scroll, the pull, the photo and the gates.
@@ -126,6 +131,13 @@ final class ProfileGiftOrbitsView {
     private let motion: ProfileMotion
     private var ticker: ProfileMotionTicker?
     private var gifts: [Gift] = []
+    /// The gifts' intro (`ProfileOrbitIntro`): held (their drops made ready, hidden, nothing drawn), baked with the open
+    /// (drawn once, springing in as render-server keyframes, nothing ticking), live once the open looks landed.
+    private var intro = ProfileOrbitIntro()
+    /// Each baked drop's spring origin (`profileGiftBakeOrigin`), by gift id, and whether a bake waits for the next
+    /// main-thread turn.
+    private var bakedOrigins: [String: Double] = [:]
+    private var isBakeScheduled = false
     private var drops: [String: ProfileGiftDropView] = [:]
     /// The avatar's rim light and the buttons' glints (Task 6), under the front drops.
     private let rimLayer = ProfileGiftLightLayer()
@@ -192,6 +204,7 @@ final class ProfileGiftOrbitsView {
         self.rimLayer.contentsScale = UIScreenScale
         self.rimLayer.isHidden = true
         self.frontContainer.layer.insertSublayer(self.rimLayer, at: 0)
+        self.rimLayer.isHidden = true
         // The chat's expansion fades the containers (the pattern's fade): under the drops' lenses a fade has to apply to
         // the group, or the inherited opacity scales their displacement maps and slides what they refract (the 8d
         // wave's review, I1). Offscreen only while one fades.
@@ -225,19 +238,39 @@ final class ProfileGiftOrbitsView {
         }
     }
 
-    /// The gifts, and the page's inputs this pass. The drops are laid out at once (without a step when the clock is still).
-    func update(gifts: [Gift], inputs: Inputs, dateTimeFormat: PresentationDateTimeFormat) {
+    /// The gifts, whether they may join their orbit yet (`intro`), and the page's inputs this pass. The drops are laid out
+    /// at once (without a step when the clock is still).
+    func update(gifts: [Gift], intro: ProfileOrbitIntro, inputs: Inputs, dateTimeFormat: PresentationDateTimeFormat) {
         self.dateTimeFormat = dateTimeFormat
-        if gifts != self.gifts {
+        if gifts != self.gifts || intro != self.intro {
+            let previousPhase = self.intro.phase
             self.gifts = gifts
-            self.orbit.setIds(gifts.map(\.id))
+            self.intro = intro
+            switch intro.phase {
+            case .held:
+                self.orbit.setIds([])
+                self.prepareDrops()
+            case .baked:
+                self.prepareDrops()
+                self.scheduleBake()
+            case .live:
+                if case .baked = previousPhase {
+                    self.handOff()
+                } else {
+                    // Held until now (no open ran, Reduce Motion) or live already: today's spring-in.
+                    self.orbit.setIds(gifts.map(\.id))
+                    for drop in self.drops.values {
+                        drop.suppressesLens = false
+                    }
+                }
+            }
         }
         if inputs.expand != self.lastExpand {
             self.expandIsRising = inputs.expand > self.lastExpand
             self.lastExpand = inputs.expand
         }
         let gates = profileGiftOrbitsGates(isEditing: inputs.isHidden, isSearching: false, isSelecting: false, expand: inputs.expand, expandIsRising: self.expandIsRising, suction: inputs.suction, scroll: inputs.scroll)
-        if gates.isInteractive != self.gates.isInteractive {
+        if profileGiftOrbitsPostsLayoutChange(hasGifts: !gifts.isEmpty, wasInteractive: self.gates.isInteractive, isInteractive: gates.isInteractive) {
             UIAccessibility.post(notification: .layoutChanged, argument: nil)
         }
         // The pull or the photo moved the flights' targets, or a drop is still melted: the flights travel on the orbits'
@@ -252,7 +285,7 @@ final class ProfileGiftOrbitsView {
             self.orbit.cancelTouch()
             self.isTouching = false
         }
-        if self.ticker == nil && !gifts.isEmpty {
+        if self.ticker == nil && !gifts.isEmpty && intro.phase == .live {
             self.isTicking = true
             self.ticker = self.motion.addTicker { [weak self] dt in
                 guard let self else {
@@ -265,11 +298,109 @@ final class ProfileGiftOrbitsView {
         } else if self.needsFrames || targetsMoved {
             self.wakeTicker()
         }
+        // No gifts and no drops (a kind that shows orbits makes its containers before any gift is known): nothing to
+        // draw or light.
+        if gifts.isEmpty && self.drops.isEmpty {
+            return
+        }
         // The scene moved without the clock (a scroll, the pull): the drops follow without a physics step.
         if self.moments.isEmpty || !self.isTicking {
             self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: self.pulse)
         }
         self.layoutDrops(dt: 0.0)
+    }
+
+    /// The gifts and the intro on the inputs of the page's last pass, without laying the page out. False before any pass.
+    @discardableResult
+    func update(gifts: [Gift], intro: ProfileOrbitIntro) -> Bool {
+        guard let inputs = self.inputs, let dateTimeFormat = self.dateTimeFormat else {
+            return false
+        }
+        self.update(gifts: gifts, intro: intro, inputs: inputs, dateTimeFormat: dateTimeFormat)
+        return true
+    }
+
+    /// The gifts' drops before the live orbit: each starts loading its sticker's first frame and its pattern's atlas, with
+    /// no lens. Hidden and in no container until a bake shows them.
+    private func prepareDrops() {
+        for gift in self.gifts where self.drops[gift.id] == nil {
+            let drop = ProfileGiftDropView(context: self.context, gift: gift)
+            drop.suppressesLens = true
+            drop.isHidden = true
+            self.drops[gift.id] = drop
+        }
+    }
+
+    /// The bake runs in the next main-thread turn, never in the one that starts the open (its first draws would hold
+    /// that turn's commit, and the open's start with it).
+    private func scheduleBake() {
+        if self.isBakeScheduled {
+            return
+        }
+        self.isBakeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.bake()
+        }
+    }
+
+    /// The open runs (ProfileScreen/CLAUDE.md, "Gifts on open"): every gift at its place at the open's
+    /// start, at full size and with the time frozen, drawn once; each drop not yet springing gets the presence spring as
+    /// render-server keyframes from the open's spring origin. Nothing ticks until the hand-off.
+    private func bake() {
+        self.isBakeScheduled = false
+        guard case let .baked(springStart) = self.intro.phase, self.inputs != nil else {
+            return
+        }
+        // One transaction: the drops it shows and their keyframes reach the render server together (`layoutDrops` opens
+        // its own, which in a turn with none open would send the drops at full size a frame before their spring).
+        CATransaction.begin()
+        defer {
+            CATransaction.commit()
+        }
+        self.orbit.setIds(self.gifts.map(\.id))
+        // At their size for how many there are: the frozen step does not ease the crowd scale (it stayed 1.0, and six
+        // drops shrank by a fifth for a second after the hand-off).
+        self.orbit.settleCrowd()
+        self.orbit.setPresence(1.0, velocity: 0.0)
+        self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: .silence)
+        self.layoutDrops(dt: 0.0)
+        // After the first draws: a late drop's spring then starts from nothing on screen.
+        let origin = profileGiftBakeOrigin(springStart: springStart, bakeTime: CACurrentMediaTime())
+        let rate = Double(max(60, UIScreen.main.maximumFramesPerSecond))
+        let scales = ProfileOrbitPresenceSpring.samples(rate: rate).map { CGFloat(max(0.0, $0)) }
+        let duration = Double(scales.count - 1) / rate
+        for gift in self.gifts where self.bakedOrigins[gift.id] == nil {
+            guard let drop = self.drops[gift.id] else {
+                continue
+            }
+            drop.runIntro(scales: scales, beginTime: origin, duration: duration)
+            self.bakedOrigins[gift.id] = origin
+        }
+    }
+
+    /// The open looks landed: the live orbit takes over from where the render server is, the presence spring's exact
+    /// value and velocity now; the lens and the lights fade in. Drops the bake never reached (gifts known after it ran,
+    /// or after the open) spring in live from nothing. The moments are stepped here, so the hand-off's own frame draws
+    /// the handed presence, not the bake's full size.
+    private func handOff() {
+        let now = CACurrentMediaTime()
+        let frameInterval = 1.0 / Double(max(60, UIScreen.main.maximumFramesPerSecond))
+        self.orbit.setIds(self.gifts.map(\.id))
+        self.moments = self.orbit.handOff(springTimes: self.bakedOrigins.mapValues { profileGiftHandOffSpringTime(now: now, origin: $0, frameInterval: frameInterval) }, now: self.time, pulse: self.pulse)
+        // Making the lenses is cheap (under 0.1 ms each on K2); the hand-off's cost is its commit, the drops' Metal
+        // passes at their handed size.
+        for drop in self.drops.values {
+            drop.endIntro()
+            drop.suppressesLens = false
+            drop.fadeInLens(duration: 0.2)
+        }
+        self.bakedOrigins.removeAll()
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.0 as NSNumber
+        fade.duration = 0.2
+        for layer in [self.rimLayer] + self.glintLayers {
+            layer.add(fade, forKey: "profileGiftLightsFade")
+        }
     }
 
     /// Asks for frames, when the orbits may move at all (on screen, active, not drawn in or scattered).
@@ -325,10 +456,28 @@ final class ProfileGiftOrbitsView {
             self.shownFade = max(gates.shown, self.shownFade - fadeStep)
         }
         self.flowPhase += dt * 0.9
+        #if DEBUG
+        let tickStart = CACurrentMediaTime()
+        #endif
         self.moments = self.orbit.step(dt: dt, now: self.time, pulse: self.pulse)
         self.layoutDrops(dt: dt)
+        #if DEBUG
+        // The first ticks after the gifts join their orbit (the spring-in): each tick's own main-thread time, and the
+        // time since the previous tick. On K2 the first two or three cost 10–33 ms: the drops' first Metal renders
+        // (their surfaces), in the tick's CATransaction commit; then 3–5 ms.
+        if profileGiftsLogEnabled, self.debugTickCount < 30 {
+            self.debugTickCount += 1
+            let now = CACurrentMediaTime()
+            NSLog("PROFILE-GIFTS tick=%d ms=%.1f since=%.1f", self.debugTickCount, (now - tickStart) * 1000.0, (now - (self.debugLastTick ?? now)) * 1000.0)
+            self.debugLastTick = now
+        }
+        #endif
         return self.needsFrames
     }
+    #if DEBUG
+    private var debugTickCount = 0
+    private var debugLastTick: Double?
+    #endif
 
 
     // MARK: - Layout
@@ -340,7 +489,8 @@ final class ProfileGiftOrbitsView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let giftsById = Dictionary(self.gifts.map { ($0.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
-        var validIds = Set<String>()
+        // The held gifts' drops are kept, ready for their spring (`prepareDrops`).
+        var validIds = Set<String>(self.intro.hasLanded ? [] : self.gifts.map(\.id))
         let gates = self.gates
         let scatterTarget = gates.scatterTarget
         var frontOrder: [ProfileGiftDropView] = []
@@ -463,7 +613,8 @@ final class ProfileGiftOrbitsView {
         // back into the tree restarts the sticker's animation, 8a review I5).
         self.arrange(backOrder, in: self.backContainer)
         self.arrange(frontOrder, in: self.frontContainer)
-        self.layoutLights(lights, inputs: inputs)
+        // No rim or glints until the live orbit takes over (they would light up before the drops grow in).
+        self.layoutLights(self.intro.phase == .live ? lights : [], inputs: inputs)
         var clubLights: [Float] = []
         for light in lights where light.alpha > 0.01 && light.radius > 0.5 {
             clubLights.append(contentsOf: [Float(light.position.x), Float(light.position.y), Float(light.radius * light.alpha), light.color.0, light.color.1, light.color.2, Float(light.glow)])
@@ -519,8 +670,9 @@ final class ProfileGiftOrbitsView {
             self.rimLayer.isHidden = true
         }
 
-        // The glints: a drop within 130 pt of a button lights its edge on its side.
-        while self.glintLayers.count < inputs.glassSpots.count {
+        // The glints: a drop within 130 pt of a button lights its edge on its side. Made once there are lights (most
+        // profiles show no gifts).
+        while !lights.isEmpty && self.glintLayers.count < inputs.glassSpots.count {
             let layer = ProfileGiftLightLayer()
             layer.contentsScale = UIScreenScale
             self.frontContainer.layer.insertSublayer(layer, above: self.rimLayer)

@@ -2,6 +2,10 @@
 // installed in its HostState before the boot.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -36,7 +40,7 @@ public:
     wr::RenderTree& render() { return *m_tree; }
     FakeRenderHost& host() { return m_host; }
     const wr::RenderOptions& options() const { return m_options; }
-    JSContext* ctx() { return m_env->ctx(); }
+    wr::Cx* ctx() { return m_env->ctx(); }
     /// A new RenderTree over the same host and the tree's current options, built now from the DOM as it is (a boot's
     /// build), then installed in place of the old one, which goes; a build that throws (Aborted on a stop) leaves the old
     /// one installed. For tests of what a build of a DOM makes.
@@ -76,7 +80,7 @@ bool countsMatchAFreshBuild(RenderEnv& env, const std::string& what);
 /// getComputedStyle's display, position, width, height, color, font-size, transform and opacity, and its ::before's
 /// content; the node hit at every 32 px of the first 1,000 px of the document (by position); and the selectable text of
 /// that height, its units and runs.
-std::string readsDump(wr::RenderTree& tree, JSContext* ctx);
+std::string readsDump(wr::RenderTree& tree, wr::Cx* ctx);
 
 /// The oracle's normalisation (Ruling E37): a copy of a WidgetContainer::record tree without the empty set-clip/del-clip
 /// pairs draw_children opens on every pass that reaches a clipping item, and the lone del-clip of a display:inline clipper,

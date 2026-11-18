@@ -43,7 +43,7 @@ final class ProfilePhotoView: UIView {
     private var readyDisposable: Disposable?
     private var underlayPeerId: EnginePeer.Id?
     private var underlayRepresentation: TelegramMediaImageRepresentation?
-    private var layoutKey: (width: CGFloat, statusBarHeight: CGFloat)?
+    private var layoutKey: (width: CGFloat, statusBarHeight: CGFloat, cutoutBottom: CGFloat?)?
     private(set) var width: CGFloat = 0.0
 
     /// While the photo collapses from a page other than the first, the avatar's image fades in over it.
@@ -117,7 +117,8 @@ final class ProfilePhotoView: UIView {
 
     /// Lays the list out at `width` × `width` (the band's square). `isExpanded`: today's flag, which starts its video
     /// avatar and its strips.
-    func update(context: AccountContext, peer: EnginePeer?, width: CGFloat, statusBarHeight: CGFloat, isExpanded: Bool) {
+    /// `cutoutBottom`: the screen cutout's bottom, kept clear by the page strip (`profilePhotoStripY`).
+    func update(context: AccountContext, peer: EnginePeer?, width: CGFloat, statusBarHeight: CGFloat, cutoutBottom: CGFloat?, isExpanded: Bool) {
         let listContainer: PeerInfoAvatarListContainerNode
         if let current = self.listContainer {
             listContainer = current
@@ -162,22 +163,22 @@ final class ProfilePhotoView: UIView {
         }
 
         let size = CGSize(width: width, height: width)
-        if self.layoutKey?.width != width || self.layoutKey?.statusBarHeight != statusBarHeight {
-            self.layoutKey = (width, statusBarHeight)
+        if self.layoutKey?.width != width || self.layoutKey?.statusBarHeight != statusBarHeight || self.layoutKey?.cutoutBottom != cutoutBottom {
+            self.layoutKey = (width, statusBarHeight, cutoutBottom)
             self.bounds = CGRect(origin: CGPoint(), size: CGSize(width: width, height: width + ProfilePhotoMetrics.reflectionHeight))
             self.photoContentView.frame = CGRect(origin: CGPoint(), size: size)
             self.underlayView.frame = CGRect(origin: CGPoint(), size: size)
             self.collapseOverlayView.frame = CGRect(origin: CGPoint(), size: size)
             listContainer.frame = CGRect(origin: CGPoint(), size: size)
             // As today's header places them (`PeerInfoHeaderNode`): the content about the centre, the controls in their
-            // clipping nodes, the strip under the status bar.
+            // clipping nodes, the strip under the status bar and clear of a cutout.
             listContainer.contentNode.frame = CGRect(origin: CGPoint(x: width / 2.0, y: width / 2.0), size: CGSize())
             listContainer.contentNode.update(size: size)
             listContainer.controlsClippingOffsetNode.frame = CGRect(origin: CGPoint(x: width / 2.0, y: width / 2.0), size: CGSize())
             listContainer.controlsClippingNode.frame = CGRect(origin: CGPoint(x: -width / 2.0, y: -width / 2.0), size: size)
             listContainer.controlsContainerNode.frame = CGRect(origin: CGPoint(), size: size)
             listContainer.highlightContainerNode.frame = CGRect(origin: CGPoint(), size: size)
-            listContainer.stripContainerNode.frame = CGRect(origin: CGPoint(x: 0.0, y: statusBarHeight < 25.0 ? (statusBarHeight + 2.0) : (statusBarHeight - 3.0)), size: CGSize(width: width, height: 2.0))
+            listContainer.stripContainerNode.frame = CGRect(origin: CGPoint(x: 0.0, y: profilePhotoStripY(statusBarHeight: statusBarHeight, cutoutBottom: cutoutBottom)), size: CGSize(width: width, height: 2.0))
             let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
             self.reflectionView.frame = CGRect(x: 0.0, y: width, width: width, height: ProfilePhotoMetrics.reflectionHeight)
             self.blurBandView.frame = CGRect(x: 0.0, y: 0.0, width: width, height: fullHeight)
@@ -383,37 +384,48 @@ final class ProfilePhotoView: UIView {
         CATransaction.commit()
     }
 
-    /// Per frame: the pose on the page (content coordinates are the screen's plus `scroll`).
-    func apply(_ pose: ProfilePhotoPose, expand: CGFloat, scroll: CGFloat) {
-        self.isHidden = !pose.isShown
-        self.isAccessibilityElement = pose.isShown
-        self.accessibilityTraits = .button
-        guard pose.isShown, self.width > 0.0 else {
+    /// Per frame: the pose on the page (content coordinates are the screen's plus `scroll`). While a bake records it
+    /// (plan 3), every pose is recorded at every vertex, the hidden ones too, so each key plays the whole motion.
+    func apply(_ pose: ProfilePhotoPose, expand: CGFloat, scroll: CGFloat, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
+        writer.hidden(self, !pose.isShown)
+        writer.event {
+            self.isAccessibilityElement = pose.isShown
+            self.accessibilityTraits = .button
+        }
+        guard self.width > 0.0, pose.isShown || writer.isRecording else {
             return
         }
         let width = self.width
         let height = width + ProfilePhotoMetrics.reflectionHeight
-        let scale = pose.photoRect.width / width
-        self.transform = CGAffineTransform(scaleX: scale, y: scale)
-        self.center = CGPoint(x: pose.photoRect.minX + width * scale / 2.0, y: pose.photoRect.minY + scroll + height * scale / 2.0)
+        let scale = max(pose.photoRect.width / width, 0.0001)
+        writer.transform(self, CGAffineTransform(scaleX: scale, y: scale))
+        writer.center(self, CGPoint(x: pose.photoRect.minX + width * scale / 2.0, y: pose.photoRect.minY + scroll + height * scale / 2.0))
 
         let maskHeight = width + ProfilePhotoMetrics.reflectionHeight * pose.tail
         let path = profilePhotoMaskPath(size: CGSize(width: width, height: maskHeight), topRadius: pose.topRadius / scale, bottomRadius: pose.bottomRadius / scale)
-        self.shapeMaskLayer.path = path
-        self.shapeMaskLayer.opacity = Float(1.0 - pose.tail)
+        writer.path(self.shapeMaskLayer, path)
+        writer.opacity(self.shapeMaskLayer, Float(1.0 - pose.tail))
         // Without a tail only the shape: the fade under it would thicken the circle's antialiased rim (dadceed838's review).
-        self.fadeLayer.isHidden = pose.tail <= 0.0
+        writer.hidden(self.fadeLayer, pose.tail <= 0.0)
         var fadeOffset = CGAffineTransform(translationX: 0.0, y: -self.fadeLayer.frame.minY)
-        self.fadeShapeLayer.path = path.copy(using: &fadeOffset)
-        self.blurBandView.alpha = pose.tail
-        if pose.tail > 0.0, let contents = self.currentPageContents(), contents !== self.tailSource {
-            // The page's photo arrived, or a fuller one replaced it (a thumbnail, then the full size), after the tail was
-            // drawn: a pointer compare per pass.
-            self.refreshTail()
+        writer.path(self.fadeShapeLayer, path.copy(using: &fadeOffset) ?? path)
+        writer.alpha(self.blurBandView, pose.tail)
+        writer.event {
+            if pose.tail > 0.0, let contents = self.currentPageContents(), contents !== self.tailSource {
+                // The page's photo arrived, or a fuller one replaced it (a thumbnail, then the full size), after the
+                // tail was drawn: a pointer compare per pass.
+                self.refreshTail()
+            }
         }
 
-        self.listContainer?.controlsContainerNode.alpha = pose.overPhoto
-        self.collapseOverlayView.alpha = self.collapsesFromLaterPage ? profileCollapseOverlayAlpha(expand: expand) : 0.0
+        if let controls = self.listContainer?.controlsContainerNode {
+            if writer.isApplying {
+                controls.alpha = pose.overPhoto
+            } else {
+                writer.opacity(controls.layer, Float(pose.overPhoto))
+            }
+        }
+        writer.alpha(self.collapseOverlayView, self.collapsesFromLaterPage ? profileCollapseOverlayAlpha(expand: expand) : 0.0)
     }
 }
 
@@ -500,27 +512,6 @@ extension ProfilePhotoView {
             }
         }
     }
-}
-
-/// A rectangle with its own top and bottom corner radii (the photo's: it meets the screen's corners at the top while its
-/// bottom squares off).
-func profilePhotoMaskPath(size: CGSize, topRadius: CGFloat, bottomRadius: CGFloat) -> CGPath {
-    let width = size.width
-    let height = size.height
-    let top = max(0.0, min(topRadius, width / 2.0, height / 2.0))
-    let bottom = max(0.0, min(bottomRadius, width / 2.0, height / 2.0))
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: top, y: 0.0))
-    path.addLine(to: CGPoint(x: width - top, y: 0.0))
-    path.addArc(center: CGPoint(x: width - top, y: top), radius: top, startAngle: -CGFloat.pi / 2.0, endAngle: 0.0, clockwise: false)
-    path.addLine(to: CGPoint(x: width, y: height - bottom))
-    path.addArc(center: CGPoint(x: width - bottom, y: height - bottom), radius: bottom, startAngle: 0.0, endAngle: CGFloat.pi / 2.0, clockwise: false)
-    path.addLine(to: CGPoint(x: bottom, y: height))
-    path.addArc(center: CGPoint(x: bottom, y: height - bottom), radius: bottom, startAngle: CGFloat.pi / 2.0, endAngle: CGFloat.pi, clockwise: false)
-    path.addLine(to: CGPoint(x: 0.0, y: top))
-    path.addArc(center: CGPoint(x: top, y: top), radius: top, startAngle: CGFloat.pi, endAngle: CGFloat.pi * 1.5, clockwise: false)
-    path.closeSubpath()
-    return path
 }
 
 /// The photo list's pan begins only for a sideways drag (`profilePhotoGesture`).

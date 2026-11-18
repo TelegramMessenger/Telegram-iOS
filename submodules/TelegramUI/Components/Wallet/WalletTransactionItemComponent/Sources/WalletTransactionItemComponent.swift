@@ -12,6 +12,7 @@ import TextFormat
 import StarsAvatarComponent
 import WalletContext
 import WalletCollectibleImageComponent
+import GiftItemComponent
 
 private final class WalletTransactionAddressTitleComponent: Component {
     let address: String
@@ -381,12 +382,18 @@ public final class WalletTransactionItemComponent: Component {
         private let subtitle = ComponentView<Empty>()
         private let date = ComponentView<Empty>()
         private let amount = ComponentView<Empty>()
-        private let amountIcon = ComponentView<Empty>()
+        // Hosts one of two component types; a ComponentView keeps the view of the first component it was given,
+        // so it is replaced whenever the type changes (a pending Gram transfer resolving into a collectible one).
+        private var amountIcon = ComponentView<Empty>()
+        private var amountIconIsGram: Bool?
         private let secondaryAmount = ComponentView<Empty>()
         private let secondaryAmountIcon = ComponentView<Empty>()
         private let secondaryCollectibleIcon = ComponentView<Empty>()
         private let collectibleBackground = ComponentView<Empty>()
         private let collectibleImage = ComponentView<Empty>()
+        /// The gift's own thumbnail (its model on its backdrop), shown instead of `collectibleImage` when the NFT comes
+        /// with the gift's data: the NFT's metadata may carry no image at all.
+        private let collectibleGiftImage = ComponentView<Empty>()
         private let collectibleTitle = ComponentView<Empty>()
         private let collectibleSubtitle = ComponentView<Empty>()
         private let customAvatar = ComponentView<Empty>()
@@ -503,6 +510,7 @@ public final class WalletTransactionItemComponent: Component {
             self.secondaryCollectibleIcon.view?.isHidden = hidden
             self.collectibleBackground.view?.isHidden = hidden
             self.collectibleImage.view?.isHidden = hidden
+            self.collectibleGiftImage.view?.isHidden = hidden
             self.collectibleTitle.view?.isHidden = hidden
             self.collectibleSubtitle.view?.isHidden = hidden
         }
@@ -735,13 +743,18 @@ public final class WalletTransactionItemComponent: Component {
             let displayedDirection: WalletContext.Transaction.Direction = isSelfTransfer ? .incoming : transaction.direction
             let displayedAmount = isSelfTransfer ? abs(transaction.amount) : transaction.amount
             let onchainGiftAction = transaction.onchainGiftAction
+            // The seller's side of a purchase: the gift left this wallet for the Grams it brought in.
+            let isSoldLot = onchainGiftAction?.isSoldLot(direction: transaction.direction) == true
             // Which way the collectible itself went: a purchase brings the gift in while the Grams go out.
-            let collectibleDirection: WalletContext.Transaction.Direction = onchainGiftAction?.movedCollectibleDirection ?? displayedDirection
+            let collectibleDirection: WalletContext.Transaction.Direction = isSoldLot ? .outgoing : (onchainGiftAction?.movedCollectibleDirection ?? displayedDirection)
             // An offer being placed or refunded shows the gift's card but moves only Grams.
             let collectibleMoves = transaction.collectible != nil && (onchainGiftAction == nil || onchainGiftAction?.movedCollectibleDirection != nil)
-            // A seller's accepted offer leads with the Grams it brought in; the gift that left goes on the second line.
+            // A seller's accepted offer or sold lot leads with the Grams it brought in; the gift that left goes on the
+            // second line.
             let leadsWithGrams: Bool
             if case .offerAccept(_, false, _, _) = onchainGiftAction, transaction.currency == .ton, transaction.amount != 0 {
+                leadsWithGrams = true
+            } else if isSoldLot, transaction.currency == .ton, transaction.amount != 0 {
                 leadsWithGrams = true
             } else {
                 leadsWithGrams = false
@@ -837,7 +850,7 @@ public final class WalletTransactionItemComponent: Component {
                 }
                 switch onchainGiftAction {
                 case .buy:
-                    avatarPeer = .transaction(.exchange)
+                    avatarPeer = .transaction(isSoldLot ? .incomingExchange : .exchange)
                 case .list, .changePrice, .offerCreate:
                     avatarPeer = .transaction(.outgoing)
                 case .delist, .offerCancel, .offerDecline, .offerExpire:
@@ -854,14 +867,22 @@ public final class WalletTransactionItemComponent: Component {
 
             // What happened to the collectible, shown in its card (or as the subtitle when the card is missing).
             var collectibleActionText: String?
+            // A sale's price is shown as the Gram icon and the amount ("Put on sale for 💎 708"): `#` marks the icon.
+            var collectibleActionHasGramIcon = false
             if let onchainGiftAction {
                 switch onchainGiftAction {
                 case .buy:
-                    collectibleActionText = component.strings.Wallet_Transaction_CollectiblePurchased
+                    collectibleActionText = isSoldLot ? component.strings.Wallet_Transaction_CollectibleSold : component.strings.Wallet_Transaction_CollectiblePurchased
                 case .list:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case let .changePrice(oldPrice, newPrice):
-                    collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)
+                    if transaction.collectible != nil {
+                        let price = "#" + formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
+                        collectibleActionText = oldPrice != nil ? component.strings.Wallet_Transaction_CollectibleRepricedTo(price).string : component.strings.Wallet_Transaction_CollectiblePutOnSaleFor(price).string
+                        collectibleActionHasGramIcon = true
+                    } else {
+                        collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)
+                    }
                 case .delist:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
                 case .offerCreate:
@@ -1137,7 +1158,13 @@ public final class WalletTransactionItemComponent: Component {
                 decimalSeparator: component.dateTimeFormat.decimalSeparator
             )
             let amountIconComponent: AnyComponent<Empty>
-            if !primaryIsCollectible && transaction.currency == .ton {
+            let amountIconIsGram = !primaryIsCollectible && transaction.currency == .ton
+            if let previousAmountIconIsGram = self.amountIconIsGram, previousAmountIconIsGram != amountIconIsGram {
+                self.amountIcon.view?.removeFromSuperview()
+                self.amountIcon = ComponentView<Empty>()
+            }
+            self.amountIconIsGram = amountIconIsGram
+            if amountIconIsGram {
                 amountIconComponent = AnyComponent(WalletTransactionGramIconComponent(
                     isPending: isPending && !component.animatesPendingTransfer,
                     pendingColor: component.theme.list.itemSecondaryTextColor,
@@ -1399,6 +1426,10 @@ public final class WalletTransactionItemComponent: Component {
                 contentHeight += 4.0
                 let collectibleImageSize = CGSize(width: 40.0, height: 40.0)
                 let collectibleTextOriginX: CGFloat = 50.0
+                // A gift is named and pictured by its own data ("Crystal Ball #796", the model on its backdrop): the
+                // NFT's metadata can be a bare slug with no image.
+                let collectibleGift = collectible.nft?.gift
+                let collectibleName = collectibleGift.map { "\($0.title) #\(formatCollectibleNumber($0.number, dateTimeFormat: component.dateTimeFormat))" } ?? collectible.name
                 // Keep the card clear of the second amount line on the right.
                 let collectibleMaxWidth = max(0.0, textAvailableWidth - (secondaryAmountContentSize.map { $0.width + 12.0 } ?? 0.0))
                 let collectibleTextAvailableWidth = max(0.0, collectibleMaxWidth - collectibleTextOriginX - 8.0)
@@ -1406,7 +1437,7 @@ public final class WalletTransactionItemComponent: Component {
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
-                            string: collectible.name,
+                            string: collectibleName,
                             font: collectibleActionText != nil ? Font.regular(14.0) : Font.semibold(14.0),
                             textColor: component.theme.list.itemPrimaryTextColor
                         )),
@@ -1429,11 +1460,20 @@ public final class WalletTransactionItemComponent: Component {
                 let collectibleSubtitleString: NSAttributedString
                 if let collectibleActionText {
                     let isFailed = transaction.status == .failed
-                    collectibleSubtitleString = NSAttributedString(
+                    let string = NSMutableAttributedString(
                         string: isFailed ? component.strings.Wallet_Transaction_FailedOperation(collectibleActionText).string : collectibleActionText,
                         font: Font.semibold(14.0),
                         textColor: isFailed ? component.theme.list.itemDestructiveColor : component.theme.list.itemPrimaryTextColor
                     )
+                    if collectibleActionHasGramIcon, let range = string.string.range(of: "#"), let icon = collectibleGramIcon {
+                        let nsRange = NSRange(range, in: string.string)
+                        // The icon is drawn centered over the `#` glyph: kern sets the glyph's advance to the icon's width
+                        // less its transparent margins, so it sits tight against the amount like the mockup.
+                        let glyphWidth = ("#" as NSString).size(withAttributes: [.font: Font.semibold(14.0)]).width
+                        string.addAttribute(.attachment, value: icon, range: nsRange)
+                        string.addAttribute(.kern, value: icon.size.width - 2.0 - glyphWidth, range: nsRange)
+                    }
+                    collectibleSubtitleString = string
                 } else {
                     collectibleSubtitleString = NSAttributedString(
                         string: collectibleTypeText,
@@ -1482,24 +1522,51 @@ public final class WalletTransactionItemComponent: Component {
                     origin: CGPoint(x: collectibleFrame.minX + 2.0, y: collectibleFrame.minY + 2.0),
                     size: collectibleImageSize
                 )
-                let _ = self.collectibleImage.update(
-                    transition: transition,
-                    component: AnyComponent(WalletCollectibleImageComponent(
-                        context: component.context,
-                        file: collectible.thumbnail ?? collectible.image,
-                        placeholderColor: component.theme.list.mediaPlaceholderColor,
-                        cornerRadius: 8.0
-                    )),
-                    environment: {},
-                    containerSize: collectibleImageSize
-                )
-                if let collectibleImageView = self.collectibleImage.view {
-                    if collectibleImageView.superview == nil {
-                        collectibleImageView.isUserInteractionEnabled = false
-                        self.addSubview(collectibleImageView)
+                if let collectibleGift {
+                    let _ = self.collectibleGiftImage.update(
+                        transition: transition,
+                        component: AnyComponent(GiftItemComponent(
+                            context: component.context,
+                            theme: component.theme,
+                            strings: component.strings,
+                            peer: nil,
+                            subject: .uniqueGift(gift: collectibleGift, price: nil),
+                            mode: .thumbnail,
+                            allowAnimations: false
+                        )),
+                        environment: {},
+                        containerSize: collectibleImageSize
+                    )
+                    if let collectibleGiftImageView = self.collectibleGiftImage.view {
+                        if collectibleGiftImageView.superview == nil {
+                            collectibleGiftImageView.isUserInteractionEnabled = false
+                            self.addSubview(collectibleGiftImageView)
+                        }
+                        collectibleGiftImageView.isHidden = false
+                        transition.setFrame(view: collectibleGiftImageView, frame: collectibleImageFrame)
                     }
-                    collectibleImageView.isHidden = false
-                    transition.setFrame(view: collectibleImageView, frame: collectibleImageFrame)
+                    self.collectibleImage.view?.isHidden = true
+                } else {
+                    self.collectibleGiftImage.view?.isHidden = true
+                    let _ = self.collectibleImage.update(
+                        transition: transition,
+                        component: AnyComponent(WalletCollectibleImageComponent(
+                            context: component.context,
+                            file: collectible.thumbnail ?? collectible.image,
+                            placeholderColor: component.theme.list.mediaPlaceholderColor,
+                            cornerRadius: 8.0
+                        )),
+                        environment: {},
+                        containerSize: collectibleImageSize
+                    )
+                    if let collectibleImageView = self.collectibleImage.view {
+                        if collectibleImageView.superview == nil {
+                            collectibleImageView.isUserInteractionEnabled = false
+                            self.addSubview(collectibleImageView)
+                        }
+                        collectibleImageView.isHidden = false
+                        transition.setFrame(view: collectibleImageView, frame: collectibleImageFrame)
+                    }
                 }
 
                 if let collectibleTitleView = self.collectibleTitle.view {
@@ -1550,6 +1617,7 @@ public final class WalletTransactionItemComponent: Component {
                     )
                     collectibleImageView.isHidden = true
                 }
+                self.collectibleGiftImage.view?.isHidden = true
                 self.collectibleTitle.view?.isHidden = true
                 self.collectibleSubtitle.view?.isHidden = true
             }
@@ -1731,3 +1799,17 @@ private func formatWalletTokenAmountText(
     }
     return result
 }
+
+
+/// The Gram icon inside a collectible card's sale price ("Put on sale for 💎 708").
+private let collectibleGramIcon: UIImage? = {
+    guard let image = UIImage(bundleImageName: "Wallet/TransactionGram") else {
+        return nil
+    }
+    let iconSize = CGSize(width: 16.0, height: 16.0)
+    // The text renderer centers an attachment on the line: 2pt of transparent space below the icon raises it by 1pt,
+    // onto the text's optical center. `.alwaysOriginal`: the renderer tints any other attachment with the text color.
+    return UIGraphicsImageRenderer(size: CGSize(width: iconSize.width, height: iconSize.height + 2.0)).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: iconSize))
+    }.withRenderingMode(.alwaysOriginal)
+}()

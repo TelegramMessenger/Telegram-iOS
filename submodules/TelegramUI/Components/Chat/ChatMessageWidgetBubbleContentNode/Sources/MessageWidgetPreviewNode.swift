@@ -47,6 +47,7 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
     private var failedSource: String?
     /// Where the failed widget ran: under another placement it is tried again.
     private var failedPlacement: MessageWidgetIsolation.Placement?
+    private var failedEngine: MessageWidgetEngineKind?
     private var availabilityObserver: NSObjectProtocol?
 
     /// The running widget's view, nil when there is none.
@@ -120,7 +121,7 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
         guard let arguments = self.arguments else {
             return
         }
-        let failedHere = self.failedOwnerId == arguments.ownerId && self.failedSource == self.source && self.failedPlacement == MessageWidgetIsolation.placement
+        let failedHere = self.failedOwnerId == arguments.ownerId && self.failedSource == self.source && self.failedPlacement == MessageWidgetIsolation.placement && self.failedEngine == MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
         guard self.widgetVisible, chatMessageWidgetRenderingEnabled(), !failedHere else {
             self.registry.destroyAll()
             for subview in self.scaleView.subviews {
@@ -142,6 +143,7 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
             self.failedOwnerId = arguments.ownerId
             self.failedSource = self.source
             self.failedPlacement = MessageWidgetIsolation.placement
+            self.failedEngine = MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
         }
         // A boot done within the pass's wait has reported already, and no late snapshot will say so.
         self.noteReportedHeight()

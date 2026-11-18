@@ -13,8 +13,8 @@ namespace {
 /// (nodes, attribute entries) stay valid.
 class Serializer {
 public:
-    explicit Serializer(JSContext* ctx)
-        : m_ctx(ctx), m_state(DOMState::of(ctx)), m_out(JSAllocator<char16_t>(JS_GetRuntime(ctx))), m_stack(JSAllocator<Frame>(JS_GetRuntime(ctx))) {}
+    explicit Serializer(Cx* ctx)
+        : m_ctx(ctx), m_state(DOMState::of(ctx)), m_out(Allocator<char16_t>(ctx)), m_stack(Allocator<Frame>(ctx)) {}
 
     void children(Node& node) {
         // Step 1: a void element serializes as nothing, whatever children script gave it.
@@ -99,7 +99,7 @@ private:
                 this->unit(' ');
                 this->attributeName(attribute);
                 this->ascii("=\"");
-                this->escaped(String::adopt(m_ctx, JS_DupValue(m_ctx, attribute.value.value)), true);
+                this->escaped(attribute.value, true);
                 this->unit('"');
             }
             this->unit('>');
@@ -139,7 +139,7 @@ private:
     /// An HTML, SVG or MathML element's local name; any other element's qualified name.
     void tagName(const Element& element) {
         Namespace ns = element.ns();
-        if (ns != Namespace::HTML && ns != Namespace::SVG && ns != Namespace::MathML && element.prefixAtom() != JS_ATOM_NULL) {
+        if (ns != Namespace::HTML && ns != Namespace::SVG && ns != Namespace::MathML && element.prefixAtom() != kNullAtom) {
             this->atom(element.prefixAtom());
             this->unit(':');
         }
@@ -156,7 +156,7 @@ private:
             break;
         case Namespace::XMLNS:
             // The spec's case reads the local name only: an `xmlns` attribute with any prefix is "xmlns".
-            if (attribute.localName.atom == m_state.name(Name::xmlns)) {
+            if (attribute.localName.id() == m_state.name(Name::xmlns)) {
                 this->ascii("xmlns");
                 return;
             }
@@ -167,13 +167,13 @@ private:
             break;
         default:
             // Any other namespace: the qualified name.
-            if (attribute.prefix.atom != JS_ATOM_NULL) {
-                this->atom(attribute.prefix.atom);
+            if (attribute.prefix.id() != kNullAtom) {
+                this->atom(attribute.prefix.id());
                 this->unit(':');
             }
             break;
         }
-        this->atom(attribute.localName.atom);
+        this->atom(attribute.localName.id());
     }
 
     void unit(char16_t c) { m_out.push_back(c); }
@@ -184,10 +184,10 @@ private:
         }
     }
 
-    void atom(JSAtom atom) { this->append(String::fromAtom(m_ctx, atom)); }
+    void atom(AtomId atom) { this->append(m_ctx->atomToString(atom)); }
 
     void append(const String& s) {
-        JSStringView view = s.view();
+        StringView view = s.view();
         if (view.latin1) {
             m_out.insert(m_out.end(), view.latin1, view.latin1 + view.length);
         } else if (view.utf16) {
@@ -197,7 +197,7 @@ private:
 
     /// HTML's "escaping a string" (since 2025): &, U+00A0, < and > in both modes; " in attribute mode too.
     void escaped(const String& s, bool attributeMode) {
-        JSStringView view = s.view();
+        StringView view = s.view();
         if (view.latin1) {
             this->escapedUnits(view.latin1, view.length, attributeMode);
         } else if (view.utf16) {
@@ -240,7 +240,7 @@ private:
         m_out.insert(m_out.end(), units + written, units + length);
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     DOMState& m_state;
     Vector<char16_t> m_out;
     Vector<Frame> m_stack;
@@ -248,13 +248,13 @@ private:
 
 } // namespace
 
-String serializeChildren(JSContext* ctx, Node& node) {
+String serializeChildren(Cx* ctx, Node& node) {
     Serializer serializer(ctx);
     serializer.children(node);
     return serializer.finish();
 }
 
-String serializeOuter(JSContext* ctx, Node& node) {
+String serializeOuter(Cx* ctx, Node& node) {
     Serializer serializer(ctx);
     serializer.outer(node);
     return serializer.finish();

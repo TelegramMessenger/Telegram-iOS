@@ -6,6 +6,11 @@
 #include <vector>
 
 #include "Sources/Animation/CSSText.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/Errors.h"
 
 namespace wr::animation {
 
@@ -107,17 +112,14 @@ std::optional<double> plainNumber(std::string_view raw) {
 }
 
 /// JavaScript's String(number), through the engine (no script runs).
-std::string jsNumber(JSContext* ctx, double v) {
-    JSValue number = JS_NewFloat64(ctx, v);
-    const char* text = JS_ToCString(ctx, number);
-    JS_FreeValue(ctx, number);
-    if (!text) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
+std::string jsNumber(Cx* ctx, double v) {
+    try {
+        return ctx->toString(ctx->number(v)).utf8();
+    } catch (const Thrown&) {
+        // Only out of memory: a number's conversion runs no script.
+        ctx->takeException();
         throw std::bad_alloc();
     }
-    std::string out = text;
-    JS_FreeCString(ctx, text);
-    return out;
 }
 
 /// twidget's `linear_function` with the reference's bounds: 2..256 items, inputs only as percentages.
@@ -269,13 +271,13 @@ double Easing::web(double x, bool before) const {
     return css(x);
 }
 
-std::shared_ptr<const Easing> parseEasing(JSContext* ctx, std::string_view raw) {
+std::shared_ptr<const Easing> parseEasing(Cx* ctx, std::string_view raw) {
     if (raw.size() > kMaxEasingText) {
         return nullptr;
     }
     const std::string t = lowered(trimmed(raw));
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    std::shared_ptr<Easing> easing = std::allocate_shared<Easing>(JSAllocator<Easing>(rt), rt);
+    MemoryAccount& memory = memoryOf(ctx);
+    std::shared_ptr<Easing> easing = std::allocate_shared<Easing>(Allocator<Easing>(memory), memory);
     Easing& e = *easing;
     auto bezier = [&](double a, double b, double c, double d) {
         e.kind = Easing::Kind::Bezier;
@@ -381,6 +383,6 @@ std::shared_ptr<const Easing> parseEasing(JSContext* ctx, std::string_view raw) 
     return easing;
 }
 
-std::shared_ptr<const Easing> linearEasing(JSContext* ctx) { return parseEasing(ctx, "linear"); }
+std::shared_ptr<const Easing> linearEasing(Cx* ctx) { return parseEasing(ctx, "linear"); }
 
 } // namespace wr::animation

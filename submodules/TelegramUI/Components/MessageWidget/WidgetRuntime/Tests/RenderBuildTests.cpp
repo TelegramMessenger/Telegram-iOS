@@ -152,25 +152,25 @@ bool hasColor(const litehtml::element::ptr& element, uint8_t red, uint8_t green,
 #ifndef WR_RENDER_TEST_STACK
 #define WR_RENDER_TEST_STACK (512 * 1024)
 #endif
-void onSmallStack(JSRuntime* rt, const std::function<void()>& body) {
+void onSmallStack(wr::Cx* cx, const std::function<void()>& body) {
     struct Call {
-        JSRuntime* rt;
+        wr::Cx* cx;
         const std::function<void()>* body;
-    } call{rt, &body};
+    } call{cx, &body};
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
     pthread_attr_setstacksize(&attributes, WR_RENDER_TEST_STACK);
     pthread_t thread;
     auto run = [](void* argument) -> void* {
         auto* c = static_cast<Call*>(argument);
-        JS_UpdateStackTop(c->rt);
+        c->cx->enterThread();
         (*c->body)();
         return nullptr;
     };
     CHECK(pthread_create(&thread, &attributes, run, &call) == 0);
     pthread_join(thread, nullptr);
     pthread_attr_destroy(&attributes);
-    JS_UpdateStackTop(rt);
+    cx->enterThread();
 }
 
 size_t heapInUse() {
@@ -507,10 +507,10 @@ WR_TEST(testHostileSizesAreBounded) {
     for (const HostileCase& hostile : cases) {
         RenderEnv env(kEmpty);
         CHECK_EQ(env.env().eval(std::string(hostile.script) + " 'ok'"), std::string("ok"));
-        JSRuntime* rt = env.env().runtime().jsRuntime();
+        wr::Cx* cx = env.env().ctx();
         const size_t heapBefore = heapInUse();
         bool built = false;
-        onSmallStack(rt, [&] {
+        onSmallStack(cx, [&] {
             try {
                 env.buildAfresh();
                 built = true;
@@ -648,11 +648,11 @@ WR_TEST(testAPatchReleasesNodes) {
              std::string("0"));
     // Removed and unreachable from script, the 200 nodes are still held by the published build's maps.
     env.env().eval("gc()");
-    CHECK_EQ(env.env().runtime().liveObjects(), before + 200);
+    CHECK(wr_test::countsMatch(env.env().ctx(), env.env().runtime().liveObjects(), before + 200));
     // The patch that removes them releases them.
     env.flush();
     env.env().eval("gc()");
-    CHECK_EQ(env.env().runtime().liveObjects(), before);
+    CHECK(wr_test::countsMatch(env.env().ctx(), env.env().runtime().liveObjects(), before));
 }
 
 WR_TEST(testCacheWindowFollowsTheBuildOrder) {
@@ -751,17 +751,15 @@ WR_TEST(testABuildStoppedPartwayIsAtomic) {
         // The same length, so the build allocates as much as the last.
         CHECK_EQ(env.env().eval("const t = document.getElementById('t').firstChild; t.data = 'b'.repeat(t.data.length); 1"),
                  std::string("1"));
-        JSRuntime* rt = env.env().runtime().jsRuntime();
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(rt, &usage);
-        JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + slack);
+        wr::Runtime& runtime = env.env().runtime();
+        runtime.setMemoryLimitForTesting(runtime.memoryUsedForTesting() + slack);
         bool stopped = false;
         try {
             env.buildAfresh();
         } catch (const wr::Aborted&) {
             stopped = true;
         }
-        JS_SetMemoryLimit(rt, wr::Runtime::Options().memoryLimitBytes);
+        runtime.setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
         if (stopped) {
             CHECK(env.env().runtime().stopReason() == wr::StopReason::Memory);
             checkUnchanged(env, was, 'a', 65536);

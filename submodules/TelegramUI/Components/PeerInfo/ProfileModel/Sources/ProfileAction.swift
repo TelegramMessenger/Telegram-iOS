@@ -66,6 +66,7 @@ public enum ProfileAction: Equatable {
     case openAffiliateProgram
     case setBotPermission(ProfileBotPermissionKind, isOn: Bool)
     case addBotToGroup
+    case inviteUsersToBot
     case openManagingBot
     case openAppFooterLink(String)
     /// An own bot's balances (slice 4b): today's TON revenue (the channel statistics' monetization) and Stars screens.

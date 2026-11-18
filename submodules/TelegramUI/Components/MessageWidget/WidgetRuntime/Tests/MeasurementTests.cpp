@@ -41,10 +41,8 @@ double median(std::vector<double> v) {
     return v[v.size() / 2];
 }
 
-int64_t mallocSize(JSRuntime* rt) {
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    return usage.malloc_size;
+int64_t mallocSize(wr::Runtime& runtime) {
+    return int64_t(runtime.memoryUsedForTesting());
 }
 
 std::string readFile(const std::string& path) {
@@ -72,7 +70,7 @@ WR_TEST(testMeasurements) {
             wr_test::DOMEnv env("");
             cpu.push_back(wr_test::threadCpuMs() - c0);
             ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
-            bytes.push_back(double(mallocSize(env.runtime().jsRuntime())));
+            bytes.push_back(double(mallocSize(env.runtime())));
         }
         std::printf("context + DOM: %.3f ms, %.3f CPU ms, %.0f KB (median of 300)\n", median(ms), median(cpu), median(bytes) / 1024);
         CHECK(median(bytes) <= 256 * 1024);
@@ -85,7 +83,7 @@ WR_TEST(testMeasurements) {
             wr_test::JSEnv env(wr::idl::kTable);
             cpu.push_back(wr_test::threadCpuMs() - c0);
             ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
-            bytes.push_back(double(mallocSize(env.runtime().jsRuntime())));
+            bytes.push_back(double(mallocSize(env.runtime())));
         }
         std::printf("bare runtime (interface entries, no DOM): %.3f ms, %.3f CPU ms, %.0f KB (median of 300)\n", median(ms), median(cpu),
                     median(bytes) / 1024);
@@ -103,7 +101,7 @@ WR_TEST(testMeasurements) {
         auto measureTouch = [](bool withDOM, const std::string& touch) {
             std::vector<double> ms, bytes, cpu;
             auto once = [&](wr_test::JSEnv& env) {
-                JSRuntime* rt = env.runtime().jsRuntime();
+                wr::Runtime& rt = env.runtime();
                 int64_t b0 = mallocSize(rt);
                 auto t0 = Clock::now();
                 const double c0 = wr_test::threadCpuMs();
@@ -157,7 +155,7 @@ WR_TEST(testMeasurements) {
         for (const std::string& file : files) {
             std::string html = readFile(file);
             wr_test::DOMEnv env;
-            JSContext* ctx = env.ctx();
+            wr::Cx* ctx = env.ctx();
             std::vector<double> ms;
             wr::ParseOutcome outcome;
             for (int run = 0; run < 5; run++) {

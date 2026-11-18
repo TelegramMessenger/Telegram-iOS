@@ -48,10 +48,51 @@ public enum ProfileLook: Equatable {
     case standard
 }
 
-/// The look the page shows: the profile's own while the tabs are below the bar; the colour-less look once they pin
-/// under it (the user's decision of 2026-11-12), for the header and every background alike.
-public func profileLook(rest: ProfileLook, tabsPinned: Bool) -> ProfileLook {
-    return tabsPinned ? .standard : rest
+/// Whether the page turns plain: a standard profile's page does while its tabs are pinned under the bar, so the bar over
+/// them is white as today's pinned header (2026-11-12); a coloured profile keeps its look at all times, the tabs pinned
+/// too (the user, 2026-11-16).
+public func profilePageIsPlain(look: ProfileLook, tabsPinned: Bool) -> Bool {
+    if case .colorful = look {
+        return false
+    }
+    return tabsPinned
+}
+
+/// The look the page shows: the standard look on a pinned chat tab (Saved, Polls), whose chat's wallpaper the page
+/// reveals, a coloured profile's too (the user, 2026-11-17); otherwise the profile's own.
+public func profileShownLook(_ look: ProfileLook, tabsPinned: Bool, onChatTab: Bool) -> ProfileLook {
+    if tabsPinned && onChatTab {
+        return .standard
+    }
+    return look
+}
+
+/// Whether pinning or unpinning the tabs on the open tab switches the page's look (`profileShownLook`,
+/// `profilePageIsPlain`): only then does the page's layout take the switch's colour animation. A coloured profile keeps
+/// its look off the chat tabs, and an animated layout would only ease its cards' fills from the colours they had while
+/// pinned, sampled off the screen above it.
+public func profilePinSwitchesLook(look: ProfileLook, onChatTab: Bool) -> Bool {
+    let pinned = profileShownLook(look, tabsPinned: true, onChatTab: onChatTab)
+    let unpinned = profileShownLook(look, tabsPinned: false, onChatTab: onChatTab)
+    return pinned != unpinned || profilePageIsPlain(look: pinned, tabsPinned: true) != profilePageIsPlain(look: unpinned, tabsPinned: false)
+}
+
+/// Whether a change of the open tab switches the page's look: with the tabs pinned, crossing between a chat tab and
+/// another on a coloured profile (the colours switch as the tab changes; only the backdrop follows a swipe).
+public func profileTabChangeSwitchesLook(look: ProfileLook, tabsPinned: Bool, fromChatTab: Bool, toChatTab: Bool) -> Bool {
+    return profileShownLook(look, tabsPinned: tabsPinned, onChatTab: fromChatTab) != profileShownLook(look, tabsPinned: tabsPinned, onChatTab: toChatTab)
+}
+
+/// How far the page's backdrop has faded to reveal the chat tabs' wallpaper: 0 opaque, 1 transparent. Only with the tabs
+/// pinned; during a swipe it moves from the open tab's value toward the neighbour's by the swipe's fraction.
+public func profileChatWallpaperReveal(tabsPinned: Bool, onChatTab: Bool, swipeFraction: CGFloat, swipeNeighbourIsChat: Bool) -> CGFloat {
+    guard tabsPinned else {
+        return 0.0
+    }
+    let current: CGFloat = onChatTab ? 1.0 : 0.0
+    let neighbour: CGFloat = swipeNeighbourIsChat ? 1.0 : 0.0
+    let fraction = max(0.0, min(1.0, swipeFraction))
+    return current + (neighbour - current) * fraction
 }
 
 /// The look of a profile colour without a collectible, in today's direction (`PeerInfoCoverComponent`): its `secondary`

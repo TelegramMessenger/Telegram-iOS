@@ -199,6 +199,11 @@
 //   ~40 bytes a byte measured), and an animation's samples stay out of it (twidget edit 129).
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -247,7 +252,7 @@ class RenderTree final : public MutationListener {
 public:
     /// Builds nothing: layerTree() is nullptr until the first build, which the first flush makes. Registers with the
     /// main document's mutation listeners (DOMState), and the destructor unregisters.
-    RenderTree(JSContext* ctx, RenderHost& host, RenderOptions options);
+    RenderTree(Cx* ctx, RenderHost& host, RenderOptions options);
     ~RenderTree() override;
     RenderTree(const RenderTree&) = delete;
     RenderTree& operator=(const RenderTree&) = delete;
@@ -260,29 +265,34 @@ public:
     /// stopped; std::logic_error when the tree has built already (the first flush calls it; a test calls it on a tree of
     /// its own). The journal records from here. A build entered from inside a build (a host that calls back, against
     /// RenderHost's contract) returns at once.
-    void build(JSContext* ctx);
+    void build(Cx* ctx);
 
     /// Applies the journal, lays out, updates the mirror and publishes: the first time, the boot's build; then a patch
     /// whenever anything is dirty (the journal has an entry, a width, theme or reduced motion changed). Atomic in what it
     /// publishes. Nothing when clean, once the runtime has stopped (the last published tree stays: spec §5, "Flush"),
     /// or when re-entered (a host calling back from inside the build). Throws Aborted when the widget stops in it.
-    void flush(JSContext* ctx);
+    void flush(Cx* ctx);
     /// The flush a layout query makes from inside its binding (M2), so the query reads the current layout. The same
     /// flush, except that a stopped runtime throws Aborted, as every native path a binding reaches does; a stop in its
     /// build throws Aborted too, which unwinds the binding to the step boundary.
-    void flushForQuery(JSContext* ctx);
+    void flushForQuery(Cx* ctx);
     /// The layout width (RenderOptions::width) and the color scheme (RenderOptions::theme, Ruling 6), stored on the
     /// container; the next flush applies a change in its patch (twidget edit 79). The same value again changes nothing.
     /// Once the runtime has stopped, nothing is stored.
-    void setWidth(JSContext* ctx, double width);
+    void setWidth(Cx* ctx, double width);
     /// The scheme, with the root's theme declarations (RenderOptions::rootDeclarations): the next flush applies a change
     /// in its patch (twidget edit 80).
-    void setTheme(JSContext* ctx, Theme theme, std::string rootDeclarations);
+    void setTheme(Cx* ctx, Theme theme, std::string rootDeclarations);
     /// The root's content safe area declarations (RenderOptions::contentSafeAreaDeclarations): a change, as the theme's, is
     /// applied in place at the next flush (twidget edit 80).
-    void setContentSafeArea(JSContext* ctx, std::string declarations);
+    void setContentSafeArea(Cx* ctx, std::string declarations);
+    /// The root's device safe area declarations (RenderOptions::safeAreaDeclarations), applied as the content safe
+    /// area's are.
+    void setSafeArea(Cx* ctx, std::string declarations);
+    /// The root's viewport declaration (RenderOptions::viewportDeclarations), applied as the safe areas' are.
+    void setViewportDeclarations(Cx* ctx, std::string declarations);
     /// prefers-reduced-motion (RenderOptions::reducedMotion): the next flush applies a change in its patch. Never throws.
-    void setReducedMotion(JSContext* ctx, bool reduced);
+    void setReducedMotion(Cx* ctx, bool reduced);
     /// widget-sandbox v0.6.0's heavy boxes (PaintLedger.h): what the next flush counts, and the animations' rule 5.
     PaintLedger& paintLedger() { return m_paint; }
     /// Boxes the heavy-box count has read (tests).
@@ -374,7 +384,7 @@ public:
     /// CSSOM View's media query evaluation (V3b plan, Task 1): `query` through litehtml's media query parser, checked
     /// against the container's media features exactly as @media is, so the two agree; with `atLastReport`, against the
     /// features the last noteMediaReported() kept. False before the first build (a length needs the document).
-    bool matchesMedia(JSContext* ctx, const std::string& query, bool atLastReport = false) const;
+    bool matchesMedia(Cx* ctx, const std::string& query, bool atLastReport = false) const;
     /// Keeps the current media features as the last report's, and counts the report.
     void noteMediaReported();
     uint64_t mediaReports() const { return m_mediaReports; }
@@ -474,7 +484,7 @@ public:
     void childrenChanged(Node& parent) override;
     void nodeInserted(Node& node) override;
     void nodeRemoved(Node& node, Node& oldParent) override;
-    void attributeChanged(Element& element, JSAtom localName, Namespace ns) override;
+    void attributeChanged(Element& element, AtomId localName, Namespace ns) override;
     /// An element's animated declarations changed (V5e plan, Task 6; animation::AnimationState::collectRenderChanges): an
     /// attribute change to the builder's animated_style_attribute, journaled as attributeChanged journals one.
     void animatedStyleChanged(Element& element);
@@ -495,27 +505,27 @@ private:
     enum class PatchResult { Refused, Patched };
     /// The in-place fast path (Tasks 7 and 8), and the Text swaps it takes for structure (textSwaps). Throws Aborted when
     /// the widget stops while planning, with the published state untouched.
-    PatchResult flushPatch(JSContext* ctx, const std::unordered_map<Node*, Node*>& swaps);
+    PatchResult flushPatch(Cx* ctx, const std::unordered_map<Node*, Node*>& swaps);
     /// Whether every structural entry of the journal belongs to a Text swap, the `textContent = …` idiom: a mapped
     /// element whose only child is a Text inserted since the last flush, and the one mapped Text with pieces under it that
     /// went. Fills `swaps` (the new Text → the old one) when it answers true.
-    bool textSwaps(JSContext* ctx, std::unordered_map<Node*, Node*>& swaps);
+    bool textSwaps(Cx* ctx, std::unordered_map<Node*, Node*>& swaps);
     /// The journal applied: the boot's build, then patches (the text and attribute path, the structure path, its walk of
     /// the cut; a refusal walking the cut stops the widget, stopInternally); with no journal, the painted canvases alone
     /// (publishRepaints).
-    void publishJournal(JSContext* ctx);
+    void publishJournal(Cx* ctx);
     /// The painted canvases' boxes captured again and published, nothing else changed.
-    void publishRepaints(JSContext* ctx);
+    void publishRepaints(Cx* ctx);
     /// Reports each painted canvas the published build maps to the mirror as restyled in place, so the next publish
     /// captures its box again. Never throws.
     void reportRepaints() noexcept;
     /// What applying the journal resolves styles for again (V5f plan, Task 2): everything before the boot's build, when
     /// the environment changes or when a sheet does (twidget edit 81: `@keyframes` are read again); else the elements whose DOM
     /// attributes changed and every element of each inserted subtree. Read before the journal is applied.
-    animation::StyleChange pendingStyleChange(JSContext* ctx);
+    animation::StyleChange pendingStyleChange(Cx* ctx);
     /// Twidget edit 81: whether the journal changes a rendered `<style>`'s Text or attributes, or (with `subtrees`) its
     /// children, or inserts or removes a subtree holding a `<style>`.
-    bool journalTouchesSheets(JSContext* ctx, bool subtrees);
+    bool journalTouchesSheets(Cx* ctx, bool subtrees);
     /// Twidget edit 81: the sheets as a structure patch leaves them (planSheets).
     struct SheetPlan {
         /// A kept `<style>` whose sheet is read again: its new sheet, the piece replace_style_text makes (reserved), its
@@ -548,38 +558,38 @@ private:
     /// document's text units without the reread sheets' change, or, when `counted` (walking the cut: the walk read every
     /// sheet as it now is), with it, kept as they are. Nullopt where a fresh build would post a `<style>` limit (`css`,
     /// `text-budget`): the patch walks the cut.
-    std::optional<SheetPlan> planSheets(JSContext* ctx, const RenderBuild& staging, const std::unordered_set<Node*>& reread,
+    std::optional<SheetPlan> planSheets(Cx* ctx, const RenderBuild& staging, const std::unordered_set<Node*>& reread,
                                         const std::unordered_set<Node*>& released, TextUnits units, bool counted = false);
     /// The structure fast path (Task 9; twidget edit 18), for a journal with a structural entry other than Text swaps, or
     /// one that changes a `<style>`'s sheet (twidget edit 81). Throws Aborted as flushPatch does.
-    PatchResult flushStructure(JSContext* ctx, bool walk = false);
+    PatchResult flushStructure(Cx* ctx, bool walk = false);
     /// Twidget edit 82: whether the DOM's document element is the one the published build rendered (none and the empty
     /// `<html>` of Ruling 11 alike).
-    bool documentElementKept(JSContext* ctx, litehtml::document& document) const;
+    bool documentElementKept(Cx* ctx, litehtml::document& document) const;
     /// Twidget edit 82: whether the DOM's head and body (Document::head, body) are the ones the published build adopted
     /// (the children of its root rendered as head and body: one it did not adopt renders as a div), neither of them moved
     /// (the subtree builder builds the document's own head and body only with their document element).
-    bool ownHeadAndBodyStay(JSContext* ctx, litehtml::document& document) const;
+    bool ownHeadAndBodyStay(Cx* ctx, litehtml::document& document) const;
     /// Twidget edit 82: flushStructure's path when the document element is another: everything published goes, the new
     /// document element is built detached (buildRenderRoot) and document::replace_root takes it, in one patch session
     /// with the environment. Throws Aborted as flushStructure does.
-    PatchResult flushRoot(JSContext* ctx, litehtml::document& document);
+    PatchResult flushRoot(Cx* ctx, litehtml::document& document);
     /// Ruling E25: whether a build of the main document reads `node`, as far as the DOM tells: it is in the main document
     /// and neither it nor an ancestor is an element Ruling 4 leaves out.
-    bool readByABuild(JSContext* ctx, Node& node) const;
+    bool readByABuild(Cx* ctx, Node& node) const;
     /// Twidget edit 83: whether `element`'s parent is mapped to a litehtml element whose own append refuses it (a <div>
     /// or a <tr> straight under a <table>): then it renders nothing and counts nothing, nor does anything under it.
-    bool refusedByParent(JSContext* ctx, const Element& element) const;
+    bool refusedByParent(Cx* ctx, const Element& element) const;
     /// Twidget edit 84: the commit's replay of the style pass near a cap. Its step limit, kPatchSelectorSteps (or the
     /// test's cap); after the commit, the patch's own steps (the session's less the replay's), a replay cut by its limit
     /// stopping the widget (stopInternally); and the kinds the
     /// style pass reached, by Ruling 7's names.
-    int64_t replayStepLimit(JSContext* ctx) const;
-    int64_t ownSteps(JSContext* ctx, const litehtml::document& document, int64_t used);
+    int64_t replayStepLimit(Cx* ctx) const;
+    int64_t ownSteps(Cx* ctx, const litehtml::document& document, int64_t used);
     static void styleLimits(const litehtml::document& document, std::vector<std::string>& limits);
     /// Replaces the published limits with `next` (each kind once, in order) and posts, as `render-limit` diagnostics,
     /// each kind the previous list lacked: a kind newly reached is posted once, one no longer reached leaves the list.
-    void publishLimits(JSContext* ctx, std::vector<std::string> next);
+    void publishLimits(Cx* ctx, std::vector<std::string> next);
     /// Task 10b: an element's NodeKey in the build the mirror is being built for (m_keyBuild, else the published one),
     /// given when first asked.
     NodeKey keyOf(const litehtml::element& element);
@@ -596,15 +606,15 @@ private:
     MirrorPublish publishPatch();
     /// An inconsistency (LayerMirror::Inconsistent): posts the host diagnostic `render-internal` with `why`, stops the
     /// widget (StopReason::Internal) and throws Aborted. The published state stays as it was.
-    [[noreturn]] void stopInternally(JSContext* ctx, const char* why);
+    [[noreturn]] void stopInternally(Cx* ctx, const char* why);
     /// Lays `document` out at the container's width within the layout budget, and gives its natural width. widget-sandbox
     /// v0.6.3 (corpus/attacks/render-nested-*): one layout lays out at most kLayoutBoxes + kLayoutBoxesPerElement per
     /// element boxes afresh (twidget edit 202), upstream's bound; past it the layout stops short and the widget stops
     /// (Runtime::stopForLayout) with nothing published.
-    double layOut(JSContext* ctx, litehtml::document& document, size_t elements);
+    double layOut(Cx* ctx, litehtml::document& document, size_t elements);
     void installPatch(MirrorPublish& published);
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     uint64_t m_mostLayoutBoxes = 0;
     /// The main document, whose listeners this is one of: held, so the destructor can unregister.
     Ref<Document> m_document;
@@ -656,20 +666,20 @@ private:
     /// The heavy boxes (widget-sandbox v0.6.0): counted at the end of a flush that has work (countPaint), on the published
     /// computed style; past a limit the widget stops (Runtime::stopForPaint) and this throws Aborted. Strict only.
     PaintLedger m_paint;
-    void countPaint(JSContext* ctx);
+    void countPaint(Cx* ctx);
     /// The heavy-box values of `element`'s boxes and of everything under it, or their removal when `hidden` (an ancestor
     /// is display: none), when it builds no box, or when it is display: none itself.
-    void scanPaint(JSContext* ctx, const Element& element, bool hidden);
+    void scanPaint(Cx* ctx, const Element& element, bool hidden);
     /// Whether an ancestor of `element` hides it (display: none, or no box at all).
     bool paintHidden(const Element& element) const;
     /// Marks for the heavy-box count the elements a patch restyled (take_restyled), each with its subtree.
-    void markPaintRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled);
+    void markPaintRestyled(Cx* ctx, const std::vector<litehtml::element::ptr>& restyled);
     /// widget-sandbox v0.6.0's node cap (Limits::documentNodes) and v0.6.5's nesting depth (Limits::nestingDepth), in
     /// upstream's order, compared before a batch is built or patched in: the elements, Texts and Comments in the
     /// document and the deepest of them (`<html>` 1), counted again only when operations were made since the last count
     /// (Runtime::totalOps: nothing else adds, removes or moves the document's nodes). One walk without recursion. Throws
     /// Aborted past either.
-    void checkDocumentNodes(JSContext* ctx);
+    void checkDocumentNodes(Cx* ctx);
     uint64_t m_nodesCountedAtOps = UINT64_MAX;
     /// The style-change step is running (V5f): script it runs (a promise's `then` getter) cannot flush again, so the step
     /// is never re-entered; the outer flush's second pass publishes what that script changed.
@@ -690,12 +700,12 @@ private:
     PatchResult refusedBy(const char* predicate, const litehtml::document& document);
     /// Adds to `change` the elements under `restyled` (a patch's restyled elements, each with its subtree) that it does
     /// not hold, a node visit each (twidget edit 77).
-    void noteRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled, animation::StyleChange& change);
+    void noteRestyled(Cx* ctx, const std::vector<litehtml::element::ptr>& restyled, animation::StyleChange& change);
 };
 
 /// Makes the runtime's render tree over `host` with `options`, and puts it in the HostState (HostState::render()),
 /// which owns it from then on, replacing any tree before it. Call after installHost and before boot, so the boot's
 /// flush builds the parsed markup. `host` must outlive the runtime.
-RenderTree& installRender(JSContext* ctx, RenderHost& host, RenderOptions options);
+RenderTree& installRender(Cx* ctx, RenderHost& host, RenderOptions options);
 
 } // namespace wr

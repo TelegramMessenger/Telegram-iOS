@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -34,7 +35,7 @@ public:
     virtual void nodeRemoved(Node& node, Node& oldParent) {}
     /// After the attribute `localName` in namespace `ns` (None: the null namespace) of `element` was set, changed or
     /// removed.
-    virtual void attributeChanged(Element& element, JSAtom localName, Namespace ns) {}
+    virtual void attributeChanged(Element& element, AtomId localName, Namespace ns) {}
     virtual void characterDataChanged(Node& node) {}
 };
 
@@ -45,9 +46,9 @@ enum class DocumentReadiness : uint8_t { Loading, Interactive, Complete };
 
 class Document : public Node {
 public:
-    Document(JSContext* ctx, DocumentKind kind);
+    Document(Cx* ctx, DocumentKind kind);
     /// An empty HTML document (`text/html`, URL about:srcdoc).
-    static Ref<Document> createHTML(JSContext* ctx);
+    static Ref<Document> createHTML(Cx* ctx);
 
     bool isHTMLDocument() const { return m_kind == DocumentKind::HTML; }
     /// HTML's visibility state: "hidden" until HostState makes the main document visible; the host changes it with
@@ -81,72 +82,72 @@ public:
     DocumentType* doctypeNode() const { return m_doctype; }
 
     // Document
-    static Ref<Document> construct(JSContext* ctx);
-    String nodeName(JSContext* ctx) override;
-    USVString URL(JSContext* ctx);
-    USVString documentURI(JSContext* ctx);
-    String compatMode(JSContext* ctx);
-    String characterSet(JSContext* ctx);
-    String charset(JSContext* ctx) { return this->characterSet(ctx); }
-    String inputEncoding(JSContext* ctx) { return this->characterSet(ctx); }
-    String contentType(JSContext* ctx);
-    DocumentType* doctype(JSContext*) { return this->doctypeNode(); }
-    Element* documentElement(JSContext*) { return this->documentElementNode(); }
-    Ref<Element> createElement(JSContext* ctx, String localName, std::variant<String, idl::ElementCreationOptions> options);
-    Ref<Element> createElementNS(JSContext* ctx, std::optional<String> ns, String qualifiedName, std::variant<String, idl::ElementCreationOptions> options);
-    Ref<DocumentFragment> createDocumentFragment(JSContext* ctx);
-    Ref<Text> createTextNode(JSContext* ctx, String data);
-    Ref<Comment> createComment(JSContext* ctx, String data);
-    Ref<Node> importNode(JSContext* ctx, Node* node, bool subtree);
-    Node* adoptNode(JSContext* ctx, Node* node);
-    Ref<Attr> createAttribute(JSContext* ctx, String localName);
-    Ref<Attr> createAttributeNS(JSContext* ctx, std::optional<String> namespaceURI, String qualifiedName);
+    static Ref<Document> construct(Cx* ctx);
+    String nodeName(Cx* ctx) override;
+    USVString URL(Cx* ctx);
+    USVString documentURI(Cx* ctx);
+    String compatMode(Cx* ctx);
+    String characterSet(Cx* ctx);
+    String charset(Cx* ctx) { return this->characterSet(ctx); }
+    String inputEncoding(Cx* ctx) { return this->characterSet(ctx); }
+    String contentType(Cx* ctx);
+    DocumentType* doctype(Cx*) { return this->doctypeNode(); }
+    Element* documentElement(Cx*) { return this->documentElementNode(); }
+    Ref<Element> createElement(Cx* ctx, String localName, std::variant<String, idl::ElementCreationOptions> options);
+    Ref<Element> createElementNS(Cx* ctx, std::optional<String> ns, String qualifiedName, std::variant<String, idl::ElementCreationOptions> options);
+    Ref<DocumentFragment> createDocumentFragment(Cx* ctx);
+    Ref<Text> createTextNode(Cx* ctx, String data);
+    Ref<Comment> createComment(Cx* ctx, String data);
+    Ref<Node> importNode(Cx* ctx, Node* node, bool subtree);
+    Node* adoptNode(Cx* ctx, Node* node);
+    Ref<Attr> createAttribute(Cx* ctx, String localName);
+    Ref<Attr> createAttributeNS(Cx* ctx, std::optional<String> namespaceURI, String qualifiedName);
     /// DOM's legacy createEvent: an uninitialized Event or CustomEvent (Sources/Events/Event.cpp).
-    Ref<Event> createEvent(JSContext* ctx, String interface);
+    Ref<Event> createEvent(Cx* ctx, String interface);
 
     // Document, from HTML (HTMLDocument.cpp)
-    String title(JSContext* ctx);
-    void setTitle(JSContext* ctx, String value);
-    HTMLElement* body(JSContext* ctx);
+    String title(Cx* ctx);
+    void setTitle(Cx* ctx, String value);
+    HTMLElement* body(Cx* ctx);
     /// CSSOM View (V3 plan, Task 3; Sources/DOM/Geometry.cpp): the element under the point, null outside the document
     /// or for a document that is not the window's.
-    Element* elementFromPoint(JSContext* ctx, double x, double y);
+    Element* elementFromPoint(Cx* ctx, double x, double y);
     /// Web Animations (V5e plan, Task 3; Sources/Animation/Animatable.cpp): the runtime's one document timeline, and the
     /// relevant animations whose targets are connected.
-    DocumentTimeline* timeline(JSContext* ctx);
-    std::vector<Ref<Animation>> getAnimations(JSContext* ctx);
+    DocumentTimeline* timeline(Cx* ctx);
+    std::vector<Ref<Animation>> getAnimations(Cx* ctx);
     /// DocumentOrShadowRoot's activeElement: the main document's body (else its document element), since profile 1 has
     /// no focus (V4 plan, Task 8); null for any other document.
-    Element* activeElement(JSContext* ctx);
-    void setBody(JSContext* ctx, OrNull<HTMLElement> value);
-    HTMLElement* head(JSContext* ctx);
-    Ref<NodeList> getElementsByName(JSContext* ctx, String elementName);
+    Element* activeElement(Cx* ctx);
+    void setBody(Cx* ctx, OrNull<HTMLElement> value);
+    HTMLElement* head(Cx* ctx);
+    Ref<NodeList> getElementsByName(Cx* ctx, String elementName);
     /// HTML's currentScript: the classic script executing in this document, or null. A counted reference, traced.
     HTMLScriptElement* currentScriptElement() const;
-    void setCurrentScript(JSContext* ctx, HTMLScriptElement* script);
-    HTMLScriptElement* currentScript(JSContext*) { return this->currentScriptElement(); }
+    void setCurrentScript(Cx* ctx, HTMLScriptElement* script);
+    HTMLScriptElement* currentScript(Cx*) { return this->currentScriptElement(); }
     DocumentReadiness readiness() const { return m_readiness; }
     /// The raw state; HTML's "update the current document readiness" (which fires readystatechange) is the boot's.
     void setReadiness(DocumentReadiness readiness) { m_readiness = readiness; }
-    String readyState(JSContext* ctx);
+    String readyState(Cx* ctx);
     /// The window, for the main document (DOMState::document()); null for any other. Defined in Host/Boot.cpp.
-    Window* defaultView(JSContext* ctx);
-    bool hidden(JSContext*) { return m_hidden; }
-    String visibilityState(JSContext* ctx);
+    Window* defaultView(Cx* ctx);
+    bool hidden(Cx*) { return m_hidden; }
+    String visibilityState(Cx* ctx);
 
     /// HTML's "appropriate template contents owner document": the inert document template contents live in. Made on
     /// first use; a template contents owner document is its own.
-    Document& templateContentsOwner(JSContext* ctx);
+    Document& templateContentsOwner(Cx* ctx);
 
     /// The document's URL (DOM "URL"): about:srcdoc until the boot (or the WPT runner) sets it.
-    void setURL(JSContext* ctx, std::string_view url);
+    void setURL(Cx* ctx, std::string_view url);
 
-    Ref<Node> cloneShallow(JSContext* ctx, Document& document) override;
+    Ref<Node> cloneShallow(Cx* ctx, Document& document) override;
     /// DOM: a document's parent in an event path is its window, except for `load` and for a document without a
     /// browsing context: every document but the main one (template contents owners, `new Document()`).
-    EventTarget* getTheParent(JSContext* ctx, Event& event) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    EventTarget* getTheParent(Cx* ctx, Event& event) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     friend class Node;
@@ -174,6 +175,6 @@ private:
 };
 
 /// "valid element local name" (DOM, 2025): the check createElement makes.
-bool isValidElementLocalName(JSContext* ctx, const String& name);
+bool isValidElementLocalName(Cx* ctx, const String& name);
 
 } // namespace wr

@@ -57,6 +57,7 @@ import ChatMessageItemImpl
 import ChatRecentActionsController
 import PeerInfoScreen
 import PeerInfoPaneNode
+import MessageWidget
 import ChatQrCodeScreen
 import QrStudioScreen
 import UndoUI
@@ -2215,8 +2216,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     @MainActor
     public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController? {
-        if profileV2IsSwitchedOff(context: context) {
+        switch profileScreenRoute(context: context, peer: peer) {
+        case .today:
             return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+        case .v2IfBotWidgetPage:
+            if !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            }
+        case .v2:
+            break
         }
         // A community has no profile.
         guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
@@ -2238,7 +2246,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.profileOpenTask?.cancel()
         self.profileOpenTask = nil
         let token = self.profileOpenGate.begin()
-        if profileV2IsSwitchedOff(context: context) {
+        let route = profileScreenRoute(context: context, peer: peer)
+        if case .today = route {
             // Today's screen is built and pushed in this turn, with today's timing; an open in flight is superseded.
             if let controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext) {
                 push(controller)
@@ -2251,9 +2260,18 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         let hasSource = source != nil
         self.profileOpenTask = Task { @MainActor [weak source] in
-            let controller = await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: {
-                return self.profileOpenGate.isCurrent(token)
-            })
+            let controller: ViewController?
+            if case .v2IfBotWidgetPage = route, !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                // A bot without a widget page, with Profile v2 off: today's screen, once its cached full user is read.
+                guard self.profileOpenGate.isCurrent(token) else {
+                    return
+                }
+                controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            } else {
+                controller = await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: {
+                    return self.profileOpenGate.isCurrent(token)
+                })
+            }
             guard let controller, self.profileOpenGate.isCurrent(token) else {
                 return
             }
@@ -2268,7 +2286,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
     }
 
-    /// Today's screen (`PeerInfoScreenImpl`) while the server switches Profile v2 off, built at once as before v2.
+    /// Today's screen (`PeerInfoScreenImpl`) while Profile v2 is off (`profileScreenRoute`), built at once as before v2.
     private func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
         let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext)
         controller?.navigationPresentation = .modalInLargeLayout
@@ -3996,15 +4014,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let giftController = navigationController.viewControllers.last as? ViewController else {
                     return
                 }
-                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commit: { [weak giftController, weak navigationController] in
+                // The alert stays up with a progress on its button until the deposit is submitted, then closes with the gift screen.
+                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak giftController, weak navigationController] done in
                     guard let completion else {
+                        done()
                         return
                     }
                     let _ = (completion([context.account.peerId])
                     |> deliverOnMainQueue).startStandalone(error: { [weak giftController] _ in
+                        done()
                         let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
                         giftController?.present(alertController, in: .window(.root))
                     }, completed: { [weak giftController, weak navigationController] in
+                        done()
                         guard let navigationController else {
                             return
                         }
@@ -4922,55 +4944,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         )
     }
 
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController {
+    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
         return WalletCollectibleScreen(
             context: context,
             walletContext: walletContext,
             collectible: collectible,
             stickerHost: stickerHost,
             collectibleSent: collectibleSent,
+            giftUpdated: giftUpdated,
             moveToGifts: { collectible, controller, completion in
                 guard let slug = collectible.giftSlug else {
                     return
                 }
-                let _ = (combineLatest(
-                    context.engine.payments.getUniqueStarGift(slug: slug)
-                    |> map(Optional.init)
-                    |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
-                        return .single(nil)
-                    },
-                    context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-                )
-                |> deliverOnMainQueue).start(next: { [weak controller] gift, peer in
-                    guard let controller, let gift, let peer else {
-                        return
-                    }
-                    let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
-                        let navigationController = controller?.navigationController as? NavigationController
-                        var didFinish = false
-                        let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
-                            guard !didFinish else {
-                                return
-                            }
-                            didFinish = true
-                            completion()
-                            done()
-                        })
-                        |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
-                            if !didFinish {
-                                didFinish = true
-                                done()
-                            }
-                            guard let lastController = navigationController?.viewControllers.last as? ViewController else {
-                                return
-                            }
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                            lastController.present(alertController, in: .window(.root))
-                        })
-                    })
-                    controller.present(alertController, in: .window(.root))
-                })
+                presentGiftMoveFromWalletToProfile(context: context, slug: slug, controller: controller, completion: completion)
             }
         )
     }
@@ -5490,15 +5476,48 @@ private func profileV2Entry(mode: PeerInfoControllerMode) -> ProfileEntry {
     }
 }
 
-/// The server's switch back to today's profile screen (`ProfileV2Killswitch`), read at every open.
-private func profileV2IsSwitchedOff(context: AccountContext) -> Bool {
-    return ProfileV2Killswitch.isActive(appConfigurationValue: { key in
-        return context.getAppConfigValue(key)
-    })
+/// Which screen a profile opens on (`ProfileV2Killswitch.opensProfileV2`, read at every open).
+private enum ProfileScreenRoute {
+    /// Today's screen (`PeerInfoScreenImpl`).
+    case today
+    case v2
+    /// Profile v2 is off, but this is a bot: v2 if its profile is its widget page (`botProfileIsWidgetPage`), which
+    /// lives there; today's screen otherwise.
+    case v2IfBotWidgetPage
 }
 
-/// Today's screen for a profile, as the factory built it before Profile v2: only while the server switches v2 off
-/// (`profileV2IsSwitchedOff`).
+/// Profile v2 is off unless Debug Settings ▸ "Profile v2" turns it on, or a bot's profile is its widget page; the
+/// server's killswitch still switches it off.
+private func profileScreenRoute(context: AccountContext, peer: EnginePeer) -> ProfileScreenRoute {
+    let appConfigurationValue: (String) -> Any? = { key in
+        return context.getAppConfigValue(key)
+    }
+    if ProfileV2Killswitch.opensProfileV2(debugFlag: context.sharedContext.immediateExperimentalUISettings.profileV2, botHasProfileWidget: false, appConfigurationValue: appConfigurationValue) {
+        return .v2
+    }
+    if case let .user(user) = peer, user.botInfo != nil, ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: true, appConfigurationValue: appConfigurationValue) {
+        return .v2IfBotWidgetPage
+    }
+    return .today
+}
+
+/// Whether a bot's profile opens as its widget page (`ProfileScreen.updateWidgetPage`'s test): the debug page armed for
+/// this open, or a widget in its cached full user while widgets render and the widget API is not parked
+/// (`botProfileWidgetApiIsAvailable`). A bot not cached yet has none: its first open with Profile v2 off is today's
+/// screen.
+@MainActor
+private func botProfileIsWidgetPage(context: AccountContext, botId: EnginePeer.Id) async -> Bool {
+    if MessageWidgetProfilePageDebug.hasNextOpen {
+        return true
+    }
+    guard botProfileWidgetApiIsAvailable, MessageWidgetAvailability.renderingEnabled else {
+        return false
+    }
+    let cachedData = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.CachedData(id: botId)).get()
+    return (cachedData as? CachedUserData)?.botProfileWidget != nil
+}
+
+/// Today's screen for a profile, as the factory built it before Profile v2: while v2 is off (`profileScreenRoute`).
 private func peerInfoControllerImpl(context: AccountContext, updatedPresentationData: (PresentationData, Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext? = nil) -> ViewController? {
     // A community has no profile screen (`peerHasInfoController`).
     guard profilePeerHasInfoScreen(peer) else {

@@ -14,7 +14,7 @@ let package = Package(
     ],
     dependencies: [
         .package(name: "ShelfPack", path: "../Utils/ShelfPack"),
-        .package(name: "TGUIKit", path: "../../../../packages/TGUIKit"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
         // Dependencies declare other packages that this package depends on.
         // .package(url: /* package url */, from: "1.0.0"),
     ],
@@ -24,7 +24,7 @@ let package = Package(
         .target(
             name: "MetalEngine",
             dependencies: [.product(name: "ShelfPack", package: "ShelfPack", condition: nil),
-                           .product(name: "TGUIKit", package: "TGUIKit", condition: nil)],
+                           .product(name: "SharedCore", package: "SharedCore")],
             path: "Sources/",
             resources: [.copy("MetalEngineShaders.metal")]),
     ]

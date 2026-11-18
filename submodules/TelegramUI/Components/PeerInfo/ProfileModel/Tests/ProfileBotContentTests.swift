@@ -211,11 +211,11 @@ final class ProfileBotContentTests: XCTestCase {
         let permissions = ProfileBotPermissionFacts(canManageEmojiStatus: true)
         // The admin footer moved the cursor: Bot Settings behind the permissions.
         let withFooter = profileContent(snapshot(about: "Hello", bot: ProfileBotSnapshot(permissions: permissions, isOwn: true)))
-        XCTAssertEqual(withFooter.sections.map(\.id), [.permissions, .actions])
-        XCTAssertEqual(withFooter.sections.last?.rows, [.botSettings])
+        XCTAssertEqual(withFooter.sections.map(\.id), [.permissions, .actions, .botInvite])
+        XCTAssertEqual(withFooter.sections[1].rows, [.botSettings])
         // No about block, no footer: Bot Settings right after the info card.
         let withoutFooter = profileContent(snapshot(bot: ProfileBotSnapshot(permissions: permissions, isOwn: true)))
-        XCTAssertEqual(withoutFooter.sections.map(\.id), [.actions, .permissions])
+        XCTAssertEqual(withoutFooter.sections.map(\.id), [.actions, .permissions, .botInvite])
         XCTAssertEqual(withoutFooter.sections.first?.rows, [.botSettings])
         // Blocked: Restart Bot, then Bot Settings, then Add to Group.
         let blocked = profileContent(snapshot(isBlocked: true, bot: ProfileBotSnapshot(worksWithGroups: true, isOwn: true)))
@@ -224,12 +224,20 @@ final class ProfileBotContentTests: XCTestCase {
 
     func test_ownBot_balances() {
         let both = profileContent(snapshot(about: "Hello", bot: ProfileBotSnapshot(permissions: ProfileBotPermissionFacts(canManageEmojiStatus: true), isOwn: true, revenue: ProfileBotRevenue(hasTonRevenue: true, hasStarsRevenue: true))))
-        XCTAssertEqual(both.sections.map(\.id), [.balances, .permissions, .actions])
+        XCTAssertEqual(both.sections.map(\.id), [.balances, .permissions, .actions, .botInvite])
         XCTAssertEqual(both.sections.first, ProfileSection(id: .balances, header: .balance, rows: [.balanceTon, .balanceStars], footer: nil))
         // Each row by its own revenue; another bot whose revenue the account sees gets them too (today's gate is the data).
         let stars = profileContent(snapshot(bot: ProfileBotSnapshot(revenue: ProfileBotRevenue(hasTonRevenue: false, hasStarsRevenue: true))))
         XCTAssertEqual(stars.sections.first(where: { $0.id == .balances })?.rows, [.balanceStars])
         XCTAssertFalse(profileContent(snapshot(bot: ProfileBotSnapshot(isOwn: true))).sections.contains(where: { $0.id == .balances }))
+    }
+
+    func test_ownBot_inviteToBot() {
+        // An own bot's last card; not another's, and not when opened from a reaction (the test below).
+        let own = profileContent(snapshot(about: "Hello", bot: ProfileBotSnapshot(worksWithGroups: true, isOwn: true)))
+        XCTAssertEqual(own.sections.last, ProfileSection(id: .botInvite, header: nil, rows: [.inviteToBot], footer: nil))
+        let other = profileContent(snapshot(about: "Hello", bot: ProfileBotSnapshot(worksWithGroups: true)))
+        XCTAssertFalse(other.sections.contains(where: { $0.id == .botInvite }))
     }
 
     func test_ownBot_reaction_noOwnerRows() {

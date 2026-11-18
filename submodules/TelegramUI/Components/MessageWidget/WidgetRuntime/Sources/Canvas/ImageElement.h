@@ -4,6 +4,10 @@
 // task; the parsed images' fire at the window's load, those a script took out of the document included.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <optional>
 #include <string>
 
@@ -20,21 +24,21 @@ public:
     /// dimension the CSS leaves auto reads 0 while the image is pending (a browser lays it out before it decodes;
     /// `RenderTree::BoxMetrics::autoWidth` / `autoHeight`), else the attribute when it parses, else the natural size (0
     /// when there is none or while pending). Setting one sets the attribute.
-    uint32_t width(JSContext* ctx) const;
-    uint32_t height(JSContext* ctx) const;
-    void setWidth(JSContext* ctx, uint32_t value);
-    void setHeight(JSContext* ctx, uint32_t value);
-    uint32_t naturalWidth(JSContext* ctx) const;
-    uint32_t naturalHeight(JSContext* ctx) const;
+    uint32_t width(Cx* ctx) const;
+    uint32_t height(Cx* ctx) const;
+    void setWidth(Cx* ctx, uint32_t value);
+    void setHeight(Cx* ctx, uint32_t value);
+    uint32_t naturalWidth(Cx* ctx) const;
+    uint32_t naturalHeight(Cx* ctx) const;
     /// Not pending: no src, or its load or error has fired.
-    bool complete(JSContext* ctx) const;
+    bool complete(Cx* ctx) const;
     /// The src once it loaded, else "".
-    String currentSrc(JSContext* ctx) const;
+    String currentSrc(Cx* ctx) const;
 
     /// HTML's image states: no src (unavailable), decoded (available) or anything else (broken).
     enum class State : uint8_t { Unavailable, Available, Broken };
     /// The state and, when available, the decoded image.
-    State state(JSContext* ctx, std::optional<DecodedImage>* decoded = nullptr) const;
+    State state(Cx* ctx, std::optional<DecodedImage>* decoded = nullptr) const;
 
     /// Whether a load or error event was queued or fired for this element: the parsed images get theirs at the
     /// window's load (fireParsedImageEvents), once.
@@ -60,7 +64,7 @@ public:
 
     /// HTML: its adopting steps are a relevant mutation. Adopted into the document, it loads again: an image of a
     /// template's contents, which the parse left pending, loads once a script moves it in (v0.2.3 review, I1).
-    void adoptedInto(JSContext* ctx, Document& document) override;
+    void adoptedInto(Cx* ctx, Document& document) override;
 
 private:
     bool m_eventQueued = false;
@@ -73,17 +77,17 @@ private:
 };
 
 /// An img was made: its src's change steps (CanvasState) watch from now on. Nothing in a runtime without a host.
-void imageCreated(JSContext* ctx);
+void imageCreated(Cx* ctx);
 /// The src of the HTML img `element` changed (CanvasState's attribute change steps), or it was adopted into the
 /// document: it is pending, and a task fires load or error at it per its state when the task runs; a removed src fires
 /// nothing. During the document's parse no task is queued: the image waits for fireParsedImageEvents.
-void imageSourceChanged(JSContext* ctx, HTMLImageElement& element);
+void imageSourceChanged(Cx* ctx, HTMLImageElement& element);
 /// HTML's legacy factory function `Image(width, height)` (V5d final review, I4), a lazy global: `new Image()` makes an
 /// img in the main document, with its width and height attributes when given; its `prototype` is HTMLImageElement's.
-void installImageConstructor(JSContext* ctx);
+void installImageConstructor(Cx* ctx);
 /// The parsed images that have a src and no event yet get load or error now (boot's Load phase, before the window's
 /// load): the document's in tree order, then those a script took out of it. One in a template's contents waits for its
 /// adoption into the document.
-void fireParsedImageEvents(JSContext* ctx);
+void fireParsedImageEvents(Cx* ctx);
 
 } // namespace wr

@@ -90,6 +90,9 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// Debug Settings ▸ "Widgets in the runtime extension": message widgets booted from now on run in the Enhanced
     /// Security extension (iOS 26 and later, a build that embeds it), not in the app.
     public var widgetsInExtension: Bool
+    /// Debug Settings ▸ "Widget engine": 0 the server's key (`ios_widgets_engine`), 1 QuickJS, 2 JavaScriptCore where it
+    /// is available (MessageWidgetEngine.Override's raw values).
+    public var widgetEngine: Int32
     public var coreListChatBackend: Bool
     public var coreListScrollTrace: Bool
     public var chatMediaEditorLegacy: Bool
@@ -105,6 +108,12 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
+    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
+    /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
+    public var profileV2: Bool
+    /// Debug Settings ▸ "Chat: voice dictation": a voice recording in the composer can turn into dictation (and then
+    /// Enhance), off by default (`ChatTextInputPanelDictation.isEnabled`).
+    public var chatDictation: Bool
     public var showCrashReportAlerts: Bool?
     public var useModernVideoMessagePipeline: Bool?
     public var videoMessageCameraMode: VideoMessageCameraMode
@@ -161,6 +170,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             debugRipple: false,
             useInputDecEngine: false,
             widgetsInExtension: false,
+            widgetEngine: 0,
             coreListChatBackend: false,
             coreListScrollTrace: false,
             chatMediaEditorLegacy: false,
@@ -174,6 +184,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
             springSendAnimation: false,
             chatCompanion: false,
             fakeWalletTransfers: false,
+            profileV2: false,
+            chatDictation: false,
             useModernVideoMessagePipeline: nil,
             showCrashReportAlerts: nil
         )
@@ -230,6 +242,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         debugRipple: Bool,
         useInputDecEngine: Bool,
         widgetsInExtension: Bool,
+        widgetEngine: Int32,
         coreListChatBackend: Bool,
         coreListScrollTrace: Bool,
         chatMediaEditorLegacy: Bool,
@@ -243,6 +256,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         springSendAnimation: Bool,
         chatCompanion: Bool,
         fakeWalletTransfers: Bool,
+        profileV2: Bool,
+        chatDictation: Bool,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
         showCrashReportAlerts: Bool? = nil
@@ -297,6 +312,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.debugRipple = debugRipple
         self.useInputDecEngine = useInputDecEngine
         self.widgetsInExtension = widgetsInExtension
+        self.widgetEngine = widgetEngine
         self.coreListChatBackend = coreListChatBackend
         self.coreListScrollTrace = coreListScrollTrace
         self.chatMediaEditorLegacy = chatMediaEditorLegacy
@@ -310,6 +326,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.springSendAnimation = springSendAnimation
         self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
+        self.profileV2 = profileV2
+        self.chatDictation = chatDictation
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
         self.videoMessageCameraMode = videoMessageCameraMode
@@ -370,6 +388,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         // decode failure here would reset every other experimental flag the user has set.
         self.useInputDecEngine = try container.decodeIfPresent(Bool.self, forKey: "useInputDecEngine") ?? false
         self.widgetsInExtension = try container.decodeIfPresent(Bool.self, forKey: "widgetsInExtension") ?? false
+        self.widgetEngine = try container.decodeIfPresent(Int32.self, forKey: "widgetEngine") ?? 0
         self.coreListChatBackend = try container.decodeIfPresent(Bool.self, forKey: "coreListChatBackend") ?? false
         self.coreListScrollTrace = try container.decodeIfPresent(Bool.self, forKey: "coreListScrollTrace") ?? false
         self.chatMediaEditorLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatMediaEditorLegacy") ?? false
@@ -383,6 +402,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
+        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.chatDictation = try container.decodeIfPresent(Bool.self, forKey: "chatDictation") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
         self.videoMessageCameraMode = (try container.decodeIfPresent(String.self, forKey: "videoMessageCameraMode")).flatMap(VideoMessageCameraMode.init(rawValue:)) ?? .hdBilinear
@@ -441,6 +462,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.debugRipple, forKey: "debugRipple")
         try container.encodeIfPresent(self.useInputDecEngine, forKey: "useInputDecEngine")
         try container.encodeIfPresent(self.widgetsInExtension, forKey: "widgetsInExtension")
+        try container.encodeIfPresent(self.widgetEngine, forKey: "widgetEngine")
         try container.encodeIfPresent(self.coreListChatBackend, forKey: "coreListChatBackend")
         try container.encodeIfPresent(self.coreListScrollTrace, forKey: "coreListScrollTrace")
         try container.encodeIfPresent(self.chatMediaEditorLegacy, forKey: "chatMediaEditorLegacy")
@@ -454,6 +476,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.springSendAnimation, forKey: "springSendAnimation")
         try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
+        try container.encode(self.profileV2, forKey: "profileV2")
+        try container.encode(self.chatDictation, forKey: "chatDictation")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")
         try container.encode(self.videoMessageCameraMode.rawValue, forKey: "videoMessageCameraMode")

@@ -2,6 +2,10 @@
 // the `animation-*` / `transition-*` declarations of an element as lists of specs. Ported from twidget (PROVENANCE.md).
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -11,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "quickjs.h"
 #include "Sources/Animation/Easing.h"
 #include "Sources/Animation/KeyframeEffect.h"
 #include "Sources/Animation/Timing.h"
@@ -35,7 +38,7 @@ inline constexpr std::string_view kWatchedProperties[] = {
 
 /// One keyframe of an `@keyframes` rule. Its text lives in the JS heap.
 struct CSSKeyframe {
-    explicit CSSKeyframe(JSRuntime* rt) : values(JSAllocator<std::pair<SharedText, SharedText>>(rt)) {}
+    explicit CSSKeyframe(MemoryAccount& memory) : values(Allocator<std::pair<SharedText, SharedText>>(memory)) {}
     double offset = 0;
     /// The keyframe's own `animation-timing-function`; null: the animation's.
     std::shared_ptr<const Easing> easing;
@@ -50,7 +53,7 @@ using CSSKeyframesRules = std::unordered_map<std::string, std::shared_ptr<const 
 
 /// Adds every `@keyframes` (and `@-webkit-keyframes`) rule of `sheet` to `into`.
 /// The V5e keyframe caps apply: 10,000 keyframes, 512 properties per keyframe, 4,096-byte values (longer ones dropped).
-void parseKeyframesRules(JSContext* ctx, std::string_view sheet, CSSKeyframesRules& into);
+void parseKeyframesRules(Cx* ctx, std::string_view sheet, CSSKeyframesRules& into);
 
 /// A declared value by CSS property name; empty when nothing declares it.
 using DeclaredLookup = std::function<std::string(std::string_view property)>;
@@ -71,7 +74,7 @@ struct CSSAnimationSpec {
 
 /// The element's animations: the `animation` shorthand's entries, then each longhand's list over them (cycling, and
 /// making the entries when there is no shorthand); entries named `none` or nothing dropped; at most kMaxCSSListEntries.
-std::vector<CSSAnimationSpec> animationSpecs(JSContext* ctx, const DeclaredLookup& declared);
+std::vector<CSSAnimationSpec> animationSpecs(Cx* ctx, const DeclaredLookup& declared);
 
 /// One entry of an element's `transition` list.
 struct CSSTransitionSpec {
@@ -85,16 +88,16 @@ struct CSSTransitionSpec {
 
 /// The element's transitions, the shorthand's entries with the longhands over them; an entry whose combined duration
 /// (max(duration, 0) + delay) is not positive, or whose property is `none`, dropped; at most kMaxCSSListEntries.
-std::vector<CSSTransitionSpec> transitionSpecs(JSContext* ctx, const DeclaredLookup& declared);
+std::vector<CSSTransitionSpec> transitionSpecs(Cx* ctx, const DeclaredLookup& declared);
 
 /// The keyframes an animation of `rule` runs (V5f plan, Task 4): each keyframe's own easing, else `animationEasing`
 /// (CSS Animations 2: animation-timing-function applies between keyframes).
-Vector<Keyframe> keyframesFor(JSContext* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing);
+Vector<Keyframe> keyframesFor(Cx* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing);
 /// A CSS animation's effect timing: its delay, duration (never negative), iteration count (a negative one is 1),
 /// direction and fill, and a linear easing (the timing function is the keyframes').
 EffectTiming animationTiming(const CSSAnimationSpec& spec);
 /// `spec.easing`, or `ease` when it is not an easing.
-std::shared_ptr<const Easing> specEasing(JSContext* ctx, std::string_view text);
+std::shared_ptr<const Easing> specEasing(Cx* ctx, std::string_view text);
 
 /// The value a transition watches for `property` (one of kWatchedProperties): its declaration, except that a
 /// `background` shorthand holding nothing but a colour is `background-color`'s (a browser expands it to that longhand)

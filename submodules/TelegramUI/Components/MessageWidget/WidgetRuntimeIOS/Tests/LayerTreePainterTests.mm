@@ -4,6 +4,10 @@
 #import <ImageIO/ImageIO.h>
 #import "LHDocument.h"
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -43,7 +47,7 @@ struct Booted {
         options.interfaces = &wr::idl::kTable;
         options.host = &host;
         runtime = wr::Runtime::create(options);
-        JSContext* ctx = runtime->context();
+        wr::Cx* ctx = runtime->context();
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         wr::installHost(ctx);
         wr::RenderOptions renderOptions;

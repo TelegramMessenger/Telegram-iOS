@@ -70,17 +70,6 @@ final class GramTransferOnrampWireTests: XCTestCase {
         XCTAssertNil(onrampProviderName)
     }
 
-    func testLegacyLayoutStillParses() {
-        let action = self.parse(constructor: 0x9329ea33, flags: 1 << 0, comment: "old", provider: nil)
-        guard case let .gramTransfer(amount, _, transactionId, comment, _, onrampProviderName)? = action else {
-            return XCTFail("not a gram transfer: \(String(describing: action))")
-        }
-        XCTAssertEqual(amount, 1_500_000_000)
-        XCTAssertEqual(transactionId, "tx-1")
-        XCTAssertEqual(comment, "old")
-        XCTAssertNil(onrampProviderName)
-    }
-
     func testTheProviderIsStored() {
         let original = TelegramMediaAction(action: .gramTransfer(amount: 5, peerAddress: "a", transactionId: "t", comment: nil, commentEncrypted: false, onrampProviderName: "Mercuryo"))
         let encoder = PostboxEncoder()

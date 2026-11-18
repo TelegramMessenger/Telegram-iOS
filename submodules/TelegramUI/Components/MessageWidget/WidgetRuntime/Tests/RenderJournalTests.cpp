@@ -73,7 +73,7 @@ size_t countOf(const std::string& haystack, const std::string& needle) {
 class ReentrantHost final : public wr::RenderHost {
 public:
     FakeRenderHost fake;
-    JSContext* ctx = nullptr;
+    wr::Cx* ctx = nullptr;
     wr::RenderTree* tree = nullptr;
     int reentries = 0;
     bool innerChangedNothing = true;

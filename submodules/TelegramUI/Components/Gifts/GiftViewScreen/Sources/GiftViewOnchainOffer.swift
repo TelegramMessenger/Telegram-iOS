@@ -30,8 +30,8 @@ public enum GiftOnchainOfferFlowError {
     case walletUnavailable
 }
 
-/// The early-withdrawal fine of `amount` (nanotons): 0.5% of it, but at least 0.5 Gram. The fine the chain takes is in
-/// the card after the cancellation executes; this one is only shown before it.
+/// The early-withdrawal fine of `amount` (nanotons): 0.5% of it, but at least 0.5 Gram. An estimate, used only when
+/// the server's cancellation carries no `fine`; the fine the chain takes is in the card after the cancellation executes.
 func starGiftOnchainOfferWithdrawalFine(amount: Int64) -> Int64 {
     let percentage = Int64((Double(amount) * 0.005).rounded())
     return max(percentage, 500_000_000)
@@ -42,7 +42,9 @@ private func prepareStarGiftOnchainOfferTransfer(context: AccountContext, transa
     guard let walletContext = context.walletContext, let walletAddress = walletContext.stateValue.walletAddress else {
         return .fail(.walletUnavailable)
     }
-    return walletContext.prepareStarGiftOnchainOfferTransfer(transaction, walletAddress: walletAddress)
+    return walletContext.whenIdle {
+        return walletContext.prepareStarGiftOnchainOfferTransfer(transaction, walletAddress: walletAddress)
+    }
     |> mapError { GiftOnchainOfferFlowError.wallet($0) }
 }
 
@@ -172,7 +174,14 @@ public func canMakeStarGiftOnchainOffer(context: AccountContext, gift: StarGift.
     if isUniqueGiftOwnedByMyWallet(context: context, gift: gift) {
         return false
     }
-    if gift.flags.contains(.isOnchainSale) || gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true {
+    // The user's own gift also when the wallet check cannot tell: the wallet's address is not loaded yet, or the gift
+    // is held by another wallet of theirs and shown on their profile.
+    if gift.flags.contains(.isMySale) || gift.hostPeerId == context.account.peerId {
+        return false
+    }
+    // Listed means it has a price. `onchain_sale` does not: the server sets it on every gift held in a wallet, as the
+    // way it would be sold, whether or not it is on sale.
+    if gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true {
         return false
     }
     return true
@@ -698,9 +707,14 @@ private func presentStarGiftOnchainOfferDecline(context: AccountContext, message
 
 // MARK: - The buyer: withdrawing
 
-/// "Withdraw" on the buyer's card: the early-withdrawal fine, then the cancellation the wallet signs. The message's
-/// value is sent as the server gave it; it can exceed what remains in the escrow.
-public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, messageId: EngineMessage.Id, offer: StarGiftOnchainOffer, getController: @escaping () -> ViewController?) {
+/// Offers whose withdrawal is being requested, so a second tap on the card does not request it again. Main queue only.
+private var starGiftOnchainOfferWithdrawalsInProgress = Set<EngineMessage.Id>()
+
+/// "Withdraw" on the buyer's card. The cancellation is requested from the server and prepared in the wallet first
+/// (`updateProgress` brackets that, for the card's button), so the alert states the fine the server charges rather than
+/// an estimate; the alert's action then signs and sends that transaction. The message's value is sent as the server
+/// gave it; it can exceed what remains in the escrow.
+public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, messageId: EngineMessage.Id, offer: StarGiftOnchainOffer, getController: @escaping () -> ViewController?, updateProgress: @escaping (Bool) -> Void = { _ in }) {
     guard let controller = getController() else {
         return
     }
@@ -708,10 +722,46 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
         presentGiftOnchainOfferError(context: context, error: .walletUnavailable, controller: controller)
         return
     }
+    guard starGiftOnchainOfferWithdrawalsInProgress.insert(messageId).inserted else {
+        return
+    }
+    updateProgress(true)
+    let _ = (context.engine.payments.cancelStarGiftOnchainOffer(offerMessageId: messageId.id)
+    |> mapError { GiftOnchainOfferFlowError.server($0) }
+    |> mapToSignal { transaction -> Signal<PreparedStarGiftOnchainOffer, GiftOnchainOfferFlowError> in
+        return prepareStarGiftOnchainOfferTransfer(context: context, transaction: transaction)
+        |> map { prepared in
+            return PreparedStarGiftOnchainOffer(transaction: transaction, prepared: prepared)
+        }
+    }
+    |> take(1)
+    |> deliverOnMainQueue).startStandalone(next: { prepared in
+        starGiftOnchainOfferWithdrawalsInProgress.remove(messageId)
+        updateProgress(false)
+        guard let controller = getController() else {
+            discardStarGiftOnchainOfferTransfer(context: context, prepared: prepared.prepared)
+            return
+        }
+        presentStarGiftOnchainOfferWithdrawAlert(context: context, messageId: messageId, offer: offer, prepared: prepared, controller: controller, getController: getController)
+    }, error: { error in
+        starGiftOnchainOfferWithdrawalsInProgress.remove(messageId)
+        updateProgress(false)
+        presentGiftOnchainOfferError(context: context, error: error, controller: getController())
+    })
+}
+
+/// The withdrawal's confirmation for a prepared cancellation: the server's fine (the estimate only when the server
+/// gave none), then the signature.
+private func presentStarGiftOnchainOfferWithdrawAlert(context: AccountContext, messageId: EngineMessage.Id, offer: StarGiftOnchainOffer, prepared initialPrepared: PreparedStarGiftOnchainOffer, controller: ViewController, getController: @escaping () -> ViewController?) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
     let currentTimestamp = Int32(Date().timeIntervalSince1970)
-    let fine: Int64 = offer.expiresAt > currentTimestamp ? starGiftOnchainOfferWithdrawalFine(amount: offer.amount) : 0
+    let fine: Int64
+    if let serverFine = initialPrepared.transaction.fine {
+        fine = max(0, serverFine)
+    } else {
+        fine = offer.expiresAt > currentTimestamp ? starGiftOnchainOfferWithdrawalFine(amount: offer.amount) : 0
+    }
     let refund = max(0, offer.amount - fine)
     let format: (Int64) -> String = { value in
         return formatTonAmountText(value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
@@ -727,7 +777,10 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
         actionTitle = strings.Gift_OnchainOffer_Withdraw_ActionFree
     }
 
+    var current = initialPrepared
     var isSubmitting = false
+    var isSubmitted = false
+    var preparedIsStale = false
     var dismissImpl: (() -> Void)?
     let progressPromise = ValuePromise<Bool>(false)
     let alertController = AlertScreen(
@@ -743,21 +796,36 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
                 }
                 isSubmitting = true
                 progressPromise.set(true)
-                let _ = (context.engine.payments.cancelStarGiftOnchainOffer(offerMessageId: messageId.id)
-                |> mapError { GiftOnchainOfferFlowError.server($0) }
-                |> mapToSignal { transaction in
-                    return prepareStarGiftOnchainOfferTransfer(context: context, transaction: transaction)
+                // The wallet drops a prepared transfer once a submission of it fails, and every prepared transfer
+                // expires: either way, prepare the same cancellation again (no new server request) before signing it.
+                let preparedSignal: Signal<PreparedStarGiftOnchainOffer, GiftOnchainOfferFlowError>
+                if !preparedIsStale && current.prepared.expiresAt > Int32(Date().timeIntervalSince1970) + 5 {
+                    preparedSignal = .single(current)
+                } else {
+                    let transaction = current.transaction
+                    preparedSignal = prepareStarGiftOnchainOfferTransfer(context: context, transaction: transaction)
+                    |> take(1)
+                    |> map { prepared in
+                        return PreparedStarGiftOnchainOffer(transaction: transaction, prepared: prepared)
+                    }
+                    |> deliverOnMainQueue
+                    |> afterNext { refreshed in
+                        preparedIsStale = false
+                        current = refreshed
+                    }
                 }
-                |> take(1)
-                |> mapToSignal { prepared in
-                    return submitStarGiftOnchainOfferTransfer(context: context, prepared: prepared)
+                let _ = (preparedSignal
+                |> mapToSignal { prepared -> Signal<Never, GiftOnchainOfferFlowError> in
+                    return submitStarGiftOnchainOfferTransfer(context: context, prepared: prepared.prepared)
                 }
                 |> deliverOnMainQueue).startStandalone(error: { error in
                     isSubmitting = false
+                    preparedIsStale = true
                     progressPromise.set(false)
                     dismissImpl?()
                     presentGiftOnchainOfferError(context: context, error: error, controller: getController())
                 }, completed: {
+                    isSubmitted = true
                     let _ = context.engine.payments.markStarGiftOnchainOfferLocally(messageId: messageId, flags: .cancelled).startStandalone()
                     dismissImpl?()
                     presentGiftOnchainOfferToast(context: context, controller: getController(), title: nil, text: strings.Gift_OnchainOffer_Withdraw_Sent)
@@ -767,6 +835,12 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
         ]),
         updatedPresentationData: (presentationData, context.sharedContext.presentationData)
     )
+    alertController.dismissed = { _ in
+        // Closed without sending: the wallet still holds the prepared cancellation.
+        if !isSubmitting, !isSubmitted, !preparedIsStale {
+            discardStarGiftOnchainOfferTransfer(context: context, prepared: current.prepared)
+        }
+    }
     dismissImpl = { [weak alertController] in
         alertController?.dismiss(completion: nil)
     }
@@ -775,7 +849,8 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
 
 /// Opens the action of an on-chain offer card: the owner reviews an active offer, the buyer withdraws it. Returns false
 /// when the card has no action (the offer is settled, finished or being cancelled, or has run out locally).
-public func openStarGiftOnchainOfferAction(context: AccountContext, messageId: EngineMessage.Id, offer: StarGiftOnchainOffer, getController: @escaping () -> ViewController?) -> Bool {
+/// `updateProgress` reports the withdrawal being requested, before its alert opens.
+public func openStarGiftOnchainOfferAction(context: AccountContext, messageId: EngineMessage.Id, offer: StarGiftOnchainOffer, getController: @escaping () -> ViewController?, updateProgress: @escaping (Bool) -> Void = { _ in }) -> Bool {
     let finishedFlags: StarGiftOnchainOffer.Flags = [.accepted, .declined, .cancelled, .expired, .settled, .cancelling]
     if !offer.flags.intersection(finishedFlags).isEmpty {
         return false
@@ -787,7 +862,7 @@ public func openStarGiftOnchainOfferAction(context: AccountContext, messageId: E
     // Both withdrawing and accepting sign a wallet transaction (the sale sheet accepts and prepares as it opens).
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
         if offer.flags.contains(.buyer) {
-            presentStarGiftOnchainOfferWithdraw(context: context, messageId: messageId, offer: offer, getController: getController)
+            presentStarGiftOnchainOfferWithdraw(context: context, messageId: messageId, offer: offer, getController: getController, updateProgress: updateProgress)
         } else {
             presentStarGiftOnchainOfferSale(context: context, messageId: messageId, offer: offer, getController: getController)
         }

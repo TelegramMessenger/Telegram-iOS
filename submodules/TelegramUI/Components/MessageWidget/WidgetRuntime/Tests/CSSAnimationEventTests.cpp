@@ -94,3 +94,37 @@ WR_TEST(testCSSEventsBeforeScriptEventsAtTheSameTime) {
     frames(env, 12, 16);
     checkEval(env, "log.join()", "animationend,finish");
 }
+
+/// The host's own promises (an animation's ready and finished, a CSS transition's) are marked handled without reading
+/// anything a widget can change: a tampered Promise.prototype.constructor or @@species never runs inside animate, cancel
+/// or the style step (QuickJS marks them natively; JSC through its realm, the M2 review's I1).
+WR_TEST(testTheHostsPromisesReadNothingAWidgetTampered) {
+    RenderEnv env(page("<div id=ev-tr></div><div id=x style='width:4px;height:4px'></div>"));
+    env.env().eval("window.reads = 0; const trap = { configurable: true, get() { reads++; throw new Error('tampered'); } };"
+                   "Object.defineProperty(Promise.prototype, 'constructor', trap); Object.defineProperty(Promise, Symbol.species, trap); 1");
+    env.env().frame(16);
+    checkEval(env, "const a = $('x').animate([{ opacity: 1 }, { opacity: 0 }], 100); a.cancel(); 'ok'", "ok");
+    env.env().eval("$('ev-tr').classList.add('go'); 1");
+    frames(env, 3, 16);
+    env.env().eval("$('ev-tr').style.transition = 'none'; document.getAnimations(); 1");
+    frames(env, 2, 16);
+    checkEval(env, "String(reads)", "0");
+    for (const auto& [kind, detail] : env.env().host().diagnostics) {
+        CHECK(detail.find("tampered") == std::string::npos);
+    }
+}
+
+/// What a host promise had of its own `constructor` is put back without reading anything a widget can change either:
+/// `get` and `set` on Object.prototype never run inside cancel (the M3 review's finding 3).
+WR_TEST(testAPromisesOwnConstructorIsPutBackReadingNothing) {
+    RenderEnv env(page("<div id=x style='width:4px;height:4px'></div>"));
+    env.env().frame(16);
+    checkEval(env, "window.reads = 0; const a = $('x').animate([{ opacity: 1 }, { opacity: 0 }], 100);"
+                   " const finished = a.finished; finished.constructor = Promise; a.ready.constructor = Promise;"
+                   " const trap = { configurable: true, get() { reads++; return undefined; } };"
+                   " Object.defineProperty(Object.prototype, 'get', trap); Object.defineProperty(Object.prototype, 'set', trap);"
+                   " let threw = 'no'; try { a.cancel(); } catch (e) { threw = String(e); }"
+                   " delete Object.prototype.get; delete Object.prototype.set;"
+                   " [reads, threw, Object.getOwnPropertyDescriptor(finished, 'constructor').value === Promise].join()",
+              "0,no,true");
+}

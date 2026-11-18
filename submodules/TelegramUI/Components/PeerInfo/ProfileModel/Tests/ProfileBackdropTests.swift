@@ -62,12 +62,60 @@ final class ProfileBackdropTests: XCTestCase {
         XCTAssertEqual(look, .colorful(ProfileBackdropColors(center: ProfileRGB(rgb24: 0xCC5049), edge: ProfileRGB(rgb24: 0xCC5049), text: nil)))
     }
 
-    /// The user's decision (2026-11-12): once the tabs pin under the bar, the header and the backgrounds take the
-    /// colour-less look; below the pin, the profile's own.
-    func test_look_colorlessWhileTabsPinned() {
-        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: true), .standard)
-        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: false), .colorful(self.electricPurple))
-        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: false), .standard)
-        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: true), .standard)
+    /// The user's decision (2026-11-16, replacing 2026-11-12's): a coloured profile keeps its look at all times, the tabs
+    /// pinned too; only a standard profile's page turns plain while the tabs are pinned under the bar.
+    func test_pageIsPlainOnlyForAStandardProfileWithItsTabsPinned() {
+        XCTAssertFalse(profilePageIsPlain(look: .colorful(self.electricPurple), tabsPinned: true))
+        XCTAssertFalse(profilePageIsPlain(look: .colorful(self.electricPurple), tabsPinned: false))
+        XCTAssertFalse(profilePageIsPlain(look: .standard, tabsPinned: false))
+        XCTAssertTrue(profilePageIsPlain(look: .standard, tabsPinned: true))
+    }
+
+    /// Pinning or unpinning switches the look only on a standard profile: only there does the page's layout take the
+    /// switch's colour animation (a coloured profile's cards eased from the colours they had off the screen while
+    /// pinned, brighter for 0.3 s as a fling carried into the page, K2 2026-11-16).
+    func test_pinningSwitchesTheLookOnlyOnAStandardProfile() {
+        XCTAssertTrue(profilePinSwitchesLook(look: .standard, onChatTab: false))
+        XCTAssertFalse(profilePinSwitchesLook(look: .colorful(self.electricPurple), onChatTab: false))
+    }
+
+    /// The user's decision (2026-11-17, the chat tabs' wallpaper): on a pinned chat tab (Saved, Polls) the page shows
+    /// the standard look, a coloured profile's too, over the chat's wallpaper.
+    func test_aPinnedChatTabShowsTheStandardLook() {
+        let colorful: ProfileLook = .colorful(self.electricPurple)
+        XCTAssertEqual(profileShownLook(colorful, tabsPinned: true, onChatTab: true), .standard)
+        XCTAssertEqual(profileShownLook(colorful, tabsPinned: true, onChatTab: false), colorful)
+        XCTAssertEqual(profileShownLook(colorful, tabsPinned: false, onChatTab: true), colorful)
+        XCTAssertEqual(profileShownLook(.standard, tabsPinned: true, onChatTab: true), .standard)
+    }
+
+    func test_pinningSwitchesTheLookOnAColouredProfileOnlyOnAChatTab() {
+        let colorful: ProfileLook = .colorful(self.electricPurple)
+        XCTAssertTrue(profilePinSwitchesLook(look: .standard, onChatTab: false))
+        XCTAssertTrue(profilePinSwitchesLook(look: .standard, onChatTab: true))
+        XCTAssertTrue(profilePinSwitchesLook(look: colorful, onChatTab: true))
+        XCTAssertFalse(profilePinSwitchesLook(look: colorful, onChatTab: false))
+    }
+
+    func test_aTabChangeWhilePinnedSwitchesTheLookWhenItCrossesTheChatTabs() {
+        let colorful: ProfileLook = .colorful(self.electricPurple)
+        XCTAssertTrue(profileTabChangeSwitchesLook(look: colorful, tabsPinned: true, fromChatTab: true, toChatTab: false))
+        XCTAssertTrue(profileTabChangeSwitchesLook(look: colorful, tabsPinned: true, fromChatTab: false, toChatTab: true))
+        XCTAssertFalse(profileTabChangeSwitchesLook(look: colorful, tabsPinned: true, fromChatTab: true, toChatTab: true))
+        XCTAssertFalse(profileTabChangeSwitchesLook(look: colorful, tabsPinned: false, fromChatTab: true, toChatTab: false))
+        XCTAssertFalse(profileTabChangeSwitchesLook(look: .standard, tabsPinned: true, fromChatTab: true, toChatTab: false))
+    }
+
+    func test_theWallpaperShowsOnlyOnAPinnedChatTab() {
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: false, onChatTab: true, swipeFraction: 0.0, swipeNeighbourIsChat: false), 0.0)
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: true, swipeFraction: 0.0, swipeNeighbourIsChat: false), 1.0)
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: false, swipeFraction: 0.0, swipeNeighbourIsChat: true), 0.0)
+    }
+
+    func test_theRevealFollowsASwipeAcrossTheChatTabs() {
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: true, swipeFraction: 0.25, swipeNeighbourIsChat: false), 0.75, accuracy: 0.0001)
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: false, swipeFraction: 0.4, swipeNeighbourIsChat: true), 0.4, accuracy: 0.0001)
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: true, swipeFraction: 0.6, swipeNeighbourIsChat: true), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: false, onChatTab: true, swipeFraction: 0.5, swipeNeighbourIsChat: false), 0.0, accuracy: 0.0001)
     }
 }

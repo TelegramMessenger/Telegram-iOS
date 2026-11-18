@@ -334,6 +334,9 @@ class LHContainer : public litehtml::document_container
     };
     std::vector<Effect>      m_effects;
     int                      m_hidden_depth = 0;
+    /// Transparency layers the raster groups hold open (twidget edit 208), at most kMaxRasterTransparencyLayers.
+    int                      m_raster_layers = 0;
+    static constexpr int     kMaxRasterTransparencyLayers = 16;
     std::mutex                       m_backdrop_lock;
     std::unordered_set<const void*>  m_backdrop_owners;
     bool                             backdrop_allowed(const void* owner);

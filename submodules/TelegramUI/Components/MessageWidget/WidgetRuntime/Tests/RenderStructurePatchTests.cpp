@@ -501,7 +501,57 @@ WR_TEST(testAHoverReachesGeneratedContent) {
     }
 }
 
-WR_TEST(testRandomEditsMatchARebuild) {
+// The random-edit oracle, split by group into kRandomEditSlices cases (its own sharded target, WidgetRuntimeRandomEditsTests).
+// Each slice runs and checks whole groups. The groups go to the slices largest first, each to the slice with the least so
+// far, by the CPU seconds each group took (printed in its summary line; measured 2026-11-16, under load). A group not
+// listed counts as one second. The costs only balance the slices: every group still runs every seed.
+constexpr int kRandomEditSlices = 8;
+
+struct RandomEditCost {
+    const char* group;
+    double seconds;
+};
+constexpr RandomEditCost kRandomEditCosts[] = {
+    {"near the text-piece cap", 171},
+    {"sheets near the pseudo-element cap", 95},
+    {"near litehtml's element cap (pseudo-elements)", 92},
+    {"near the element cap with environment changes", 90},
+    {"near the selector-step budget", 76},
+    {"mass", 29},
+    {"near the text budget", 21},
+    {"sibling (positional and sibling selectors)", 14},
+    {"near the form-control limit", 7},
+    {"near the node cap", 3},
+};
+
+static double randomEditCost(const char* group) {
+    for (const RandomEditCost& c : kRandomEditCosts) {
+        if (std::strcmp(c.group, group) == 0) {
+            return c.seconds;
+        }
+    }
+    return 1;
+}
+
+/// The slice of each group (by index), largest first into the slice with the least so far.
+template <class G>
+static std::vector<int> randomEditSlices(const G* groups, size_t count) {
+    std::vector<size_t> order(count);
+    for (size_t i = 0; i < count; i++) {
+        order[i] = i;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return randomEditCost(groups[a].name) > randomEditCost(groups[b].name); });
+    std::vector<double> load(kRandomEditSlices, 0);
+    std::vector<int> slice(count, 0);
+    for (size_t i : order) {
+        const int least = int(std::min_element(load.begin(), load.end()) - load.begin());
+        slice[i] = least;
+        load[size_t(least)] += randomEditCost(groups[i].name);
+    }
+    return slice;
+}
+
+static void randomEditsMatchARebuild(int slice) {
     // The drops at the old caps, which compat keeps (widget-sandbox v0.3.0): under strict these fillers stop the widget.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     struct Group {
@@ -544,6 +594,8 @@ WR_TEST(testRandomEditsMatchARebuild) {
         uint64_t misshaped = 0;
         /// The edits each seed makes.
         int edits = 200;
+        /// The group's CPU seconds (all its seeds), printed with its counts: what balances the slices.
+        double cpuSeconds = 0;
         /// Whether the theme and reduced-motion steps must each change, at least once, what a fresh build renders.
         bool environmentRenders = false;
         uint64_t themeChanges = 0;
@@ -826,7 +878,21 @@ WR_TEST(testRandomEditsMatchARebuild) {
     const std::string helpers = wr_test::kEditHelpersJS;
     // The layers each flush re-creates though their element did not change (the churn metric, Tests/LayerChurn.h).
     wr_test::ChurnTally churn;
-    for (Group& group : groups) {
+    std::vector<Group*> mine;
+    const std::vector<int> slices = randomEditSlices(groups, std::size(groups));
+    for (size_t i = 0; i < std::size(groups); i++) {
+        if (slices[i] == slice) {
+            mine.push_back(&groups[i]);
+        }
+    }
+    for (Group* groupInSlice : mine) {
+        Group& group = *groupInSlice;
+        const double groupStart = wr_test::threadCpuMs();
+        struct GroupClock {
+            Group& group;
+            double start;
+            ~GroupClock() { group.cpuSeconds = (wr_test::threadCpuMs() - start) / 1000.0; }
+        } groupClock{group, groupStart};
         for (int seed = group.firstSeed; seed <= group.lastSeed; seed++) {
             RenderEnv env(pageOf(group.sheet, group.filler, group.prefix));
             wr_test::ScopedChurnProbe churnProbe(env.render(), churn);
@@ -1160,9 +1226,10 @@ WR_TEST(testRandomEditsMatchARebuild) {
             }
         }
     }
-    for (const Group& group : groups) {
-        std::printf("  %s: %llu flushes, %llu patched (%.0f%%; %llu Texts swapped), %llu rebuilt, %llu clean; %llu pointer"
-                    " events changed :hover or :active; theme %llu, reduced motion %llu changed the rendering\n", group.name,
+    for (const Group* groupInSlice : mine) {
+        const Group& group = *groupInSlice;
+        std::printf("  %.1f s CPU, %s: %llu flushes, %llu patched (%.0f%%; %llu Texts swapped), %llu rebuilt, %llu clean; %llu pointer"
+                    " events changed :hover or :active; theme %llu, reduced motion %llu changed the rendering\n", group.cpuSeconds, group.name,
                     (unsigned long long)group.flushes, (unsigned long long)group.patched,
                     group.flushes ? 100.0 * double(group.patched) / double(group.flushes) : 0.0,
                     (unsigned long long)group.swapped, (unsigned long long)group.rebuilt, (unsigned long long)group.clean,
@@ -1172,7 +1239,8 @@ WR_TEST(testRandomEditsMatchARebuild) {
     std::printf("churn (random edits): %s", churn.describe().c_str());
     // Every group patched, and each near-limit group reached its limit at least once (no flush was non-incremental:
     // checked flush by flush above).
-    for (const Group& group : groups) {
+    for (const Group* groupInSlice : mine) {
+        const Group& group = *groupInSlice;
         CHECK(group.patched > 0);
         CHECK(!group.swaps || group.swapped > 0);
         if (!group.limit.empty() && !group.reached) {
@@ -1183,6 +1251,31 @@ WR_TEST(testRandomEditsMatchARebuild) {
         CHECK(!(group.environment || group.pressThenRemove) || group.actionChanges > 0);
         CHECK(!group.environmentRenders || (group.themeChanges > 0 && group.motionChanges > 0));
     }
+}
+
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild0) {
+    randomEditsMatchARebuild(0);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild1) {
+    randomEditsMatchARebuild(1);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild2) {
+    randomEditsMatchARebuild(2);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild3) {
+    randomEditsMatchARebuild(3);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild4) {
+    randomEditsMatchARebuild(4);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild5) {
+    randomEditsMatchARebuild(5);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild6) {
+    randomEditsMatchARebuild(6);
+}
+WR_TEST_IN(randomEdits, testRandomEditsMatchARebuild7) {
+    randomEditsMatchARebuild(7);
 }
 
 // Twidget edit 74: an SVG element in a subtree that renders nothing can still be drawn elsewhere, by a <use> or a

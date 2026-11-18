@@ -64,6 +64,8 @@ public final class MessageWidgetCore {
     private var width: CGFloat = 0.0
     /// What the bubble draws over the widget (sdk-v1 §2.17), as last handed to the session.
     private var contentSafeArea: MessageWidgetContentSafeArea = .none
+    private var safeArea: MessageWidgetSafeArea = .none
+    private var viewportHeight: CGFloat = 0.0
     private var visible = true
     private var state: WidgetSnapshot.State = .live
     private var tornDown = false
@@ -110,8 +112,11 @@ public final class MessageWidgetCore {
     private let cpuClock: MessageWidgetCpuClock
     /// Tests only: the page clock and Math.random's seed, fixed (WidgetCoreSetup.pinnedPageClock).
     private let pinnedPageClock: WidgetPinnedClock?
+    /// The engine its session runs (WidgetCoreSetup.engine); QuickJS where JSC is not available.
+    private let engine: MessageWidgetEngineKind
 
-    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetStorageCommitSink = MessageWidgetStorageCommitSink(), timers: WidgetWakeScheduling, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product, cpuClock: MessageWidgetCpuClock = .thread, pinnedPageClock: WidgetPinnedClock? = nil) {
+    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetStorageCommitSink = MessageWidgetStorageCommitSink(), timers: WidgetWakeScheduling, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product, cpuClock: MessageWidgetCpuClock = .thread, pinnedPageClock: WidgetPinnedClock? = nil, engine: MessageWidgetEngineKind = .quickJS) {
+        self.engine = engine
         self.cpuClock = cpuClock
         self.pinnedPageClock = pinnedPageClock
         self.limits = limits
@@ -192,7 +197,7 @@ public final class MessageWidgetCore {
         case let .boot(boot):
             return self.run(task.kind) {
                 self.setState(boot.state)
-                self.boot(width: boot.width, maximumHeight: boot.maximumHeight, theme: boot.theme, visible: boot.visible, reducedMotion: boot.reducedMotion, contentSafeArea: boot.contentSafeArea)
+                self.boot(width: boot.width, maximumHeight: boot.maximumHeight, theme: boot.theme, visible: boot.visible, reducedMotion: boot.reducedMotion, contentSafeArea: boot.contentSafeArea, safeArea: boot.safeArea, viewportHeight: boot.viewportHeight)
             }
         case let .setWidth(width, fill):
             return self.run(task.kind) {
@@ -205,6 +210,14 @@ public final class MessageWidgetCore {
         case let .setContentSafeArea(area):
             return self.run(task.kind) {
                 self.setContentSafeArea(area)
+            }
+        case let .setSafeArea(area):
+            return self.run(task.kind) {
+                self.setSafeArea(area)
+            }
+        case let .setViewportHeight(height):
+            return self.run(task.kind) {
+                self.setViewportHeight(height)
             }
         case let .setTheme(theme):
             return self.run(task.kind) {
@@ -263,12 +276,12 @@ public final class MessageWidgetCore {
     /// Creates the session and runs the widget's parse and boot. A session that cannot be made or a boot that does not
     /// start (a C++ failure, nothing published) is `.failedToStart`, but for markup past a count cap, which is `.frozen`
     /// with the badge alone; a boot its scripts stopped is `.frozen`, as at any other time, with its parsed markup.
-    public func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool = false, contentSafeArea: MessageWidgetContentSafeArea = .none) {
+    public func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool = false, contentSafeArea: MessageWidgetContentSafeArea = .none, safeArea: MessageWidgetSafeArea = .none, viewportHeight: CGFloat = 0.0) {
         self.width = width
         self.visible = visible
         if self.startsStopped {
             // §5.7: stopped twice in a row; the badge alone, and none of the widget's code runs.
-            let renderer = WidgetTreeRenderer(width: width, maximumHeight: maximumHeight)
+            let renderer = WidgetTreeRenderer(width: width, maximumHeight: maximumHeight, ceiling: self.context.surface == .profile ? WidgetTreeRenderer.pageMaximumHeight : WidgetTreeRenderer.maximumHeight)
             renderer.freeze(label: self.stoppedLabel)
             self.renderer = renderer
             self.state = .frozen("Stopped twice in a row")
@@ -280,7 +293,7 @@ public final class MessageWidgetCore {
             return
         }
         let delegate = SessionDelegate(core: self)
-        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : (self.cpuClock == .uptime ? .extension : .strict), cpuLimits: self.cpuLimits.session) else {
+        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : (self.cpuClock == .uptime ? .extension : .strict), cpuLimits: self.cpuLimits.session, engine: self.engine == .jsc ? .JSC : .quickJS) else {
             self.appendDiag("core-error", "the widget runtime could not be created")
             self.state = .failedToStart
             return
@@ -306,16 +319,23 @@ public final class MessageWidgetCore {
         session.setLocale(self.locale)
         // The first layout's prefers-reduced-motion: the render tree exists already, the boot builds it.
         session.setReducedMotion(reducedMotion)
-        // sdk-v1 §2.17: what the bubble draws over the widget, in the first layout, so the first height has the band.
-        self.contentSafeArea = contentSafeArea
-        session.setContentSafeAreaTop(Double(contentSafeArea.top), right: Double(contentSafeArea.right), bottom: Double(contentSafeArea.bottom), left: Double(contentSafeArea.left), cornerLeft: Double(contentSafeArea.cornerLeft), cornerRight: Double(contentSafeArea.cornerRight))
-        session.setStoragePreloadLocal(self.storage.local.map { [$0.key, $0.value] }, session: self.storage.session.map { [$0.key, $0.value] })
+        // The context first (sdk-v1 §2.19): both safe-area layers and the viewport are checked against its surface, so a
+        // page's header past a bubble's 64 pt range is kept.
         let context = self.context
         let viewer = context.viewer.map { WRWidgetViewer(id: $0.id, firstName: $0.firstName, lastName: $0.lastName, username: $0.username, isPremium: $0.isPremium) }
-        session.setContextCopy(context.isCopy, canQuery: context.canQuery, backgroundQuery: context.backgroundQuery, chatType: context.chatType?.rawValue, viewer: viewer, preview: context.isPreview, wallet: context.wallet)
+        session.setContextCopy(context.isCopy, canQuery: context.canQuery, backgroundQuery: context.backgroundQuery, chatType: context.chatType?.rawValue, viewer: viewer, preview: context.isPreview, wallet: context.wallet, surface: context.surface == .profile ? .profile : .message)
+        // sdk-v1 §2.17: what the bubble draws over the widget, in the first layout, so the first height has the band; on a
+        // page the device's edges and the viewport too.
+        self.contentSafeArea = contentSafeArea
+        self.safeArea = safeArea
+        self.viewportHeight = viewportHeight
+        session.setSafeAreaTop(Double(safeArea.top), right: Double(safeArea.right), bottom: Double(safeArea.bottom), left: Double(safeArea.left))
+        session.setContentSafeAreaTop(Double(contentSafeArea.top), right: Double(contentSafeArea.right), bottom: Double(contentSafeArea.bottom), left: Double(contentSafeArea.left), cornerLeft: Double(contentSafeArea.cornerLeft), cornerRight: Double(contentSafeArea.cornerRight))
+        session.setViewportHeight(Double(viewportHeight))
+        session.setStoragePreloadLocal(self.storage.local.map { [$0.key, $0.value] }, session: self.storage.session.map { [$0.key, $0.value] })
         session.setChatData(self.widgetState.chatData, publicData: self.widgetState.publicData)
         self.session = session
-        self.renderer = WidgetTreeRenderer(width: width, maximumHeight: maximumHeight)
+        self.renderer = WidgetTreeRenderer(width: width, maximumHeight: maximumHeight, ceiling: self.context.surface == .profile ? WidgetTreeRenderer.pageMaximumHeight : WidgetTreeRenderer.maximumHeight)
         // A document starts visible; a hidden one is hidden by a task that runs before the boot's scripts.
         if !visible {
             session.setVisible(false)
@@ -378,6 +398,32 @@ public final class MessageWidgetCore {
             return
         }
         session.setContentSafeAreaTop(Double(area.top), right: Double(area.right), bottom: Double(area.bottom), left: Double(area.left), cornerLeft: Double(area.cornerLeft), cornerRight: Double(area.cornerRight))
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
+    }
+
+    /// A page's device edges (sdk-v1 §2.17, §2.19), as `setContentSafeArea`: the layout now, safeAreaChanged in a task.
+    public func setSafeArea(_ area: MessageWidgetSafeArea) {
+        guard area != self.safeArea else {
+            return
+        }
+        self.safeArea = area
+        guard self.state == .live, let session = self.session else {
+            return
+        }
+        session.setSafeAreaTop(Double(area.top), right: Double(area.right), bottom: Double(area.bottom), left: Double(area.left))
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
+    }
+
+    /// A page's viewport (sdk-v1 §2.19): `--tg-viewport-height` and the layout now, no event.
+    public func setViewportHeight(_ height: CGFloat) {
+        guard height != self.viewportHeight else {
+            return
+        }
+        self.viewportHeight = height
+        guard self.state == .live, let session = self.session else {
+            return
+        }
+        session.setViewportHeight(Double(height))
         self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 

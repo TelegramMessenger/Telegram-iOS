@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "Sources/DOM/DOM.h"
+#include "Sources/DOM/Geometry.h"
+#include "Sources/Render/RenderTree.h"
 #include "Sources/Events/Events.h"
 #include "Sources/Host/ErrorReporting.h"
 #include "Sources/Host/EventLoop.h"
@@ -16,28 +18,17 @@
 namespace {
 
 /// A global's value as a number, read without running script (a data property read does not poll).
-double globalNumber(JSContext* ctx, const char* name) {
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue v = JS_GetPropertyStr(ctx, global, name);
-    double d = -1;
-    JS_ToFloat64(ctx, &d, v);
-    JS_FreeValue(ctx, v);
-    JS_FreeValue(ctx, global);
-    return d;
+double globalNumber(wr::Cx* ctx, const char* name) {
+    return ctx->toNumber(ctx->get(ctx->globalObject(), name));
 }
 
 /// Whether a global is undefined, read without running script.
-bool globalIsUndefined(JSContext* ctx, const char* name) {
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue v = JS_GetPropertyStr(ctx, global, name);
-    bool undefined = JS_IsUndefined(v);
-    JS_FreeValue(ctx, v);
-    JS_FreeValue(ctx, global);
-    return undefined;
+bool globalIsUndefined(wr::Cx* ctx, const char* name) {
+    return ctx->isUndefined(ctx->get(ctx->globalObject(), name));
 }
 
-wr::Task scriptTask(JSContext* ctx, std::string code) {
-    return wr::makeTask(ctx, [code = std::move(code)](JSContext* ctx) { wr::Runtime::from(ctx).runScript(code, "task.js", false); });
+wr::Task scriptTask(wr::Cx* ctx, std::string code) {
+    return wr::makeTask(ctx, [code = std::move(code)](wr::Cx* ctx) { wr::Runtime::from(ctx).runScript(code, "task.js", false); });
 }
 
 size_t diagnosticsOfKind(wr_test::HostEnv& env, const char* kind) {
@@ -48,31 +39,39 @@ size_t diagnosticsOfKind(wr_test::HostEnv& env, const char* kind) {
     return n;
 }
 
-/// Objects of a class registered for one test, whose finalizer counts: what a task or a rejection list captured is
-/// released exactly when its finalizer has run.
-JSClassID g_countedClass = 0;
+/// Platform objects whose disposal counts: what a task or a rejection list captured is released exactly when its object
+/// has been finalized.
 int g_countedFinalized = 0;
 
-void finalizeCounted(JSRuntime*, JSValueConst) {
-    g_countedFinalized++;
+class CountedRect final : public wr::DOMRectReadOnly {
+public:
+    CountedRect() : DOMRectReadOnly(wr::RenderBox{}) {}
+    void dispose() override {
+        g_countedFinalized++;
+        DOMRectReadOnly::dispose();
+    }
+};
+
+wr::Local newCountedObject(wr::Cx* ctx) {
+    return wr::create<CountedRect>(ctx, wr::idl::kDOMRectReadOnly)->object(ctx);
 }
 
-JSValue newCounted(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    return JS_NewObjectClass(ctx, g_countedClass);
+wr::Local newCounted(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
+    return newCountedObject(ctx);
 }
 
 /// globalThis.latch(): latches the runtime and returns normally, as the rejection tracker does when an allocation
 /// fails. Called as a microtask itself, it ends a job normally on a stopped runtime with no JS frame left to poll.
-JSValue latch(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+wr::Local latch(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
     wr::Runtime::from(ctx).stop(wr::StopReason::Memory);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 } // namespace
 
 WR_TEST(testTasksRunInOrderWithACheckpointAfterEach) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var log = []");
     wr::EventLoop& loop = wr::EventLoop::of(ctx);
     loop.queueTask(wr::TaskSource::DOMManipulation, scriptTask(ctx, "log.push('t1'); Promise.resolve().then(() => log.push('m1'));"));
@@ -88,16 +87,16 @@ WR_TEST(testTasksRunInOrderWithACheckpointAfterEach) {
 
 WR_TEST(testCheckpointRunsAfterEachOutermostCallback) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var log = []; var d = document.body;"
              "d.addEventListener('x', () => { log.push('L1'); queueMicrotask(() => log.push('M1')); });"
              "d.addEventListener('x', () => { log.push('L2'); queueMicrotask(() => log.push('M2')); });");
     // A task with an empty script stack dispatches: HTML cleans up after each listener.
-    wr::EventLoop::of(ctx).queueTask(wr::TaskSource::UserInteraction, wr::makeTask(ctx, [](JSContext* ctx) {
+    wr::EventLoop::of(ctx).queueTask(wr::TaskSource::UserInteraction, wr::makeTask(ctx, [](wr::Cx* ctx) {
         wr::Atom x = wr::Atom::fromUTF8(ctx, "x");
         // Held across the listeners' calls.
         wr::Ref<wr::HTMLElement> body = wr::Ref<wr::HTMLElement>::retain(ctx, wr::DOMState::of(ctx).document().body(ctx));
-        wr::fireEvent(ctx, *body, x.get());
+        wr::fireEvent(ctx, *body, x.id());
     }));
     CHECK(env.step() == wr::StepResult::Ran);
     CHECK_JS_EQ(env, "log.join()", "L1,M1,L2,M2");
@@ -108,7 +107,7 @@ WR_TEST(testCheckpointRunsAfterEachOutermostCallback) {
 
 WR_TEST(testScheduledTasksRunInDeadlineThenSequenceOrder) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var log = []");
     wr::EventLoop& loop = wr::EventLoop::of(ctx);
     loop.queueTaskAt(30, wr::TaskSource::Timer, scriptTask(ctx, "log.push('a')"));
@@ -157,7 +156,7 @@ WR_TEST(testQueueMicrotaskIsBound) {
 
 WR_TEST(testReportTheExceptionFiresAnErrorEvent) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var got = null; addEventListener('error', e => { got = e; });");
     CHECK(!wr::Runtime::from(ctx).runScript("var x = 1;\nvar y = 2;\nthrow new Error('boom');", "page.js", false));
     CHECK_JS(env, "got instanceof ErrorEvent");
@@ -305,10 +304,12 @@ WR_TEST(testUnhandledRejectionIsReported) {
     CHECK_JS_EQ(env, "got.join(';')", "true,true,r,true");
     CHECK_EQ(env.host().diagnostics.size(), size_t(1));
     CHECK_EQ(env.host().diagnostics[0].first, std::string("unhandled-rejection"));
-    // Handling it later fires rejectionhandled.
+    // Handling it later fires rejectionhandled (never on JSC, which reports a rejection once and never retracts it:
+    // Tests/JSC/Expectations.md).
+    const bool retracts = env.ctx()->kind() == wr::EngineKind::QuickJS;
     env.eval("var handled = []; addEventListener('rejectionhandled', e => handled.push(e.promise === p)); p.catch(() => {});");
     env.drain();
-    CHECK_JS_EQ(env, "handled.join()", "true");
+    CHECK_JS_EQ(env, "handled.join()", retracts ? "true" : "");
     // Handled in the same script: nothing is reported.
     env.eval("got = []; var q = Promise.reject(1); q.catch(() => {});");
     env.drain();
@@ -318,12 +319,12 @@ WR_TEST(testUnhandledRejectionIsReported) {
     env.eval("var r = Promise.reject(2);");
     env.eval("r.catch(() => {});");
     env.drain();
-    CHECK_JS_EQ(env, "got.length", "0");
-    CHECK_JS_EQ(env, "handled.join()", "true");
+    CHECK_JS_EQ(env, "got.length", retracts ? "0" : "1");
+    CHECK_JS_EQ(env, "handled.join()", retracts ? "true" : "");
     // A canceled unhandledrejection is not reported to the host.
     env.eval("addEventListener('unhandledrejection', e => e.preventDefault()); Promise.reject(3);");
     env.drain();
-    CHECK_EQ(env.host().diagnostics.size(), size_t(1));
+    CHECK_EQ(env.host().diagnostics.size(), size_t(retracts ? 1 : 2));
 }
 
 // Ruling 13 and R4: the rejection lists are capped. A rejection dropped from either list of 1,024 posts the one
@@ -356,8 +357,12 @@ WR_TEST(testRejectionListsAreCapped) {
         env.drain();
         env.eval("var handled = []; addEventListener('rejectionhandled', e => handled.push(e.reason)); ps.forEach(p => p.catch(() => {}));");
         env.drain();
-        CHECK_JS_EQ(env, "handled.length", "256");
-        CHECK_JS_EQ(env, "handled[0] + ',' + handled[255]", "1,256");
+        // JSC never retracts a reported rejection: no rejectionhandled (Tests/JSC/Expectations.md).
+        const bool retracts = env.ctx()->kind() == wr::EngineKind::QuickJS;
+        CHECK_JS_EQ(env, "handled.length", retracts ? "256" : "0");
+        if (retracts) {
+            CHECK_JS_EQ(env, "handled[0] + ',' + handled[255]", "1,256");
+        }
     }
 }
 
@@ -408,9 +413,9 @@ WR_TEST(testAStopInTheCheckpointReachesTheScriptsCaller) {
     };
     for (const Case& c : cases) {
         wr_test::HostEnv env;
-        JSContext* ctx = env.ctx();
+        wr::Cx* ctx = env.ctx();
         wr::Runtime& runtime = env.runtime();
-        runtime.setGlobal("latch", JS_NewCFunction(ctx, latch, "latch", 0));
+        runtime.context()->setGlobal("latch", runtime.context()->newFunction(latch, "latch", 0), false);
         wr_test::stopAfter(runtime);
         std::string code = std::string(c.microtasks) + " globalThis.ran = true;";
         bool aborted = false;
@@ -439,14 +444,14 @@ WR_TEST(testAStopInTheCheckpointReachesTheScriptsCaller) {
     {
         // The same after an outermost call into JS (callFunction, leaveScript): the caller gets Aborted, not a value.
         wr_test::HostEnv env;
-        JSContext* ctx = env.ctx();
-        env.runtime().setGlobal("latch", JS_NewCFunction(ctx, latch, "latch", 0));
+        wr::Cx* ctx = env.ctx();
+        env.runtime().context()->setGlobal("latch", env.runtime().context()->newFunction(latch, "latch", 0), false);
         const char* source = "(() => queueMicrotask(latch))";
-        wr::Value f = wr::Value::adopt(ctx, JS_Eval(ctx, source, std::strlen(source), "<value>", JS_EVAL_TYPE_GLOBAL));
-        CHECK(JS_IsFunction(ctx, f.get()));
+        const wr::Local f = ctx->evaluate(source, "<value>", wr::ScriptKind::Classic);
+        CHECK(ctx->isFunction(f));
         bool aborted = false;
         try {
-            wr::callFunction(ctx, f.get(), JS_UNDEFINED, 0, nullptr);
+            wr::callFunction(ctx, f, ctx->undefined(), {});
         } catch (const wr::Aborted&) {
             aborted = true;
         }
@@ -458,11 +463,11 @@ WR_TEST(testAStopInTheCheckpointReachesTheScriptsCaller) {
 WR_TEST(testStoppedLoopRunsNothing) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     bool ran = false;
     wr::EventLoop& loop = wr::EventLoop::of(ctx);
-    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [&ran](JSContext*) { ran = true; }));
-    loop.queueTaskAt(5, wr::TaskSource::Timer, wr::makeTask(ctx, [&ran](JSContext*) { ran = true; }));
+    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [&ran](wr::Cx*) { ran = true; }));
+    loop.queueTaskAt(5, wr::TaskSource::Timer, wr::makeTask(ctx, [&ran](wr::Cx*) { ran = true; }));
     wr_test::stopAfter(env.runtime());
     CHECK_EQ(env.eval("for (;;) {}"), std::string("ABORTED"));
     CHECK(env.runtime().stopReason() == wr::StopReason::Cpu);
@@ -476,7 +481,7 @@ WR_TEST(testStoppedLoopRunsNothing) {
 WR_TEST(testTaskThatExceedsTheLimitStops) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::EventLoop::of(ctx).queueTask(wr::TaskSource::DOMManipulation, scriptTask(ctx, "for (;;) {}"));
     wr_test::stopAfter(env.runtime());
     CHECK(env.step() == wr::StepResult::Stopped);
@@ -488,30 +493,26 @@ WR_TEST(testTaskThatExceedsTheLimitStops) {
 WR_TEST(testTasksReleaseWhatTheyCaptureWithTheRuntime) {
     g_countedFinalized = 0;
     auto env = std::make_unique<wr_test::HostEnv>();
-    JSContext* ctx = env->ctx();
-    JSRuntime* rt = env->runtime().jsRuntime();
-    g_countedClass = 0;
-    JS_NewClassID(rt, &g_countedClass);
-    JSClassDef def{};
-    def.class_name = "Counted";
-    def.finalizer = &finalizeCounted;
-    CHECK_EQ(JS_NewClass(rt, g_countedClass, &def), 0);
-    env->runtime().setGlobal("counted", JS_NewCFunction(ctx, newCounted, "counted", 0));
-    auto counted = [ctx] { return wr::Value::adopt(ctx, JS_NewObjectClass(ctx, g_countedClass)); };
+    wr::Cx* ctx = env->ctx();
+    wr::Cx* gcCx = env->runtime().context();
+    ctx->setGlobal("counted", ctx->newFunction(newCounted, "counted", 0), false);
+    auto counted = [ctx] { return wr::Value(newCountedObject(ctx)); };
     wr::EventLoop& loop = wr::EventLoop::of(ctx);
 
-    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [v = counted()](JSContext*) {}));
+    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [v = counted()](wr::Cx*) {}));
     CHECK(env->step() == wr::StepResult::Ran);
-    JS_RunGC(rt);
-    CHECK_EQ(g_countedFinalized, 1);
+    gcCx->collectGarbage();
+    // Exactly once; on JSC a slot of this frame may still point at it (collectorSlack), and the end below counts all.
+    CHECK(gcCx->kind() == wr::EngineKind::QuickJS ? g_countedFinalized == 1 : g_countedFinalized <= 1);
 
-    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [v = counted()](JSContext*) {}));
-    loop.queueTaskAt(1e9, wr::TaskSource::Timer, wr::makeTask(ctx, [v = counted()](JSContext*) {}));
+    loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [v = counted()](wr::Cx*) {}));
+    loop.queueTaskAt(1e9, wr::TaskSource::Timer, wr::makeTask(ctx, [v = counted()](wr::Cx*) {}));
     // The checkpoint after the script moves the rejection to the list being notified and queues its task, which does
     // not run: the list holds the promise, and the promise its reason.
     env->eval("Promise.reject(counted())");
-    JS_RunGC(rt);
-    CHECK_EQ(g_countedFinalized, 1);
+    gcCx->collectGarbage();
+    // Only the first may be gone (on JSC it may still linger, as above); the end below counts every finalizer once.
+    CHECK(gcCx->kind() == wr::EngineKind::QuickJS ? g_countedFinalized == 1 : g_countedFinalized <= 1);
     env.reset();
     CHECK_EQ(g_countedFinalized, 4);
 }

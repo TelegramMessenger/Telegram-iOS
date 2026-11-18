@@ -2123,6 +2123,20 @@ func openResolvedUrlImpl(
                     }
                 }
             })
+        case let .botInvite(botPeerId):
+            dismissInput()
+            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: botPeerId))
+            |> deliverOnMainQueue).startStandalone(next: { peer in
+                guard let peer else {
+                    return
+                }
+                // Only the owner may invite; anyone else opening the link gets the bot's chat.
+                guard canInviteUsersToBot(peer._asPeer()) else {
+                    openPeer(peer, .chat(textInputState: nil, subject: nil, peekData: nil))
+                    return
+                }
+                presentBotInviteUsersController(context: context, updatedPresentationData: updatedPresentationData, botPeerId: botPeerId, navigationController: navigationController)
+            })
         case let .createBot(parentBotId, username, title):
             Task { @MainActor in
                 guard let parentBot = await context.engine.data.get(
@@ -2180,4 +2194,105 @@ func openResolvedUrlImpl(
                 navigationController?.pushViewController(controller)
             }
     }
+}
+
+private func presentBotInviteUsersController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, botPeerId: EnginePeer.Id, navigationController: NavigationController?) {
+    guard let navigationController else {
+        return
+    }
+    let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
+    
+    var reachedLimitImpl: ((Int32) -> Void)?
+    let controller = context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(
+        context: context,
+        updatedPresentationData: updatedPresentationData,
+        title: presentationData.strings.BotInvite_SelectUsers_Title,
+        mode: .requestedUsersSelection(isBot: nil, isPremium: nil),
+        isPeerEnabled: { peer in
+            if case let .user(user) = peer, user.botInfo == nil, !user.isDeleted {
+                return true
+            } else {
+                return false
+            }
+        },
+        limit: Int32(botInviteRecipientLimit),
+        reachedLimit: { limit in
+            reachedLimitImpl?(limit)
+        }
+    ))
+    controller.navigationPresentation = .modal
+    
+    // Elevated above the footer panel of the picker; at the bottom of the screen under it.
+    let presentInfo: (ViewController, String, Bool) -> Void = { controller, text, elevatedLayout in
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        controller.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: text, timeout: nil, customUndoText: nil), elevatedLayout: elevatedLayout, position: .bottom, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+    }
+    reachedLimitImpl = { [weak controller] limit in
+        guard let controller else {
+            return
+        }
+        HapticFeedback().error()
+        presentInfo(controller, presentationData.strings.RequestPeer_ReachedMaximum(limit), true)
+    }
+    
+    // Not `take(1)`: after an error the picker stays, to change the selection and try again.
+    let _ = (controller.result
+    |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak navigationController] result in
+        guard let controller else {
+            return
+        }
+        var peerIds: [EnginePeer.Id] = []
+        if case let .result(peerIdsValue, _) = result {
+            peerIds = peerIdsValue.compactMap { peerId in
+                if case let .peer(peerId) = peerId {
+                    return peerId
+                } else {
+                    return nil
+                }
+            }
+        }
+        guard !peerIds.isEmpty else {
+            controller.dismiss()
+            return
+        }
+        guard !controller.displayProgress else {
+            return
+        }
+        controller.displayProgress = true
+        let _ = (context.engine.messages.inviteUsersToBot(botPeerId: botPeerId, userPeerIds: peerIds)
+        |> deliverOnMainQueue).startStandalone(error: { [weak controller] error in
+            guard let controller else {
+                return
+            }
+            controller.displayProgress = false
+            
+            let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+            let text: String
+            switch error {
+            case .alreadyStarted:
+                text = peerIds.count == 1 ? strings.BotInvite_Error_AlreadyStarted : strings.BotInvite_Error_AlreadyStartedMultiple
+            case .privacyRestricted:
+                text = strings.BotInvite_Error_Privacy
+            case .tooManyUsers:
+                text = strings.BotInvite_Error_TooMany
+            case .notOwner:
+                text = strings.BotInvite_Error_NotOwner
+            case .rateLimited:
+                text = strings.BotInvite_Error_RateLimited
+            case .invalidUsers, .failed:
+                text = strings.BotInvite_Error_Generic
+            }
+            HapticFeedback().error()
+            presentInfo(controller, text, true)
+        }, completed: { [weak controller, weak navigationController] in
+            controller?.dismiss()
+            
+            if let topController = navigationController?.viewControllers.last(where: { $0 !== controller }) as? ViewController {
+                let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+                presentInfo(topController, strings.BotInvite_Sent(Int32(peerIds.count)), false)
+            }
+        })
+    })
+    
+    navigationController.pushViewController(controller)
 }

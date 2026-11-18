@@ -190,7 +190,7 @@ final class ProfileEditCardView: UIView {
     }
 
     /// Re-samples the card's colour over the screen-fixed gradient (`background(y)`: the colour at `y` in the card).
-    func updateBackground(_ background: (CGFloat) -> UIColor) {
-        profileApplyCardBackground(self.backgroundLayer, background)
+    func updateBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil) {
+        profileApplyCardBackground(self.backgroundLayer, background, writer: writer)
     }
 }

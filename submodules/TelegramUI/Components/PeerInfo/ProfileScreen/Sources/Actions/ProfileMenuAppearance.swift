@@ -347,5 +347,14 @@ func profileMenuItemAppearance(_ item: ProfileMenuItem, strings: PresentationStr
         return ProfileMenuItemAppearance(text: strings.Conversation_ContextMenuShare, icon: contextIcon("Forward"), actsAfterDismissal: true)
     case .deleteStoryAlbum:
         return ProfileMenuItemAppearance(text: strings.Stories_MenuDeleteAlbum, icon: contextIcon("Delete", destructive: true), actsAfterDismissal: true)
+    // The bot's profile page's ⋯: the header's buttons the page hides, under their titles there.
+    case .message:
+        return ProfileMenuItemAppearance(text: strings.PeerInfo_ButtonMessage, icon: contextIcon("MessageBubble"), actsAfterDismissal: true)
+    case .mute:
+        return ProfileMenuItemAppearance(text: strings.PeerInfo_ButtonMute, icon: contextIcon("Muted"))
+    case .stopBot:
+        return ProfileMenuItemAppearance(text: strings.PeerInfo_ButtonStop, icon: contextIcon("Restrict", destructive: item.isDestructive), actsAfterDismissal: true)
+    case .addToGroup:
+        return ProfileMenuItemAppearance(text: strings.Bot_AddToChat, icon: contextIcon("AddUser"), actsAfterDismissal: true)
     }
 }

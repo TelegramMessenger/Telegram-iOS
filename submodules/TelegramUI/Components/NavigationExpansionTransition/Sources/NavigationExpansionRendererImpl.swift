@@ -57,6 +57,10 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     /// Content lifted above the photo (`overlayViews`), cut by a copy of the card's mask.
     private let overlayHost = UIView()
     private let overlayMask = CALayer()
+    /// Content in front of the avatar (`frontViews`), above the photo and the labels, cut by another copy of the card's
+    /// mask.
+    private let frontHost = UIView()
+    private let frontMask = CALayer()
     private let photoWrapper = UIView()
     /// Where the chat's avatar lives while it rides the flying circle (`companionContent`), to put it back.
     private var companionHome: (superview: UIView?, index: Int, center: CGPoint, bounds: CGRect, transform: CGAffineTransform)?
@@ -149,16 +153,24 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         self.view.isUserInteractionEnabled = false
         self.underView = UIView()
         self.underView.isUserInteractionEnabled = false
-        self.barExclusions = source.expansionBarExclusions
+        // A destination that keeps the companion in the bar (`keepsCompanionInBar`) leaves its node to the bar's morph.
+        if destination.keepsCompanionInBar {
+            self.barExclusions = NavigationBarTransitionExclusions(titlePill: source.expansionBarExclusions.titlePill, nodes: [])
+        } else {
+            self.barExclusions = source.expansionBarExclusions
+        }
         self.openSpring = destination.expansionOpenSpring ?? (destination.expansionPath == .photo ? NavigationTransitionSpring(duration: 0.48, bounce: 0.2) : NavigationTransitionSpring(duration: 0.44, bounce: 0.28))
         self.closeSpring = destination.expansionCloseSpring ?? NavigationTransitionSpring(duration: 0.4, bounce: 0.22)
         self.cardMask.backgroundColor = UIColor.black.cgColor
         self.overlayMask.backgroundColor = UIColor.black.cgColor
+        self.frontMask.backgroundColor = UIColor.black.cgColor
         if #available(iOS 13.0, *) {
             self.cardMask.cornerCurve = .continuous
             self.overlayMask.cornerCurve = .continuous
+            self.frontMask.cornerCurve = .continuous
         }
         self.overlayHost.isUserInteractionEnabled = false
+        self.frontHost.isUserInteractionEnabled = false
         self.photoMask.fillColor = UIColor.black.cgColor
         self.shadowView.isUserInteractionEnabled = false
         self.shadowView.layer.shadowColor = UIColor.black.cgColor
@@ -180,8 +192,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         // beneath a modal and is still in place when a pop that also removes the modal begins. Measured so, the
         // geometry keeps no shift, and the renderer's views follow the container's transform as it animates away.
         let screen: UIView = self.view.superview === container ? self.view : container
-        guard let sourceLoan = self.source.lendExpansionSource(in: screen) else {
+        guard var sourceLoan = self.source.lendExpansionSource(in: screen) else {
             return
+        }
+        if self.destination.keepsCompanionInBar {
+            // The companion is the bar's (its capsule morphs into the destination's button there): no circle, and its
+            // view stays home.
+            sourceLoan = NavigationExpansionSourceLoan(origin: sourceLoan.origin, originTint: sourceLoan.originTint, isDark: sourceLoan.isDark, companion: nil, companionPhotoDiameter: sourceLoan.companionPhotoDiameter, companionView: nil, labels: sourceLoan.labels, press: ExpansionPress(origin: sourceLoan.press.origin, companion: 0.0), originContent: sourceLoan.originContent)
         }
         guard let destinationLoan = self.destination.lendExpansionDestination(in: screen) else {
             self.source.returnExpansionSource()
@@ -243,6 +260,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             geometry.backgroundOpening = backgroundOpening
         }
         geometry.avatarCornerFraction = destinationLoan.avatarCornerFraction
+        geometry.holdsHeader = destinationLoan.holdsHeader
         if let backgroundClosing = destinationLoan.backgroundClosing {
             geometry.backgroundClosing = backgroundClosing
         }
@@ -330,12 +348,14 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             originContent.isUserInteractionEnabled = false
             self.view.addSubview(originContent)
         }
+        // A held header's labels are one header's, the chat's with the page's: they ride the swipe's card together.
+        let sourceLabelParent: UIView = destinationLoan.holdsHeader ? self.cardContentView : self.view
         for (index, label) in sourceLoan.labels.enumerated() {
             let destinationLabel = index < destinationLoan.labels.count ? destinationLoan.labels[index] : nil
             let destinationColor = index < destinationLoan.labelColors.count ? destinationLoan.labelColors[index] : .white
             let host = LabelHost(source: label, destination: destinationLabel, destinationColor: destinationColor)
             self.mount(label, in: host.sourceHost, group: host.sourceGroup, colorLayer: host.sourceColorLayer)
-            self.view.addSubview(host.sourceHost)
+            sourceLabelParent.addSubview(host.sourceHost)
             if let destinationLabel {
                 self.mount(destinationLabel, in: host.destinationHost, group: nil, colorLayer: nil)
                 self.cardContentView.addSubview(host.destinationHost)
@@ -347,10 +367,26 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             let destinationLabel = destinationLoan.labels[index]
             let destinationColor = index < destinationLoan.labelColors.count ? destinationLoan.labelColors[index] : .white
             let host = LabelHost(source: nil, destination: destinationLabel, destinationColor: destinationColor)
-            self.view.addSubview(host.sourceHost)
+            sourceLabelParent.addSubview(host.sourceHost)
             self.mount(destinationLabel, in: host.destinationHost, group: nil, colorLayer: nil)
             self.cardContentView.addSubview(host.destinationHost)
             self.labelHosts.append(host)
+        }
+        // In front of the avatar: above the photo and the labels (added above), at its place on screen. Moved by its
+        // centre, so a view lent with a transform keeps it; its riding (a landing view's) is measured above.
+        if !destinationLoan.frontViews.isEmpty {
+            self.frontHost.frame = CGRect(origin: CGPoint(), size: size)
+            self.frontHost.layer.mask = self.frontMask
+            self.cardContentView.addSubview(self.frontHost)
+            for view in destinationLoan.frontViews {
+                guard let superview = view.superview else {
+                    continue
+                }
+                let center = superview.convert(view.center, to: screen)
+                view.removeFromSuperview()
+                view.center = center
+                self.frontHost.addSubview(view)
+            }
         }
         for view in destinationLoan.appearingViews + destinationLoan.appearingCompanions.flatMap({ $0 }) + destinationLoan.backgroundViews + destinationLoan.listViews + destinationLoan.patternViews {
             self.touchedLayers.append(view.layer)
@@ -549,7 +585,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         self.glassContainer.alpha = f.glass
         // The card follows the clock (the screen at 1, while a finger holds the swipe); the pose carries it.
-        for mask in [self.cardMask, self.overlayMask] {
+        for mask in [self.cardMask, self.overlayMask, self.frontMask] {
             mask.frame = f.card
             if self.masksTakeCornerRadii {
                 mask.setCornerRadii(f.cardCornerRadii)
@@ -734,7 +770,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         // The card, on the clock: a released swipe's card shrinks into the pill while its pose lets go.
         let cardRects = frames.map { $0.card }
         let cardRadii = frames.map { $0.cardCornerRadii }
-        for mask in destinationLoan.overlayViews.isEmpty ? [self.cardMask] : [self.cardMask, self.overlayMask] {
+        let lentMasks = (destinationLoan.overlayViews.isEmpty ? [] : [self.overlayMask]) + (destinationLoan.frontViews.isEmpty ? [] : [self.frontMask])
+        for mask in [self.cardMask] + lentMasks {
             add(mask, "position", cardRects.map { point(CGPoint(x: $0.midX, y: $0.midY)) })
             add(mask, "bounds", cardRects.map { bounds($0) })
             if self.masksTakeCornerRadii {
@@ -963,6 +1000,11 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         self.overlayHost.layer.mask = nil
         self.overlayHost.removeFromSuperview()
+        for view in self.destinationLoan?.frontViews ?? [] {
+            view.removeFromSuperview()
+        }
+        self.frontHost.layer.mask = nil
+        self.frontHost.removeFromSuperview()
         if let companionView = self.sourceLoan?.companionView, let home = self.companionHome {
             companionView.removeFromSuperview()
             companionView.transform = home.transform
@@ -1030,6 +1072,17 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     }
     var overlayMaskFrameForTesting: CGRect {
         return self.overlayMask.frame
+    }
+    /// The front views' host is the last thing in the card's content (above every label's host and the overlays), and the
+    /// card's content is above the photo.
+    var frontsAreOverThePhotoAndTheLabelsForTesting: Bool {
+        guard let photo = self.view.subviews.firstIndex(of: self.photoHost), let content = self.view.subviews.firstIndex(of: self.cardContentView), photo < content else {
+            return false
+        }
+        return self.frontHost.superview === self.cardContentView && self.cardContentView.subviews.last === self.frontHost
+    }
+    var frontMaskFrameForTesting: CGRect {
+        return self.frontMask.frame
     }
     /// The merge spacing of the drops' container on screen (nan without one).
     var glassContainerSpacingForTesting: CGFloat {
