@@ -978,11 +978,17 @@ private final class GiftViewSheetContent: CombinedComponent {
         /// on-chain methods, `cancelStarGiftOnchainSale` / `updateStarGiftOnchainPrice`. While a fixed sale is listed
         /// the NFT sits in escrow, so `owner` is the sale contract rather than the wallet.
         func isMyListedOnchainSale(_ gift: StarGift.UniqueGift) -> Bool {
+            // `onchain_sale` alone picks the methods. The server also sets `my_sale` on the user's listed gift that it
+            // keeps in custody (minted, owned by the user's id) without `onchain_sale` (measured 2026-11-18): that
+            // one is re-priced and unlisted through the resale methods, like any gift of a profile.
+            guard gift.flags.contains(.isOnchainSale) else {
+                return false
+            }
             // `my_sale`: the server's own answer, also for a lot that is not shown on any profile.
             if gift.flags.contains(.isMySale) {
                 return true
             }
-            guard gift.flags.contains(.isOnchainSale), gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true, let hostPeerId = gift.hostPeerId else {
+            guard gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true, let hostPeerId = gift.hostPeerId else {
                 return false
             }
             if hostPeerId == self.context.account.peerId {
@@ -2212,7 +2218,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                 if price == nil {
                     flags.remove(.isMySale)
                 } else {
+                    // Listed through the on-chain methods: `my_sale` counts only together with `onchain_sale`.
                     flags.insert(.isMySale)
+                    flags.insert(.isOnchainSale)
                 }
                 updatedGift = updatedGift.withFlags(flags)
             }
@@ -4634,7 +4642,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                     if case let .uniqueGift(_, recipientPeerId) = component.subject, recipientPeerId != nil {
                     } else if let uniqueGift, isMyWalletGift || state.isMyListedOnchainSale(uniqueGift) {
                         // The user's own lot (in their wallet, or in the sale contract): nobody else is selling it.
-                    } else if ownerPeerId != component.context.account.peerId {
+                    } else if ownerPeerId != component.context.account.peerId, let uniqueGift, !uniqueGiftSellerName(uniqueGift, peerMap: state.peerMap).isEmpty {
+                        // "X is selling this gift" is shown only with a name to put in it.
                         selling = true
                     }
                 }
@@ -5917,13 +5926,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 if isChatTheme {
                     descriptionText = strings.Gift_View_OpenChatTheme
                 } else if let uniqueGift, selling {
-                    let ownerName: String
-                    if case let .peerId(peerId) = uniqueGift.owner {
-                        ownerName = state.peerMap[peerId]?.compactDisplayTitle ?? ""
-                    } else {
-                        ownerName = ""
-                    }
-                    descriptionText = strings.Gift_View_SellingGiftInfo(ownerName).string
+                    descriptionText = strings.Gift_View_SellingGiftInfo(uniqueGiftSellerName(uniqueGift, peerMap: state.peerMap)).string
                 } else if let uniqueGift, let displayed = state.onchainProfileDisplayState(uniqueGift) {
                     toggledSavedToProfile = !displayed
                     descriptionText = displayed ? strings.Gift_View_DisplayedInfoNew : strings.Gift_View_HiddenInfoNew
@@ -8127,4 +8130,17 @@ public func isUniqueGiftOwnedByMyWallet(context: AccountContext, gift: StarGift.
         return true
     }
     return gift.flags.contains(.isOnchainSale) && gift.hostPeerId == context.account.peerId
+}
+
+/// The seller's name for "X is selling this gift": the owner's, when the owner is a known peer or the server gave a
+/// name; empty for a gift owned by an address, which has none.
+private func uniqueGiftSellerName(_ gift: StarGift.UniqueGift, peerMap: [EnginePeer.Id: EnginePeer]) -> String {
+    switch gift.owner {
+    case let .peerId(peerId):
+        return peerMap[peerId]?.compactDisplayTitle ?? ""
+    case let .name(name):
+        return name
+    default:
+        return ""
+    }
 }

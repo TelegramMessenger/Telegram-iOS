@@ -473,6 +473,20 @@ cc_test(
     deps = [":tgcalls_core"],
 )
 
+# The rotation the iOS camera capturer tags its frames with (platform/darwin/CameraFrameRotation.h, header-only and
+# UIKit-free). The test sits in tgcalls/Tests: the objc_library compiles every source under platform/darwin.
+cc_test(
+    name = "camera_frame_rotation_test",
+    srcs = [
+        "tgcalls/Tests/CameraFrameRotationTest.cpp",
+        "tgcalls/tgcalls/platform/darwin/CameraFrameRotation.h",
+    ],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-std=c++17",
+    ],
+)
+
 cc_test(
     name = "content_negotiation_test",
     srcs = ["tgcalls/tgcalls/v2/ContentNegotiationTest.cpp"],

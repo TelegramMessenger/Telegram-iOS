@@ -380,7 +380,7 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
         case .saleInactive:
             return (nil, strings.Gift_Onchain_Error_SaleInactive, false)
         case .walletUnavailable:
-            return (nil, strings.Gift_Onchain_WalletRequired_Text, true)
+            return (nil, strings.Gift_Onchain_WalletRequired_Text, false)
         case .walletCreating:
             return (nil, strings.Gift_Onchain_WalletCreating_Text, true)
         case .priceChanged, .transactionCreationFailed, .generic:
@@ -395,7 +395,7 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
                 // The wallet exists but cannot sign on this device.
                 return (nil, strings.Gift_Onchain_WalletCannotSign_Text, true)
             }
-            return (nil, strings.Gift_Onchain_WalletRequired_Text, true)
+            return (nil, strings.Gift_Onchain_WalletRequired_Text, false)
         case .walletKeyMismatch, .recoveryPhraseOutdated:
             return (strings.Wallet_Transfer_KeyChangedTitle, strings.Wallet_Transfer_KeyChangedText, true)
         case let .insufficientBalance(required):

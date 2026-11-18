@@ -441,7 +441,9 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             public static let isFixedSale = Flags(rawValue: 1 << 3)
             /// `my_sale`: the requesting user operates the gift's current on-chain sale, so they can re-price it
             /// (`updateStarGiftOnchainPrice`) and take it off sale (`cancelStarGiftOnchainSale`). Identifies the user's
-            /// own lot while its NFT sits in the sale contract, whether or not the gift is shown on a profile.
+            /// own lot while its NFT sits in the sale contract, whether or not the gift is shown on a profile. The server
+            /// also sets it, without `onchain_sale`, on the user's listed gift that it keeps in custody (minted, owned
+            /// by the user's id; measured 2026-11-18): the iOS app manages that one with `updateStarGiftPrice`.
             public static let isMySale = Flags(rawValue: 1 << 4)
         }
         
@@ -4431,6 +4433,7 @@ private final class ResaleGiftsContextImpl {
     private let giftId: Int64
     private let forCrafting: Bool
     private let onchainFixedSalesOnly: Bool
+    private let ownListingsExcluded: Bool
     
     private let disposable = MetaDisposable()
     
@@ -4459,13 +4462,15 @@ private final class ResaleGiftsContextImpl {
         giftId: Int64,
         forCrafting: Bool,
         currencyFilter: ResaleGiftsContext.CurrencyFilter,
-        onchainFixedSalesOnly: Bool
+        onchainFixedSalesOnly: Bool,
+        ownListingsExcluded: Bool
     ) {
         self.queue = queue
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
         self.onchainFixedSalesOnly = onchainFixedSalesOnly
+        self.ownListingsExcluded = ownListingsExcluded
         self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting))
         
         self.loadMore()
@@ -4490,6 +4495,7 @@ private final class ResaleGiftsContextImpl {
         let currencyFilter = self.currencyFilter
         let forCrafting = self.forCrafting
         let onchainFixedSalesOnly = self.onchainFixedSalesOnly
+        let ownListingsExcluded = self.ownListingsExcluded
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
@@ -4590,6 +4596,17 @@ private final class ResaleGiftsContextImpl {
                         for gift in gifts {
                             guard let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift else {
                                 continue
+                            }
+                            if ownListingsExcluded {
+                                // The user's own lots: listed from their profile (`owner`), from their wallet or
+                                // from custody (`my_sale`), or an on-chain gift their profile shows.
+                                var isOwnListing = uniqueGift.isMySale || uniqueGift.hostPeerId == accountPeerId
+                                if case let .peerId(ownerPeerId) = uniqueGift.owner, ownerPeerId == accountPeerId {
+                                    isOwnListing = true
+                                }
+                                if isOwnListing {
+                                    continue
+                                }
                             }
                             if uniqueGift.flags.contains(.isOnchainSale) {
                                 // On-chain lots sell for TON only; fixed sales come with `ton_only`, Fragment
@@ -4850,19 +4867,21 @@ public final class ResaleGiftsContext {
     
     /// `currencyFilter` is the filter the first page loads with. `onchainFixedSalesOnly` leaves out the on-chain lots
     /// that are not fixed sales (Fragment listings), which can only be bought into the user's own wallet: a catalog
-    /// of gifts for someone else sets it.
+    /// of gifts for someone else sets it. `ownListingsExcluded` leaves out the user's own lots, which they cannot buy:
+    /// that catalog sets it too, while the user's own catalog keeps them to be unlisted from there.
     public init(
         account: Account,
         giftId: Int64,
         forCrafting: Bool,
         currencyFilter: ResaleGiftsContext.CurrencyFilter = [],
-        onchainFixedSalesOnly: Bool = false
+        onchainFixedSalesOnly: Bool = false,
+        ownListingsExcluded: Bool = false
     ) {
         self.forCrafting = forCrafting
         
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly)
+            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly, ownListingsExcluded: ownListingsExcluded)
         })
     }
     

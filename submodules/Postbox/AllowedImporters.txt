@@ -38,6 +38,7 @@ submodules/MediaPlayer/Sources/FFMpegMediaFrameSource.swift
 submodules/MediaPlayer/Sources/FFMpegMediaFrameSourceContext.swift
 submodules/MediaPlayer/Sources/MediaPlayer.swift
 submodules/MediaPlayer/Sources/MediaPlayerFramePreview.swift
+submodules/MediaPlayer/Sources/SoftwareVideoSource.swift
 submodules/MediaPlayer/Sources/TimeBasedVideoPreload.swift
 submodules/MediaPlayer/Sources/UniversalSoftwareVideoSource.swift
 submodules/PassportUI/Sources/LegacySecureIdAttachmentMenu.swift
