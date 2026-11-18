@@ -4487,6 +4487,9 @@ private final class ResaleGiftsContextImpl {
     private var attributesHash: Int64?
  
     private var consumedOffsets = Set<String>()
+    /// The lots bought or removed from this list. The server keeps returning a lot bought from the wallet until the
+    /// network confirms the purchase, so a reload (a changed filter or sorting, the next page) would bring it back.
+    private var removedSlugs = Set<String>()
     private var count: Int32?
     private var dataState: ResaleGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
         
@@ -4678,6 +4681,15 @@ private final class ResaleGiftsContextImpl {
                 guard let self else {
                     return 
                 }
+                var gifts = gifts
+                if !self.removedSlugs.isEmpty {
+                    gifts.removeAll(where: { gift in
+                        if case let .unique(uniqueGift) = gift {
+                            return self.removedSlugs.contains(uniqueGift.slug)
+                        }
+                        return false
+                    })
+                }
                 if initialNextOffset == nil {
                     self.gifts = gifts
                 } else {
@@ -4716,7 +4728,22 @@ private final class ResaleGiftsContextImpl {
     }
     
     func removeStarGift(gift: TelegramCore.StarGift) {
-        self.gifts.removeAll(where: { $0 == gift })
+        // A unique gift is found by its slug: the caller's copy may differ from the list's (a changed price).
+        let previousCount = self.gifts.count
+        if case let .unique(uniqueGift) = gift {
+            self.removedSlugs.insert(uniqueGift.slug)
+            self.gifts.removeAll(where: { listedGift in
+                if case let .unique(listedUniqueGift) = listedGift {
+                    return listedUniqueGift.slug == uniqueGift.slug
+                }
+                return false
+            })
+        } else {
+            self.gifts.removeAll(where: { $0 == gift })
+        }
+        if let count = self.count {
+            self.count = max(0, count - Int32(previousCount - self.gifts.count))
+        }
         self.pushState()
     }
     
@@ -4765,6 +4792,7 @@ private final class ResaleGiftsContextImpl {
                 return
             }
             self.queue.async {
+                self.removedSlugs.insert(slug)
                 if let count = self.count {
                     self.count = max(0, count - 1)
                 }
