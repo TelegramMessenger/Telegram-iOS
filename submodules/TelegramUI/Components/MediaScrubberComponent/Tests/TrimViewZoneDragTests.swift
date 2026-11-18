@@ -18,11 +18,11 @@ final class TrimViewZoneDragTests: XCTestCase {
         var range: (start: Double, end: Double)
         private(set) var leftHandleFrame: CGRect = .zero
 
-        init(scrubberSize: CGSize, duration: Double, start: Double, end: Double) {
+        init(scrubberSize: CGSize, frameWidth: CGFloat? = nil, duration: Double, start: Double, end: Double) {
             self.scrubberSize = scrubberSize
             self.duration = duration
             self.range = (start, end)
-            self.trimView.frame = CGRect(origin: .zero, size: scrubberSize)
+            self.trimView.frame = CGRect(origin: .zero, size: CGSize(width: frameWidth ?? scrubberSize.width, height: scrubberSize.height))
             self.trimView.trimUpdated = { [unowned self] start, end, _, _ in
                 self.range = (start, end)
                 self.layout()
@@ -90,6 +90,18 @@ final class TrimViewZoneDragTests: XCTestCase {
         harness.trimView.handleZoneDrag(state: .changed, location: CGPoint(x: 120.0, y: 20.0))
         XCTAssertEqual(harness.range.start, 7.0, accuracy: 0.0001)
         XCTAssertEqual(harness.range.end, 12.0, accuracy: 0.0001)
+    }
+
+    // An audio track (or a collage's) lays its handles out over the whole track, wider than the trim view's frame:
+    // the drag maps over the same width, so the handles still move with the finger.
+    func testSelectionFollowsFingerOnTrackWiderThanFrame() {
+        let harness = Harness(scrubberSize: CGSize(width: 614.0, height: 39.0), frameWidth: 314.0, duration: 60.0, start: 10.0, end: 15.0)
+        let initialHandleX = harness.leftHandleFrame.minX
+
+        harness.drag(from: 150.0, through: [165.0, 180.0])
+
+        XCTAssertEqual(harness.range.start, 13.0, accuracy: 0.0001)
+        XCTAssertEqual(harness.leftHandleFrame.minX - initialHandleX, 30.0, accuracy: 1.0)
     }
 
     func testEndingTheDragReportsTheFinalRange() {
