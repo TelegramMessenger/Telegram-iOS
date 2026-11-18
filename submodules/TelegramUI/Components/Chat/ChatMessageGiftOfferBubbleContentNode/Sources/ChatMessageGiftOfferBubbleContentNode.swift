@@ -42,10 +42,10 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     /// one inline keyboard buttons show while they load.
     private var buttonLoadingEffectView: TextLoadingEffectView?
     
-    /// The outcome of an on-chain offer (accepted, declined, withdrawn, expired): service lines under the card, drawn
-    /// as the line above a gift's card is. The offer is one message that changes state, so no service message
-    /// follows it. The owner's accepted offer has two: "you accepted the offer" and what the gift sold for.
-    private let outcomeLines: [OfferOutcomeLine] = [OfferOutcomeLine(), OfferOutcomeLine()]
+    /// The owner's accepted on-chain offer has a service line under the card, drawn as the line above a gift's card
+    /// is: "you accepted the offer". Every other outcome is told inside the card, and the message the server sends
+    /// in reply to this one when the offer ends carries the rest (what the gift sold for, who declined).
+    private let outcomeLines: [OfferOutcomeLine] = [OfferOutcomeLine()]
         
     private var absoluteRect: (CGRect, CGSize)?
     
@@ -308,44 +308,26 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         }
                     }
                     
-                    // The amount and the gift's name stay whole when the line under the card wraps.
-                    let outcomePriceString = priceString.replacingOccurrences(of: " ", with: "\u{00a0}")
-                    let outcomeGiftTitle = giftTitle.replacingOccurrences(of: " ", with: "\u{00a0}")
+                    // The outcome is told inside the card, as a paragraph of its own under the offer's text; the service
+                    // line about it is a message of its own, sent in reply to this one when the offer ends. The owner's
+                    // accepted offer is the exception: that message tells what the gift sold for, so "you accepted the
+                    // offer" stays a line under the card and the card itself says nothing more.
                     if offer.flags.contains(.accepted) {
-                        // Accepted, as declined, is told by the line under the card only.
                         if isBuyer {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(outcomePriceString, outcomeGiftTitle).string]
+                            additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
                         } else {
                             isSold = true
-                            outcomeTexts = [
-                                strings.Notification_StarGiftOnchainOffer_Outcome_Accepted,
-                                strings.Notification_StarGiftOnchainOffer_Outcome_Sold(outcomeGiftTitle, outcomePriceString).string
-                            ]
+                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Accepted]
                         }
                     } else if offer.flags.contains(.settled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Settling
                         isSold = !isBuyer
                     } else if offer.flags.contains(.declined) {
-                        // Declined is told by the line under the card only.
-                        if isBuyer {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(outcomePriceString, outcomeGiftTitle).string]
-                        } else {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Declined]
-                        }
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Declined
                     } else if offer.flags.contains(.cancelled) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Withdrawn
-                        if isBuyer {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(outcomePriceString, outcomeGiftTitle).string]
-                        } else {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(outcomePriceString, outcomeGiftTitle).string]
-                        }
                     } else if offer.flags.contains(.expired) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
-                        if isBuyer {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(outcomePriceString, outcomeGiftTitle).string]
-                        } else {
-                            outcomeTexts = [strings.Notification_StarGiftOnchainOffer_Outcome_Expired(outcomePriceString, outcomeGiftTitle).string]
-                        }
                     } else if offer.flags.contains(.cancelling) {
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
                     } else if offer.expiresAt > currentTimestamp {

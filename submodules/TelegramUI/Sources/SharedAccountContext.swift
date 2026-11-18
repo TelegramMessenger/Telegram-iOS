@@ -3730,7 +3730,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return controller
     }
     
-    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
+    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
         var presentExportAlertImpl: (() -> Void)?
@@ -3741,7 +3741,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         var mode: ContactSelectionControllerMode = .generic
         var currentBirthdays: [EnginePeer.Id: TelegramBirthday]?
         
-        if case let .starGiftTransfer(birthdays, _, _, _, _, showSelf) = source {
+        if case let .starGiftTransfer(birthdays, _, _, _, _, showSelf, _) = source {
             mode = .starsGifting(birthdays: birthdays, hasActions: false, showSelf: showSelf, selfSubtitle: presentationData.strings.Premium_Gift_ContactSelection_TransferSelf)
             currentBirthdays = birthdays
         } else if case let .starGiftDeposit(birthdays, _) = source {
@@ -3760,7 +3760,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         var allowChannelsInSearch = false
         var isChannelGift = false
         let contactOptions: Signal<[ContactListAdditionalOption], NoError>
-        if case let .starGiftTransfer(_, reference, _, _, canExportDate, _) = source {
+        if case let .starGiftTransfer(_, reference, _, _, canExportDate, _, _) = source {
             allowChannelsInSearch = true
             if case let .peer(peerId, _) = reference, peerId.namespace == Namespaces.Peer.CloudChannel {
                 isChannelGift = true
@@ -3935,7 +3935,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         
         presentExportAlertImpl = { [weak controller] in
-            guard let controller, case let .starGiftTransfer(_, reference, gift, _, canExportDate, _) = source, let canExportDate else {
+            guard let controller, case let .starGiftTransfer(_, reference, gift, _, canExportDate, _, savedToProfile) = source, let canExportDate else {
                 return
             }
             let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
@@ -3945,8 +3945,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let giftController = navigationController.viewControllers.last as? ViewController else {
                     return
                 }
-                let alertController = giftMoveToWalletAlertController(context: context, address: walletAddress, commit: { [weak giftController, weak navigationController] in
-                    requestGiftMoveToWallet(context: context, reference: reference, withdraw: withdraw, present: { [weak giftController] c in
+                let alertController = giftMoveToWalletAlertController(context: context, address: walletAddress, keepOnProfile: savedToProfile, commit: { [weak giftController, weak navigationController] keepOnProfile in
+                    requestGiftMoveToWallet(context: context, reference: reference, keepOnProfile: keepOnProfile, withdraw: withdraw, present: { [weak giftController] c in
                         giftController?.present(c, in: .window(.root))
                     }, completion: { [weak giftController, weak navigationController] in
                         guard let navigationController else {
@@ -4045,7 +4045,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         presentTransferAlertImpl = { [weak controller] peer in
             let gift: StarGift.UniqueGift
             let transferStars: Int64
-            if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _) = source {
+            if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _, _) = source {
                 gift = transferGift
                 transferStars = transferGiftStars
             } else if case let .starGiftDeposit(_, depositGift) = source {

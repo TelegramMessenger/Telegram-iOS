@@ -352,24 +352,28 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
     
     let contentSignal = preparedPromise.get()
     |> map { prepared -> GiftOnchainOfferConfirmScreen.Content in
-        // The funding message carries the price and, on top of it, the service part and the escrow's execution and
-        // rent: what the wallet sends is the message's value, never recomputed here.
+        // The funding message carries the price and, on top of it, the escrow's execution allowance and rent: what
+        // the wallet sends is the message's value, never recomputed here; it is what a declined offer returns.
         let totalValue = prepared?.transaction.message.value ?? amount
-        let fees = max(0, totalValue - amount)
+        // The platform's fee is the gift's `fee_bps` of the offer, taken from what the owner gets (the amount screen
+        // shows the same "the owner will receive").
+        let feeBps = min(10_000, Int64(max(0, gift.feeBps ?? 200)))
+        let (feeProduct, feeOverflow) = amount.multipliedReportingOverflow(by: feeBps)
+        let fees = feeOverflow ? (amount / 10_000) * feeBps : feeProduct / 10_000
         
+        // The rows read as a deal: what the buyer pays (the offer), the fee, and what is left for the owner.
         var tableItems: [TableComponent.Item] = []
-        tableItems.append(.init(id: "offer", title: strings.Gift_OnchainOffer_Confirm_YourOffer, component: giftOnchainOfferTonValue(context: context, amount, suffix: nil, presentationData: presentationData)))
+        tableItems.append(.init(id: "offer", title: strings.Gift_OnchainOffer_Confirm_YouPay, component: giftOnchainOfferTonValue(context: context, amount, suffix: nil, presentationData: presentationData)))
         if fees > 0 {
-            let permille = Int((Double(fees) / Double(max(amount, 1)) * 1000.0).rounded())
             let percentString: String
-            if permille % 10 == 0 {
-                percentString = "(\(permille / 10)%)"
+            if feeBps % 100 == 0 {
+                percentString = "(\(feeBps / 100)%)"
             } else {
-                percentString = "(\(permille / 10).\(permille % 10)%)"
+                percentString = "(\(String(format: "%.2g", Double(feeBps) / 100.0))%)"
             }
             tableItems.append(.init(id: "fee", title: strings.Gift_OnchainOffer_Confirm_PlatformFee, component: giftOnchainOfferTonValue(context: context, fees, suffix: percentString, presentationData: presentationData)))
         }
-        tableItems.append(.init(id: "pay", title: strings.Gift_OnchainOffer_Confirm_YouPay, component: giftOnchainOfferTonValue(context: context, totalValue, suffix: nil, presentationData: presentationData)))
+        tableItems.append(.init(id: "pay", title: strings.Gift_OnchainOffer_Confirm_OwnerReceives, component: giftOnchainOfferTonValue(context: context, max(0, amount - fees), suffix: nil, presentationData: presentationData)))
         tableItems.append(.init(id: "receive", title: strings.Gift_OnchainOffer_Confirm_YouReceive, component: giftOnchainOfferTextValue(giftTitle, presentationData: presentationData)))
         tableItems.append(.init(id: "expires", title: strings.Gift_OnchainOffer_Confirm_Expires, component: giftOnchainOfferTextValue(expiresString, presentationData: presentationData)))
         

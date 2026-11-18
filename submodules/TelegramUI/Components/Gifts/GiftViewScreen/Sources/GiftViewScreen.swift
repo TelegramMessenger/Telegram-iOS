@@ -1977,7 +1977,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 let tranfserGiftImpl = controller.transferGift
                 let profileGiftsContext = controller.profileGiftsContext
                 
-                let transferController = self.context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, gift, transferStars, arguments.canExportDate, showSelf), completion: { peerIds in
+                let transferController = self.context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, gift, transferStars, arguments.canExportDate, showSelf, savedToProfile: arguments.savedToProfile), completion: { peerIds in
                     guard let peerId = peerIds.first else {
                         return .complete()
                     }
@@ -1994,8 +1994,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                         |> deliverOnMainQueue)
                     }
                 }, withdraw: profileGiftsContext.flatMap { profileGiftsContext in
-                    return { reference, password in
-                        return profileGiftsContext.withdrawStarGift(reference: reference, keepOnProfile: false, password: password)
+                    return { reference, keepOnProfile, password in
+                        return profileGiftsContext.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
                     }
                 })
                 controller.push(transferController)

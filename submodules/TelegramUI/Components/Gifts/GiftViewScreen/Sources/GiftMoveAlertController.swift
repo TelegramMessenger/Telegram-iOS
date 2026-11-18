@@ -10,6 +10,7 @@ import TelegramStringFormatting
 import AccountContext
 import AppBundle
 import AlertComponent
+import AlertCheckComponent
 import AvatarComponent
 import MultilineTextComponent
 import MultilineTextWithEntitiesComponent
@@ -318,7 +319,8 @@ private func giftMovePathString(items: [(String, String, Bool)], theme: Presenta
 public func giftMoveToWalletAlertController(
     context: AccountContext,
     address: String,
-    commit: @escaping () -> Void
+    keepOnProfile: Bool,
+    commit: @escaping (_ keepOnProfile: Bool) -> Void
 ) -> ViewController {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
@@ -358,6 +360,13 @@ public func giftMoveToWalletAlertController(
             ], theme: presentationData.theme), topInset: -6.0)
         )
     ))
+    let keepOnProfileState = AlertCheckComponent.ExternalState()
+    content.append(AnyComponentWithIdentity(
+        id: "keepOnProfile",
+        component: AnyComponent(
+            AlertCheckComponent(title: strings.Gift_MoveToWallet_KeepOnProfile, alignment: .default, initialValue: keepOnProfile, externalState: keepOnProfileState)
+        )
+    ))
 
     return AlertScreen(
         context: context,
@@ -366,7 +375,7 @@ public func giftMoveToWalletAlertController(
         actions: [
             .init(title: strings.Common_Cancel),
             .init(title: strings.Gift_MoveToWallet_Move, type: .default, action: {
-                commit()
+                commit(keepOnProfileState.value)
             })
         ]
     )
@@ -495,12 +504,13 @@ public func giftMoveToProfileAlertController(
 public func requestGiftMoveToWallet(
     context: AccountContext,
     reference: StarGiftReference,
-    withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)? = nil,
+    keepOnProfile: Bool,
+    withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)? = nil,
     present: @escaping (ViewController) -> Void,
     completion: @escaping () -> Void
 ) {
     let request: (String?) -> Signal<Void, RequestStarGiftWithdrawalError> = { password in
-        let signal = withdraw?(reference, password) ?? context.engine.payments.withdrawStarGift(reference: reference, keepOnProfile: false, password: password)
+        let signal = withdraw?(reference, keepOnProfile, password) ?? context.engine.payments.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
         return signal
         |> mapError { error -> RequestStarGiftWithdrawalError in
             switch error {

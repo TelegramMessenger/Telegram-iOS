@@ -2030,8 +2030,8 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 var attributes: [Int: MarkdownAttributeSet] = [:]
                 attributes[0] = boldAttributes
                 attributes[1] = boldAttributes
-                // A finished offer reads as its outcome, the line the chat shows with its card (the offer is one
-                // message that changes state); an open one as the offer itself.
+                // A finished offer reads as its outcome: the chat shows this line for the status message the server
+                // sends in reply to the offer's own one, and the chat list for either. An open one reads as the offer.
                 let isBuyer = offer.flags.contains(.buyer)
                 let outcomeString: String?
                 if offer.flags.contains(.accepted) {

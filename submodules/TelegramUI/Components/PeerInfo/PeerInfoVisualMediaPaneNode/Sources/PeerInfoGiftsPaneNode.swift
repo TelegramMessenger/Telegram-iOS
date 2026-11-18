@@ -1402,7 +1402,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                                 showSelf = true
                             }
                             let transferStars = gift.transferStars ?? 0
-                            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, uniqueGift, transferStars, gift.canExportDate, showSelf), completion: { peerIds in
+                            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, uniqueGift, transferStars, gift.canExportDate, showSelf, savedToProfile: gift.savedToProfile), completion: { peerIds in
                                 guard let peerId = peerIds.first else {
                                     return .complete()
                                 }
@@ -1412,8 +1412,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                                     }
                                 })
                                 return profileGifts.transferStarGift(prepaid: transferStars == 0, reference: reference, peerId: peerId)
-                            }, withdraw: { reference, password in
-                                return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: false, password: password)
+                            }, withdraw: { reference, keepOnProfile, password in
+                                return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
                             })
                             self.parentController?.push(controller)
                         })

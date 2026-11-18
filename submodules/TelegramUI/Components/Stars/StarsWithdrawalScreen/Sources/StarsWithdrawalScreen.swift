@@ -578,8 +578,8 @@ private final class SheetContent: CombinedComponent {
                     maximumNumberOfLines: 0
                 ))
             case let .starGiftOnchainOffer(uniqueGift, _):
-                // The footer keeps the description's height while it shows the shorter "insufficient funds" line, so
-                // the sections below do not jump as the amount crosses the balance.
+                // The footer keeps the description's height while it shows the shorter "insufficient funds" or "the
+                // owner will receive" line, so the sections below do not jump as the amount is typed.
                 let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
                 let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
                 let descriptionFooter = AnyComponent(MultilineTextComponent(
@@ -618,6 +618,15 @@ private final class SheetContent: CombinedComponent {
                                 }
                             }
                         }
+                    )), reserve: descriptionFooter))
+                } else if let value = state.amount?.value, value > 0 {
+                    // With an amount entered: what the gift's owner gets, the offer less the gift's fee (`fee_bps`).
+                    let ownerValue = starGiftOnchainSaleSellerAmount(price: value, feeBps: starGiftOnchainSaleFeeBps(gift: uniqueGift))
+                    let ownerString = formatTonAmountText(ownerValue, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 3, formatString: presentationData.strings.Currency_Grams)
+                    let ownerInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_OwnerWillReceive(ownerString).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: AnyComponent(MultilineTextComponent(
+                        text: .plain(ownerInfoString),
+                        maximumNumberOfLines: 0
                     )), reserve: descriptionFooter))
                 } else {
                     amountFooter = AnyComponent(StableHeightFooterComponent(content: descriptionFooter, reserve: descriptionFooter))

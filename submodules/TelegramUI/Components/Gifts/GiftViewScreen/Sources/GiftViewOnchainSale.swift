@@ -518,17 +518,31 @@ private func buyStarGiftOnchainWithSigningAccess(
             let sourceController = getController()
             let navigationController = sourceController?.navigationController as? NavigationController
             completion()
-            let text = strings.Gift_Onchain_Buy_Sent(giftTitle).string
-            if let navigationController {
-                Queue.mainQueue().after(0.5, { [weak navigationController, weak sourceController] in
-                    if let lastController = navigationController?.viewControllers.last as? ViewController {
-                        presentGiftOnchainSaleToast(context: context, controller: lastController, gift: uniqueGift, text: text)
-                    } else if let sourceController {
-                        presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
+            let presentToast: (String) -> Void = { [weak navigationController, weak sourceController] text in
+                if let navigationController {
+                    Queue.mainQueue().after(0.5, { [weak navigationController, weak sourceController] in
+                        if let lastController = navigationController?.viewControllers.last as? ViewController {
+                            presentGiftOnchainSaleToast(context: context, controller: lastController, gift: uniqueGift, text: text)
+                        } else if let sourceController {
+                            presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
+                        }
+                    })
+                } else if let sourceController {
+                    presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
+                }
+            }
+            if let recipientPeerId, recipientPeerId != context.account.peerId {
+                // A gift for someone else goes to them, not to the user's wallet: the toast names the recipient.
+                let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: recipientPeerId))
+                |> deliverOnMainQueue).start(next: { peer in
+                    if let name = peer?.compactDisplayTitle, !name.isEmpty {
+                        presentToast(strings.Gift_Onchain_Buy_SentGift(giftTitle, name).string)
+                    } else {
+                        presentToast(strings.Gift_Onchain_Buy_SentGiftNoName(giftTitle).string)
                     }
                 })
-            } else if let sourceController {
-                presentGiftOnchainSaleToast(context: context, controller: sourceController, gift: uniqueGift, text: text)
+            } else {
+                presentToast(strings.Gift_Onchain_Buy_Sent(giftTitle).string)
             }
         }, error: { error in
             updateProgress(false)
