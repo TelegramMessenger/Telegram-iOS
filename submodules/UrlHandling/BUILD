@@ -34,6 +34,7 @@ swift_library(
     deps = [
         ":UrlHandling",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/AccountContext:AccountContext",
     ],
 )
 

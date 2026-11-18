@@ -710,7 +710,11 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 case "send_gift":
                     if let recipient = params["to"] {
                         if let id = Int64(recipient) {
-                            handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            // A user id is positive, as for tg://user: a negative one that does not fit Int32 has no
+                            // Int64 form, which reading the peer traps on.
+                            if id > 0 {
+                                handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            }
                         } else {
                             let _ = (context.engine.peers.resolvePeerByName(name: recipient, referrer: nil)
                             |> deliverOnMainQueue).start(next: { result in
