@@ -2004,6 +2004,8 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
 }
 
 final class PostboxImpl {
+    static let routineUnreadReindexDelay: Double = 2.0
+
     public let queue: Queue
     public let seedConfiguration: SeedConfiguration
     /// Opened by the main app, not an extension: only it runs the one-time counter conversion.
@@ -2514,13 +2516,29 @@ final class PostboxImpl {
                 self.messageHistoryMetadataTable.setShouldReindexUnreadCounts(value: true)
                 self.messageHistoryMetadataTable.setShouldReindexUnreadCountsState(value: reindexUnreadVersion)
             }
+            let reindexRequired = self.messageHistoryMetadataTable.shouldReindexUnreadCounts()
             //#if DEBUG
-            if !isTemporary {
+            if !isTemporary && useCaches {
                 self.messageHistoryMetadataTable.setShouldReindexUnreadCounts(value: true)
             }
             //#endif
-            
-            if !isTemporary && useCaches && self.messageHistoryMetadataTable.shouldReindexUnreadCounts() {
+
+            if !isTemporary && useCaches && !reindexRequired {
+                self.queue.after(PostboxImpl.routineUnreadReindexDelay, { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    let _ = self.transaction({ transaction -> Void in
+                        guard self.messageHistoryMetadataTable.shouldReindexUnreadCounts() else {
+                            return
+                        }
+                        let startTime = CFAbsoluteTimeGetCurrent()
+                        transaction.reindexUnreadCounters()
+                        postboxLog("reindexUnreadCounts (deferred) took \(CFAbsoluteTimeGetCurrent() - startTime)")
+                        self.messageHistoryMetadataTable.setShouldReindexUnreadCounts(value: false)
+                    }).start()
+                })
+            } else if !isTemporary && useCaches && self.messageHistoryMetadataTable.shouldReindexUnreadCounts() {
                 self.groupMessageStatsTable.removeAll()
                 let startTime = CFAbsoluteTimeGetCurrent()
                 let (totalStates, summaries) = self.chatListIndexTable.debugReindexUnreadCounts(postbox: self, currentTransaction: transaction)
@@ -5156,19 +5174,31 @@ final class PostboxImpl {
     }
     
     fileprivate func reindexUnreadCounters(currentTransaction: Transaction) {
-        self.groupMessageStatsTable.removeAll()
+        let previousSummaries = self.groupMessageStatsTable.removeAll()
         let _ = CFAbsoluteTimeGetCurrent()
         let (totalStates, summaries) = self.chatListIndexTable.debugReindexUnreadCounts(postbox: self, currentTransaction: currentTransaction)
         
-        self.messageHistoryMetadataTable.removeAllTotalUnreadStates()
+        let previousStates = self.messageHistoryMetadataTable.removeAllTotalUnreadStates()
         for (groupId, state) in totalStates {
             self.messageHistoryMetadataTable.setTotalUnreadState(groupId: groupId, state: state)
         }
-        self.currentUpdatedTotalUnreadStates = totalStates
+        let emptyState = ChatListTotalUnreadState(absoluteCounters: [:], filteredCounters: [:])
+        for groupId in Set(previousStates.keys).union(totalStates.keys) {
+            let state = totalStates[groupId] ?? emptyState
+            if (previousStates[groupId] ?? emptyState) != state {
+                self.currentUpdatedTotalUnreadStates[groupId] = state
+            }
+        }
         
         for (groupId, summary) in summaries {
             self.groupMessageStatsTable.set(groupId: groupId, summary: summary)
-            self.currentUpdatedGroupTotalUnreadSummaries[groupId] = summary
+        }
+        let emptySummary = PeerGroupUnreadCountersCombinedSummary(namespaces: [:])
+        for groupId in Set(previousSummaries.keys).union(summaries.keys) {
+            let summary = summaries[groupId] ?? emptySummary
+            if (previousSummaries[groupId] ?? emptySummary) != summary {
+                self.currentUpdatedGroupTotalUnreadSummaries[groupId] = summary
+            }
         }
     }
     
