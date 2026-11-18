@@ -2020,7 +2020,9 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                     attributedString = addAttributesToStringWithRanges(strings.Notification_NoPaidMessagesTokenUsed(peerName)._tuple, body: bodyAttributes, argumentAttributes: peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, message.id.peerId)]))
                 }
             case let .starGiftOnchainOffer(offer):
-                let priceString = formatTonAmountText(offer.amount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                // The buyer reads what they offered, the owner what they get: the offer less the fee, as on the card.
+                let isBuyer = offer.flags.contains(.buyer)
+                let priceString = formatTonAmountText(isBuyer ? offer.amount : offer.ownerAmount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
                 let giftTitle: String
                 if case let .unique(gift) = offer.gift {
                     giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
@@ -2032,7 +2034,6 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 attributes[1] = boldAttributes
                 // A finished offer reads as its outcome: the chat shows this line for the status message the server
                 // sends in reply to the offer's own one, and the chat list for either. An open one reads as the offer.
-                let isBuyer = offer.flags.contains(.buyer)
                 let outcomeString: String?
                 if offer.flags.contains(.accepted) {
                     outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Sold(giftTitle, priceString).string

@@ -287,7 +287,10 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     giftSize.width = 220.0
                     let strings = item.presentationData.strings
                     let dateTimeFormat = item.presentationData.dateTimeFormat
-                    let priceString = formatTonAmountText(offer.amount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                    let isBuyer = offer.flags.contains(.buyer)
+                    // The buyer reads what they offered, the owner what they would get: the offer less the fee.
+                    let displayedAmount = isBuyer ? offer.amount : offer.ownerAmount
+                    let priceString = formatTonAmountText(displayedAmount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
                     let giftTitle: String
                     if case let .unique(gift) = offer.gift {
                         giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
@@ -295,13 +298,12 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     } else {
                         giftTitle = ""
                     }
-                    let isBuyer = offer.flags.contains(.buyer)
                     if isBuyer {
                         text = strings.Notification_StarGiftOnchainOffer_OfferYou(priceString, giftTitle).string
                     } else {
                         let tonUsdRate = StarsSubscriptionConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 }).tonUsdRate
                         if tonUsdRate > 0.0 {
-                            let usdString = formatTonUsdValue(offer.amount, rate: tonUsdRate, maxDecimalPositions: 0, dateTimeFormat: dateTimeFormat)
+                            let usdString = formatTonUsdValue(displayedAmount, rate: tonUsdRate, maxDecimalPositions: 0, dateTimeFormat: dateTimeFormat)
                             text = strings.Notification_StarGiftOnchainOffer_Offer(priceString, usdString, giftTitle).string
                         } else {
                             text = strings.Notification_StarGiftOnchainOffer_OfferNoValue(priceString, giftTitle).string

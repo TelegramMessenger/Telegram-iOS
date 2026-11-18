@@ -56,6 +56,15 @@ public struct StarGiftOnchainOffer: Equatable, Codable {
     public let offerAddress: String
     public let buyerRefund: Int64?
     public let fine: Int64?
+
+    /// What the gift's owner gets for the offer, in nanotons: `amount` less the platform's fee (`feeBps` of it). The
+    /// owner's side of the interface shows this; the buyer's shows `amount`.
+    public var ownerAmount: Int64 {
+        let feeBps = min(10_000, Int64(max(0, self.feeBps)))
+        let (product, overflow) = self.amount.multipliedReportingOverflow(by: feeBps)
+        let fee = overflow ? (self.amount / 10_000) * feeBps : product / 10_000
+        return max(0, self.amount - fee)
+    }
 }
 
 public enum TelegramMediaActionType: PostboxCoding, Equatable {

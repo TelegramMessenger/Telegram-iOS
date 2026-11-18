@@ -479,7 +479,10 @@ public func presentStarGiftOnchainOfferSale(context: AccountContext, messageId: 
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
     let giftTitle = giftOnchainOfferTitle(gift, dateTimeFormat: presentationData.dateTimeFormat)
-    let amountString = formatTonAmountText(offer.amount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
+    // The owner is shown what they get: the offer less the platform's fee, which the offer's message carries
+    // (`fee_bps`).
+    let saleAmount = offer.ownerAmount
+    let amountString = formatTonAmountText(saleAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
     
     let preparedPromise = Promise<WalletContext.PreparedTransfer?>(nil)
     let preparedValue = Atomic<WalletContext.PreparedTransfer?>(value: nil)
@@ -511,7 +514,7 @@ public func presentStarGiftOnchainOfferSale(context: AccountContext, messageId: 
     let symbolButtonTag = GenericComponentViewTag()
     
     var tableItems: [TableComponent.Item] = []
-    tableItems.append(.init(id: "price", title: strings.Gift_OnchainOffer_Sale_Price, component: giftOnchainOfferTonValue(context: context, offer.amount, suffix: giftOnchainOfferUsdSuffix(context: context, amount: offer.amount, presentationData: presentationData), presentationData: presentationData)))
+    tableItems.append(.init(id: "price", title: strings.Gift_OnchainOffer_Sale_Price, component: giftOnchainOfferTonValue(context: context, saleAmount, suffix: giftOnchainOfferUsdSuffix(context: context, amount: saleAmount, presentationData: presentationData), presentationData: presentationData)))
     
     var attributeMap: [StarGift.UniqueGift.Attribute.AttributeType: StarGift.UniqueGift.Attribute] = [:]
     for attribute in gift.attributes {
