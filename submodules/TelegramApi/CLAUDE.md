@@ -61,11 +61,13 @@ Compiler-invisible rules:
 - **Unknown constructors are logged with their exact id, even after an earlier field failed.** So the engine stops
   where the pre-engine Swift parser stopped: a primitive's id in an object field consumes the primitive, and a string
   whose length overruns still skips its padding. `Tests/ParseFailureTests.swift` pins the literal log lines, validated
-  against the pre-engine parser; don't edit its expectations to match new behaviour. (One case was changed on
-  purpose: `testStringDecoding` keeps a leading U+FEFF since #260, below.)
+  against the pre-engine parser; don't edit its expectations to match new behaviour. The one exception is
+  `testStringDecoding`'s leading U+FEFF, which is kept (below) where the pre-engine parser dropped it.
 - **A string keeps a leading U+FEFF** (`TLReadString`, and `parseString` for the secret chat layers; Postbox's
-  stored text does the same). Foundation's UTF-8 decoders drop it as a byte order mark, but the server counts it in a
-  message's entity offsets: without it every entity points one unit early, into the middle of an emoji (#260).
+  stored text does the same). A Foundation UTF-8 decoder may drop it as a byte order mark (iOS 26.5's does), but the
+  server counts it in a message's entity offsets: without it every entity points one unit early, into the middle of an
+  emoji. It is put back only when the decoded text is exactly those three bytes short
+  (`restoringDroppedLeadingByteOrderMark`), so a decoder that keeps it does not double it.
   `ParseFailureTests.testStringDecoding` and `LeadingByteOrderMarkTests` pin it.
 - **A bytes field's getter returns a new `Buffer` on every access.** Taking a raw pointer from it (`x.field.data`,
   `x.field.size` inside a `memcpy`) is a use-after-free; copy with `makeData()` or bind the `Buffer` inside

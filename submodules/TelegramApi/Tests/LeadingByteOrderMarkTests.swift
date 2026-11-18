@@ -3,8 +3,8 @@ import XCTest
 @testable import TelegramApi
 
 /// A TL string is UTF-8 text, so a leading U+FEFF is a character of it, and the server counts it in the message's
-/// entity offsets. Foundation's UTF-8 decoders drop it as a byte order mark, which shifted every entity one UTF-16 unit
-/// to the left (issue #260: a code block then began inside an emoji's surrogate pair).
+/// entity offsets. A Foundation UTF-8 decoder may drop it as a byte order mark, which would shift every entity one
+/// UTF-16 unit to the left (a code block would begin inside an emoji's surrogate pair).
 final class LeadingByteOrderMarkTests: XCTestCase {
     private func tlString(_ bytes: [UInt8]) -> Buffer {
         let buffer = Buffer()
@@ -51,6 +51,17 @@ final class LeadingByteOrderMarkTests: XCTestCase {
     }
 
     // MARK: - parseString (the secret chat layers)
+
+    /// Whether the platform's decoder drops the mark or keeps it, the text comes back with exactly the marks it had.
+    func testTheMarkIsPutBackOnlyWhenTheDecoderDroppedIt() {
+        let oneMark = Data([0xEF, 0xBB, 0xBF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("x", decodedFrom: oneMark).utf16), [0xFEFF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}x", decodedFrom: oneMark).utf16), [0xFEFF, 0x78])
+        let twoMarks = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}x", decodedFrom: twoMarks).utf16), [0xFEFF, 0xFEFF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}\u{FEFF}x", decodedFrom: twoMarks).utf16), [0xFEFF, 0xFEFF, 0x78])
+        XCTAssertEqual(restoringDroppedLeadingByteOrderMark("x", decodedFrom: Data([0x78])), "x")
+    }
 
     func testParseStringKeepsALeadingByteOrderMark() {
         let parsed = parseString(BufferReader(self.tlString([0xEF, 0xBB, 0xBF, 0xF0, 0x9F, 0x98, 0x80, 0x78])))

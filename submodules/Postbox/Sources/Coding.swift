@@ -2,17 +2,22 @@ import Foundation
 import MurMurHash32
 
 /// Decodes stored UTF-8 text exactly as it was encoded, or returns nil if it is not UTF-8.
-///
-/// Foundation's decoder drops one leading U+FEFF as a byte order mark. In stored text it is a character: a message's
-/// entity offsets count it, and would all point one unit early without it.
 func decodeStoredUtf8String(_ data: Data) -> String? {
     guard let string = String(data: data, encoding: .utf8) else {
         return nil
     }
-    if data.count >= 3 && data[data.startIndex] == 0xEF && data[data.startIndex + 1] == 0xBB && data[data.startIndex + 2] == 0xBF {
-        return "\u{FEFF}" + string
+    return restoringDroppedLeadingByteOrderMark(string, decodedFrom: data)
+}
+
+/// `decoded` is `data` as Foundation decoded it. A Foundation decoder may drop one leading U+FEFF as a byte order mark
+/// (iOS 26.5's does); in stored text it is a character, which a message's entity offsets count, so all of them would point
+/// one unit early without it. It is put back only when the decoded text is exactly those three bytes short, so text
+/// from a decoder that kept it is returned unchanged.
+func restoringDroppedLeadingByteOrderMark(_ decoded: String, decodedFrom data: Data) -> String {
+    if data.count >= 3 && data[data.startIndex] == 0xEF && data[data.startIndex + 1] == 0xBB && data[data.startIndex + 2] == 0xBF && decoded.utf8.count == data.count - 3 {
+        return "\u{FEFF}" + decoded
     }
-    return string
+    return decoded
 }
 
 public protocol PostboxCoding {

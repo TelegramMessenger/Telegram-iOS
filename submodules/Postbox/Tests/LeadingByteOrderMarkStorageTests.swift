@@ -2,9 +2,9 @@ import Foundation
 import XCTest
 @testable import Postbox
 
-/// Message text is stored as UTF-8 and read back with Foundation's decoder, which drops a leading U+FEFF as a byte
-/// order mark. That character is part of the text the server counted entity offsets in (issue #260), so a stored
-/// string must come back exactly as it was written.
+/// Message text is stored as UTF-8 and read back with Foundation's decoder, which may drop a leading U+FEFF as a byte
+/// order mark. That character is part of the text the server counted entity offsets in, so a stored string must come
+/// back exactly as it was written.
 final class LeadingByteOrderMarkStorageTests: XCTestCase {
     private var fixture: PostboxFixture!
 
@@ -39,6 +39,17 @@ final class LeadingByteOrderMarkStorageTests: XCTestCase {
         for (index, text) in ["y\u{1F600}x", "\u{FEFF}\u{FEFF}x", "a\u{FEFF}b", ""].enumerated() {
             XCTAssertEqual(self.storedText(text, id: Int32(10 + index)).map { Array($0.utf16) }, Array(text.utf16), "\(Array(text.unicodeScalars))")
         }
+    }
+
+    /// Whether the platform's decoder drops the mark or keeps it, the text comes back with exactly the marks it had.
+    func testTheMarkIsPutBackOnlyWhenTheDecoderDroppedIt() {
+        let oneMark = Data([0xEF, 0xBB, 0xBF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("x", decodedFrom: oneMark).utf16), [0xFEFF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}x", decodedFrom: oneMark).utf16), [0xFEFF, 0x78])
+        let twoMarks = Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}x", decodedFrom: twoMarks).utf16), [0xFEFF, 0xFEFF, 0x78])
+        XCTAssertEqual(Array(restoringDroppedLeadingByteOrderMark("\u{FEFF}\u{FEFF}x", decodedFrom: twoMarks).utf16), [0xFEFF, 0xFEFF, 0x78])
+        XCTAssertEqual(restoringDroppedLeadingByteOrderMark("x", decodedFrom: Data([0x78])), "x")
     }
 
     func testCodedStringsKeepALeadingByteOrderMark() {

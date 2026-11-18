@@ -111,8 +111,9 @@ static NSString *_Nullable TLReadString(TLReader *reader) NS_RETURNS_RETAINED {
         return [[NSString alloc] init];
     }
     // The decoder drops one leading U+FEFF as a byte order mark, but in a TL string it is text: the server counts it in
-    // a message's entity offsets, which would all point one unit early without it.
-    if (length >= 3 && start[0] == 0xEF && start[1] == 0xBB && start[2] == 0xBF) {
+    // a message's entity offsets, which would all point one unit early without it. Put back only when the decoded text
+    // is exactly those three bytes short, as `restoringDroppedLeadingByteOrderMark` does for the Swift decoders.
+    if (length >= 3 && start[0] == 0xEF && start[1] == 0xBB && start[2] == 0xBF && [string lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 3 == length) {
         NSString *withMark = [[NSString alloc] initWithFormat:@"\uFEFF%@", string];
         [string release];
         return withMark;
