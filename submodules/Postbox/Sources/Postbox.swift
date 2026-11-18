@@ -5118,6 +5118,10 @@ final class PostboxImpl {
             }
         }).start()
     }
+
+    func releaseMemory() {
+        self.valueBox.releaseMemory()
+    }
     
     public func optimizeStorage() -> Signal<Never, NoError> {
         return Signal { subscriber in
@@ -5858,6 +5862,14 @@ public class Postbox {
         self.impl.with { impl in
             impl.becomeMasterClient()
         }
+    }
+
+    public func releaseMemory() {
+        self.impl.with { impl in
+            impl.releaseMemory()
+        }
+        self.mediaBox.storageBox.releaseMemory()
+        self.mediaBox.cacheStorageBox.releaseMemory()
     }
 
     public func clearCaches() {

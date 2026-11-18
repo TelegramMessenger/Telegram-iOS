@@ -22,7 +22,7 @@ final class MessageHistoryReadStateTable: Table {
     
     private let seedConfiguration: SeedConfiguration
     
-    private var cachedPeerReadStates: [PeerId: InternalPeerReadStates?] = [:]
+    private let cachedPeerReadStates = GenerationalCache<PeerId, InternalPeerReadStates?>()
     private var updatedInitialPeerReadStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
     
     private let sharedKey = ValueBoxKey(length: 8)
@@ -511,6 +511,10 @@ final class MessageHistoryReadStateTable: Table {
     
     override var memoryCacheEntryCount: Int {
         return self.cachedPeerReadStates.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedPeerReadStates.age()
     }
 
     override func clearMemoryCache() {
