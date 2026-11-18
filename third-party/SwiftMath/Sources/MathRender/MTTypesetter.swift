@@ -341,10 +341,19 @@ func changeFont(_ str:String, fontStyle:MTFontStyle) -> String {
     let codes = Array(str)
     for i in 0..<str.count {
         let ch = codes[i]
+        // A character of several scalars has no styled form: keep it as it is. Styling it did arithmetic on
+        // `utf32Char` and force-unwrapped the result, both of which trap on it (Telegram change, `VENDOR.md`).
+        if ch.utf32Char == multiScalarUTF32Char {
+            retval.append(ch)
+            continue
+        }
         var unicode = styleCharacter(ch, fontStyle: fontStyle);
         unicode = NSSwapHostIntToLittle(unicode)
-        let charStr = String(UnicodeScalar(unicode)!)
-        retval.append(charStr)
+        guard let scalar = UnicodeScalar(unicode) else {
+            retval.append(ch)
+            continue
+        }
+        retval.append(String(scalar))
     }
     return retval
 }
@@ -932,8 +941,15 @@ class MTTypesetter {
         return glyphDisplay;
     }
     
+    /// What a group that typesets to nil is laid out as. A list whose atoms all draw nothing (a style change, a colour)
+    /// typesets to nil, which radicals and their degrees, `\left…\right`, over- and underlines force-unwrapped, and limits asserted
+    /// against (Telegram change, `VENDOR.md`).
+    static func emptyDisplay() -> MTMathListDisplay {
+        return MTMathListDisplay(withDisplays: [], range: NSMakeRange(0, 0))
+    }
+
     func makeRadical(_ radicand:MTMathList?, range:NSRange) -> MTRadicalDisplay? {
-        let innerDisplay = MTTypesetter.createLineForMathList(radicand, font:font, style:style, cramped:true)!
+        let innerDisplay = MTTypesetter.createLineForMathList(radicand, font:font, style:style, cramped:true) ?? MTTypesetter.emptyDisplay()
         var clearance = self.radicalVerticalGap()
         let radicalRuleThickness = styleFont.mathTable!.radicalRuleThickness
         let radicalHeight = innerDisplay.ascent + innerDisplay.descent + clearance + radicalRuleThickness
@@ -1022,69 +1038,120 @@ class MTTypesetter {
         return display;
     }
     
+    /// The most extenders a delimiter or radical is built of; a taller one stops short of its content (Telegram change,
+    /// `VENDOR.md`). At 19 pt that is ~17,800 pt of parentheses, over 4 times the tallest formula the app draws
+    /// (`instantPageMathMaxHeight`); a stack of delimiters each building tens of thousands took seconds.
+    static let maxExtenders = 1 << 12
+
     func constructGlyphWithParts(_ parts:[GlyphPart], glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) {
-        // Loop forever until the glyph height is valid
-        for numExtenders in 0..<Int.max {
-            var glyphsRv = [NSNumber]()
-            var offsetsRv = [NSNumber]()
-            
-            var prev:GlyphPart? = nil;
-            let minDistance = styleFont.mathTable!.minConnectorOverlap;
-            var minOffset = CGFloat(0)
-            var maxDelta = CGFloat.greatestFiniteMagnitude  // the maximum amount we can increase the offsets by
-            
-            for part in parts {
-                var repeats = 1;
-                if part.isExtender {
-                    repeats = numExtenders;
-                }
-                // add the extender num extender times
-                for _ in 0 ..< repeats {
-                    glyphsRv.append(NSNumber(value: part.glyph)) // addObject:[NSNumber numberWithShort:part.glyph])
-                    if prev != nil {
-                        let maxOverlap = min(prev!.endConnectorLength, part.startConnectorLength);
-                        // the minimum amount we can add to the offset
-                        let minOffsetDelta = prev!.fullAdvance - maxOverlap;
-                        // The maximum amount we can add to the offset.
-                        let maxOffsetDelta = prev!.fullAdvance - minDistance;
-                        // we can increase the offsets by at most max - min.
-                        maxDelta = min(maxDelta, maxOffsetDelta - minOffsetDelta);
-                        minOffset = minOffset + minOffsetDelta;
-                    }
-                    offsetsRv.append(NSNumber(floatLiteral: minOffset))  // addObject:[NSNumber numberWithFloat:minOffset])
-                    prev = part
+        // The first extender count that reaches the height is searched for, not counted up to: each count builds the
+        // whole assembly, so counting up was quadratic in the height, and a tall matrix in parentheses took minutes.
+        // Whether a count fits only changes from no to yes, from 2 extenders on (below 2 the extender-extender joint,
+        // which can lower `maxDelta`, is not there yet; each further extender adds its advance less a connector, which
+        // is never negative while connectors are no longer than advances, as in every math font), so the count found is
+        // the one counting up found (Telegram change, `VENDOR.md`).
+        func fits(_ numExtenders: Int) -> Bool {
+            var glyphs = [NSNumber](), offsets = [NSNumber]()
+            var height = CGFloat(0)
+            return self.assembleGlyphWithParts(parts, numExtenders: numExtenders, glyphHeight: glyphHeight, glyphs: &glyphs, offsets: &offsets, height: &height)
+        }
+        var numExtenders = 0
+        while numExtenders < 2 && !fits(numExtenders) {
+            numExtenders += 1
+        }
+        if numExtenders == 2 && !fits(2) {
+            // fits(low) is false, fits(high) is true (or high is the cap).
+            var low = 2, high = 4
+            while high < MTTypesetter.maxExtenders && !fits(high) {
+                low = high
+                high *= 2
+            }
+            if high >= MTTypesetter.maxExtenders {
+                high = MTTypesetter.maxExtenders
+                if !fits(high) {
+                    low = high - 1
                 }
             }
-            
-            assert(glyphsRv.count == offsetsRv.count, "Offsets should match the glyphs");
-            if prev == nil {
-                continue;   // maybe only extenders
-            }
-            let minHeight = minOffset + prev!.fullAdvance
-            let maxHeight = minHeight + maxDelta * CGFloat(glyphsRv.count - 1)
-            if (minHeight >= glyphHeight) {
-                // we are done
-                glyphs = glyphsRv;
-                offsets = offsetsRv;
-                height = minHeight;
-                return;
-            } else if (glyphHeight <= maxHeight) {
-                // spread the delta equally between all the connectors
-                let delta = glyphHeight - minHeight;
-                let deltaIncrease = Float(delta) / Float(glyphsRv.count - 1)
-                var lastOffset = CGFloat(0)
-                for i in 0..<offsetsRv.count {
-                    let offset = offsetsRv[i].floatValue + Float(i)*deltaIncrease;
-                    offsetsRv[i] = NSNumber(value:offset)
-                    lastOffset = CGFloat(offset)
+            while high - low > 1 {
+                let middle = low + (high - low) / 2
+                if fits(middle) {
+                    high = middle
+                } else {
+                    low = middle
                 }
-                // we are done
-                glyphs = glyphsRv
-                offsets = offsetsRv
-                height = lastOffset + prev!.fullAdvance;
-                return;
+            }
+            numExtenders = high
+        }
+        _ = self.assembleGlyphWithParts(parts, numExtenders: numExtenders, glyphHeight: glyphHeight, glyphs: &glyphs, offsets: &offsets, height: &height)
+    }
+
+    /// The assembly with `numExtenders` of each extender; returns whether it reaches `glyphHeight`. Without an
+    /// assembly (only extenders, and none of them) it returns false and leaves the out parameters alone.
+    func assembleGlyphWithParts(_ parts:[GlyphPart], numExtenders:Int, glyphHeight:CGFloat, glyphs:inout [NSNumber], offsets:inout [NSNumber], height:inout CGFloat) -> Bool {
+        var glyphsRv = [NSNumber]()
+        var offsetsRv = [NSNumber]()
+
+        var prev:GlyphPart? = nil;
+        let minDistance = styleFont.mathTable!.minConnectorOverlap;
+        var minOffset = CGFloat(0)
+        var maxDelta = CGFloat.greatestFiniteMagnitude  // the maximum amount we can increase the offsets by
+
+        for part in parts {
+            var repeats = 1;
+            if part.isExtender {
+                repeats = numExtenders;
+            }
+            // add the extender num extender times
+            for _ in 0 ..< repeats {
+                glyphsRv.append(NSNumber(value: part.glyph)) // addObject:[NSNumber numberWithShort:part.glyph])
+                if prev != nil {
+                    let maxOverlap = min(prev!.endConnectorLength, part.startConnectorLength);
+                    // the minimum amount we can add to the offset
+                    let minOffsetDelta = prev!.fullAdvance - maxOverlap;
+                    // The maximum amount we can add to the offset.
+                    let maxOffsetDelta = prev!.fullAdvance - minDistance;
+                    // we can increase the offsets by at most max - min.
+                    maxDelta = min(maxDelta, maxOffsetDelta - minOffsetDelta);
+                    minOffset = minOffset + minOffsetDelta;
+                }
+                offsetsRv.append(NSNumber(floatLiteral: minOffset))  // addObject:[NSNumber numberWithFloat:minOffset])
+                prev = part
             }
         }
+
+        assert(glyphsRv.count == offsetsRv.count, "Offsets should match the glyphs");
+        if prev == nil {
+            return false   // maybe only extenders
+        }
+        let minHeight = minOffset + prev!.fullAdvance
+        let maxHeight = minHeight + maxDelta * CGFloat(glyphsRv.count - 1)
+        if (minHeight >= glyphHeight) {
+            // we are done
+            glyphs = glyphsRv;
+            offsets = offsetsRv;
+            height = minHeight;
+            return true
+        } else if (glyphHeight <= maxHeight) {
+            // spread the delta equally between all the connectors
+            let delta = glyphHeight - minHeight;
+            let deltaIncrease = Float(delta) / Float(glyphsRv.count - 1)
+            var lastOffset = CGFloat(0)
+            for i in 0..<offsetsRv.count {
+                let offset = offsetsRv[i].floatValue + Float(i)*deltaIncrease;
+                offsetsRv[i] = NSNumber(value:offset)
+                lastOffset = CGFloat(offset)
+            }
+            // we are done
+            glyphs = glyphsRv
+            offsets = offsetsRv
+            height = lastOffset + prev!.fullAdvance;
+            return true
+        }
+        // Short of the height: only the assembly at `maxExtenders` is used so.
+        glyphs = glyphsRv
+        offsets = offsetsRv
+        height = minHeight
+        return false
     }
     
     func findGlyphForCharacterAtIndex(_ index:String.Index, inString str:String) -> CGGlyph {
@@ -1177,10 +1244,10 @@ class MTTypesetter {
             let scriptFont = font.copy(withSize: scriptFontSize)
 
             if op.superScript != nil {
-                superScript = MTTypesetter.createLineForMathList(op.superScript, font:scriptFont, style:scriptStyle, cramped:self.superScriptCramped())
+                superScript = MTTypesetter.createLineForMathList(op.superScript, font:scriptFont, style:scriptStyle, cramped:self.superScriptCramped()) ?? MTTypesetter.emptyDisplay()
             }
             if op.subScript != nil {
-                subScript = MTTypesetter.createLineForMathList(op.subScript, font:scriptFont, style:scriptStyle, cramped:self.subscriptCramped())
+                subScript = MTTypesetter.createLineForMathList(op.subScript, font:scriptFont, style:scriptStyle, cramped:self.subscriptCramped()) ?? MTTypesetter.emptyDisplay()
             }
             assert((superScript != nil) || (subScript != nil), "At least one of superscript or subscript should have been present.");
             let opsDisplay = MTLargeOpLimitsDisplay(withNucleus:display, upperLimit:superScript, lowerLimit:subScript, limitShift:delta/2, extraPadding:0)
@@ -1215,6 +1282,9 @@ class MTTypesetter {
         assert(inner!.leftBoundary != nil || inner!.rightBoundary != nil, "Inner should have a boundary to call this function");
 
         let glyphHeight: CGFloat
+        // The inner list is typeset once, for the delimiters' height and for the display. Typesetting it again for
+        // the display doubled the work per nested \left…\right (Telegram change, `VENDOR.md`).
+        var innerListDisplay: MTMathListDisplay?
 
         // Check if we have an explicit delimiter height (from \big, \Big, etc.)
         if let delimiterMultiplier = inner!.delimiterHeight {
@@ -1223,7 +1293,7 @@ class MTTypesetter {
             glyphHeight = styleFont.fontSize * delimiterMultiplier
         } else {
             // Calculate height based on inner content (for \left...\right)
-            let innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth)
+            innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth) ?? MTTypesetter.emptyDisplay()
             let axisHeight = styleFont.mathTable!.axisHeight
             // delta is the max distance from the axis
             let delta = max(innerListDisplay!.ascent - axisHeight, innerListDisplay!.descent + axisHeight);
@@ -1253,7 +1323,6 @@ class MTTypesetter {
         // Only include inner content if not using explicit delimiter height
         // (explicit height commands like \big produce standalone delimiters)
         if inner!.delimiterHeight == nil {
-            let innerListDisplay = MTTypesetter.createLineForMathList(inner!.innerList, font:font, style:style, cramped:cramped, spaced:true, maxWidth:maxWidth)
             innerListDisplay!.position = position;
             position.x += innerListDisplay!.width;
             innerElements.append(innerListDisplay!)
@@ -1298,25 +1367,25 @@ class MTTypesetter {
     // MARK: - Underline/Overline
     
     func makeUnderline(_ under:MTUnderLine?) -> MTDisplay? {
-        let innerListDisplay = MTTypesetter.createLineForMathList(under!.innerList, font:font, style:style, cramped:cramped)
+        let innerListDisplay = MTTypesetter.createLineForMathList(under!.innerList, font:font, style:style, cramped:cramped) ?? MTTypesetter.emptyDisplay()
         let underDisplay = MTLineDisplay(withInner: innerListDisplay, position: currentPosition, range: under!.indexRange)
         // Move the line down by the vertical gap.
-        underDisplay.lineShiftUp = -(innerListDisplay!.descent + styleFont.mathTable!.underbarVerticalGap);
+        underDisplay.lineShiftUp = -(innerListDisplay.descent + styleFont.mathTable!.underbarVerticalGap);
         underDisplay.lineThickness = styleFont.mathTable!.underbarRuleThickness;
-        underDisplay.ascent = innerListDisplay!.ascent
-        underDisplay.descent = innerListDisplay!.descent + styleFont.mathTable!.underbarVerticalGap + styleFont.mathTable!.underbarRuleThickness + styleFont.mathTable!.underbarExtraDescender;
-        underDisplay.width = innerListDisplay!.width;
+        underDisplay.ascent = innerListDisplay.ascent
+        underDisplay.descent = innerListDisplay.descent + styleFont.mathTable!.underbarVerticalGap + styleFont.mathTable!.underbarRuleThickness + styleFont.mathTable!.underbarExtraDescender;
+        underDisplay.width = innerListDisplay.width;
         return underDisplay;
     }
     
     func makeOverline(_ over:MTOverLine?) -> MTDisplay? {
-        let innerListDisplay = MTTypesetter.createLineForMathList(over!.innerList, font:font, style:style, cramped:true)
+        let innerListDisplay = MTTypesetter.createLineForMathList(over!.innerList, font:font, style:style, cramped:true) ?? MTTypesetter.emptyDisplay()
         let overDisplay = MTLineDisplay(withInner:innerListDisplay, position:currentPosition, range:over!.indexRange)
-        overDisplay.lineShiftUp = innerListDisplay!.ascent + styleFont.mathTable!.overbarVerticalGap;
+        overDisplay.lineShiftUp = innerListDisplay.ascent + styleFont.mathTable!.overbarVerticalGap;
         overDisplay.lineThickness = styleFont.mathTable!.underbarRuleThickness;
-        overDisplay.ascent = innerListDisplay!.ascent + styleFont.mathTable!.overbarVerticalGap + styleFont.mathTable!.overbarRuleThickness + styleFont.mathTable!.overbarExtraAscender;
-        overDisplay.descent = innerListDisplay!.descent;
-        overDisplay.width = innerListDisplay!.width;
+        overDisplay.ascent = innerListDisplay.ascent + styleFont.mathTable!.overbarVerticalGap + styleFont.mathTable!.overbarRuleThickness + styleFont.mathTable!.overbarExtraAscender;
+        overDisplay.descent = innerListDisplay.descent;
+        overDisplay.width = innerListDisplay.width;
         return overDisplay;
     }
     
@@ -1501,6 +1570,18 @@ class MTTypesetter {
         }
     }
 
+    /// Whether the accent's scripts move onto its single-character accentee, which is then typeset again with them.
+    /// Not onto an accent: its nucleus is its accent character, but no character (TeX's rule 12 is for one), and its
+    /// own content was typeset again with it, so moving the scripts down a chain of accents typeset the chain again at
+    /// every level, after the first pass had changed it in place: `\hat{\hat{ab}}^2` drew abb, and 21 accents around
+    /// 16 KB took 6.6 s (Telegram change, `VENDOR.md`).
+    func movesScriptsToAccentee(_ accent: MTAccent) -> Bool {
+        guard self.isSingleCharAccentee(accent), accent.subScript != nil || accent.superScript != nil else {
+            return false
+        }
+        return accent.innerList!.atoms[0].type != .accent
+    }
+
     func makeAccent(_ accent:MTAccent?) -> MTDisplay? {
         guard let accent = accent else { return nil }
 
@@ -1613,7 +1694,7 @@ class MTTypesetter {
                 accentGlyphDisplay.position = CGPointMake(0, height)  // Align to left edge
 
                 var finalAccentee = accentee
-                if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+                if self.movesScriptsToAccentee(accent) {
                     // Attach the super/subscripts to the accentee instead of the accent.
                     guard let innerList = accent.innerList,
                           !innerList.atoms.isEmpty else { return nil }
@@ -1676,7 +1757,7 @@ class MTTypesetter {
                 accentGlyphDisplay.position = CGPointMake(0, height)  // Align to left edge
 
                 var finalAccentee = accentee
-                if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+                if self.movesScriptsToAccentee(accent) {
                     // Attach the super/subscripts to the accentee instead of the accent.
                     guard let innerList = accent.innerList,
                           !innerList.atoms.isEmpty else { return nil }
@@ -1717,7 +1798,7 @@ class MTTypesetter {
         accentGlyphDisplay.position = accentPosition;
 
         var finalAccentee = accentee
-        if self.isSingleCharAccentee(accent) && (accent.subScript != nil || accent.superScript != nil) {
+        if self.movesScriptsToAccentee(accent) {
             // Attach the super/subscripts to the accentee instead of the accent.
             guard let innerList = accent.innerList,
                   !innerList.atoms.isEmpty else { return nil }
