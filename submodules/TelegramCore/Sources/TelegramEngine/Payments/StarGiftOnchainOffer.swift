@@ -89,11 +89,20 @@ func _internal_cancelStarGiftOnchainOffer(account: Account, offerMessageId: Int3
 
 /// Marks an on-chain offer card with the outcome the user just brought about (accepted, declined, withdrawn), so the
 /// message shows it at once; the server's own edit of the message replaces it once the chain confirms.
-func _internal_markStarGiftOnchainOfferLocally(account: Account, messageId: EngineMessage.Id, flags: StarGiftOnchainOffer.Flags) -> Signal<Never, NoError> {
+func _internal_markStarGiftOnchainOfferLocally(account: Account, messageId: EngineMessage.Id, offerId: Int64?, flags: StarGiftOnchainOffer.Flags) -> Signal<Never, NoError> {
+    let inactive: StarGiftOnchainOffer.Flags = [.accepted, .declined, .cancelled, .expired, .settled, .cancelling, .accepting]
     return account.postbox.transaction { transaction -> Void in
         transaction.updateMessage(messageId, update: { currentMessage in
             var media = currentMessage.media
-            guard let index = media.firstIndex(where: { $0 is TelegramMediaAction }), let action = media[index] as? TelegramMediaAction, case let .starGiftOnchainOffer(offer) = action.action, !offer.flags.isSuperset(of: flags) else {
+            guard let index = media.firstIndex(where: { media in
+                guard let action = media as? TelegramMediaAction, case .starGiftOnchainOffer = action.action else {
+                    return false
+                }
+                return true
+            }), let action = media[index] as? TelegramMediaAction, case let .starGiftOnchainOffer(offer) = action.action,
+               offerId == nil || offer.offerId == offerId,
+               offer.flags.intersection(inactive).isEmpty,
+               !offer.flags.isSuperset(of: flags) else {
                 return .skip
             }
             media[index] = TelegramMediaAction(action: .starGiftOnchainOffer(StarGiftOnchainOffer(
