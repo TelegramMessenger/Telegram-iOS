@@ -102,12 +102,17 @@ final class PersistedMediaFileVerificationTests: XCTestCase {
 
     func testStickerPackItemWithMalformedFileDecodesAsPlaceholder() throws {
         let file = self.emojiFile(id: 7)
-        let data = try self.record(self.encoded(StickerPackItem(index: ItemCollectionItemIndex(index: 0, id: 7), file: file, indexKeys: [])), withMalformed: file)
+        let indexKeys = [MemoryBuffer(data: "✅".data(using: .utf8)!)]
+        let data = try self.record(self.encoded(StickerPackItem(index: ItemCollectionItemIndex(index: 0, id: 7), file: file, indexKeys: indexKeys)), withMalformed: file)
         let item = StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: data)))
         XCTAssertEqual(item.index, ItemCollectionItemIndex(index: 0, id: 7))
         XCTAssertEqual(item.file.fileId, MediaId(namespace: Namespaces.Media.LocalFile, id: 7))
         XCTAssertFalse(item.file.isCustomTemplateEmoji)
         XCTAssertFalse(item.file.isCustomEmoji)
+        // Search and suggestions do not offer it.
+        XCTAssertTrue(item.indexKeys.isEmpty)
+        // Decoding the same record again gives an equal item, so views holding it do not change on every update.
+        XCTAssertEqual(item, StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: data))))
 
         // The placeholder is written back as a valid file.
         let reread = StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: self.encoded(item))))
@@ -151,7 +156,10 @@ final class PersistedMediaFileVerificationTests: XCTestCase {
     func testRecentMediaItemWithMalformedFileFailsToDecode() throws {
         let file = self.emojiFile(id: 7)
         let entry = try XCTUnwrap(CodableEntry(RecentMediaItem(file)))
-        XCTAssertEqual(CodableEntry(data: entry.data).get(RecentMediaItem.self)?.media.fileId.id, 7)
+        let decoded = try XCTUnwrap(CodableEntry(data: entry.data).get(RecentMediaItem.self))
+        XCTAssertEqual(decoded.media.fileId.id, 7)
+        // A decoded item writes its serialized file back unchanged.
+        XCTAssertEqual(try XCTUnwrap(CodableEntry(decoded)).data, entry.data)
         XCTAssertNil(CodableEntry(data: try self.record(entry.data, withMalformed: file)).get(RecentMediaItem.self))
     }
 
