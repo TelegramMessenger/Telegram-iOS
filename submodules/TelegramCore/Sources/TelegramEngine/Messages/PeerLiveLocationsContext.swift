@@ -79,22 +79,33 @@ func liveLocationMessageIdsToRevalidate(_ messages: [Message], accountPeerId: Pe
     return result
 }
 
-/// Fetches `messageIds` (cloud messages of one chat) and stores the server's version of each one that is stored
-/// here, as an edit is stored (`mergedServerMessageUpdate`). A message deleted meanwhile stays deleted, an edit
-/// received while the request was in flight is kept (`fetchedMessagesWithRecentEdits`), and an answer too old for that
-/// record (`FetchedAnswerAge`) stores nothing.
+/// Fetches `messageIds` (cloud messages of one chat) and applies the answer as a history fill applies its
+/// confirmation (`applyStoredMessageConfirmation`): a message the server still has is stored again from its fresh copy,
+/// one it no longer has (`messageEmpty`, or left out) is deleted as a received deletion deletes it. Only messages still
+/// stored at the version read before the request are touched, so an edit or a deletion received while it was in flight
+/// wins, and nothing that is not stored is added. A failed request changes nothing.
 func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, accountPeerId: PeerId, messageIds: [MessageId]) -> Signal<Void, NoError> {
     guard let peerId = messageIds.first?.peerId else {
         return .complete()
     }
-    return postbox.transaction { transaction -> Peer? in
-        return transaction.getPeer(peerId)
+    return postbox.transaction { transaction -> (Peer, [MessageId: UInt32])? in
+        guard let peer = transaction.getPeer(peerId) else {
+            return nil
+        }
+        var versions: [MessageId: UInt32] = [:]
+        for id in messageIds {
+            if let message = transaction.getMessage(id) {
+                versions[id] = message.stableVersion
+            }
+        }
+        return (peer, versions)
     }
-    |> mapToSignal { peer -> Signal<Void, NoError> in
-        guard let peer else {
+    |> mapToSignal { peerAndVersions -> Signal<Void, NoError> in
+        guard let (peer, versions) = peerAndVersions, !versions.isEmpty else {
             return .complete()
         }
-        let inputMessages = messageIds.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }
+        let requestedIds = versions.keys.sorted()
+        let inputMessages = requestedIds.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }
         let request: Signal<Api.messages.Messages, MTRpcError>
         if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
             request = network.request(Api.functions.messages.getMessages(id: inputMessages))
@@ -103,46 +114,21 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
         } else {
             return .complete()
         }
-        let sentAt = FetchedAnswerAge.now()
+        Logger.shared.log("LiveLocation", "refetching \(requestedIds)")
         return request
         |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in
+        |> `catch` { error -> Signal<Api.messages.Messages?, NoError> in
+            Logger.shared.log("LiveLocation", "refetching \(requestedIds) failed: \(error.errorCode) \(error.errorDescription ?? "")")
             return .single(nil)
         }
         |> mapToSignal { result -> Signal<Void, NoError> in
             guard let result else {
                 return .complete()
             }
-            let answeredAt = FetchedAnswerAge.now()
-            let (apiMessages, chats, users): ([Api.Message], [Api.Chat], [Api.User])
-            switch result {
-            case let .messages(messagesData):
-                (apiMessages, chats, users) = (messagesData.messages, messagesData.chats, messagesData.users)
-            case let .messagesSlice(messagesSliceData):
-                (apiMessages, chats, users) = (messagesSliceData.messages, messagesSliceData.chats, messagesSliceData.users)
-            case let .channelMessages(channelMessagesData):
-                (apiMessages, chats, users) = (channelMessagesData.messages, channelMessagesData.chats, channelMessagesData.users)
-            case .messagesNotModified:
-                return .complete()
-            }
             return postbox.transaction { transaction -> Void in
-                if FetchedAnswerAge.isTooOldToStore(answeredAt: answeredAt) {
-                    Logger.shared.log("LiveLocation", "not storing the refetch of \(messageIds): the answer is too old")
-                    return
-                }
-                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                
-                let requestedIds = Set(messageIds)
-                let fetched = apiMessages.compactMap { StoreMessage(apiMessage: $0, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum) }
-                for message in fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetched, since: sentAt, logTag: "LiveLocation", logPrefix: "live location refetch") {
-                    guard case let .Id(id) = message.id, requestedIds.contains(id) else {
-                        continue
-                    }
-                    transaction.updateMessage(id, update: { previousMessage in
-                        return .update(mergedServerMessageUpdate(previous: previousMessage, updated: message))
-                    })
-                }
+                let knownForumPeerIds: Set<PeerId> = peer.isForumOrMonoForum ? [peerId] : []
+                let confirmation = parseStoredMessageConfirmation(transaction: transaction, result, requested: requestedIds, accountPeerId: accountPeerId, knownForumPeerIds: knownForumPeerIds)
+                applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: versions)
             }
         }
     }

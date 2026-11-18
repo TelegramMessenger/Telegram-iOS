@@ -1960,7 +1960,9 @@ Each: the rule; why; where enforced; what pins it.
     Postbox's record of recent deletions holds, and each stores, in place of a fetched message, the edit of it that
     Postbox recorded since the fetch's request went out (owner, 2026-10-25).** An error (FLOOD_WAIT included) must not
     look like a deletion; a concurrent write wins; an answer can predate a deletion or an edit that landed while it was
-    in flight. The reset
+    in flight. A live location's refetch (`_internal_refreshLiveLocationMessages`: another person's live location a
+    chat shows, not updated for 5 minutes, so that a stop or a deletion missed in a gap ends it) confirms its stored
+    messages as the history fill does, in private chats, basic groups and channels alike. The reset
     may delete above the top
     because it moves pts to the reply pts, which precedes its dialogs answer, so whatever is newer than the answer is
     delivered again; the chat-list fill moves no pts, so it may not, and the hole it leaves lets the history fill ask
@@ -1985,7 +1987,8 @@ Each: the rule; why; where enforced; what pins it.
     `testFillDeletesWhatTheServerNoLongerHasAndRefreshesWhatItStillHas`,
     `testCandidateWrittenDuringTheConfirmationIsLeftAloneUnderAHole`, `HistoryFillRecentDeletionTests`,
     `ChatListRecentDeletionTests`, `RecentEditTests`, `WidgetDataUpdateTests`,
-    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`.
+    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`,
+    `LiveLocationRevalidationTests`.
 15. **Each reset attempt that gets a chat list writes its state in one transaction after every answer; pts moves in it;
     qts, date, seq are kept.** A `dialogsNotModified` answer writes nothing (pts stays, so the next getDifference meets
     differenceTooLong again); answers too old to store (`FetchedAnswerAge`) write nothing, and the reset starts again. A

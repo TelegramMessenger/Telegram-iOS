@@ -10,8 +10,8 @@ private let getMessages = "messages.getMessages"
 /// bugs.telegram.org c/56734: a contact stops sharing an indefinite live location, and the chat's live location
 /// banner stays for good. Only the sender's stop edit ends an indefinite live location (it rewrites the period to end
 /// then); a client that missed it, as a too-long difference drops the edits of its gap, kept the message active
-/// forever. A chat that shows another person's live location now fetches it again
-/// (`liveLocationMessageIdsToRevalidate`, `_internal_refreshLiveLocationMessages`).
+/// forever. A chat that shows another person's live location now fetches it again and confirms it as a history fill
+/// confirms its stored messages (`liveLocationMessageIdsToRevalidate`, `_internal_refreshLiveLocationMessages`).
 final class LiveLocationRevalidationTests: StateSyncTestCase {
     private let senderId: Int64 = 500
 
@@ -77,7 +77,35 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), 3600, "the refetch's older answer undid the stop")
     }
 
-    /// The refetch updates what is stored and adds nothing: a message deleted here meanwhile stays deleted.
+    /// The sender deleted the live location, and this client missed the deletion too: the server answers
+    /// `messageEmpty`, and the message is deleted as a received deletion deletes it.
+    func testALiveLocationTheServerNoLongerHasIsDeleted() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, self.answer([.messageEmpty(.init(flags: 0, id: 10, peerId: nil))]))
+
+        let _ = self.fixture.wait(self.refresh([self.messageId(peerId, 10)]))
+
+        XCTAssertNil(self.fixture.message(self.messageId(peerId, 10)), "a live location the server no longer has stayed")
+    }
+
+    /// In a channel (a supergroup's live location) the refetch goes through `channels.getMessages`; a message left
+    /// out of the answer is gone.
+    func testAChannelsLiveLocationIsFetchedThroughTheChannel() {
+        let channelId = self.seedChannel(700, pts: 10, storedMessageId: nil)
+        self.launchIdle()
+        let map = TelegramMediaMap(latitude: 55.75, longitude: 37.62, heading: nil, accuracyRadius: nil, venue: nil, liveBroadcastingTimeout: liveLocationIndefinitePeriod)
+        self.fixture.storeMessage(peerId: channelId, id: 5, timestamp: self.baseDate, authorId: StateSyncFixture.userPeerId(self.senderId), text: "", media: [map])
+        self.server.on("channels.getMessages", .result(StateSyncApi.channelMessages(pts: 10, [])))
+
+        let _ = self.fixture.wait(self.refresh([self.messageId(channelId, 5)]))
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == "channels.getMessages" }.count, 1)
+        XCTAssertNil(self.fixture.message(self.messageId(channelId, 5)))
+    }
+
+    /// The refetch updates what is stored and adds nothing: a message not stored here is not even asked for.
     func testTheRefetchStoresNoMessageThatIsNotStored() {
         let peerId = self.seedUserChat(self.senderId)
         self.launchIdle()
@@ -86,6 +114,7 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         let _ = self.fixture.wait(self.refresh([self.messageId(peerId, 11)]))
 
         XCTAssertNil(self.fixture.message(self.messageId(peerId, 11)))
+        XCTAssertEqual(self.server.requestNames.filter { $0 == getMessages }.count, 0)
     }
 }
 
