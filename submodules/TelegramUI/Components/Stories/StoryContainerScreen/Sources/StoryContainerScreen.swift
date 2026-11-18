@@ -2353,9 +2353,27 @@ public class StoryContainerScreen: ViewControllerComponentContainer, KeyShortcut
 
     public var keyShortcuts: [KeyShortcut] {
         if self.isViewLoaded, hasFirstResponder(self.view) {
-            return []
+            // Typing a reply: Escape only puts the keyboard away. The viewer is the screen on top either way, so the
+            // key never reaches the chat or list under it.
+            return [
+                KeyShortcut(
+                    input: UIKeyCommand.inputEscape,
+                    action: { [weak self] in
+                        self?.view.endEditing(true)
+                    }
+                )
+            ]
         }
         var keyShortcuts: [KeyShortcut] = []
+        // Escape closes the viewer, the screen on top.
+        keyShortcuts.append(
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss()
+                }
+            )
+        )
         keyShortcuts.append(
             KeyShortcut(
                 title: "",

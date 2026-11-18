@@ -5061,13 +5061,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         let strings = self.presentationData.strings
         
         let toggleSearch: () -> Void = { [weak self] in
-            if let strongSelf = self {
-                if strongSelf.displayNavigationBar {
-                    strongSelf.activateSearch()
-                } else {
-                    strongSelf.deactivateSearch(animated: true)
-                }
-            }
+            self?.toggleSearch()
         }
         
         let inputShortcuts: [KeyShortcut] = [
@@ -5102,7 +5096,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 }
             }),
             KeyShortcut(title: strings.KeyCommand_Find, input: "\t", modifiers: [], action: toggleSearch),
-            KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: toggleSearch)
+            KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: { [weak self] in
+                self?.escapePressed()
+            })
         ]
         
         let openTab: (Int) -> Void = { [weak self] index in
@@ -5147,6 +5143,117 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
         
         return inputShortcuts + folderShortcuts + chatShortcuts
+    }
+    
+    /// Escape on a hardware keyboard, when no screen in front registered its own: the screen on top closes
+    /// (`chatListEscapeAction`). A list missing from the navigation stack only toggles its search, as before.
+    private func escapePressed() {
+        guard let navigationController = self.navigationController as? NavigationController else {
+            self.toggleSearch()
+            return
+        }
+        // The root list is in the stack as the tab bar holding it.
+        let tabBarController = self.parent as? TabBarController
+        let listController: ViewController
+        if let tabBarController {
+            listController = tabBarController
+        } else {
+            listController = self
+        }
+        let controllers = navigationController.viewControllers.compactMap { $0 as? ViewController }
+        guard let index = controllers.firstIndex(where: { $0 === listController }) else {
+            self.toggleSearch()
+            return
+        }
+        
+        let above = controllers[(index + 1)...]
+        let coveringController: ViewController?
+        let besideController: ViewController?
+        if navigationController.isMasterDetailSplit && listController.navigationPresentation == .master {
+            // A list in the master column: the details column (screens neither in the master column nor in a modal)
+            // stays beside it.
+            coveringController = above.last(where: { $0.navigationPresentation == .master || $0._presentedInModal })
+            besideController = controllers.last(where: { $0.navigationPresentation != .master && !$0._presentedInModal })
+        } else {
+            // A phone's single stack, or a list pushed into a split view's details column (a forum opened from a
+            // link): what is above it in its own column covers it.
+            let isSplit = navigationController.isMasterDetailSplit
+            coveringController = above.last(where: { !isSplit || $0.navigationPresentation != .master })
+            besideController = nil
+        }
+        
+        // A screen presented in the window over the navigation, or by one of these screens, that hides what is under
+        // it (the media viewer, a story, a sheet). A toast or a tooltip does not.
+        var isUnderPresentedScreen = false
+        let isCovering: (ContainableController) -> Bool = { controller in
+            return controller.blocksBackgroundWhenInOverlay || controller.isOpaqueWhenInOverlay
+        }
+        self.view.windowHost?.forEachController { controller in
+            if !controllers.contains(where: { $0 === controller }) && isCovering(controller) {
+                isUnderPresentedScreen = true
+            }
+        }
+        for controller in [listController, self, coveringController, besideController] {
+            controller?.forEachController { presented in
+                if isCovering(presented) {
+                    isUnderPresentedScreen = true
+                }
+                return true
+            }
+        }
+        
+        let state = ChatListEscapeState(
+            isUnderPresentedScreen: isUnderPresentedScreen,
+            isSearchActive: !self.displayNavigationBar,
+            hasCoveringScreen: coveringController != nil,
+            hasBesideScreen: besideController != nil,
+            canLeave: self.chatListDisplayNode.inlineStackContainerNode != nil || (tabBarController == nil && index > 0)
+        )
+        switch chatListEscapeAction(state) {
+        case .closeScreen:
+            if let controller = coveringController ?? besideController {
+                self.closeFromEscape(controller, navigationController: navigationController)
+            }
+        case .deactivateSearch:
+            self.deactivateSearch(animated: true)
+        case .leave:
+            if self.chatListDisplayNode.inlineStackContainerNode != nil {
+                // A forum opened in place in the list, closed as its Back does.
+                self.setInlineChatList(location: nil)
+            } else {
+                self.navigationBackPressed()
+            }
+        case .activateSearch:
+            self.activateSearch()
+        case .none:
+            break
+        }
+    }
+    
+    private func toggleSearch() {
+        if self.displayNavigationBar {
+            self.activateSearch()
+        } else {
+            self.deactivateSearch(animated: true)
+        }
+    }
+    
+    /// Through the screen's own Back action: a chat's sends a forum topic shown beside its topic list back to all
+    /// topics, and holds the navigation while a voice message is being recorded. Not `executeBack()`, which without a
+    /// back button runs the left item, in a chat's selection mode its Clear All.
+    private func closeFromEscape(_ controller: ViewController, navigationController: NavigationController) {
+        if let navigationBar = controller.navigationBar {
+            navigationBar.backPressed()
+            return
+        }
+        let close: () -> Void = { [weak navigationController, weak controller] in
+            if let navigationController, let controller {
+                navigationController.filterController(controller, animated: true)
+            }
+        }
+        if controller.attemptNavigation(close) {
+            close()
+        }
     }
     
     override public func toolbarActionSelected(action: ToolbarActionOption) {

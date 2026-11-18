@@ -2031,6 +2031,15 @@ public class GalleryController: ViewController, StandalonePresentableController,
     
     public var keyShortcuts: [KeyShortcut] {
         var keyShortcuts: [KeyShortcut] = []
+        // Escape closes the viewer, the screen on top, never the chat under it.
+        keyShortcuts.append(
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        )
         keyShortcuts.append(
             KeyShortcut(
                 title: "",
