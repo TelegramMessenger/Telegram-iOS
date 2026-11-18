@@ -7,6 +7,7 @@ import TelegramStringFormatting
 import TelegramPresentationData
 import ProfileModel
 import ProfileMotion
+import CoreList
 
 #if DEBUG
 /// `TG_PROFILE_GIFTS_LOG=1` (DEBUG): the gifts' intro logs (arrival, landing, warm-up, first ticks), read once.
@@ -101,20 +102,6 @@ final class ProfileGiftOrbitsView {
         }
     }
 
-    /// The flight away from the avatar: the pull's spread and the photo's scatter, one spring each (`GiftsLayer.swift:40-47`).
-    private struct Flight {
-        var spread: (value: CGFloat, velocity: CGFloat)
-        var scatter: (value: CGFloat, velocity: CGFloat)
-        var vanish: CGFloat = 0.0
-        /// The melt's target last pass: a melted drop recovers towards it over frames.
-        var fading: CGFloat = 0.0
-        /// The springs' targets last pass: a flight off them still needs frames.
-        var spreadTarget: CGFloat = 0.0
-        var scatterTarget: CGFloat = 0.0
-    }
-
-    private static let flight: CGFloat = 300.0
-
     let backContainer = ContainerView()
     let frontContainer = ContainerView()
     /// A drop's VoiceOver activation, and its tap.
@@ -134,10 +121,10 @@ final class ProfileGiftOrbitsView {
     /// The gifts' intro (`ProfileOrbitIntro`): held (their drops made ready, hidden, nothing drawn), baked with the open
     /// (drawn once, springing in as render-server keyframes, nothing ticking), live once the open looks landed.
     private var intro = ProfileOrbitIntro()
-    /// Each baked drop's spring origin (`profileGiftBakeOrigin`), by gift id, and whether a bake waits for the next
-    /// main-thread turn.
-    private var bakedOrigins: [String: Double] = [:]
+    /// Whether the open's bake waits for the next main-thread turn.
     private var isBakeScheduled = false
+    /// The drops' motion baked on the render server (`DropBake`), while it plays: the open's, or a page motion's.
+    private var dropBake: DropBake?
     private var drops: [String: ProfileGiftDropView] = [:]
     /// The avatar's rim light and the buttons' glints (Task 6), under the front drops.
     private let rimLayer = ProfileGiftLightLayer()
@@ -146,7 +133,8 @@ final class ProfileGiftOrbitsView {
     private var sparkles: [String: ProfileGiftSparkles] = [:]
     /// The liquid's flow phase, accumulated so a change of speed does not jerk it (`FlowClock`).
     private var flowPhase: Double = 0.0
-    private var flights: [String: Flight] = [:]
+    /// Each drop's flight away from the avatar (`profileGiftDropPlacement`).
+    private var flights: [String: ProfileGiftFlight] = [:]
     private var elements: [String: GiftElement] = [:]
     private var inputs: Inputs?
     private var gates = ProfileGiftOrbitsGates(shown: 1.0, scatterTarget: 0.0, suck: 0.0, isInteractive: false, isGone: false)
@@ -241,6 +229,16 @@ final class ProfileGiftOrbitsView {
     /// The gifts, whether they may join their orbit yet (`intro`), and the page's inputs this pass. The drops are laid out
     /// at once (without a step when the clock is still).
     func update(gifts: [Gift], intro: ProfileOrbitIntro, inputs: Inputs, dateTimeFormat: PresentationDateTimeFormat) {
+        // One transaction for the whole update. The hand-off removes the bake's keyframes, which leaves the drops' models
+        // parked at the bake's end (half a second further round), and the live layout then writes where they are. In a
+        // turn with no transaction open yet (the landing's timer), the first explicit transaction is the outermost one
+        // and commits to the render server at once: the parked models showed for a frame or two before the live layout's
+        // commit (K2, 2026-11-18: in 3 of 4 chat-title expansions).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer {
+            CATransaction.commit()
+        }
         self.dateTimeFormat = dateTimeFormat
         if gifts != self.gifts || intro != self.intro {
             let previousPhase = self.intro.phase
@@ -252,10 +250,25 @@ final class ProfileGiftOrbitsView {
                 self.prepareDrops()
             case .baked:
                 self.prepareDrops()
-                self.scheduleBake()
+                if let dropBake = self.dropBake, dropBake.isOpen {
+                    // Gifts known mid-open: the formation and the crowd change from now, the others keep their motion.
+                    dropBake.bake.resimulate(from: CACurrentMediaTime() - dropBake.begin, ids: gifts.map(\.id))
+                    self.installDropBake(dropBake)
+                } else {
+                    self.scheduleBake()
+                }
             case .live:
                 if case .baked = previousPhase {
                     self.handOff()
+                } else if let dropBake = self.dropBake, !dropBake.isOpen {
+                    // Gifts arriving or leaving during a page motion: its bake goes on from now with the new set (the
+                    // spec's "as a layout re-bakes the header").
+                    self.prepareDrops()
+                    for drop in self.drops.values {
+                        drop.suppressesLens = false
+                    }
+                    dropBake.bake.resimulate(from: CACurrentMediaTime() - dropBake.begin, ids: gifts.map(\.id))
+                    self.installDropBake(dropBake)
                 } else {
                     // Held until now (no open ran, Reduce Motion) or live already: today's spring-in.
                     self.orbit.setIds(gifts.map(\.id))
@@ -303,6 +316,14 @@ final class ProfileGiftOrbitsView {
         if gifts.isEmpty && self.drops.isEmpty {
             return
         }
+        // The drops' motion plays on the render server: no live layout until it ends. A page motion's tick (the header's
+        // `.events` pass) draws the surfaces and arranges the drops from the bake.
+        if let dropBake = self.dropBake {
+            if !dropBake.isOpen {
+                self.tickMotion(dropBake)
+            }
+            return
+        }
         // The scene moved without the clock (a scroll, the pull): the drops follow without a physics step.
         if self.moments.isEmpty || !self.isTicking {
             self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: self.pulse)
@@ -323,8 +344,8 @@ final class ProfileGiftOrbitsView {
     /// The gifts' drops before the live orbit: each starts loading its sticker's first frame and its pattern's atlas, with
     /// no lens. Hidden and in no container until a bake shows them.
     private func prepareDrops() {
-        for gift in self.gifts where self.drops[gift.id] == nil {
-            let drop = ProfileGiftDropView(context: self.context, gift: gift)
+        for (index, gift) in self.gifts.enumerated() where self.drops[gift.id] == nil {
+            let drop = ProfileGiftDropView(context: self.context, gift: gift, surface: profileGiftDropSurface(ringIndex: ProfileOrbitRing.ringIndex(forGift: index)))
             drop.suppressesLens = true
             drop.isHidden = true
             self.drops[gift.id] = drop
@@ -343,64 +364,446 @@ final class ProfileGiftOrbitsView {
         }
     }
 
-    /// The open runs (ProfileScreen/CLAUDE.md, "Gifts on open"): every gift at its place at the open's
-    /// start, at full size and with the time frozen, drawn once; each drop not yet springing gets the presence spring as
-    /// render-server keyframes from the open's spring origin. Nothing ticks until the hand-off.
+    /// The open runs (ProfileScreen/CLAUDE.md, "Gifts on open"): the drops orbit and spring in on the render server from
+    /// the open's spring origin (`profileGiftBakeOrigin`) to past the expected hand-off (`profileGiftOpenBakeEnd`), their
+    /// surfaces drawn once with the time frozen, no lens and no lights. Nothing ticks until the hand-off.
     private func bake() {
         self.isBakeScheduled = false
-        guard case let .baked(springStart) = self.intro.phase, self.inputs != nil else {
+        guard case let .baked(springStart, handOff) = self.intro.phase, let inputs = self.inputs, self.dropBake == nil else {
             return
         }
-        // One transaction: the drops it shows and their keyframes reach the render server together (`layoutDrops` opens
-        // its own, which in a turn with none open would send the drops at full size a frame before their spring).
-        CATransaction.begin()
-        defer {
-            CATransaction.commit()
-        }
+        let now = CACurrentMediaTime()
+        let origin = profileGiftBakeOrigin(springStart: springStart, bakeTime: now)
+        // Every gift springs in from nothing, at its size for how many there are (the crowd's scale settled at once).
         self.orbit.setIds(self.gifts.map(\.id))
-        // At their size for how many there are: the frozen step does not ease the crowd scale (it stayed 1.0, and six
-        // drops shrank by a fifth for a second after the hand-off).
         self.orbit.settleCrowd()
-        self.orbit.setPresence(1.0, velocity: 0.0)
-        self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: .silence)
-        self.layoutDrops(dt: 0.0)
-        // After the first draws: a late drop's spring then starts from nothing on screen.
-        let origin = profileGiftBakeOrigin(springStart: springStart, bakeTime: CACurrentMediaTime())
-        let rate = Double(max(60, UIScreen.main.maximumFramesPerSecond))
-        let scales = ProfileOrbitPresenceSpring.samples(rate: rate).map { CGFloat(max(0.0, $0)) }
-        let duration = Double(scales.count - 1) / rate
-        for gift in self.gifts where self.bakedOrigins[gift.id] == nil {
-            guard let drop = self.drops[gift.id] else {
-                continue
-            }
-            drop.runIntro(scales: scales, beginTime: origin, duration: duration)
-            self.bakedOrigins[gift.id] = origin
-        }
+        let start = DropBake.Start(orbit: self.orbit.snapshot(), flights: self.flights, orbitTime: self.time)
+        let bake = ProfileGiftOrbitBake(orbit: start.orbit, flights: start.flights, orbitTime: start.orbitTime, pulse: self.pulse)
+        let bakeInputs = self.bakeInputs(inputs)
+        let duration = max(profileGiftOpenBakeEnd(handOff: handOff), now + profileGiftOpenBakeMargin) - origin
+        ProfileGiftOrbitsView.appendOpenVertices(to: bake, from: 0.0, through: duration, inputs: bakeInputs)
+        let dropBake = DropBake(bake: bake, begin: origin, isOpen: true, start: start, expandIsRising: self.expandIsRising)
+        self.dropBake = dropBake
+        self.installDropBake(dropBake)
+        self.scheduleOpenExtension(dropBake)
     }
 
-    /// The open looks landed: the live orbit takes over from where the render server is, the presence spring's exact
-    /// value and velocity now; the lens and the lights fade in. Drops the bake never reached (gifts known after it ran,
-    /// or after the open) spring in live from nothing. The moments are stepped here, so the hand-off's own frame draws
-    /// the handed presence, not the bake's full size.
+    /// The open's vertices every `ProfileGiftOrbitBake.keyframeSpacing` from `start` (exclusive unless the bake is empty) to
+    /// `end`, `end` included.
+    private static func appendOpenVertices(to bake: ProfileGiftOrbitBake, from start: Double, through end: Double, inputs: ProfileGiftBakeInputs) {
+        var t = start
+        if bake.vertices.isEmpty {
+            bake.append(t: t, inputs: inputs)
+        }
+        while t + ProfileGiftOrbitBake.keyframeSpacing < end - 1e-6 {
+            t += ProfileGiftOrbitBake.keyframeSpacing
+            bake.append(t: t, inputs: inputs)
+        }
+        bake.append(t: end, inputs: inputs)
+    }
+
+    /// A swipe back can hold the open's landing past the bake: shortly before its end, a bake still running goes on for
+    /// another margin, so the drops never freeze at its last frame.
+    private func scheduleOpenExtension(_ dropBake: DropBake) {
+        guard let last = dropBake.bake.vertices.last else {
+            return
+        }
+        let delay = max(0.0, dropBake.begin + last.t - 0.15 - CACurrentMediaTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: { [weak self, weak dropBake] in
+            guard let self, let dropBake, self.dropBake === dropBake, !self.intro.hasLanded, let last = dropBake.bake.vertices.last else {
+                return
+            }
+            ProfileGiftOrbitsView.appendOpenVertices(to: dropBake.bake, from: last.t, through: last.t + profileGiftOpenBakeMargin, inputs: last.inputs)
+            self.installDropBake(dropBake)
+            self.scheduleOpenExtension(dropBake)
+        })
+    }
+
+    /// The open looks landed: the live orbit takes over from where the render server is, a frame ahead (the live orbit's
+    /// frames reach the screen a frame after they are computed); the lens and the lights fade in. Gifts known after the
+    /// open spring in live from nothing. The moments are stepped here, so the hand-off's own frame draws the handed state.
     private func handOff() {
         let now = CACurrentMediaTime()
         let frameInterval = 1.0 / Double(max(60, UIScreen.main.maximumFramesPerSecond))
+        if let dropBake = self.dropBake {
+            self.takeState(of: dropBake, at: now + frameInterval)
+        }
         self.orbit.setIds(self.gifts.map(\.id))
-        self.moments = self.orbit.handOff(springTimes: self.bakedOrigins.mapValues { profileGiftHandOffSpringTime(now: now, origin: $0, frameInterval: frameInterval) }, now: self.time, pulse: self.pulse)
+        self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: self.pulse)
         // Making the lenses is cheap (under 0.1 ms each on K2); the hand-off's cost is its commit, the drops' Metal
         // passes at their handed size.
         for drop in self.drops.values {
-            drop.endIntro()
             drop.suppressesLens = false
             drop.fadeInLens(duration: 0.2)
         }
-        self.bakedOrigins.removeAll()
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0.0 as NSNumber
         fade.duration = 0.2
         for layer in [self.rimLayer] + self.glintLayers {
             layer.add(fade, forKey: "profileGiftLightsFade")
         }
+    }
+
+    // MARK: - The baked motion (the gifts' baked motion, 2026-11-18)
+
+    /// The drops' motion as it plays on the render server: the simulation (`ProfileGiftOrbitBake`), its time 0 (CA time),
+    /// the vertices its keyframes are on (about 20 Hz) and their recording.
+    private final class DropBake {
+        struct Start {
+            var orbit: ProfileOrbitState
+            var flights: [String: ProfileGiftFlight]
+            var orbitTime: Double
+        }
+
+        let bake: ProfileGiftOrbitBake
+        let begin: Double
+        let isOpen: Bool
+        let start: Start
+        var keyframes: [Int] = []
+        var recording: MotionRecording?
+        /// A page motion's recording: the photo's `expand` at the last vertex and whether it was rising (the gates' rule).
+        var recordedExpand: CGFloat?
+        var recordedExpandIsRising: Bool
+        /// A page motion's last tick (CA time).
+        var lastTick: Double?
+
+        init(bake: ProfileGiftOrbitBake, begin: Double, isOpen: Bool, start: Start, expandIsRising: Bool) {
+            self.bake = bake
+            self.begin = begin
+            self.isOpen = isOpen
+            self.start = start
+            self.recordedExpandIsRising = expandIsRising
+        }
+    }
+
+    /// A page motion's bake being recorded (`recordMotion`), until the header installs it (`installMotion`).
+    private var recordingMotion: DropBake?
+
+    /// The header records the page's motion (the pass's `.record` mode): the drops are simulated on the same vertices, in
+    /// order (ProfileScreen/CLAUDE.md, "The gifts' baked motion"). Vertex 0 starts a bake: from the running page bake's
+    /// first state when it re-records the same timeline (a layout), else from the running bake's state at the new begin
+    /// time, else from the live orbit. A later vertex first (a brake: the vertices the cut shares are kept) truncates the
+    /// running bake there. Nothing is recorded while the drops are not live or not shown, and nothing for a motion that
+    /// began before the live orbit's state (a grab ended the drops' bake mid-flight: they stay live until it ends).
+    func recordMotion(vertex index: Int, of timeline: MotionTimeline, inputs: Inputs) {
+        #if DEBUG
+        let debugStart = CACurrentMediaTime()
+        defer {
+            self.debugMotionMilliseconds += (CACurrentMediaTime() - debugStart) * 1000.0
+        }
+        #endif
+        guard index < timeline.vertices.count else {
+            return
+        }
+        let t = timeline.vertices[index].t
+        let target: DropBake
+        if index == 0 {
+            self.recordingMotion = nil
+            let gates = profileGiftOrbitsGates(isEditing: inputs.isHidden, isSearching: false, isSelecting: false, expand: inputs.expand, expandIsRising: self.expandIsRising, suction: inputs.suction, scroll: inputs.scroll)
+            guard self.intro.hasLanded, !self.gifts.isEmpty || !self.orbit.satellites.isEmpty, gates.shown > 0.0 || self.shownFade > 0.0 else {
+                if let dropBake = self.dropBake, !dropBake.isOpen {
+                    self.endMotion(isLeftToFinish: false)
+                }
+                return
+            }
+            let now = CACurrentMediaTime()
+            let begin = self.frontContainer.layer.convertTime(timeline.beginTime, to: nil)
+            let start: DropBake.Start
+            if let running = self.dropBake, !running.isOpen, abs(running.begin - begin) < 1e-6 {
+                start = running.start
+            } else if let running = self.dropBake {
+                let state = running.bake.state(at: begin - running.begin)
+                start = DropBake.Start(orbit: state.orbit, flights: state.flights, orbitTime: state.orbitTime)
+            } else if begin < now - 0.05 {
+                return
+            } else {
+                start = DropBake.Start(orbit: self.orbit.snapshot(), flights: self.flights, orbitTime: self.time)
+            }
+            target = DropBake(bake: ProfileGiftOrbitBake(orbit: start.orbit, flights: start.flights, orbitTime: start.orbitTime, pulse: self.pulse), begin: begin, isOpen: false, start: start, expandIsRising: self.expandIsRising)
+            self.recordingMotion = target
+        } else if let recording = self.recordingMotion {
+            target = recording
+        } else if let running = self.dropBake, !running.isOpen, running.bake.vertices.count >= index {
+            running.bake.truncate(to: index)
+            if let last = running.bake.vertices.last {
+                running.recordedExpand = last.inputs.placement.expand
+                running.recordedExpandIsRising = last.inputs.placement.expandIsRising
+            }
+            target = running
+            self.recordingMotion = running
+        } else {
+            return
+        }
+        if let previous = target.recordedExpand, inputs.expand != previous {
+            target.recordedExpandIsRising = inputs.expand > previous
+        }
+        target.recordedExpand = inputs.expand
+        target.bake.append(t: t, inputs: self.bakeInputs(inputs, expandIsRising: target.recordedExpandIsRising))
+    }
+
+    /// The header installed the motion it recorded (`ProfileHeaderBake.onInstall`, in its transaction): the drops' keyframes
+    /// with it, in place of the running bake's.
+    func installMotion() {
+        #if DEBUG
+        let debugStart = CACurrentMediaTime()
+        defer {
+            self.debugMotionMilliseconds += (CACurrentMediaTime() - debugStart) * 1000.0
+        }
+        #endif
+        guard let dropBake = self.recordingMotion else {
+            return
+        }
+        self.recordingMotion = nil
+        if let running = self.dropBake, running !== dropBake {
+            running.recording?.remove()
+        }
+        self.dropBake = dropBake
+        self.installDropBake(dropBake)
+    }
+
+    /// The header's bake is over (`ProfileHeaderBake.onRemove`) or a finger took the drops: the live orbit takes the bake's
+    /// state now and goes on per tick. Left to finish (the motion ends where its bake does), the keyframes play their last
+    /// frames over models parked at the last vertex; otherwise they come off.
+    func endMotion(isLeftToFinish: Bool) {
+        self.recordingMotion = nil
+        guard let dropBake = self.dropBake, !dropBake.isOpen else {
+            return
+        }
+        let state = dropBake.bake.state(at: CACurrentMediaTime() - dropBake.begin)
+        self.orbit.restore(state.orbit)
+        self.flights = state.flights
+        self.time = state.orbitTime
+        self.dropBake = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if !isLeftToFinish {
+            dropBake.recording?.remove()
+        }
+        for view in self.drops.values where view.isBaked {
+            view.isBaked = false
+        }
+        CATransaction.commit()
+        self.moments = self.orbit.step(dt: 0.0, now: self.time, pulse: self.pulse)
+        self.wakeTicker()
+    }
+
+    /// A tick of a baked page motion: the drops' surfaces with the live beat, their stars, the lights, the containers and
+    /// the depth order, from the bake's sample now. Nothing moves a drop: its position, scale and opacity are keyframes. A
+    /// drop gone to nothing hides (and drops its lens) and comes back with the keyframes.
+    private func tickMotion(_ dropBake: DropBake) {
+        guard let inputs = self.inputs else {
+            return
+        }
+        let now = CACurrentMediaTime()
+        let dt = dropBake.lastTick.map { min(max(0.0, now - $0), 1.0 / 30.0) } ?? 0.0
+        dropBake.lastTick = now
+        let t = now - dropBake.begin
+        self.time = dropBake.start.orbitTime + max(0.0, t)
+        self.flowPhase += dt * 0.9
+        let pulse = self.pulse
+        var lights: [Light] = []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for drop in dropBake.bake.drops(at: t, among: dropBake.keyframes) {
+            guard let view = self.drops[drop.moment.id] else {
+                continue
+            }
+            let isGone = drop.placement.alpha < 0.01 || drop.placement.radius < 0.5
+            if view.isHidden != isGone {
+                view.isHidden = isGone
+            }
+            if isGone {
+                continue
+            }
+            let position = drop.placement.position
+            let beat = profileGiftLiveBeat(pulse: pulse, distanceFromCenter: hypot(position.x - inputs.center.x, position.y - inputs.center.y))
+            self.drawBakedSurface(view, drop: drop, dt: dt, beat: beat)
+            var red: CGFloat = 1.0
+            var green: CGFloat = 1.0
+            var blue: CGFloat = 1.0
+            _ = view.gift.color.getRed(&red, green: &green, blue: &blue, alpha: nil)
+            lights.append(Light(position: position, radius: drop.placement.radius, color: (Float(red), Float(green), Float(blue)), isFront: drop.moment.z > 0.0, alpha: drop.placement.alpha, glow: CGFloat(drop.moment.glow)))
+        }
+        self.arrangeBakedDrops(at: now)
+        self.layoutLights(lights, inputs: inputs)
+        var clubLights: [Float] = []
+        for light in lights where light.alpha > 0.01 && light.radius > 0.5 {
+            clubLights.append(contentsOf: [Float(light.position.x), Float(light.position.y), Float(light.radius * light.alpha), light.color.0, light.color.1, light.color.2, Float(light.glow)])
+        }
+        self.clubLights = clubLights
+        CATransaction.commit()
+    }
+
+    private func bakeInputs(_ inputs: Inputs) -> ProfileGiftBakeInputs {
+        return ProfileGiftBakeInputs(placement: ProfileGiftPlacementInputs(center: inputs.center, suckCenter: inputs.suckCenter, stretch: inputs.stretch, expand: inputs.expand, expandIsRising: self.expandIsRising, gates: self.gates, shownFade: self.shownFade, reduceMotion: UIAccessibility.isReduceMotionEnabled), avatarRadius: inputs.avatarRadius, bounds: inputs.bounds)
+    }
+
+    /// A page motion's vertex: the gates from that vertex's page (the suck-in follows the suction along the motion, the
+    /// scatter the photo), the fade as it is now.
+    private func bakeInputs(_ inputs: Inputs, expandIsRising: Bool) -> ProfileGiftBakeInputs {
+        let gates = profileGiftOrbitsGates(isEditing: inputs.isHidden, isSearching: false, isSelecting: false, expand: inputs.expand, expandIsRising: expandIsRising, suction: inputs.suction, scroll: inputs.scroll)
+        return ProfileGiftBakeInputs(placement: ProfileGiftPlacementInputs(center: inputs.center, suckCenter: inputs.suckCenter, stretch: inputs.stretch, expand: inputs.expand, expandIsRising: expandIsRising, gates: gates, shownFade: self.shownFade, reduceMotion: UIAccessibility.isReduceMotionEnabled), avatarRadius: inputs.avatarRadius, bounds: inputs.bounds)
+    }
+
+    /// Records the bake's drops on its keyframes (position, scale over the drop's surface, opacity) and installs them in place
+    /// of the bake's earlier recording; the containers arranged for now and at each change ahead.
+    private func installDropBake(_ dropBake: DropBake) {
+        let bake = dropBake.bake
+        guard !bake.vertices.isEmpty else {
+            return
+        }
+        let keyframes = bake.keyframeIndices(spacing: ProfileGiftOrbitBake.keyframeSpacing)
+        dropBake.keyframes = keyframes
+        // Each drop's first appearance, for the keyframes before it.
+        var ids: [String] = []
+        var first: [String: ProfileGiftBakeDrop] = [:]
+        for vertex in bake.vertices {
+            for drop in vertex.drops where first[drop.moment.id] == nil {
+                first[drop.moment.id] = drop
+                ids.append(drop.moment.id)
+                if let view = self.drops[drop.moment.id] {
+                    ProfileGiftOrbitsView.keepSurface(of: view, ringIndex: drop.moment.ringIndex)
+                }
+            }
+        }
+        let timeline = MotionTimeline(beginTime: self.frontContainer.layer.convertTime(dropBake.begin, from: nil), vertices: keyframes.map { MotionTimeline.Vertex(t: bake.vertices[$0].t, channels: []) })
+        let recording = MotionRecording(timeline: timeline)
+        var last: [String: (position: CGPoint, scale: CGFloat, alpha: CGFloat)] = [:]
+        for id in ids {
+            if let drop = first[id], let view = self.drops[id] {
+                last[id] = (drop.placement.position, drop.placement.radius / view.surface.radius, 0.0)
+            }
+        }
+        for (index, vertexIndex) in keyframes.enumerated() {
+            let byId = Dictionary(bake.vertices[vertexIndex].drops.map { ($0.moment.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
+            for id in ids {
+                guard let view = self.drops[id] else {
+                    continue
+                }
+                if let drop = byId[id] {
+                    last[id] = (drop.placement.position, drop.placement.radius / view.surface.radius, drop.placement.alpha)
+                }
+                guard let value = last[id] else {
+                    continue
+                }
+                recording.record(view.layer, keyPath: "position", .point(value.position), at: index)
+                recording.record(view.layer, keyPath: "transform", .transform(CATransform3DMakeScale(value.scale, value.scale, 1.0)), at: index)
+                recording.record(view.layer, keyPath: "opacity", .scalar(value.alpha), at: index)
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dropBake.recording?.remove()
+        let now = CACurrentMediaTime()
+        let shown = Dictionary(bake.drops(at: now - dropBake.begin, among: keyframes).map { ($0.moment.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
+        for id in ids {
+            guard let view = self.drops[id], let drop = shown[id] ?? first[id] else {
+                continue
+            }
+            let wasBaked = view.isBaked
+            view.isBaked = true
+            // The open's drops spring in from nothing; a page motion's drop already drawn in stays hidden, with no lens,
+            // until its keyframes bring it back (`tickMotion`).
+            view.isHidden = !dropBake.isOpen && (drop.placement.alpha < 0.01 || drop.placement.radius < 0.5)
+            if !wasBaked || dropBake.isOpen {
+                // The open's surface: drawn once, the time frozen. A page motion's goes on per tick (`tickMotion`).
+                self.drawBakedSurface(view, drop: drop, dt: 0.0, beat: nil)
+            }
+        }
+        recording.install()
+        dropBake.recording = recording
+        self.arrangeBakedDrops(at: now)
+        CATransaction.commit()
+        for change in bake.arrangementChanges() where dropBake.begin + change > now {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (dropBake.begin + change - now), execute: { [weak self, weak dropBake] in
+                guard let self, let dropBake, self.dropBake === dropBake else {
+                    return
+                }
+                self.arrangeBakedDrops(at: CACurrentMediaTime())
+            })
+        }
+    }
+
+    /// The drops' containers and depth order from the bake at `time` (CA time): behind the avatar under the header, in
+    /// front over the page.
+    private func arrangeBakedDrops(at time: Double) {
+        guard let dropBake = self.dropBake else {
+            return
+        }
+        var front: [ProfileGiftDropView] = []
+        var back: [ProfileGiftDropView] = []
+        for drop in dropBake.bake.drops(at: time - dropBake.begin, among: dropBake.keyframes) {
+            guard let view = self.drops[drop.moment.id] else {
+                continue
+            }
+            if drop.placement.isFront {
+                front.append(view)
+            } else {
+                back.append(view)
+            }
+        }
+        self.arrange(back, in: self.backContainer)
+        self.arrange(front, in: self.frontContainer)
+    }
+
+    /// The live orbit takes the bake's state at `time` (CA time) and the bake ends: its keyframes come off and the drops leave
+    /// baked mode. The caller lays the drops out in the same turn (their position, scale and opacity; the surfaces keep
+    /// their size, so nothing is redrawn larger or smaller at the hand-off).
+    private func takeState(of dropBake: DropBake, at time: Double) {
+        let state = dropBake.bake.state(at: time - dropBake.begin)
+        self.orbit.restore(state.orbit)
+        self.flights = state.flights
+        self.time = state.orbitTime
+        self.endDropBake()
+    }
+
+    private func endDropBake() {
+        guard let dropBake = self.dropBake else {
+            return
+        }
+        self.dropBake = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dropBake.recording?.remove()
+        for view in self.drops.values where view.isBaked {
+            view.isBaked = false
+        }
+        CATransaction.commit()
+    }
+
+    /// The drop draws at its ring's surface; a gift back on another ring (rare) has its surface remade once.
+    private static func keepSurface(of view: ProfileGiftDropView, ringIndex: Int) {
+        let surface = profileGiftDropSurface(ringIndex: ringIndex)
+        if view.surface != surface {
+            view.surface = surface
+        }
+    }
+
+    /// A baked drop's surface: its liquid, its stars, the music's beat when `beat` is given (`profileGiftLiveBeat`: glow,
+    /// liquid and the radius's ripple inside the layer).
+    private func drawBakedSurface(_ view: ProfileGiftDropView, drop: ProfileGiftBakeDrop, dt: Double, beat: (glow: Double, liquid: Double, radiusFactor: CGFloat)?) {
+        let m = drop.moment
+        let grow = CGFloat(min(max(m.grow, 0.0), 1.0))
+        let radius = view.surface.radius * (beat?.radiusFactor ?? 1.0)
+        let pull = profileGiftDropSurfacePull(m.pull, radius: drop.placement.radius, renderRadius: view.surface.radius)
+        let globe = self.sparkles[m.id] ?? ProfileGiftSparkles()
+        self.sparkles[m.id] = globe
+        globe.step(dt: dt, center: drop.placement.position, radius: drop.placement.radius, grow: Double(grow), kick: 0.0)
+        view.update(ProfileGiftDropView.Parameters(
+            radius: radius,
+            grow: grow,
+            time: self.time,
+            flow: self.flowPhase,
+            wobble: 1.05 * (1.0 - 0.45 * grow) * CGFloat(beat?.liquid ?? m.liquid),
+            dim: 0.08 * min(max(-m.z / 100.0, 0.0), 1.0),
+            fill: 1.0 + CGFloat(min(max(m.grow, 0.0), 1.2)),
+            glow: profileClubNeonGlow(glow: CGFloat(min(beat?.glow ?? m.glow, 1.4)), night: self.night),
+            pull: pull,
+            squash: m.squash,
+            alpha: drop.placement.alpha,
+            isPlaying: false,
+            stars: globe.packed(radius: radius, time: self.time, grow: Double(grow), beat: m.beat)
+        ))
     }
 
     /// Asks for frames, when the orbits may move at all (on screen, active, not drawn in or scattered).
@@ -431,10 +834,10 @@ final class ProfileGiftOrbitsView {
 
     private var flightsMoving: Bool {
         for flight in self.flights.values {
-            if abs(flight.spread.velocity) > 0.5 || abs(flight.scatter.velocity) > 0.005 || flight.vanish > flight.fading + 0.001 {
+            if abs(flight.spreadVelocity) > 0.5 || abs(flight.scatterVelocity) > 0.005 || flight.vanish > flight.fading + 0.001 {
                 return true
             }
-            if abs(flight.spread.value - flight.spreadTarget) > 0.5 || abs(flight.scatter.value - flight.scatterTarget) > 0.005 {
+            if abs(flight.spread - flight.spreadTarget) > 0.5 || abs(flight.scatter - flight.scatterTarget) > 0.005 {
                 return true
             }
         }
@@ -443,6 +846,10 @@ final class ProfileGiftOrbitsView {
 
     private func tick(_ dt: Double) -> Bool {
         guard self.inputs != nil else {
+            return false
+        }
+        // A baked page motion ticks with the header (`tickMotion`); `endMotion` wakes the live orbit.
+        if let dropBake = self.dropBake, !dropBake.isOpen {
             return false
         }
         let gates = self.gates
@@ -477,13 +884,23 @@ final class ProfileGiftOrbitsView {
     #if DEBUG
     private var debugTickCount = 0
     private var debugLastTick: Double?
+    /// The drops' share of the header's bakes (`TG_PROFILE_BAKE_LOG`): main-thread time in `recordMotion` and
+    /// `installMotion` since the last `debugTakeMotionMilliseconds`.
+    private var debugMotionMilliseconds: Double = 0.0
+
+    func debugTakeMotionMilliseconds() -> Double {
+        defer {
+            self.debugMotionMilliseconds = 0.0
+        }
+        return self.debugMotionMilliseconds
+    }
     #endif
 
 
     // MARK: - Layout
 
     private func layoutDrops(dt: Double) {
-        guard let inputs = self.inputs else {
+        guard let inputs = self.inputs, self.dropBake == nil else {
             return
         }
         CATransaction.begin()
@@ -492,83 +909,30 @@ final class ProfileGiftOrbitsView {
         // The held gifts' drops are kept, ready for their spring (`prepareDrops`).
         var validIds = Set<String>(self.intro.hasLanded ? [] : self.gifts.map(\.id))
         let gates = self.gates
-        let scatterTarget = gates.scatterTarget
         var frontOrder: [ProfileGiftDropView] = []
         var backOrder: [ProfileGiftDropView] = []
         var lights: [Light] = []
         for m in self.moments {
             validIds.insert(m.id)
-            let ring = CGFloat(m.ringIndex)
-            // The pull spreads the drops from the avatar, outer rings further and a little later; the photo throws them past
-            // the screen's edges and back (`GiftsLayer.swift:136-150`).
-            let spreadTarget = max(inputs.stretch, 0.0) * (0.45 + 0.12 * ring)
-            var flight = self.flights[m.id] ?? Flight(spread: (spreadTarget, 0.0), scatter: (scatterTarget, 0.0))
-            if dt > 0.0 {
-                flight.spread = self.spring(flight.spread, to: spreadTarget, duration: 0.34 + 0.04 * ring, bounce: 0.18, dt: dt)
-                if scatterTarget > 0.5 {
-                    flight.scatter = self.spring(flight.scatter, to: scatterTarget, duration: 0.3 + 0.03 * ring, bounce: 0.0, dt: dt)
-                } else {
-                    flight.scatter = self.spring(flight.scatter, to: scatterTarget, duration: 0.6 + 0.07 * ring, bounce: 0.3, dt: dt)
-                }
-            } else if !self.isTicking {
-                // The orbits' clock is still (drawn in, scattered, off screen): the flights stand at their targets.
-                flight.spread = (spreadTarget, 0.0)
-                flight.scatter = (scatterTarget, 0.0)
-            }
-            flight.spreadTarget = spreadTarget
-            flight.scatterTarget = scatterTarget
-
-            let dx = m.position.x - inputs.center.x
-            let dy = m.position.y - inputs.center.y
-            let r = max(hypot(dx, dy), 1.0)
-            let push = flight.spread.value + ProfileGiftOrbitsView.flight * flight.scatter.value
-            var position = CGPoint(x: m.position.x + dx / r * push, y: m.position.y + dy / r * push + inputs.stretch * 0.6)
-            let out = min(max(flight.scatter.value, 0.0), 1.0)
-            // The scroll draws a drop behind the avatar on a spiral, nearer ones first (`GiftsLayer.swift:156-171`).
-            var sucked: CGFloat = 0.0
-            if gates.suck > 0.001 {
-                let rel = CGPoint(x: position.x - inputs.center.x, y: position.y - inputs.center.y)
-                let delay = 0.3 * min(hypot(rel.x, rel.y) / 250.0, 1.0)
-                sucked = min(max((gates.suck - delay) / (1.0 - delay), 0.0), 1.0)
-                let e = sucked * sucked
-                let turn = 1.3 * e * (rel.x < 0.0 ? -1.0 : 1.0)
-                let c = cos(turn)
-                let s = sin(turn)
-                position = CGPoint(x: inputs.suckCenter.x + (rel.x * c - rel.y * s) * (1.0 - e), y: inputs.suckCenter.y + (rel.x * s + rel.y * c) * (1.0 - e))
-            }
-            // Flying off, a drop melts; it comes back no faster than in about 0.17 s (`GiftsLayer.swift:172-185`).
-            let gone = ProfileCurve.smooth(ProfileCurve.ramp(out, 0.25, 0.7))
-            let fading = self.expandIsRising ? max(ProfileCurve.smooth(ProfileCurve.ramp(inputs.expand, 0.02, 0.2)), gone) : gone
-            var vanish = max(fading, flight.vanish - CGFloat(dt) * 6.0)
-            if dt == 0.0 && !self.isTicking {
-                // The orbits' clock is still: the melt stands at its target too.
-                vanish = fading
-            }
-            flight.vanish = vanish
-            flight.fading = fading
-            self.flights[m.id] = flight
-            let alpha = (1.0 - vanish) * (1.0 - ProfileCurve.smooth(ProfileCurve.ramp(sucked, 0.8, 1.0))) * self.shownFade
-            let radius = m.radius * (1.0 - 0.2 * out) * (1.0 - 0.7 * sucked)
+            // Where the drop is drawn: the pull's spread, the photo's scatter, the scroll's suck-in spiral and the melt, the
+            // math the gifts' baked motion runs too (`profileGiftDropPlacement`).
+            let placed = profileGiftDropPlacement(moment: m, flight: self.flights[m.id], inputs: ProfileGiftPlacementInputs(center: inputs.center, suckCenter: inputs.suckCenter, stretch: inputs.stretch, expand: inputs.expand, expandIsRising: self.expandIsRising, gates: gates, shownFade: self.shownFade, reduceMotion: UIAccessibility.isReduceMotionEnabled), dt: dt, isClockRunning: self.isTicking)
+            self.flights[m.id] = placed.flight
+            let position = placed.placement.position
+            let alpha = placed.placement.alpha
+            let radius = placed.placement.radius
             let grow = CGFloat(min(max(m.grow, 0.0), 1.0))
-            // The drop's liquid: its pull on a rubber band of 0.55 radii, the edge's wobble quieter when held, the shade
-            // behind the avatar, the haze thicker when held (`GiftsLayer.swift:200-230`, `Gift.swift:200-207`).
-            let pull = ProfileGiftOrbitsView.rubber(m.pull, limit: max(radius, 1.0) * 0.55)
-            let ringSize = ProfileOrbitRing.all[m.ringIndex].size
-            let maximumSide = (ringSize * 3.3 * 1.75).rounded(.up) * 2.0
-            let reach = m.radius * 2.0 + 48.0 + max(abs(pull.width), abs(pull.height)) * 2.0
-            let side = m.grow > 0.01 ? maximumSide : min(max((reach / 16.0).rounded(.up) * 16.0, 32.0), maximumSide)
             let globe = self.sparkles[m.id] ?? ProfileGiftSparkles()
             self.sparkles[m.id] = globe
             globe.step(dt: dt, center: position, radius: radius, grow: Double(grow), kick: 0.0)
-            let scale = UIScreenScale
-            let snapped = CGPoint(x: (position.x * scale).rounded() / scale, y: (position.y * scale).rounded() / scale)
 
             // A removed gift's drop shrinks out with what it had (8a review I1): the gift is needed only to make a drop.
             let drop: ProfileGiftDropView
             if let current = self.drops[m.id] {
                 drop = current
+                ProfileGiftOrbitsView.keepSurface(of: drop, ringIndex: m.ringIndex)
             } else if let gift = giftsById[m.id] {
-                drop = ProfileGiftDropView(context: self.context, gift: gift)
+                drop = ProfileGiftDropView(context: self.context, gift: gift, surface: profileGiftDropSurface(ringIndex: m.ringIndex))
                 self.drops[m.id] = drop
             } else {
                 continue
@@ -578,10 +942,12 @@ final class ProfileGiftOrbitsView {
                 drop.isHidden = true
                 continue
             }
+            // The drop draws at its surface's size and is shown at its own through the layer's scale (MetalEngine/CLAUDE.md):
+            // its liquid (the pull on a rubber band of 0.55 radii, the edge's wobble quieter when held, the shade behind the
+            // avatar, the haze thicker when held: `GiftsLayer.swift:200-230`, `Gift.swift:200-207`) in the surface's points.
+            let surface = drop.surface
             drop.update(ProfileGiftDropView.Parameters(
-                radius: radius,
-                side: side,
-                frac: CGPoint(x: position.x - snapped.x, y: position.y - snapped.y),
+                radius: surface.radius,
                 grow: grow,
                 time: self.time,
                 flow: self.flowPhase,
@@ -589,13 +955,15 @@ final class ProfileGiftOrbitsView {
                 dim: 0.08 * min(max(-m.z / 100.0, 0.0), 1.0),
                 fill: 1.0 + CGFloat(min(max(m.grow, 0.0), 1.2)),
                 glow: profileClubNeonGlow(glow: CGFloat(min(m.glow, 1.4)), night: self.night),
-                pull: pull,
+                pull: profileGiftDropSurfacePull(m.pull, radius: radius, renderRadius: surface.radius),
                 squash: m.squash,
                 alpha: alpha,
                 isPlaying: m.isPlaying,
-                stars: globe.packed(radius: radius, time: self.time, grow: Double(grow), beat: m.beat)
+                stars: globe.packed(radius: surface.radius, time: self.time, grow: Double(grow), beat: m.beat)
             ))
-            drop.center = snapped
+            let scale = radius / surface.radius
+            drop.center = position
+            drop.layer.transform = CATransform3DMakeScale(scale, scale, 1.0)
             drop.isHidden = false
             var red: CGFloat = 1.0
             var green: CGFloat = 1.0
@@ -603,10 +971,10 @@ final class ProfileGiftOrbitsView {
             _ = drop.gift.color.getRed(&red, green: &green, blue: &blue, alpha: nil)
             lights.append(Light(position: position, radius: radius, color: (Float(red), Float(green), Float(blue)), isFront: m.z > 0.0, alpha: alpha, glow: CGFloat(m.glow)))
             // Behind the avatar: under the header; in front: over the page (F §2.8).
-            if m.z < 0.0 {
-                backOrder.append(drop)
-            } else {
+            if placed.placement.isFront {
                 frontOrder.append(drop)
+            } else {
+                backOrder.append(drop)
             }
         }
         // The moments come sorted by depth: each container keeps that order, touched only when it changed (a layer put
@@ -709,23 +1077,6 @@ final class ProfileGiftOrbitsView {
         }
     }
 
-    /// The rubber band the liquid's pull is held on (`Jelly.rubber`): nearly level at first, never past `limit`.
-    private static func rubber(_ v: CGSize, limit: CGFloat) -> CGSize {
-        let length = hypot(v.width, v.height)
-        guard length > 0.01 else {
-            return .zero
-        }
-        let k = limit * tanh(length / limit) / length
-        return CGSize(width: v.width * k, height: v.height * k)
-    }
-
-    /// The prototype's `Spring1D` (`GiftsSupport.swift:46-70`), on Display's closed-form spring.
-    private func spring(_ state: (value: CGFloat, velocity: CGFloat), to target: CGFloat, duration: CGFloat, bounce: CGFloat, dt: Double) -> (value: CGFloat, velocity: CGFloat) {
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        let result = NavigationTransitionSpring(duration: duration, bounce: reduceMotion ? 0.0 : bounce).advance(value: state.value, velocity: state.velocity, target: target, time: CGFloat(dt))
-        return (result.value, result.velocity)
-    }
-
     // MARK: - The finger (F §4.3)
 
     /// A drop is under the point, and the drops take touches now.
@@ -741,6 +1092,10 @@ final class ProfileGiftOrbitsView {
     }
 
     func beginTouch(at point: CGPoint) {
+        if let dropBake = self.dropBake, !dropBake.isOpen {
+            self.endMotion(isLeftToFinish: false)
+            self.layoutDrops(dt: 0.0)
+        }
         self.isTouching = true
         self.touchStart = point
         self.handle(self.orbit.drag(translation: .zero, from: point, now: self.time))
@@ -799,16 +1154,27 @@ final class ProfileGiftOrbitsView {
             return []
         }
         var result: [(frame: CGRect, element: GiftElement)] = []
+        var baked: [String: ProfileGiftDropPlacement] = [:]
+        if let dropBake = self.dropBake {
+            for drop in dropBake.bake.drops(at: CACurrentMediaTime() - dropBake.begin, among: dropBake.keyframes) {
+                baked[drop.moment.id] = drop.placement
+            }
+        }
         for gift in self.gifts {
-            guard let drop = self.drops[gift.id], !drop.isHidden, drop.alpha > 0.01, let superview = drop.superview else {
+            guard let drop = self.drops[gift.id], !drop.isHidden, let superview = drop.superview else {
+                continue
+            }
+            let placement = baked[gift.id]
+            if (placement?.alpha ?? drop.alpha) <= 0.01 {
                 continue
             }
             let element = self.elements[gift.id] ?? GiftElement(accessibilityContainer: self.frontContainer)
             self.elements[gift.id] = element
             element.accessibilityLabel = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
             element.accessibilityTraits = .button
-            let radius = drop.dropRadius
-            let frame = superview.convert(CGRect(x: drop.center.x - radius, y: drop.center.y - radius, width: radius * 2.0, height: radius * 2.0), to: self.frontContainer)
+            let radius = placement?.radius ?? drop.dropRadius
+            let center = placement?.position ?? drop.center
+            let frame = superview.convert(CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2.0, height: radius * 2.0), to: self.frontContainer)
             element.accessibilityFrameInContainerSpace = frame
             let id = gift.id
             element.activate = { [weak self] in

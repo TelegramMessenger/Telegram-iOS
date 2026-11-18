@@ -129,4 +129,31 @@ final class ProfileHeaderBakeTests: XCTestCase {
         bake.bake(self.timeline([20, 30]))
         XCTAssertNil(other.layer.animation(forKey: MotionFollowerSet.key(for: "opacity")), "a key the new pass does not write is not left playing")
     }
+
+    /// The gifts' drops are recorded with the header into their own recording, installed with each of its installs and
+    /// ended with it (the gifts' baked motion, 2026-11-18).
+    func testEveryInstallAndRemovalIsReported() {
+        var installs = 0
+        var removals: [Bool] = []
+        let bake = ProfileHeaderBake(pass: { _, _ in })
+        bake.onInstall = { _ in installs += 1 }
+        bake.onRemove = { isLeftToFinish in removals.append(isLeftToFinish) }
+        let timeline = MotionTimeline(beginTime: 0, vertices: [.init(t: 0, channels: [0, 0]), .init(t: 0.1, channels: [10, 0])])
+        bake.bake(timeline)
+        bake.rebake()
+        XCTAssertEqual(installs, 2)
+        // A halt in place removes the bake.
+        bake.end(at: ProfileMotionState(offset: 10, expand: 0))
+        XCTAssertEqual(removals, [false])
+        // A motion that ends where its bake ends leaves the bake to finish: over for the host too, whose own recording
+        // finishes with it (the gifts' drops, 2026-11-18).
+        bake.bake(timeline)
+        bake.settle(at: ProfileMotionState(offset: 10, expand: 0))
+        XCTAssertEqual(installs, 3)
+        XCTAssertEqual(removals, [false, true])
+        // Ending elsewhere than the bake ends removes it.
+        bake.bake(timeline)
+        bake.settle(at: ProfileMotionState(offset: 4, expand: 0))
+        XCTAssertEqual(removals, [false, true, false])
+    }
 }

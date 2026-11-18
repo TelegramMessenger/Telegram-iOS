@@ -314,4 +314,80 @@ final class ProfileOrbitTests: XCTestCase {
         ticker.invalidate()
         XCTAssertFalse(motion.isRunning)
     }
+
+    // MARK: - The state as a value (the gifts' baked motion, 2026-11-18)
+
+    /// A bake steps a copy of the orbit ahead and hands its state back: a restored orbit steps exactly as the one its state
+    /// was taken from.
+    func test_aRestoredOrbitStepsAsTheOneItWasTakenFrom() {
+        let ids = ["a", "b", "c", "d", "e"]
+        let original = ProfileOrbit(ids: ids)
+        original.center = self.center
+        for _ in 0 ..< 30 {
+            _ = original.step(dt: 1.0 / 120.0, now: 0.0, pulse: .silence)
+        }
+        original.setIds(ids + ["f"])
+        for _ in 0 ..< 10 {
+            _ = original.step(dt: 1.0 / 120.0, now: 0.0, pulse: .silence)
+        }
+        let copy = ProfileOrbit(ids: ["x"])
+        copy.restore(original.snapshot())
+        for k in 0 ..< 240 {
+            let now = Double(k) / 120.0
+            XCTAssertEqual(copy.step(dt: 1.0 / 120.0, now: now, pulse: .silence), original.step(dt: 1.0 / 120.0, now: now, pulse: .silence), "step \(k)")
+        }
+    }
+
+    func test_aSnapshotIsAValue() {
+        let orbit = ProfileOrbit(ids: ["a", "b"])
+        let state = orbit.snapshot()
+        _ = orbit.step(dt: 1.0 / 60.0, now: 0.0, pulse: .silence)
+        XCTAssertNotEqual(orbit.snapshot(), state)
+        orbit.restore(state)
+        XCTAssertEqual(orbit.snapshot(), state)
+    }
+
+    /// A drop landing after a mouse tap (the centered hold) is part of the state: restored, the copy lands as it does.
+    func test_aLandingDropIsInTheSnapshot() {
+        let orbit = ProfileOrbit(ids: ["a", "b", "c"], keepsHeldGiftCentered: true)
+        orbit.center = CGPoint(x: 200.0, y: 136.0)
+        orbit.avatarRadius = 60.0
+        orbit.bounds = CGRect(x: 0.0, y: 0.0, width: 402.0, height: 320.0)
+        var moments: [ProfileOrbitMoment] = []
+        for i in 0 ..< 60 {
+            moments = orbit.step(dt: 1.0 / 60.0, now: Double(i) / 60.0, pulse: .silence)
+        }
+        guard let target = moments.first(where: { $0.z > 0.0 }) else {
+            return XCTFail("a drop on the near half")
+        }
+        _ = orbit.drag(translation: .zero, from: target.position, now: 1.0)
+        _ = orbit.step(dt: 1.0 / 60.0, now: 1.0, pulse: .silence)
+        _ = orbit.release(translation: .zero, velocity: .zero, now: 1.05)
+        let copy = ProfileOrbit(ids: [])
+        copy.restore(orbit.snapshot())
+        for i in 0 ..< 30 {
+            let now = 1.1 + Double(i) / 60.0
+            XCTAssertEqual(copy.step(dt: 1.0 / 60.0, now: now, pulse: .silence), orbit.step(dt: 1.0 / 60.0, now: now, pulse: .silence))
+        }
+    }
+
+    /// The bake's orbit takes the music's groove and none of its beats: the beats stay live on the drops' surface.
+    func test_withoutBeatsKeepsTheGrooveAndDropsTheBeats() {
+        let pulse = ProfileOrbitPulse(on: 1.0, beat: 0.8, bass: 0.6, energy: 0.7, recent: [.init(since: 0.1, accent: 1.0)])
+        XCTAssertEqual(pulse.withoutBeats, ProfileOrbitPulse(on: 1.0, beat: 0.0, bass: 0.0, energy: 0.7, recent: []))
+    }
+
+    func test_liveBeatOfSilenceChangesNothing() {
+        let beat = profileGiftLiveBeat(pulse: .silence, distanceFromCenter: 120.0)
+        XCTAssertEqual(beat.glow, 0.0)
+        XCTAssertEqual(beat.liquid, 1.0)
+        XCTAssertEqual(beat.radiusFactor, 1.0)
+    }
+
+    func test_liveBeatPulsesWithTheMusic() {
+        let beat = profileGiftLiveBeat(pulse: ProfileOrbitPulse(on: 1.0, beat: 1.0, bass: 1.0, energy: 1.0, recent: [.init(since: 0.3, accent: 1.0)]), distanceFromCenter: 130.0)
+        XCTAssertEqual(beat.glow, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(beat.liquid, 1.4, accuracy: 1e-9)
+        XCTAssertNotEqual(beat.radiusFactor, 1.0)
+    }
 }

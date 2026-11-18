@@ -240,6 +240,29 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         return f.liveOffset(now: localNow())
     }
 
+    /// Content springing back onto its min edge on its own (a bounce after a fling, a release past the edge), no finger
+    /// holding it: moving, and presented above the edge. Today's profile screen hands a touch on such a pane to its own
+    /// scroll view, as it did with a `UIScrollView` pane decelerating above its top (`PeerInfoScreen.hitTest`).
+    public var isSpringingBackOntoMinEdge: Bool {
+        guard isMoving, let min = core.edges.min else { return false }
+        return presentedOffset < min
+    }
+
+    /// A drag that begins downward (the content would move down, toward and past its min edge), mostly vertical, with the
+    /// content at or above its min edge does not begin, so an ancestor scroll view's pan takes it (default false). For a
+    /// host inside such a scroll view: today's profile screen, whose pinned tab at its top hands a drag down to the page
+    /// and unpins in one gesture (UIKit's nested scroll views never hand a drag over).
+    public var yieldsDownwardDragsAtMinEdge = false
+
+    /// The rule `yieldsDownwardDragsAtMinEdge` applies, at the pan's begin: `translation` in any fixed space (positive y:
+    /// down), the content's `presentedOffset`.
+    static func yieldsDragPastMinEdge(translation: CGPoint, presentedOffset: CGFloat, minEdge: CGFloat?) -> Bool {
+        guard let minEdge, translation.y > 0.0, translation.y >= abs(translation.x) else {
+            return false
+        }
+        return presentedOffset <= minEdge + 0.5
+    }
+
     /// Lets the pan begin over a `UIControl` that is tracking the touch (default false: the control keeps it). Set
     /// by a host whose controls scroll with a drag, as a `UIScrollView` with `canCancelContentTouches` lets them: the
     /// pan's `cancelsTouchesInView` then cancels the control's touch when the drag begins.
@@ -1886,6 +1909,9 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
         guard gestureRecognizer === pan, let view = pan.view else { return true }
         // First: the two-touch deferral below returns early, and the chat always has its selection pan here.
         if let panShouldBegin, !panShouldBegin(pan) {
+            return false
+        }
+        if yieldsDownwardDragsAtMinEdge, PhysicsScrollEngine.yieldsDragPastMinEdge(translation: pan.translation(in: nil), presentedOffset: presentedOffset, minEdge: core.edges.min) {
             return false
         }
         if let recognizers = view.gestureRecognizers {

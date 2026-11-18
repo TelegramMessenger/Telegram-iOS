@@ -110,6 +110,35 @@ final class ProfileSuctionShapeTests: XCTestCase {
         XCTAssertTrue(met.black.contains(CGPoint(x: 201.0, y: notch.maxY + 10.0)))
     }
 
+    /// Without a cutout the stand-in pill is just above the screen's top (`profileIslandRect`): nothing black shows on
+    /// the screen until the neck, which then reaches up to the screen's edge (the user, 2026-11-18: the pill drawn at the
+    /// top showed as a line, as if there were a notch; without the black there was no suck-in at all).
+    func test_aStandInPillNeverPeeksFromTheTop() {
+        guard let pill = profileIslandRect(cutout: nil, statusBarHeight: 24.0, reachesScreenTop: true, bandMinX: 0.0, bandWidth: self.size.width) else {
+            return XCTFail("No stand-in")
+        }
+        func paths(_ suction: CGFloat) -> (paths: ProfileSuctionPaths, center: CGPoint, radius: CGFloat) {
+            let center = CGPoint(x: self.restCenter.x + (pill.midX - self.restCenter.x) * suction, y: self.restCenter.y + (pill.midY - self.restCenter.y) * suction)
+            let radius = self.restRadius * pow(max(0.0, 1.0 - suction), 0.85)
+            return (profileSuctionPaths(size: self.size, island: pill, avatarCenter: center, avatarRadius: radius, avatarCornerRadius: radius, neck: profileSuctionNeck(suction: suction), screenScale: 3.0), center, radius)
+        }
+        for suction in [0.0, 0.1, 0.2, 0.29] as [CGFloat] {
+            let black = paths(suction).paths.black
+            var shown = 0
+            // Off the avatar's centre line (x 201): apart, the neck is a zero-width outline on it, which fills nothing
+            // (`test_apartTheNeckHasNoArea`) but whose points may count as inside.
+            for x in stride(from: 0.5 as CGFloat, through: self.size.width, by: 1.0) {
+                for y in stride(from: 0.25 as CGFloat, through: 60.0, by: 1.0) where black.contains(CGPoint(x: x, y: y)) {
+                    shown += 1
+                }
+            }
+            XCTAssertEqual(shown, 0, "black on the screen at \(suction)")
+        }
+        let joined = paths(0.5)
+        XCTAssertTrue(joined.paths.black.contains(CGPoint(x: pill.midX, y: 0.25)), "the neck reaches the screen's edge")
+        XCTAssertTrue(joined.paths.black.contains(CGPoint(x: pill.midX, y: (joined.center.y - joined.radius) / 2.0)), "the neck spans the gap")
+    }
+
     /// One contour cannot part in two: a neck before the shapes join pinched to a point and drew a hairline from the
     /// island to the avatar on K2. It stays collapsed until the shader's shapes join (suction 0.299 on K2's island),
     /// then starts where the shader's does, its foot already 31 pt out (the final review: the table had been measured on
@@ -208,8 +237,8 @@ final class ProfileSuctionShapeTests: XCTestCase {
     /// the other way round from the capsule and, filled non-zero, cut a light wedge out of it (the final review; on the
     /// stand-in pill a 7 × 6 pt wedge). Every point of the capsule outside the avatar stays black.
     func test_insideTheIslandTheNeckNeverCutsTheBlack() {
-        // K2's island, and the stand-in pill of a screen without a cutout (`profileIslandRect`: 126 pt wide, the status
-        // bar's height, at the top), with an avatar drawn in from 92 pt down.
+        // K2's island, and a wide short one (the stand-in pill's size, `profileIslandRect`: 126 pt wide, the status bar's
+        // height; a notch is wide and short too) at the top, with an avatar drawn in from 92 pt down.
         let pill = CGRect(x: 124.5, y: 0.0, width: 126.0, height: 20.0)
         let cases: [(island: CGRect, rest: CGPoint)] = [(self.island, self.restCenter), (pill, CGPoint(x: pill.midX, y: 92.0))]
         for (island, rest) in cases {

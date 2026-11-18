@@ -1221,8 +1221,8 @@ public final class ChatExternalWallpaper {
     public let backgroundNode: ASDisplayNode
     /// The look the chat shows (its theme, the wallpaper's, its bubbles' corners); the chat waits for the first one.
     public let look: Signal<ChatLook, NoError>
-    /// A portal of the whole wallpaper, drawn at the portal's own position (a profile's chat tab shows it in its area
-    /// below the tab strip, as the chat's own wallpaper was).
+    /// A portal of the whole wallpaper, drawn at the wallpaper's own position on the screen (a profile's chat tab shows the
+    /// part of the profile's wallpaper under its area below the tab strip).
     public let makeContentPortal: () -> PortalView?
 
     public init(backgroundNode: ASDisplayNode, look: Signal<ChatLook, NoError>, makeContentPortal: @escaping () -> PortalView?) {

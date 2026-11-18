@@ -118,4 +118,19 @@ final class ProfileBackdropTests: XCTestCase {
         XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: true, onChatTab: true, swipeFraction: 0.6, swipeNeighbourIsChat: true), 1.0, accuracy: 0.0001)
         XCTAssertEqual(profileChatWallpaperReveal(tabsPinned: false, onChatTab: true, swipeFraction: 0.5, swipeNeighbourIsChat: false), 0.0, accuracy: 0.0001)
     }
+
+    /// A capsule that appears with a look switch keeps the glass it adapted to the old backdrop until the bar adapts it
+    /// again, once it settles (0.6 s): Search, appearing as the tabs pin on a chat tab, came in tinted over the cover and
+    /// snapped to the light glass over the revealed wallpaper (the user, 2026-11-18). The glass adapts at every step of a
+    /// switch to the colour (Edit over the cover) and of one that reveals or hides the wallpaper behind the bar.
+    func test_theGlassAdaptsAtEveryStepWhereTheBackdropChangesUnderTheBar() {
+        // To the colour: Edit appears over the cover as the tabs unpin.
+        XCTAssertTrue(profileLookSwitchReadaptsGlass(pageIsPlain: false, revealFrom: 0.0, revealTo: 0.0))
+        // The pin on a chat tab: Search appears as the wallpaper is revealed behind the bar.
+        XCTAssertTrue(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 0.0, revealTo: 1.0))
+        // A pinned tab change from a chat tab to a plain tab: the wallpaper gives way to the page.
+        XCTAssertTrue(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 1.0, revealTo: 0.0))
+        // To the plain page otherwise: re-adapting as Edit left flashed the back button light for two frames (K2).
+        XCTAssertFalse(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 0.0, revealTo: 0.0))
+    }
 }

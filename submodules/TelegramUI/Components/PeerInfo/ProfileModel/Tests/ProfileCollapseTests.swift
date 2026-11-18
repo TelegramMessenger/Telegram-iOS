@@ -247,14 +247,14 @@ final class ProfileCollapseTests: XCTestCase {
     }
 
     func test_collapse_bandCentred_Duo() {
-        // Folded portrait: the band is 0 … 318, the island a status-bar pill in it.
+        // Folded portrait: the band is 0 … 318, the island a status-bar pill above it, just off the screen.
         let island = profileIslandRect(cutout: nil, statusBarHeight: 47.0, reachesScreenTop: true, bandMinX: 0.0, bandWidth: 318.0)
         let rest = profileCollapse(input(scroll: 0.0, island: island, bandWidth: 318.0))
         XCTAssertEqual(rest.avatarCenter, CGPoint(x: 159.0, y: 136.0))
         XCTAssertEqual(rest.nameCenter.x, 159.0)
         let collapsed = profileCollapse(input(scroll: 166.0, island: island, bandWidth: 318.0))
         XCTAssertEqual(collapsed.statusCenter.x, 159.0, accuracy: 0.001)
-        XCTAssertEqual(profileCollapse(input(scroll: 135.0, island: island, bandWidth: 318.0)).avatarCenter, CGPoint(x: 159.0, y: 23.5))
+        XCTAssertEqual(profileCollapse(input(scroll: 135.0, island: island, bandWidth: 318.0)).avatarCenter, CGPoint(x: 159.0, y: -23.5))
     }
 
     func test_suctionArea_coversTheWholePath_fixedAndPixelAligned() {
@@ -283,8 +283,11 @@ final class ProfileCollapseTests: XCTestCase {
         XCTAssertEqual(profileIslandRect(cutout: ProfileCollapseTests.island, statusBarHeight: 54.0, reachesScreenTop: true, bandMinX: 0.0, bandWidth: 402.0), ProfileCollapseTests.island)
     }
 
-    func test_island_noCutout_statusBarPillInTheBand() {
-        XCTAssertEqual(profileIslandRect(cutout: nil, statusBarHeight: 20.0, reachesScreenTop: true, bandMinX: 0.0, bandWidth: 375.0), CGRect(x: 124.5, y: 0.0, width: 126.0, height: 20.0))
+    /// Without a cutout (iPad, iPhone Duo, a home-button iPhone) the avatar is drawn into a stand-in pill just above the
+    /// screen's top: the suck-in runs as usual, and the pill never shows (the user, 2026-11-18: at the top of the screen
+    /// it showed as a line, as if there were a notch).
+    func test_island_noCutout_aPillJustAboveTheScreen() {
+        XCTAssertEqual(profileIslandRect(cutout: nil, statusBarHeight: 20.0, reachesScreenTop: true, bandMinX: 0.0, bandWidth: 375.0), CGRect(x: 124.5, y: -20.0, width: 126.0, height: 20.0))
     }
 
     func test_island_noStatusBar_none() {

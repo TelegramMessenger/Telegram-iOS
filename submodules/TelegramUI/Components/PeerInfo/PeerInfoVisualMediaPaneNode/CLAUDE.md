@@ -65,7 +65,13 @@ profile chains them like the Media tab.
 - **Selection under the chain**: the list pane's selection delegate no longer toggles the engine's driving pan
   (`drivingPanGestureRecognizer`, the page's while chained: a UIKit cancel would release the page with its velocity);
   the selection's `updateIsScrollEnabled(false)` turns the grid's wish off, which ends the page's drag at rest.
-- **Today's screen's moving-content redirect** (`PeerInfoScreen.hitTest`, a decelerating `UIScrollView` ancestor
-  overscrolled at its top) finds no scroll view inside the grid now: the touch goes to the grid, whose engine catches its
-  own motion. On K2 (2026-11-16, killswitch forced) a pinned Files tab scrolls and a touch landing on the gliding list
-  stops it and opens nothing; the list background's rounded top rides the first row through the bounce at the top.
+- **Unpinning in today's screen** (`PeerInfoScreen`, a `UIScrollView` page with these tabs inside it): a drag down that
+  begins with the pinned tab at its top is the page's, so the tabs come back down in one gesture
+  (`PeerInfoPaneNode.setYieldsDownwardDragsAtTop`, the engine's `yieldsDownwardDragsAtMinEdge`: the tab's pan does not
+  begin and the page's takes the drag); a touch while the tab springs back onto its top goes to the page too
+  (`PeerInfoScreen.hitTest`, `isSpringingBackOntoTop`). Nested scroll views never hand a drag over, and the screen's
+  redirect looked only for a `UIScrollView`, which these grids do not have: a pinned Media tab could not be unpinned
+  at all, and one with a couple of photos (nothing to bounce) not even by a second touch (the user's reports,
+  2026-11-18). A touch on a list gliding inside its range stays with the grid, whose engine catches its own motion: on
+  K2 (2026-11-16, killswitch forced) a pinned Files tab scrolls and a touch landing on the gliding list stops it and
+  opens nothing; the list background's rounded top rides the first row through the bounce at the top.

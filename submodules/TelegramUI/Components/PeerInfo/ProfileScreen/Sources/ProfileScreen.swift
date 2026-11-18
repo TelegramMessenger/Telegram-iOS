@@ -823,10 +823,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
     /// The bar's glass to `glass` by hand, its tint and its glyphs a step every frame: UIKit's animated glass change shows
     /// the new tint at its start, so the capsules flashed light on the look switch (measured on K2, 2026-11-13).
-    /// `readaptsGlass`: the glass adapts again to the page at every step, for a switch back to the colour, where Edit appears
-    /// as the tabs unpin: the bar's own re-adaptation waits until a capsule's appearance settles (0.6 s), so Edit showed
-    /// light over the cover until then. Not on the way to the plain page: re-adapting there as Edit leaves flashed the back
-    /// button light for two frames (both measured on K2).
+    /// `readaptsGlass`: the glass adapts again to the page at every step (`profileLookSwitchReadaptsGlass`), for a switch
+    /// back to the colour, where Edit appears as the tabs unpin, and for one that reveals or hides the chat tabs' wallpaper
+    /// behind the bar, where Search appears as the tabs pin on a chat tab: the bar's own re-adaptation waits until a
+    /// capsule's appearance settles (0.6 s), so Edit showed light over the cover, and Search tinted over the wallpaper, until
+    /// then. Not on the way to the plain page otherwise: re-adapting there as Edit leaves flashed the back button light for
+    /// two frames (measured on K2).
     func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
         // Under the bot's profile page the hidden profile's look switches are recorded, not shown: the bar is the page's.
         if self.widgetPage != nil {
@@ -1053,7 +1055,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             opening = .expansion
         }
         // Only the expansion's loan replaces a running push's intro; nothing restarts one (the final review's M4).
-        guard self.orbitIntro.start(opening, springStart: timing.springStart, isDisappearing: self.isDisappearing) else {
+        guard self.orbitIntro.start(opening, springStart: timing.springStart, handOff: timing.handOff, isDisappearing: self.isDisappearing) else {
             return
         }
         self.orbitIntroOpen += 1
@@ -1105,7 +1107,10 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.refreshPersonalChannelsIfNeeded()
-        self.landOrbitIntro()
+        // The chat-title expansion's intro waits for the page's return (`ProfileOrbitIntro.landsOnReturn`).
+        if !(self.orbitIntro.landsOnReturn && self.pageView?.isLentToExpansion == true) {
+            self.landOrbitIntro()
+        }
         DispatchQueue.main.async { [weak self] in
             self?.didAppear = true
         }

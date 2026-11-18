@@ -45,7 +45,7 @@ final class ProfileOrbitIntroTests: XCTestCase {
         var intro = ProfileOrbitIntro()
         XCTAssertEqual(intro.phase, .held)
         intro.springStart = 5.0
-        XCTAssertEqual(intro.phase, .baked(springStart: 5.0))
+        XCTAssertEqual(intro.phase, .baked(springStart: 5.0, handOff: 0.0))
         intro.land()
         XCTAssertEqual(intro.phase, .live)
         intro.springStart = 9.0
@@ -85,40 +85,83 @@ final class ProfileOrbitIntroTests: XCTestCase {
     /// in the same turn); a second appearance before landing (a cancelled swipe back) keeps the running intro.
     func test_onlyTheExpansionsLoanReplacesAPushsIntro() {
         var intro = ProfileOrbitIntro()
-        XCTAssertTrue(intro.start(.push, springStart: 1.0, isDisappearing: false))
-        XCTAssertFalse(intro.start(.push, springStart: 2.0, isDisappearing: false))
+        XCTAssertTrue(intro.start(.push, springStart: 1.0, handOff: 0.0, isDisappearing: false))
+        XCTAssertFalse(intro.start(.push, springStart: 2.0, handOff: 0.0, isDisappearing: false))
         XCTAssertEqual(intro.springStart, 1.0)
-        XCTAssertTrue(intro.start(.expansion, springStart: 1.2, isDisappearing: false))
+        XCTAssertTrue(intro.start(.expansion, springStart: 1.2, handOff: 0.0, isDisappearing: false))
         XCTAssertEqual(intro.springStart, 1.2)
-        XCTAssertFalse(intro.start(.expansion, springStart: 3.0, isDisappearing: false))
-        XCTAssertFalse(intro.start(.push, springStart: 3.0, isDisappearing: false))
+        XCTAssertFalse(intro.start(.expansion, springStart: 3.0, handOff: 0.0, isDisappearing: false))
+        XCTAssertFalse(intro.start(.push, springStart: 3.0, handOff: 0.0, isDisappearing: false))
         XCTAssertEqual(intro.springStart, 1.2)
     }
 
     /// An expansion's close lends the page too: nothing starts while the profile disappears, nor after it landed.
     func test_noIntroStartsWhileTheProfileDisappearsOrAfterItLanded() {
         var intro = ProfileOrbitIntro()
-        XCTAssertTrue(intro.start(.push, springStart: 1.0, isDisappearing: false))
-        XCTAssertFalse(intro.start(.expansion, springStart: 2.0, isDisappearing: true))
+        XCTAssertTrue(intro.start(.push, springStart: 1.0, handOff: 0.0, isDisappearing: false))
+        XCTAssertFalse(intro.start(.expansion, springStart: 2.0, handOff: 0.0, isDisappearing: true))
         XCTAssertEqual(intro.springStart, 1.0)
         intro.land()
-        XCTAssertFalse(intro.start(.expansion, springStart: 4.0, isDisappearing: false))
+        XCTAssertFalse(intro.start(.expansion, springStart: 4.0, handOff: 0.0, isDisappearing: false))
         XCTAssertEqual(intro.phase, .live)
     }
 
     /// The deferred M3: the hand-off's timer waits while a swipe back holds the push; viewDidAppear lands it then.
     func test_theTimerWaitsWhileTheProfileDisappears() {
         var intro = ProfileOrbitIntro()
-        XCTAssertTrue(intro.start(.push, springStart: 1.0, isDisappearing: false))
+        XCTAssertTrue(intro.start(.push, springStart: 1.0, handOff: 0.0, isDisappearing: false))
         XCTAssertFalse(intro.landOnTimer(isDisappearing: true))
-        XCTAssertEqual(intro.phase, .baked(springStart: 1.0))
+        XCTAssertEqual(intro.phase, .baked(springStart: 1.0, handOff: 0.0))
         XCTAssertTrue(intro.landOnTimer(isDisappearing: false))
         XCTAssertEqual(intro.phase, .live)
+    }
+
+    /// The chat-title expansion's intro lands at the page's return, after the return's layout, never on its timer: the
+    /// timer fired about 0.1 s before the return, whose layout then held the live orbit ~100 ms on K2 (the drops froze,
+    /// then jumped), while the bake on the render server would have gone on through it (2026-11-18).
+    func test_anExpansionsIntroWaitsForThePagesReturn() {
+        var intro = ProfileOrbitIntro()
+        XCTAssertTrue(intro.start(.expansion, springStart: 1.0, handOff: 1.7, isDisappearing: false))
+        XCTAssertFalse(intro.landOnTimer(isDisappearing: false))
+        XCTAssertEqual(intro.phase, .baked(springStart: 1.0, handOff: 1.7))
+        XCTAssertTrue(intro.landsOnReturn)
+        intro.land()
+        XCTAssertEqual(intro.phase, .live)
+    }
+
+    /// A push's intro lands on its timer; only the expansion's waits for a return.
+    func test_aPushsIntroLandsOnItsTimer() {
+        var intro = ProfileOrbitIntro()
+        XCTAssertTrue(intro.start(.push, springStart: 1.0, handOff: 1.4, isDisappearing: false))
+        XCTAssertFalse(intro.landsOnReturn)
+        XCTAssertTrue(intro.landOnTimer(isDisappearing: false))
+        XCTAssertEqual(intro.phase, .live)
+    }
+
+    /// The expansion's loan replaces the push's intro started in the same turn: then it waits for the return too.
+    func test_anExpansionReplacingAPushWaitsForThePagesReturn() {
+        var intro = ProfileOrbitIntro()
+        XCTAssertTrue(intro.start(.push, springStart: 1.0, handOff: 1.4, isDisappearing: false))
+        XCTAssertTrue(intro.start(.expansion, springStart: 1.1, handOff: 1.8, isDisappearing: false))
+        XCTAssertTrue(intro.landsOnReturn)
+        XCTAssertFalse(intro.landOnTimer(isDisappearing: false))
     }
 
     /// The deferred M2: the live orbit's frames reach the screen a frame after they are computed, the render server's
     /// keyframes it replaces had no such delay; the hand-off hands it the spring a frame ahead.
     func test_theHandOffHandsTheSpringAFrameAhead() {
         XCTAssertEqual(profileGiftHandOffSpringTime(now: 10.4, origin: 10.0, frameInterval: 1.0 / 120.0), 0.4 + 1.0 / 120.0, accuracy: 1e-9)
+    }
+
+    /// The open's bake runs the drops' motion to the expected hand-off and past it (the gifts' baked motion, 2026-11-18).
+    func test_theBakedPhaseCarriesTheHandOff() {
+        var intro = ProfileOrbitIntro()
+        XCTAssertTrue(intro.start(.push, springStart: 10.0, handOff: 10.39, isDisappearing: false))
+        XCTAssertEqual(intro.phase, .baked(springStart: 10.0, handOff: 10.39))
+    }
+
+    /// Half a second past the expected hand-off, so a hand-off the main thread delays finds the drops still moving.
+    func test_theOpensBakeRunsHalfASecondPastTheHandOff() {
+        XCTAssertEqual(profileGiftOpenBakeEnd(handOff: 10.39), 10.89, accuracy: 1e-9)
     }
 }

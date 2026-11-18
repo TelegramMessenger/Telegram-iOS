@@ -13,6 +13,7 @@ swift_library(
     ],
     deps = [
         "//submodules/Display",
+        "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
     ],
     visibility = [
         "//visibility:public",
@@ -28,6 +29,7 @@ swift_library(
     deps = [
         ":ProfileMotion",
         "//submodules/Display",
+        "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
         "//submodules/TelegramUI/Components/CoreList",
     ],
 )
