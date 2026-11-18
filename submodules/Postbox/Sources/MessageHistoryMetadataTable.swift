@@ -505,16 +505,20 @@ final class MessageHistoryMetadataTable: Table {
         }
     }
     
-    func removeAllTotalUnreadStates() {
+    @discardableResult
+    func removeAllTotalUnreadStates() -> [PeerGroupId: ChatListTotalUnreadState] {
         var groupIds: [PeerGroupId] = []
         self.valueBox.range(self.table, start: self.totalUnreadCountLowerBound(), end: self.totalUnreadCountUpperBound(), keys: { key in
             let groupId = key.getInt32(1)
             groupIds.append(PeerGroupId(rawValue: groupId))
             return true
         }, limit: 0)
+        var previous: [PeerGroupId: ChatListTotalUnreadState] = [:]
         for groupId in groupIds {
+            previous[groupId] = self.getTotalUnreadState(groupId: groupId)
             self.setTotalUnreadState(groupId: groupId, state: ChatListTotalUnreadState(absoluteCounters: [:], filteredCounters: [:]))
         }
+        return previous
     }
     
     func getTotalUnreadState(groupId: PeerGroupId) -> ChatListTotalUnreadState {
