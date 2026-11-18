@@ -478,7 +478,7 @@ Local callAny(JSCCx* cx, const Local& function, const Local& thisArg, std::span<
     JSValueRef exception = nullptr;
     if (JSValueIsObject(ctx, self)) {
         JSValueRef result = JSObjectCallAsFunction(ctx, jsc::object(f), jsc::object(self), argv.size(), argv.data(), &exception);
-        cx->checkAfterEntry();
+        cx->checkIfDue();
         if (cx->isStopped()) {
             cx->raise(exception ? exception : cx->interruptedError());
         }
@@ -489,7 +489,7 @@ Local callAny(JSCCx* cx, const Local& function, const Local& thisArg, std::span<
     cx->check(exception);
     const JSValueRef arguments[3] = {f, self, list};
     JSValueRef result = JSObjectCallAsFunction(ctx, cx->realm(JSCCx::Realm::CallWithThis), nullptr, 3, arguments, &exception);
-    cx->checkAfterEntry();
+    cx->checkIfDue();
     if (cx->isStopped()) {
         cx->raise(exception ? exception : cx->interruptedError());
     }
@@ -779,8 +779,9 @@ Local JSCCx::takeException() {
 }
 
 ExceptionKind JSCCx::exceptionKind(const Local&) {
-    // Once stopped nothing can catch anything (JSC terminates the script at its next check); before, every exception
-    // is a script's. The engine's own out-of-memory error is no stop here: the account's refusal latches Memory first.
+    // Once stopped the host catches nothing (every binding and entry is refused, so whatever reaches the host is the
+    // stop's); before, every exception is a script's. The engine's own out-of-memory error is no stop here: the
+    // account's refusal latches Memory first.
     return m_stopped ? ExceptionKind::Uncatchable : ExceptionKind::Ordinary;
 }
 
@@ -803,11 +804,9 @@ PromiseState JSCCx::promiseState(const Local& value) {
 
 Local JSCCx::promiseResult(const Local&) { return this->undefined(); }
 
-void JSCCx::markPromiseHandled(const Local& promise) {
-    // A reaction marks it handled; the rejection is passed to a reaction that drops it, so the derived promise
-    // fulfills. Through the realm, so nothing a widget changed on Promise runs inside the host's algorithm.
-    const Local drop = this->newFunction([](Cx* cx, const Local&, std::span<const Local>, int) { return cx->undefined(); }, "", 1, 0);
-    this->callRealm(Realm::MarkHandled, {jsc::raw(promise), jsc::raw(drop)});
+void JSCCx::markPromiseHandled(const Local&) {
+    // Nothing tracks rejections on JSC (its public API has no tracker: Tests/JSC/Expectations.md), so nothing reads
+    // whether a promise is handled.
 }
 
 Local JSCCx::evaluate(std::string_view source, const char* filename, ScriptKind kind) {

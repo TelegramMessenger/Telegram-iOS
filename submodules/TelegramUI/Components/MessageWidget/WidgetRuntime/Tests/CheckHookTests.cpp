@@ -38,7 +38,7 @@ int pollsToStopARunaway() {
 
 } // namespace
 
-WR_TEST(testTheCheckRunsOncePerEnginePoll) {
+WR_QUICKJS_ONLY(testTheCheckRunsOncePerEnginePoll) {
     // 201 with QuickJS's interrupt handler in the runtime (measured before the move, 2026-11-17): the 200 ms slice ends
     // at the first check past it.
     CHECK_EQ(pollsToStopARunaway(), 201);

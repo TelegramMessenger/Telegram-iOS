@@ -243,8 +243,8 @@ typedef NS_ENUM(NSInteger, WREngine) {
 
 @interface WRSession : NSObject
 
-/// Whether a session made with WREngineJSC runs JSC: a build with it (`--define=wr_engine_jsc=1`) on a system whose
-/// JavaScriptCore has the private functions the backend calls. The client's iOS floor is the caller's (D16).
+/// Whether a session made with WREngineJSC runs JSC: a build with it (`--define=wr_engine_jsc=1`); a debug build also
+/// needs the private function its tests call (JSCPrivate.h). The client's iOS floor is the caller's (D16).
 @property (class, nonatomic, readonly) BOOL jscAvailable;
 /// Tests only: the engine of sessions made with the initializers that take none (QuickJS).
 @property (class, nonatomic) WREngine defaultEngineForTesting;

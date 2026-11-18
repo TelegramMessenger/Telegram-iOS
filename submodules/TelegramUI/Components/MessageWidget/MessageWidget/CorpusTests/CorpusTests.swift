@@ -6,7 +6,9 @@ import XCTest
 final class CorpusTests: MessageWidgetTestCase {
     static let folders = ["bot-demos", "common", "compat", "defaults", "generated", "gestures", "htmlbubbles-ported", "interactive", "out-of-profile", "resize", "safe-area", "showcase"]
     /// Deliberate misbehaviour, by widget-sandbox's own README (htmlbubbles-ported, "Status"): the Hang button runs
-    /// `for (;;) {}` (the tap grid presses it) and the Buggy button throws on purpose.
+    /// `for (;;) {}` (the tap grid presses it) and the Buggy button throws on purpose. JSC never stops a runaway that
+    /// calls no binding (WidgetRuntime/Tests/JSC/Expectations.md): there the grid skips the file, whose press would hold
+    /// its pool thread for good.
     static let runaways: Set<String> = ["htmlbubbles-ported/11-live-scripts/15-pixel-bare.html"]
     /// Past widget-sandbox v0.6.0's heavy-box limit once the tap grid has pressed them, as any renderer counting by
     /// paint-policy.ts would stop them (upstream's own corpus runs press no grid): the palette's saved chips each carry a
@@ -128,7 +130,8 @@ final class CorpusTests: MessageWidgetTestCase {
         var stopped: Set<String> = []
         var paintStopped: Set<String> = []
         var demotedByTheBoot: [String] = []
-        for file in self.files() {
+        let onJSC = MessageWidgetEngine.appEngine == .jsc
+        for file in self.files() where !(onJSC && CorpusTests.runaways.contains(file.path)) {
             let (instance, view) = self.booted(file.source)
             // Demotion exempts the boot's own steps for their first two slices of CPU: no honest widget's boot reaches it.
             // Read once the boot is over: a boot past its task's slice finishes on wakes, and a wake's snapshot is where
@@ -174,7 +177,7 @@ final class CorpusTests: MessageWidgetTestCase {
         for row in rows {
             print(String(format: "%-64@ step %7.1f ms   js %6.1f ms/s   throttled in the taps %llu, after %llu   %@", row.path as NSString, row.step, row.jsPerSecond, row.tapThrottled, row.throttled, row.reports.joined(separator: " | ") as NSString))
         }
-        XCTAssertEqual(stopped, CorpusTests.runaways)
+        XCTAssertEqual(stopped, onJSC ? [] : CorpusTests.runaways)
         XCTAssertEqual(paintStopped, CorpusTests.pastThePaintLimitOnceTapped)
         XCTAssertEqual(demotedByTheBoot, [], "demoted by their boot")
         for row in rows where !CorpusTests.runaways.contains(row.path) && !CorpusTests.attackDemos.contains(row.path) {
@@ -211,7 +214,8 @@ final class CorpusTests: MessageWidgetTestCase {
         CADisplayLink(target: self, selector: #selector(CorpusTests.noFrame(_:))).invalidate()
         var boots: [(path: String, critical: Double, visible: Double)] = []
         var taps: [(path: String, critical: Double, visible: Double)] = []
-        for file in self.files() {
+        let onJSC = MessageWidgetEngine.appEngine == .jsc
+        for file in self.files() where !(onJSC && CorpusTests.runaways.contains(file.path)) {
             let instance = self.make(file.source, scale: 3.0)
             let start = CACurrentMediaTime()
             let size = instance.layout(width: 360.0)

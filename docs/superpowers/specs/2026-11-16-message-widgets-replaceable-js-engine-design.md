@@ -60,6 +60,10 @@ mini-DOM bound to both engines on the iOS 27 simulator, JIT off), and the cost e
   - promise rejection tracking needs a second private function, `JSGlobalContextSetUnhandledRejectionCallback` (the
     user, answering the review round), §7.
   Further private functions are allowed where M0 shows they are needed (D9).
+  **Amended 2026-11-18 (the user): public API only.** The backend no longer calls either function. The CPU stop is
+  cooperative (the runtime's check at binding calls, native jobs and entry returns), a runaway that calls no binding is
+  never stopped and holds its pool thread for good, and rejections are not tracked on JSC. §7 below describes the
+  design as it was; the runtime record's "The JSC backend" and `Tests/JSC/Expectations.md` describe what runs.
 - **D8 Done** when:
   1. QuickJS runs behind the layer with its behaviour unchanged; tests may be adjusted where they reach QuickJS
      directly (the user: "OK to adjust"), never what they establish about the widget (§10, M1);
@@ -239,7 +243,8 @@ other JS values are kept alive.
 **The stop contract, engine-neutral.** The runtime latches a stop (`StopReason`). From then on no script entry is made,
 no host request is honoured, nothing more is published, and the context is discarded, as today.
 - QuickJS: as today (fork changes 8-10): nothing is catchable once the stop is latched.
-- JSC: a host callback can only throw a catchable exception. When the runtime latches a stop inside one, the backend
+- JSC (superseded 2026-11-18, D7's amendment: there is no time limit to re-arm; a stop refuses every binding and
+  entry, and the script ends when it returns): a host callback can only throw a catchable exception. When the runtime latches a stop inside one, the backend
   throws, re-arms the time limit to fire at once so that JSC terminates at its next check (termination is
   uncatchable), and refuses every later entry. A script's `catch` may run briefly, but nothing it does has an effect.
   Tests assert that per engine.

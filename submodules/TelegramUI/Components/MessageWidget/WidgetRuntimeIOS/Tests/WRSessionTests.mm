@@ -898,7 +898,7 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
     }
 }
 
-/// Rejection tracking (the JSC matrix's smoke set): a rejection nothing handles is reported once, after its task.
+/// Rejection tracking: a rejection nothing handles is reported once, after its task (QuickJS; JSC tracks none).
 - (void)testAnUnhandledRejectionIsReported {
     WRRecordingDelegate* delegate = [WRRecordingDelegate new];
     WRSession* session = [self sessionWith:delegate];
@@ -979,6 +979,16 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
 /// JSC's heap has no cap (spec D15): an endless allocation would grow until the process ran out of memory.
 - (void)testMemoryStopIsFatal {
     XCTSkip(@"JSC's JS heap is not capped (spec D15)");
+}
+
+/// JSC never stops a runaway that calls no binding (WidgetRuntime/Tests/JSC/Expectations.md): the boot would never end.
+- (void)testHangingBootShowsTheParsedMarkupFrozen {
+    XCTSkip(@"JSC never stops a loop that calls no binding");
+}
+
+/// JSC's public API has no rejection tracker (Tests/JSC/Expectations.md): nothing is reported.
+- (void)testAnUnhandledRejectionIsReported {
+    XCTSkip(@"JSC tracks no rejection");
 }
 
 @end

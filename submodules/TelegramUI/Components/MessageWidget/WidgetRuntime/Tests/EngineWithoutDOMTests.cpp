@@ -22,7 +22,7 @@ wr::Local script(wr::Cx* cx, const char* source) {
 
 } // namespace
 
-WR_TEST(scriptsTimersAndStopsWithoutTheDOM) {
+WR_QUICKJS_ONLY(scriptsTimersAndStopsWithoutTheDOM) {
     wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
     wr_test::ScopedFakeClock clock(1.0);
     wr_test::TestHost host;

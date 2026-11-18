@@ -35,10 +35,12 @@ constexpr size_t kBindingStackReserve = 256 * 1024;
 
 /// A binding's body: counted as a native frame, every C++ exception mapped to the JS one JSC gets through `exception`
 /// (and `failed` returned). The native-exit work (scripts the body inserted) runs before the result goes back to JS.
-/// Once a stop latched, nothing runs: the binding is refused with the stop's error ("no effect after the stop", spec
-/// §7), until JSC's next check terminates the script.
+/// Every binding call is one of the places the runtime's check runs (JSCCx::checkIfDue). Once a stop latched, nothing
+/// runs: the binding is refused with the stop's error ("no effect after the stop", spec §7), which script can catch
+/// but which every later binding answers too, until the script returns to host code.
 template <class R, class F>
 R glue(JSCCx* cx, JSValueRef* exception, R failed, F&& body) noexcept {
+    cx->checkIfDue();
     if (cx->isStopped()) {
         *exception = cx->interruptedError();
         return failed;

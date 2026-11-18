@@ -303,7 +303,7 @@ WR_TEST(testImportMapsAreSkippedWithADiagnostic) {
     CHECK(hasDiagnostic(env, "script-skipped", "import maps"));
 }
 
-WR_TEST(testAHangingInsertedScriptStopsTheRuntime) {
+WR_QUICKJS_ONLY(testAHangingInsertedScriptStopsTheRuntime) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr_test::stopAfter(env.runtime());
@@ -474,7 +474,7 @@ WR_TEST(testLoadFiresAfterAnExternalScriptThrows) {
 
 // A stop unwinding through "execute the script element" puts currentScript back (read natively: no script runs after a
 // stop).
-WR_TEST(testAStopInsideAScriptRestoresCurrentScript) {
+WR_QUICKJS_ONLY(testAStopInsideAScriptRestoresCurrentScript) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr_test::stopAfter(env.runtime());

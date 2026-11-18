@@ -152,7 +152,7 @@ WR_TEST(testComposedPathDuringAndAfterDispatch) {
     CHECK_JS_EQ(env, "log.join()", "inner,body");
 }
 
-WR_TEST(testBudgetStopEndsDispatch) {
+WR_QUICKJS_ONLY(testBudgetStopEndsDispatch) {
     wr_test::ScopedProductSlices slices;
     wr_test::TestHost host;
     {

@@ -84,7 +84,12 @@ WR_TEST(diagnosticsCopyOnlyWhatTheyKeep) {
         CHECK_EQ(env.eval("Promise.reject('a'.repeat(4 << 20)); 'rejected'"), std::string("rejected"));
         env.drain();
         CHECK(env.runtime().stopReason() == wr::StopReason::None);
-        CHECK(env.host().diagnostics.size() == 1 && env.host().diagnostics[0].second == "Uncaught (in promise) " + kept);
+        // JSC tracks no rejection, so it reports none (Tests/JSC/Expectations.md).
+        if (env.ctx()->kind() == wr::EngineKind::QuickJS) {
+            CHECK(env.host().diagnostics.size() == 1 && env.host().diagnostics[0].second == "Uncaught (in promise) " + kept);
+        } else {
+            CHECK(env.host().diagnostics.empty());
+        }
     }
     {
         // The default report: no host extension.

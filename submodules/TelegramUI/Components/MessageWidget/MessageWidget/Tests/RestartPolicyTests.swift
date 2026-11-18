@@ -7,6 +7,12 @@ class RestartPolicyTests: MessageWidgetTestCase {
     /// Loops forever in a task when its stored `loop` is "1", so its CPU slice stops it; runs quietly otherwise.
     private let source = "<!doctype html><p>x</p><script>if (localStorage.getItem('loop') === '1') setTimeout(() => { for (;;) {} }, 0)</script>"
 
+    override func setUp() {
+        super.setUp()
+        // The loop calls no binding: JSC would never stop it.
+        self.runsOnQuickJS()
+    }
+
     private func makeRegistry(_ policy: MessageWidgetRestartPolicy) -> MessageWidgetRegistry {
         let pool = self.pool!, turn = self.turn!
         return MessageWidgetRegistry(factory: { source, theme, label, max, locale, storage, _, _, startsStopped in

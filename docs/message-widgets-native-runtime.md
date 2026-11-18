@@ -175,26 +175,40 @@ widget where JSC cannot run fails to start: `MessageWidgetEngine`; the rules are
 ### The JSC backend
 
 - **What it is.** `Sources/Engine/JSC/` (Bazel `WidgetRuntimeJSC`): JavaScriptCore's C API, the value-API glue
-  (`ctx->glue() == Glue::ValueAPI`: the generated bindings through `Cx`), and the private functions that have no
-  public equivalent, declared in `JSCPrivate.h`, weak-imported and called directly: the time limit, unhandled
-  rejections, and in debug builds only a synchronous collection for tests (spec D7, D9). With any missing,
-  `jscAvailable()` is false and making a JSC context throws: the widget fails to start (no fallback to QuickJS but the
-  server's or Debug Settings'). JSC's built-ins win (D5: its Date, Math.random, Intl), with WebAssembly removed (the sandbox leaves it
+  (`ctx->glue() == Glue::ValueAPI`: the generated bindings through `Cx`). **Public API only** in what ships (the
+  user, 2026-11-18): the one private function, declared in `JSCPrivate.h`, weak-imported and called directly, is a
+  synchronous collection for tests, in debug builds only (spec D9). JSC's execution time limit and its unhandled
+  rejection callback are private and not used, so a stop cannot interrupt script and nothing tracks rejections (below).
+  In a debug build without the collection `jscAvailable()` is false and making a JSC context throws: the widget fails to
+  start (no fallback to QuickJS but the server's or Debug Settings'). JSC's built-ins win (D5: its Date, Math.random, Intl), with WebAssembly removed (the sandbox leaves it
   out). Each widget is a context group of its own; a payload's edges are a Map in a private field of its object
   (`JSCRealm.cpp`'s `EdgesStamp`; a WeakMap of Maps cost a collection quadratic in nesting depth); a native's arguments
   are stack `Local`s that JSC's conservative stack scan keeps (D14); the DOM's bytes reach its collector as
   public no-copy ArrayBuffers over address space nothing touches, one for each 256 KiB the account allocates (one per
   allocation made 40,000 style writes pass a slice), which JSC counts as allocated
-  (`JSCMemoryAccount::reportExternalBytes`, D15). Stops ride JSC's execution time limit, checked every 5 ms of the thread's CPU and
-  again as each outermost entry returns (its limit restarts per entry), on the thread that runs it; after a stop the
-  host's own realm calls get that period, so the host still builds. JSC drains microtasks as each outermost API call
+  (`JSCMemoryAccount::reportExternalBytes`, D15). **Stops are cooperative**: the runtime's check runs where script
+  reaches the backend, at a binding call, a native job and an entry's return, at most every 5 ms of the thread's CPU
+  (`JSCCx::checkIfDue`). A stop refuses every binding and entry from then on: script can catch a refused binding's
+  error, but nothing it does has an effect, and it ends when it returns. **A runaway that calls no binding**
+  (`for (;;) {}`, a `try`/`catch` loop around a refused binding, an endless microtask chain, a catastrophic regular
+  expression) **is never stopped**: it holds its pool thread for good, and the widget never shows its stop (its queue
+  never drains; main's waits are capped, so the app goes on, with one pool thread fewer). Since it never stops, the
+  restart policy never counts it: its bubble scrolled away and back boots it again on the other thread, so **one such
+  message can hold both pool threads**, and every widget in the app stays frozen until the app is relaunched. The user
+  accepted the hazard (2026-11-18). The server's `ios_widgets_engine` = `quickjs` keeps it from recurring, but cannot
+  free threads already held: widgets made after the flip queue behind them until a relaunch. Tests of a pure
+  runaway run on QuickJS (`WR_QUICKJS_ONLY`, `MessageWidgetTestCase.runsOnQuickJS`, the scans' JSC skip lists).
+  **No rejection tracking**: `unhandledrejection`, `rejectionhandled` and their reports never happen on JSC, and
+  `markPromiseHandled` does nothing. JSC drains microtasks as each outermost API call
   returns: a promise the host resolves with no script on the stack is resolved at the checkpoint.
 - **The switch** (D11). `--define=wr_engine_jsc=1`, which Make.py sets for every configuration, the release ones CI
   uploads included: JSC ships, as the default engine (the user, 2026-11-17), which the server's key can override
   (`build-system/Make/JSCImportCheck.py`'s `SWITCH_CONFIGURATIONS`; macOS host builds always have it).
-  `JSCImportCheck.py`, after every `Make.py build`, fails a build whose .ipa imports a private function strongly, a
-  release build that imports the debug-only one (`JSSynchronousGarbageCollectForDebugging`, compiled out under
-  NDEBUG), and a build without the switch that imports anything from JavaScriptCore.
+  `JSCImportCheck.py`, after every `Make.py build`, fails a release build whose .ipa imports anything from
+  JavaScriptCore that the SDK's JavaScriptCore headers do not declare (App Store review rejects non-public API, as
+  with ICU), a debug build that imports any private function but the debug-only one
+  (`JSSynchronousGarbageCollectForDebugging`, compiled out under NDEBUG) or imports that one strongly, and a build
+  without the switch that imports anything from JavaScriptCore.
 - **Differences from QuickJS**, each with its cause: `Tests/JSC/Expectations.md` (D10). The shared suite runs on JSC
   (`:WidgetRuntimeJSCSuiteTests`, `WR_TEST_ENGINE=jsc`; cases that test QuickJS itself are `WR_QUICKJS_ONLY`), as do
   the generated glue's tests (`:WidgetRuntimeJSCBindingTests`), WPT (`:WidgetRuntimeJSCWPTTests` against

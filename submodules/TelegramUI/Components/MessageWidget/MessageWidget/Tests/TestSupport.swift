@@ -158,7 +158,17 @@ class MessageWidgetTestCase: XCTestCase {
         }
     }
 
-    /// A script statement spinning `ms` milliseconds on `performance.now()`.
+    /// Until the test ends, widgets made in the app run QuickJS. For a test whose widget runs away without calling a
+    /// binding (`for (;;) {}`, a builtin in a loop): JSC never stops one (WidgetRuntime/Tests/JSC/Expectations.md), so
+    /// on the app's default engine its task would hold a pool thread, and the test, for good.
+    func runsOnQuickJS() {
+        MessageWidgetEngine.debugOverride = .quickJS
+        self.addTeardownBlock {
+            MessageWidgetEngine.debugOverride = .server
+        }
+    }
+
+    /// A script statement spinning `ms` milliseconds on `performance.now()` (a binding: every engine stops it at its slice).
     static func spin(_ ms: Int) -> String {
         return "{ const t0 = performance.now(); while (performance.now() - t0 < \(ms)) {} }"
     }

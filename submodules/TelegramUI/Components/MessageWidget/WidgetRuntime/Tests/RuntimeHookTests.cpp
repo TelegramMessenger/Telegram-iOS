@@ -212,7 +212,7 @@ WR_TEST(testTheDocumentComesFromDOMState) {
     CHECK_JS(env, "new DocumentFragment().ownerDocument === document");
 }
 
-WR_TEST(testTheCpuLimitStopsScriptsForGood) {
+WR_QUICKJS_ONLY(testTheCpuLimitStopsScriptsForGood) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     wr::Runtime& runtime = env.runtime();
@@ -226,7 +226,7 @@ WR_TEST(testTheCpuLimitStopsScriptsForGood) {
     CHECK(runtime.stopReason() == wr::StopReason::Cpu);
 }
 
-WR_TEST(testTryCatchCannotSwallowTheStop) {
+WR_QUICKJS_ONLY(testTryCatchCannotSwallowTheStop) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     wr::Runtime& runtime = env.runtime();
@@ -236,7 +236,7 @@ WR_TEST(testTryCatchCannotSwallowTheStop) {
     CHECK(env.ctx()->isUndefined(global(env.ctx(), "after")));
 }
 
-WR_TEST(testCallFunctionHasThreeOutcomes) {
+WR_QUICKJS_ONLY(testCallFunctionHasThreeOutcomes) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     wr::Cx* ctx = env.ctx();
@@ -291,7 +291,7 @@ WR_TEST(testCallInterfaceFollowsWebIDL) {
     CHECK(env.runtime().stopReason() == wr::StopReason::None);
 }
 
-WR_TEST(testTheCleanupHookRunsWhenTheOutermostScriptReturns) {
+WR_QUICKJS_ONLY(testTheCleanupHookRunsWhenTheOutermostScriptReturns) {
     wr_test::TestHost host;
     wr_test::DOMEnv env(host);
     wr::Cx* ctx = env.ctx();
@@ -509,7 +509,7 @@ WR_QUICKJS_ONLY(testDisposalEndsAtTheStop) {
     }
 }
 
-WR_TEST(testACpuStopIsNotCaught) {
+WR_QUICKJS_ONLY(testACpuStopIsNotCaught) {
     // The slice's interrupt cannot be caught: with memory to spare it is QuickJS's uncatchable error; with none (the
     // squeeze) it is bare null, which only the latch's stop makes uncatchable (quickjs-ng change 10). Before that change
     // the squeezed loop caught every poll.
@@ -548,7 +548,7 @@ WR_QUICKJS_ONLY(testNativeOutOfMemoryCannotBeCaught) {
     CHECK(env.ctx()->isUndefined(global(env.ctx(), "caught")));
 }
 
-WR_TEST(testAStopThatAPromiseSwallowedStillAborts) {
+WR_QUICKJS_ONLY(testAStopThatAPromiseSwallowedStillAborts) {
     // A Promise executor that the CPU slice stops: the stop propagates (quickjs-ng change 8), so nothing after the
     // constructor runs. stackTraceLimit 0: otherwise the backtrace's allocation re-arms the poll and stops it by
     // accident.

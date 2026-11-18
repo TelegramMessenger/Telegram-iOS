@@ -36,6 +36,7 @@ class LimitsTests: MessageWidgetTestCase {
     /// and so has every other task, whatever the quota leaves (widget-sandbox v0.6.0); a runaway is stopped past it, in
     /// upstream's words.
     func testTheBootAndOtherTasksHaveSlicesOfTheirOwn() throws {
+        self.runsOnQuickJS()
         let boot = self.make("<!doctype html><p>x</p><script>for (;;) {}</script>")
         _ = boot.layout(width: 360.0)
         XCTAssertEqual(boot.deadReason, LimitsTests.scriptStop)
@@ -100,6 +101,7 @@ class LimitsTests: MessageWidgetTestCase {
     /// A guard on the parse's extent: the widget's scripts are outside it, so a runaway after a heavy parse is stopped at
     /// its own slice.
     func testARunawayAfterAHeavyParseIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         let instance = self.make(LimitsTests.heavyMarkup.replacingOccurrences(of: "</body>", with: "<script>for (;;) {}</script></body>"))
         _ = instance.layout(width: 360.0)
         defer { instance.destroy() }
@@ -138,7 +140,8 @@ class LimitsTests: MessageWidgetTestCase {
     }
 
     /// Boots `loop` as a script and requires it stopped at its slice, frozen with upstream's reason. A loop of host calls
-    /// or costly builtins is checked at QuickJS's interrupt, which reads the CPU clock.
+    /// or costly builtins is checked at QuickJS's interrupt, which reads the CPU clock; on JSC a loop of host calls is
+    /// checked at each call, and one of builtins alone never (its tests run on QuickJS).
     private func assertLoopIsStopped(_ loop: String, file: StaticString = #filePath, line: UInt = #line) {
         let (instance, _, _) = self.measuredBoot("<p>markup</p><script>" + loop + "</script>")
         XCTAssertEqual(instance.deadReason, LimitsTests.scriptStop, file: file, line: line)
@@ -161,11 +164,13 @@ class LimitsTests: MessageWidgetTestCase {
     }
 
     func testRepeatLoopIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         // 1 MB strings: 4 MB ones meet the 8 MiB heap first (widget-sandbox v0.3.0), a stop of another kind.
         self.assertLoopIsStopped("var x; for (;;) x = 'a'.repeat(1 << 20);")
     }
 
     func testStringifyLoopIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         self.assertLoopIsStopped("var a = []; for (var i = 0; i < 200000; i++) a.push(i); var x; for (;;) x = JSON.stringify(a);")
     }
 

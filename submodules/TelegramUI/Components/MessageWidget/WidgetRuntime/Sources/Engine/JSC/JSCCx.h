@@ -258,7 +258,6 @@ public:
         AttachEdges,
         PinDate,
         ToNumber,
-        MarkHandled,
         Count
     };
     JSObjectRef realm(Realm which) const { return const_cast<JSObjectRef>(reinterpret_cast<const OpaqueJSValue*>(jsc::ref(m_realm[size_t(which)].bits()))); }
@@ -281,17 +280,19 @@ public:
     void holdFor(JSObjectRef holder, JSValueRef value);
     /// Whether a stop latched: every entry and every binding call is refused from then on.
     bool isStopped() const { return m_stopped; }
-    /// An error for a refused entry or binding (the stop's): uncatchable, as every exception once stopped is.
+    /// An error for a refused entry or binding (the stop's): uncatchable to the host, as every exception once stopped
+    /// is; script that gets it from a binding can catch it (JSC cannot terminate script).
     JSValueRef interruptedError();
     /// A RangeError for a binding refused at the end of the native stack (JSCGlue.h).
     JSValueRef stackOverflowError();
     /// Binding calls JSC is in (JSCGlue.h): 0 when no script is on the stack, where a native job waits for the runtime's
     /// checkpoint rather than running inside JSC's next drain.
     int& glueDepth() { return m_glueDepth; }
-    /// After an entry returns to host code: the runtime's check, when kCheckSeconds of the thread's CPU passed since the
-    /// last. JSC's time limit restarts with every outermost entry, so a step of many short ones (a frame's callbacks)
-    /// would never reach it.
-    void checkAfterEntry() noexcept;
+    /// The runtime's check (EngineHooks::check), when 5 ms of the thread's CPU passed since the last: as script calls a
+    /// binding (JSCGlue.h) or a native job, and as an entry returns to host code. JSC's public API cannot interrupt
+    /// script, so these are the only places a check runs: script that calls no binding and does not return is never
+    /// checked (Tests/JSC/Expectations.md).
+    void checkIfDue() noexcept;
     /// A native job that failed inside JSC's drain: reported at the runtime's checkpoint (runOneJob).
     void noteJobFailure(JSValueRef exception) { m_failedJobs.push_back(Value(this->local(exception))); }
     /// The indexed exotic class's callbacks (JSCExotic.cpp).
@@ -301,8 +302,6 @@ public:
 
 private:
     JSCCx(Runtime& runtime, const EngineOptions& options, EngineHooks& hooks);
-    /// JSC's execution time limit callback: the runtime's check, every kCheckSeconds of the thread's CPU.
-    static bool shouldTerminate(JSContextRef ctx, void* context);
     /// An entry's result: once stopped, the stop's uncatchable error whatever JSC answered.
     Local entryResult(JSValueRef result, JSValueRef exception);
     void refuseIfStopped();
@@ -354,10 +353,11 @@ private:
     std::unique_ptr<Materializer> m_materializer;
     bool m_stopped = false;
     int m_glueDepth = 0;
-    /// The last check's reading of its thread's CPU, and that thread: a reading taken on another thread (the pool runs
-    /// a widget's tasks on either of its threads) says nothing about this one's.
-    double m_lastCheckCpuMs = 0;
+    /// checkIfDue's pacing: the uptime it last read the thread's CPU at, and the last check's CPU reading and thread.
+    uint64_t m_lastProbeNs = 0;
+    uint64_t m_lastCheckCpuNs = 0;
     pthread_t m_lastCheckThread = nullptr;
+    bool m_checkedOnce = false;
     /// A seeded Math.random's state (setRandomSeed): QuickJS's xorshift64*.
     uint64_t m_randomState = 1;
     std::deque<HostJob> m_hostJobs;

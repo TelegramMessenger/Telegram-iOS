@@ -66,8 +66,8 @@ public enum MessageWidgetEngine {
         return MessageWidgetEngine.locked { MessageWidgetEngine.generationValue }
     }
 
-    /// Whether JSC can run here: compiled in, with its private functions (`WRSession.jscAvailable`): every iOS from 15.0
-    /// has them (the user, 2026-11-17). Informative only (Debug Settings' row): the engine does not depend on it.
+    /// Whether JSC can run here (`WRSession.jscAvailable`): compiled in, which every build Make.py makes is, on every iOS
+    /// from 15.0. Informative only (Debug Settings' row): the engine does not depend on it.
     public static var jscAvailable: Bool {
         return MessageWidgetEngine.locked { MessageWidgetEngine.currentlyAvailable }
     }
