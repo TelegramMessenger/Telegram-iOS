@@ -2278,9 +2278,25 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
     }
 }
 
-/// The text with `UndoOverlayContent.gramIconPlaceholder` drawn as the Gram icon, in the blue the inline Gram emoji has.
+/// The Gram icon for a toast's text: the gem in the blue the inline Gram emoji has, with its highlight filled white.
+/// The one-layer icons have a hole for the highlight, which shows the toast's dark background through.
+private func undoOverlayGramIcon() -> UIImage? {
+    guard let gem = generateTintedImage(image: UIImage(bundleImageName: "Wallet/TransactionGram"), color: UIColor(rgb: 0x30a1f5)), let highlight = generateTintedImage(image: UIImage(bundleImageName: "Wallet/TransactionGramHighlight"), color: .white) else {
+        return nil
+    }
+    return generateImage(CGSize(width: 14.0, height: 14.0), rotatedContext: { size, context in
+        let bounds = CGRect(origin: .zero, size: size)
+        context.clear(bounds)
+        UIGraphicsPushContext(context)
+        gem.draw(in: bounds)
+        highlight.draw(in: bounds)
+        UIGraphicsPopContext()
+    })
+}
+
+/// The text with `UndoOverlayContent.gramIconPlaceholder` drawn as the Gram icon.
 private func undoOverlayTextWithGramIcon(_ text: NSAttributedString) -> NSAttributedString {
-    guard let range = text.string.range(of: UndoOverlayContent.gramIconPlaceholder), let icon = generateTintedImage(image: UIImage(bundleImageName: "Ads/TonMedium"), color: UIColor(rgb: 0x30a1f5)) else {
+    guard let range = text.string.range(of: UndoOverlayContent.gramIconPlaceholder), let icon = undoOverlayGramIcon() else {
         return text
     }
     let result = NSMutableAttributedString(attributedString: text)
