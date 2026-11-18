@@ -1962,7 +1962,8 @@ Each: the rule; why; where enforced; what pins it.
     look like a deletion; a concurrent write wins; an answer can predate a deletion or an edit that landed while it was
     in flight. A live location's refetch (`_internal_refreshLiveLocationMessages`: another person's live location a
     chat shows, not updated for 5 minutes, so that a stop or a deletion missed in a gap ends it) confirms its stored
-    messages as the history fill does, in private chats, basic groups and channels alike. The reset
+    messages as the history fill does, in private chats, basic groups and channels alike (a channel's refreshed posts
+    stamped with the answer's pts). The reset
     may delete above the top
     because it moves pts to the reply pts, which precedes its dialogs answer, so whatever is newer than the answer is
     delivered again; the chat-list fill moves no pts, so it may not, and the hole it leaves lets the history fill ask
@@ -2100,6 +2101,11 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
 - **Fetched reply targets and referenced messages** (`resolveAssociatedMessages`): +1 Postbox transaction that passes
   them through the record of recent deletions and edits, timed from when the requests went out (M7b's D6, the owner's
   P1 ruling, both paths); answers older than the record keeps one are fetched again.
+- **A chat's banner or map shows another person's live location not updated for 5 minutes** (indefinite, or more than
+  15 minutes left; `liveLocationMessageIdsToRevalidate`): +1 `messages.getMessages` or `channels.getMessages` for the
+  chat's stored ones, each message at most once every 5 minutes (`AccountViewTracker.refreshLiveLocationsForMessageIds`),
+  then +1 Postbox transaction that applies it as a history fill's confirmation (invariant 14). A failure is logged and
+  not retried until the view's next emission after the 5 minutes.
 - **Remote read of a user or basic group** (`updateReadHistoryInbox` without `top_msg_id`, which goes to `readThread`):
   + a read-state validation (Postbox keys it by chat, so one per chat while it is pending), because the replay
   compares the update's pts with the stored pts before `applyStateAdvance` moves it (R3):

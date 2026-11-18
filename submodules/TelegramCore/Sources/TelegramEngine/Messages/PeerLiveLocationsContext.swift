@@ -28,6 +28,7 @@ func _internal_topPeerActiveLiveLocationMessages(viewTracker: AccountViewTracker
                 }
             }
         }
+        // Every emission, for every subscriber: the tracker's throttle keeps it to one request per message per interval.
         let revalidatedIds = liveLocationMessageIdsToRevalidate(result, accountPeerId: accountPeerId, timestamp: timestamp)
         if !revalidatedIds.isEmpty {
             viewTracker.refreshLiveLocationsForMessageIds(messageIds: Set(revalidatedIds))
@@ -127,7 +128,15 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
             }
             return postbox.transaction { transaction -> Void in
                 let knownForumPeerIds: Set<PeerId> = peer.isForumOrMonoForum ? [peerId] : []
-                let confirmation = parseStoredMessageConfirmation(transaction: transaction, result, requested: requestedIds, accountPeerId: accountPeerId, knownForumPeerIds: knownForumPeerIds)
+                var confirmation = parseStoredMessageConfirmation(transaction: transaction, result, requested: requestedIds, accountPeerId: accountPeerId, knownForumPeerIds: knownForumPeerIds)
+                // A channel's posts carry the pts they were fetched at, as a channel's history fill stamps them.
+                if case let .channelMessages(channelMessagesData) = result {
+                    confirmation.existing = confirmation.existing.map { message in
+                        var attributes = message.attributes
+                        attributes.append(ChannelMessageStateVersionAttribute(pts: channelMessagesData.pts))
+                        return message.withUpdatedAttributes(attributes)
+                    }
+                }
                 applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: versions)
             }
         }

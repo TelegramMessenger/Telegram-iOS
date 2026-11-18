@@ -105,6 +105,23 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         XCTAssertNil(self.fixture.message(self.messageId(channelId, 5)))
     }
 
+    /// A channel post the server still has is stored again with the pts of the answer, as a channel's history fill
+    /// stores it, so the channel's validation does not take it for unverified.
+    func testAChannelsRefetchedLiveLocationCarriesTheAnswersPts() {
+        let channelId = self.seedChannel(700, pts: 10, storedMessageId: nil)
+        self.launchIdle()
+        let map = TelegramMediaMap(latitude: 55.75, longitude: 37.62, heading: nil, accuracyRadius: nil, venue: nil, liveBroadcastingTimeout: liveLocationIndefinitePeriod)
+        self.fixture.storeMessage(peerId: channelId, id: 5, timestamp: self.baseDate, authorId: StateSyncFixture.userPeerId(self.senderId), text: "", media: [map])
+        let stopped: Api.Message = .message(.init(flags: 1 << 9 | 1 << 8, flags2: 0, id: 5, fromId: StateSyncApi.peerUser(self.senderId), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(700), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: self.baseDate, message: "", media: self.liveMedia(period: 3600), replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        self.server.on("channels.getMessages", .result(StateSyncApi.channelMessages(pts: 12, [stopped], chats: [StateSyncApi.broadcastChannel(id: 700)], users: [StateSyncApi.user(id: self.senderId)])))
+
+        let _ = self.fixture.wait(self.refresh([self.messageId(channelId, 5)]))
+
+        XCTAssertEqual(self.storedPeriod(self.messageId(channelId, 5)), 3600, "the server's stopped period was not stored")
+        let version = self.fixture.message(self.messageId(channelId, 5))?.attributes.compactMap({ $0 as? ChannelMessageStateVersionAttribute }).first
+        XCTAssertEqual(version?.pts, 12)
+    }
+
     /// The refetch updates what is stored and adds nothing: a message not stored here is not even asked for.
     func testTheRefetchStoresNoMessageThatIsNotStored() {
         let peerId = self.seedUserChat(self.senderId)
