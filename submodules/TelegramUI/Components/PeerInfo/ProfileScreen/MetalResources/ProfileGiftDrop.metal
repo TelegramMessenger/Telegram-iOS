@@ -206,6 +206,9 @@ fragment half4 profileGiftDropBodyFragment(
         return half4(0.0);
     }
     float halo = exp(-max(s.d, 0.0) / (haloWidth * (1.0 + 1.2 * glow))) * (0.18 + 0.18 * glow) * (1.0 - inside);
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+    halo *= 1.0 - smoothstep(haloWidth * 3.0, haloWidth * 5.0, s.d);
+#endif
     if (inside <= 0.0) {
         return half4(half3(tint * halo), half(halo));
     }
@@ -232,7 +235,12 @@ fragment half4 profileGiftDropBodyFragment(
     color = back.rgb + color * (1.0 - back.a);
     alpha = back.a + alpha * (1.0 - back.a);
 
-    return half4(half3(color * inside + tint * halo), half(alpha * inside + halo));
+    float3 bodyColor = color * inside + tint * halo;
+    float bodyAlpha = alpha * inside + halo;
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+    bodyAlpha = max(bodyAlpha, max(bodyColor.r, max(bodyColor.g, bodyColor.b)));
+#endif
+    return half4(half3(bodyColor), half(bodyAlpha));
 }
 
 /// The drop's front, over the gift's sticker: the stars before the gift, the glass in points (a thin rim lit from the top
@@ -372,9 +380,13 @@ fragment half4 profileGiftLightFragment(
         }
     }
     float3 c = saturate(light) * band * 1.8 + saturate(wash) * inner * 0.4;
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+    return half4(half3(c), half(saturate(max(c.r, max(c.g, c.b)))));
+#else
     // Pure light, alpha 0: plus-lighter adds the colour alike at rest, and inside the orbit container's group (its fade in
     // the chat's expansion) it still adds instead of covering what is under it by its alpha (the containers' review, I1).
     return half4(half3(c), 0.0h);
+#endif
 }
 
 /// The drop's lens (slice 8d, the demo's `glassBack`, `Blob.metal:330-338`): the shift of each point's sample of the
