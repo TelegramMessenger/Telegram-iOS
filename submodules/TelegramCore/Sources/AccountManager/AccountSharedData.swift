@@ -15,16 +15,16 @@ final class MutableAccountSharedDataView<Types: AccountManagerTypes> {
     }
     
     func replay(accountManagerImpl: AccountManagerImpl<Types>, updatedKeys: Set<ValueBoxKey>) -> Bool {
-        var updated = false
-        for key in updatedKeys.intersection(self.keys) {
+        if updatedKeys.isDisjoint(with: self.keys) {
+            return false
+        }
+        self.entries.removeAll()
+        for key in self.keys {
             if let value = accountManagerImpl.sharedDataTable.get(key: key) {
                 self.entries[key] = value
-            } else {
-                self.entries.removeValue(forKey: key)
             }
-            updated = true
         }
-        return updated
+        return true
     }
 }
 
@@ -33,5 +33,6 @@ public final class AccountSharedDataView<Types: AccountManagerTypes> {
     
     init(_ view: MutableAccountSharedDataView<Types>) {
         self.entries = view.entries
+        view.entries = [:]
     }
 }
