@@ -48,7 +48,7 @@ final class ChatListIndexTable: Table {
     
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedPeerIndices: [PeerId: ChatListPeerInclusionIndex] = [:]
+    private let cachedPeerIndices = GenerationalCache<PeerId, ChatListPeerInclusionIndex>()
     
     private var updatedPreviousPeerCachedIndices: [PeerId: ChatListPeerInclusionIndex] = [:]
     
@@ -167,6 +167,10 @@ final class ChatListIndexTable: Table {
     
     override var memoryCacheEntryCount: Int {
         return self.cachedPeerIndices.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedPeerIndices.age()
     }
 
     override func clearMemoryCache() {

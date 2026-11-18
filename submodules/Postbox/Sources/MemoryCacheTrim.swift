@@ -15,9 +15,12 @@ struct MemoryCacheTrim {
         }
         self.lastCheck = timestamp
         var cleared: [Table] = []
-        for table in tables where table.memoryCacheEntryCount > table.memoryCacheEntryLimit {
-            table.clearMemoryCache()
-            cleared.append(table)
+        for table in tables {
+            table.ageMemoryCache()
+            if table.memoryCacheEntryCount > table.memoryCacheEntryLimit {
+                table.clearMemoryCache()
+                cleared.append(table)
+            }
         }
         return cleared
     }
