@@ -394,6 +394,10 @@ public final class AccountViewTracker {
     private var nextSeenLiveLocationDisposableId: Int32 = 0
     private var seenLiveLocationDisposables = DisposableDict<Int32>()
     
+    private var refreshedLiveLocationMessageIdsAndTimestamps: [MessageId: Int32] = [:]
+    private var nextRefreshedLiveLocationDisposableId: Int32 = 0
+    private var refreshedLiveLocationDisposables = DisposableDict<Int32>()
+    
     private var updatedExtendedMediaMessageIdsAndTimestamps: [MessageId: Int32] = [:]
     private var nextUpdatedExtendedMediaDisposableId: Int32 = 0
     private var updatedExtendedMediaDisposables = DisposableDict<Int32>()
@@ -1052,6 +1056,36 @@ public final class AccountViewTracker {
                         }
                         self.seenLiveLocationDisposables.set(signal.start(), forKey: disposableId)
                     }
+                }
+            }
+        }
+    }
+    
+    /// Fetches other people's live locations a chat shows (`liveLocationMessageIdsToRevalidate`) again, each at most
+    /// once every `liveLocationRevalidationInterval`, so that a stop this client missed is applied.
+    func refreshLiveLocationsForMessageIds(messageIds: Set<MessageId>) {
+        self.queue.async { [self] in
+            var addedMessageIds: [MessageId] = []
+            let timestamp = Int32(CFAbsoluteTimeGetCurrent())
+            for messageId in messageIds {
+                let messageTimestamp = self.refreshedLiveLocationMessageIdsAndTimestamps[messageId]
+                if messageTimestamp == nil || messageTimestamp! < timestamp - liveLocationRevalidationInterval {
+                    self.refreshedLiveLocationMessageIdsAndTimestamps[messageId] = timestamp
+                    addedMessageIds.append(messageId)
+                }
+            }
+            if !addedMessageIds.isEmpty, let account = self.account {
+                for (_, messageIds) in messagesIdsGroupedByPeerId(Set(addedMessageIds)) {
+                    let disposableId = self.nextRefreshedLiveLocationDisposableId
+                    self.nextRefreshedLiveLocationDisposableId += 1
+                    
+                    let signal = _internal_refreshLiveLocationMessages(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, messageIds: messageIds)
+                    |> afterDisposed { [weak self] in
+                        self?.queue.async {
+                            self?.refreshedLiveLocationDisposables.set(nil, forKey: disposableId)
+                        }
+                    }
+                    self.refreshedLiveLocationDisposables.set(signal.start(), forKey: disposableId)
                 }
             }
         }

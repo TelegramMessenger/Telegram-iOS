@@ -2,6 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
+import MtProtoKit
 
 func _internal_topPeerActiveLiveLocationMessages(viewTracker: AccountViewTracker, accountPeerId: PeerId, peerId: PeerId) -> Signal<(Peer?, [Message]), NoError> {
     return viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), index: .upperBound, anchorIndex: .upperBound, count: 50, fixedCombinedReadStates: nil, tag: .tag(.liveLocation), orderStatistics: [], additionalData: [.peer(accountPeerId)])
@@ -27,7 +28,123 @@ func _internal_topPeerActiveLiveLocationMessages(viewTracker: AccountViewTracker
                 }
             }
         }
+        let revalidatedIds = liveLocationMessageIdsToRevalidate(result, accountPeerId: accountPeerId, timestamp: timestamp)
+        if !revalidatedIds.isEmpty {
+            viewTracker.refreshLiveLocationsForMessageIds(messageIds: Set(revalidatedIds))
+        }
         return (accountPeer, result)
+    }
+}
+
+/// How long another person's live location must have gone without an update before a chat that shows it asks the
+/// server for it again (`AccountViewTracker.refreshLiveLocationsForMessageIds`), and how often it asks.
+let liveLocationRevalidationInterval: Int32 = 5 * 60
+
+/// A live location with less time left than this ends by itself soon enough not to be asked for.
+let liveLocationRevalidationMinimumRemaining: Int32 = 15 * 60
+
+/// The messages among a chat's active live locations (`_internal_topPeerActiveLiveLocationMessages`) to fetch again,
+/// so that a stop this client missed is applied. A live location ends early only by its sender's stop, an edit that
+/// rewrites its period to end then; a client that missed that edit (a too-long difference keeps the stored messages
+/// below a chat's top and drops the edits of its gap) keeps showing an indefinite one forever, and a long one for the
+/// rest of its period. These are other people's cloud live locations that are indefinite or have more than
+/// `liveLocationRevalidationMinimumRemaining` left, and have not been updated for `liveLocationRevalidationInterval`:
+/// one whose position keeps arriving is not stopped.
+func liveLocationMessageIdsToRevalidate(_ messages: [Message], accountPeerId: PeerId, timestamp: Int32) -> [MessageId] {
+    var result: [MessageId] = []
+    for message in messages {
+        guard message.id.namespace == Namespaces.Message.Cloud else {
+            continue
+        }
+        switch message.id.peerId.namespace {
+        case Namespaces.Peer.CloudUser, Namespaces.Peer.CloudGroup, Namespaces.Peer.CloudChannel:
+            break
+        default:
+            continue
+        }
+        guard message.flags.contains(.Incoming), message.author?.id != accountPeerId else {
+            continue
+        }
+        guard let map = message.media.first(where: { $0 is TelegramMediaMap }) as? TelegramMediaMap, let period = map.liveBroadcastingTimeout else {
+            continue
+        }
+        if period != liveLocationIndefinitePeriod && Int64(message.timestamp) + Int64(period) - Int64(timestamp) <= Int64(liveLocationRevalidationMinimumRemaining) {
+            continue
+        }
+        if liveLocationUpdateTimestamp(EngineMessage(message)) > timestamp - liveLocationRevalidationInterval {
+            continue
+        }
+        result.append(message.id)
+    }
+    return result
+}
+
+/// Fetches `messageIds` (cloud messages of one chat) and stores the server's version of each one that is stored
+/// here, as an edit is stored (`mergedServerMessageUpdate`). A message deleted meanwhile stays deleted, an edit
+/// received while the request was in flight is kept (`fetchedMessagesWithRecentEdits`), and an answer too old for that
+/// record (`FetchedAnswerAge`) stores nothing.
+func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, accountPeerId: PeerId, messageIds: [MessageId]) -> Signal<Void, NoError> {
+    guard let peerId = messageIds.first?.peerId else {
+        return .complete()
+    }
+    return postbox.transaction { transaction -> Peer? in
+        return transaction.getPeer(peerId)
+    }
+    |> mapToSignal { peer -> Signal<Void, NoError> in
+        guard let peer else {
+            return .complete()
+        }
+        let inputMessages = messageIds.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }
+        let request: Signal<Api.messages.Messages, MTRpcError>
+        if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
+            request = network.request(Api.functions.messages.getMessages(id: inputMessages))
+        } else if peerId.namespace == Namespaces.Peer.CloudChannel, let inputChannel = apiInputChannel(peer) {
+            request = network.request(Api.functions.channels.getMessages(channel: inputChannel, id: inputMessages))
+        } else {
+            return .complete()
+        }
+        let sentAt = FetchedAnswerAge.now()
+        return request
+        |> map(Optional.init)
+        |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in
+            return .single(nil)
+        }
+        |> mapToSignal { result -> Signal<Void, NoError> in
+            guard let result else {
+                return .complete()
+            }
+            let answeredAt = FetchedAnswerAge.now()
+            let (apiMessages, chats, users): ([Api.Message], [Api.Chat], [Api.User])
+            switch result {
+            case let .messages(messagesData):
+                (apiMessages, chats, users) = (messagesData.messages, messagesData.chats, messagesData.users)
+            case let .messagesSlice(messagesSliceData):
+                (apiMessages, chats, users) = (messagesSliceData.messages, messagesSliceData.chats, messagesSliceData.users)
+            case let .channelMessages(channelMessagesData):
+                (apiMessages, chats, users) = (channelMessagesData.messages, channelMessagesData.chats, channelMessagesData.users)
+            case .messagesNotModified:
+                return .complete()
+            }
+            return postbox.transaction { transaction -> Void in
+                if FetchedAnswerAge.isTooOldToStore(answeredAt: answeredAt) {
+                    Logger.shared.log("LiveLocation", "not storing the refetch of \(messageIds): the answer is too old")
+                    return
+                }
+                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                
+                let requestedIds = Set(messageIds)
+                let fetched = apiMessages.compactMap { StoreMessage(apiMessage: $0, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum) }
+                for message in fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetched, since: sentAt, logTag: "LiveLocation", logPrefix: "live location refetch") {
+                    guard case let .Id(id) = message.id, requestedIds.contains(id) else {
+                        continue
+                    }
+                    transaction.updateMessage(id, update: { previousMessage in
+                        return .update(mergedServerMessageUpdate(previous: previousMessage, updated: message))
+                    })
+                }
+            }
+        }
     }
 }
 
