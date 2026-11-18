@@ -48,7 +48,7 @@ size_t throttleReports(HostEnv& env) {
 
 } // namespace
 
-WR_TEST(testTheQuotaDefersTimersNotEvents) {
+WR_QUICKJS_ONLY(testTheQuotaDefersTimersNotEvents) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     RenderEnv env(page("setTimeout(() => { burn(300); log.push('a') }, 0); setTimeout(() => log.push('b'), 0);"
@@ -241,7 +241,7 @@ WR_TEST(testALaterStepOfADrainIsAdmittedAtTheHostsTime) {
 
 /// widget-sandbox v0.6.0 ("Throttle, not kill"): a task started with 50 ms of the quota left still gets the whole slice
 /// (until then it got the 50 ms and stopped), and its reason names no quota.
-WR_TEST(testATaskWithLittleQuotaLeftGetsTheWholeSlice) {
+WR_QUICKJS_ONLY(testATaskWithLittleQuotaLeftGetsTheWholeSlice) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     RenderEnv env(page("setTimeout(() => burn(250), 0); setTimeout(() => { burn(400); log.push('done') }, 990);"

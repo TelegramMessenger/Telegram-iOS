@@ -1,7 +1,8 @@
-// Stops, checks, jobs and rejections on JSC (M2 Task 3; spec §7). JSC asks the runtime's check every 5 ms of the
-// thread's CPU (its execution time limit); a stop sets the limit to 0, so JSC terminates the script at its next check.
-// The contract on JSC is "no effect after the stop, and the next entry is refused", never "nothing ran": a catch or
-// finally body, or a microtask, may run until JSC's check, and every binding it calls is refused.
+// Stops, checks, jobs and rejections on JSC (spec §7). JSC's public API can neither interrupt script nor report
+// unhandled rejections, so the runtime's check runs only where script reaches the backend: a binding call, a native
+// job, an entry returning to host code (JSCCx::checkIfDue, at most every 5 ms of the thread's CPU). A stop refuses every binding
+// and entry from then on; script can catch a refused binding's error, but nothing it does has an effect, and it ends
+// when it returns. Script that calls no binding and never returns is never stopped (Tests/JSC/Expectations.md).
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -18,26 +19,73 @@
 // stretch wall time, not CPU time.
 using wr_test::threadCpuMs;
 
-WR_TEST(testALoopInTryFinallyStopsAtItsSlice) {
+namespace {
+
+/// A native that spends 1 ms of the thread's CPU (HostEnv pins Date to the host's clock, so no script loop can time it).
+void installSpin(wr::Cx* cx) {
+    cx->setGlobal("spin", cx->newFunction([](wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) -> wr::Local {
+                      const double until = threadCpuMs() + 1;
+                      while (threadCpuMs() < until) {
+                      }
+                      return ctx->undefined();
+                  }, "spin", 0, 0),
+                  false);
+}
+
+} // namespace
+
+WR_TEST(testALoopThatCallsABindingStopsAtItsSlice) {
     wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
     wr_test::ScopedThreadClock clock;
-    wr_test::JSEnv env(wr::idl::kTable);
+    wr_test::HostEnv env;
     env.runtime().beginSlice("timer", 500);
     const double start = threadCpuMs();
-    CHECK_EQ(env.eval("try { for (;;) {} } finally { globalThis.finallyRan = true }"), std::string("ABORTED"));
+    CHECK_EQ(env.eval("try { for (;;) document.body } finally { globalThis.finallyRan = true }"), std::string("ABORTED"));
     const double elapsed = threadCpuMs() - start;
     CHECK(env.runtime().stopReason() == wr::StopReason::Cpu);
     CHECK(elapsed >= 450 && elapsed <= 600);
     CHECK_EQ(env.runtime().stopDetail(), std::string("CPU limit exceeded: more than 500 ms of continuous execution (timer)"));
 }
 
-WR_TEST(testAnEndlessMicrotaskChainStops) {
+WR_TEST(testScriptThatCallsNoBindingRunsUntilItReturns) {
+    // Nothing interrupts script on JSC: a loop of pure arithmetic past its slice ends on its own, and the stop latches as
+    // the entry returns. A loop like it that never ended would hold its thread for good.
     wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
     wr_test::ScopedThreadClock clock;
-    wr_test::JSEnv env(wr::idl::kTable);
+    wr_test::HostEnv env;
+    // How many iterations run in 100 ms of this thread's CPU here, warm.
+    CHECK_EQ(env.eval("globalThis.burn = (n) => { let x = 0; for (let i = 0; i < n; i++) x = (x + i) | 0; return x }; burn(1e6); 'ok'"),
+             std::string("ok"));
+    double n = 1e7;
+    for (int i = 0; i < 8; i++) {
+        const double before = threadCpuMs();
+        env.eval("burn(" + std::to_string(int64_t(n)) + "), 'ok'");
+        const double spent = threadCpuMs() - before;
+        if (spent >= 50) {
+            n = n * 100 / spent;
+            break;
+        }
+        n *= 4;
+    }
     env.runtime().beginSlice("event", 500);
     const double start = threadCpuMs();
-    env.eval("(function spin() { Promise.resolve().then(spin) })(); 'queued'");
+    // About 800 ms of CPU, then a write that only a widget still running makes.
+    CHECK_EQ(env.eval("burn(" + std::to_string(int64_t(n * 8)) + "); globalThis.ranToTheEnd = true; 'returned'"), std::string("ABORTED"));
+    const double elapsed = threadCpuMs() - start;
+    CHECK(env.runtime().stopReason() == wr::StopReason::Cpu);
+    if (elapsed < 600) {
+        std::printf("  the loop ran %.0f ms of CPU\n", elapsed);
+    }
+    CHECK(elapsed >= 600);
+}
+
+WR_TEST(testAMicrotaskChainThatCallsABindingStops) {
+    wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
+    wr_test::ScopedThreadClock clock;
+    wr_test::HostEnv env;
+    env.runtime().beginSlice("event", 500);
+    const double start = threadCpuMs();
+    env.eval("(function spin() { document.body; Promise.resolve().then(spin) })(); 'queued'");
     CHECK(env.runtime().stopReason() == wr::StopReason::Cpu);
     CHECK(threadCpuMs() - start <= 600);
 }
@@ -47,7 +95,7 @@ WR_TEST(testARunawayListenerDispatchedByTheHostStops) {
     wr_test::ScopedThreadClock clock;
     wr_test::DOMEnv env;
     CHECK_EQ(env.eval("globalThis.target = document.createElement('div');"
-                      "target.addEventListener('x', () => { for (;;) {} }); 'ok'"),
+                      "target.addEventListener('x', () => { for (;;) target.id }); 'ok'"),
              std::string("ok"));
     env.runtime().beginSlice("event", 500);
     const double start = threadCpuMs();
@@ -56,7 +104,7 @@ WR_TEST(testARunawayListenerDispatchedByTheHostStops) {
     CHECK(threadCpuMs() - start <= 600);
 }
 
-WR_TEST(testNoEffectAfterTheStopAndTheNextEntryIsRefused) {
+WR_TEST(testAStopIsCatchableButEveryLaterBindingAndEntryIsRefused) {
     wr_test::HostEnv env;
     wr::Cx* cx = env.ctx();
     // A native that latches a stop, called inside a try whose catch and finally reach for the DOM.
@@ -66,8 +114,10 @@ WR_TEST(testNoEffectAfterTheStopAndTheNextEntryIsRefused) {
                   }, "latch", 0, 0),
                   false);
     CHECK_EQ(env.eval("const root = document.createElement('div'); root.id = 'root'; document.body.append(root); 'ok'"), std::string("ok"));
-    CHECK_EQ(env.eval("try { latch() } catch (e) { root.append('caught') } finally { root.append('finally') }"
-                      "root.append('after'); for (;;) {}"),
+    CHECK_EQ(env.eval("let caught = 0;"
+                      "try { latch() } catch (e) { caught++; root.append('caught') } finally { root.append('finally') }"
+                      "for (let i = 0; i < 100; i++) { try { root.append('looped') } catch (e) { caught++ } }"
+                      "root.append('after')"),
              std::string("ABORTED"));
     CHECK(env.runtime().stopReason() == wr::StopReason::Internal);
     // No later entry runs, and nothing the script reached after the latch changed the DOM.
@@ -95,34 +145,27 @@ WR_TEST(testNativeJobsIgnoreATamperedThen) {
     CHECK_EQ(env.eval("log.join()"), std::string("job ran"));
 }
 
-WR_TEST(testUnhandledRejectionFiresOnce) {
+WR_TEST(testUnhandledRejectionsAreNotReported) {
+    // JSC's public API has no rejection tracker: unhandledrejection never fires, and nothing is reported.
     wr_test::HostEnv env;
     CHECK_EQ(env.eval("globalThis.seen = [];"
                       "addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));"
-                      "Promise.reject('one'); Promise.reject('two').catch(() => {}); 'rejected'"),
+                      "Promise.reject('one'); (async () => { throw 'two' })(); 'rejected'"),
              std::string("rejected"));
-    // HTML's "notify about rejected promises" queues the event as a task; a second checkpoint reports nothing again.
     env.drain();
     env.eval("1");
     env.drain();
-    CHECK_EQ(env.eval("seen.join()"), std::string("one"));
+    CHECK_EQ(env.eval("seen.length"), std::string("0"));
 }
 
 WR_TEST(testManyShortEntriesStopAtTheSlice) {
-    // JSC's time limit restarts with every outermost entry: an event the host dispatches to 2000 listeners of 1 ms each
-    // never reaches it, so the backend asks the runtime's check as each returns (JSCCx::checkAfterEntry).
+    // An event the host dispatches to 2000 listeners of 1 ms each: no one listener nears the slice, so the checks as the
+    // listeners' bindings run and as each returns must add up to the stop.
     wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
     wr_test::ScopedThreadClock clock;
     wr_test::HostEnv env;
     wr::Cx* cx = env.ctx();
-    // Each listener spends 1 ms of the thread's CPU (HostEnv pins Date to the host's clock, so no script loop can time it).
-    cx->setGlobal("spin", cx->newFunction([](wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) -> wr::Local {
-                      const double until = threadCpuMs() + 1;
-                      while (threadCpuMs() < until) {
-                      }
-                      return ctx->undefined();
-                  }, "spin", 0, 0),
-                  false);
+    installSpin(cx);
     CHECK_EQ(env.eval("globalThis.ran = 0;"
                       "for (let i = 0; i < 2000; i++) document.addEventListener('burn', () => { ran++; spin(); });"
                       "'listening'"),
@@ -188,24 +231,18 @@ WR_TEST(testAnEmptyBufferIsNoDetachedOne) {
 }
 
 WR_TEST(testAWidgetMovedToAnotherThreadStillStopsAtTheSlice) {
-    // The pool runs a widget's tasks on either of its threads. The backend's check between short entries compares the
-    // thread's CPU with its last reading: one taken on a busier thread must not hold the checks off on this one.
+    // The pool runs a widget's tasks on either of its threads. The backend paces its checks on the thread's CPU, as the
+    // slice is counted: a reading taken on a busier thread must not hold the checks off on this one.
     wr_test::ScopedCpuLimits limits(wr::CpuLimits{});
     wr_test::ScopedThreadClock clock;
     wr_test::HostEnv env;
     wr::Cx* cx = env.ctx();
-    cx->setGlobal("spin", cx->newFunction([](wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) -> wr::Local {
-                      const double until = threadCpuMs() + 1;
-                      while (threadCpuMs() < until) {
-                      }
-                      return ctx->undefined();
-                  }, "spin", 0, 0),
-                  false);
+    installSpin(cx);
     CHECK_EQ(env.eval("globalThis.ran = 0;"
                       "for (let i = 0; i < 2000; i++) document.addEventListener('burn', () => { ran++; spin(); });"
                       "'listening'"),
              std::string("listening"));
-    // This thread has spent a second of CPU, and the backend has read it.
+    // This thread has spent a second of CPU, and the backend has checked.
     for (const double until = threadCpuMs() + 1000; threadCpuMs() < until;) {
     }
     CHECK_EQ(env.eval("'read'"), std::string("read"));
@@ -232,9 +269,8 @@ WR_TEST(testAWidgetMovedToAnotherThreadStillStopsAtTheSlice) {
 }
 
 WR_TEST(testTheHostStillDefinesAfterTheStop) {
-    // After a stop the time limit is 0, so JSC terminates any script at its next check, which its watchdog's timer
-    // decides. The backend's own helpers are script too (Object.defineProperty, the realm's), and the host still builds
-    // after a stop (a teardown, a report): its definitions must not race that timer.
+    // The backend's own helpers are script too (Object.defineProperty, the realm's), and the host still builds after a
+    // stop (a teardown, a report): they run to their end.
     wr_test::HostEnv env;
     wr::Cx* cx = env.ctx();
     wr::Runtime::from(cx).stop(wr::StopReason::Internal);

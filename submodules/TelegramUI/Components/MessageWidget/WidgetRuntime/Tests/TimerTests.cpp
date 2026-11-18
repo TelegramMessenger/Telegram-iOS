@@ -248,7 +248,7 @@ WR_TEST(testAStringHandlerExceptionIsReported) {
 
 // Fix round 1, M3: a string handler that never ends stops the widget at its CPU slice. The stop leaves the task
 // (Aborted) with the nesting level restored, and nothing runs after it.
-WR_TEST(testAStringHandlerThatNeverEndsStopsTheWidget) {
+WR_QUICKJS_ONLY(testAStringHandlerThatNeverEndsStopsTheWidget) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();

@@ -132,7 +132,7 @@ WR_TEST(testBootBuildsTheParsedMarkup) {
 }
 
 // Spec §5: a first script that never ends still leaves the parsed markup laid out.
-WR_TEST(testHangingFirstScriptLeavesTheParsedMarkup) {
+WR_QUICKJS_ONLY(testHangingFirstScriptLeavesTheParsedMarkup) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env("<p>parsed</p><script>for(;;){}</script>", {}, false, [](HostEnv& host) {
         wr_test::stopAfter(host.runtime());
@@ -344,7 +344,7 @@ std::string themeDeclarations(wr::Theme theme) {
 
 } // namespace
 
-WR_TEST(testAStoppedWidgetKeepsItsLastFlush) {
+WR_QUICKJS_ONLY(testAStoppedWidgetKeepsItsLastFlush) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env("<!doctype html><p id=t>before</p>");
     std::shared_ptr<const wr::LayerTree> tree = env.render().layerTree();

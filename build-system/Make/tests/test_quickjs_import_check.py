@@ -110,7 +110,7 @@ class JavaScriptCoreTests(TreeTestCase):
     def test_c_api_outside_backend_fails(self):
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/A.cpp', 'void f(JSContextRef c) {}\n')
         self.write(ROOT + 'WidgetRuntime/Sources/DOM/B.cpp', 'void g() {}\nvoid h() { JSObjectMake(0, 0, 0); }\n')
-        self.write(ROOT + 'WidgetRuntime/Sources/DOM/C.cpp', 'void k() { JSContextGroupSetExecutionTimeLimit(0, 0, 0, 0); }\n')
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/C.cpp', 'void k() { JSContextGroupRelease(0); }\n')
         errors = self.errors()
         self.assertEqual(len(errors), 3, errors)
         self.assertTrue(any('B.cpp:2: references JavaScriptCore' in e for e in errors), errors)

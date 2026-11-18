@@ -3,12 +3,11 @@
 #include "Sources/Engine/JSC/JSCCx.h"
 
 #include <array>
-#include <limits>
 #include <iterator>
 #include <cstdlib>
 #include <map>
 #include <mutex>
-#include <ctime>
+#include <time.h>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -31,8 +30,9 @@ extern const char* const kRealmScript;
 
 namespace {
 
-/// How often JSC asks the runtime's check, in seconds of the thread's CPU (M0's 5 ms).
-constexpr double kCheckSeconds = 0.005;
+/// How often the backend asks the runtime's check, at most: every 5 ms of the thread's CPU (JSCCx::checkIfDue), as JSC's
+/// execution time limit did.
+constexpr uint64_t kCheckIntervalNs = 5'000'000;
 
 /// The intrinsics (Cx::intrinsic), in Intrinsic's order.
 const char* const kIntrinsicsScript = R"JS((function () {
@@ -84,7 +84,7 @@ constexpr const char* kRealmNames[] = {
     "FunctionPrototype", "NotCloneable", "NoProperty", "ErrorConstructor", "TypeErrorConstructor", "RangeErrorConstructor",
     "SyntaxErrorConstructor", "ReferenceErrorConstructor", "DOMExceptionConstructor", "SymbolIterator",
     "SymbolToStringTag", "SymbolUnscopables", "LinkConstructor", "SeedRandom", "IterResult", "MakeNamedHandler",
-    "MakeProxy", "QueueJob", "ArrayBufferDetached", "AttachEdges", "PinDate", "ToNumber", "MarkHandled",
+    "MakeProxy", "QueueJob", "ArrayBufferDetached", "AttachEdges", "PinDate", "ToNumber",
 };
 static_assert(std::size(kRealmNames) == size_t(JSCCx::Realm::Count), "a name for every JSCCx::Realm");
 
@@ -255,6 +255,7 @@ JSValueRef callNative(JSContextRef, JSObjectRef function, JSObjectRef thisObject
     case JSCNative::Kind::Job: {
         // A job never throws into JSC (its derived promise would be an unhandled rejection): its failure waits for the
         // runtime's checkpoint, which reports it (runOneJob). After a stop it runs nothing.
+        cx->checkIfDue();
         if (cx->isStopped()) {
             return jsc::undefinedRef();
         }
@@ -274,15 +275,6 @@ JSValueRef callNative(JSContextRef, JSObjectRef function, JSObjectRef thisObject
     }
     }
     return nullptr;
-}
-
-Local trackRejection(Cx* ctx, const Local&, std::span<const Local> args, int) {
-    // JSC calls it once per rejection still unhandled when its microtasks drain; it never retracts one
-    // (rejectionhandled: Tests/JSC/Expectations.md).
-    const Local promise = args.size() > 0 ? args[0] : ctx->undefined();
-    const Local reason = args.size() > 1 ? args[1] : ctx->undefined();
-    jsc::engine(ctx).hooks().promiseRejection(ctx, promise, reason, false);
-    return ctx->undefined();
 }
 
 void finalizeNative(JSObjectRef object) {
@@ -449,16 +441,8 @@ std::unique_ptr<JSCCx> JSCCx::create(Runtime& runtime, const EngineOptions& opti
     if (table.count > 0) {
         e->m_materializer = std::make_unique<Materializer>(e.get(), table);
     }
-    // The checks: the runtime's (EngineHooks::check) every kCheckSeconds of the thread's CPU; a stop sets the limit to
-    // 0, so JSC terminates the script at its next check (M0 answer 6).
-    JSContextGroupSetExecutionTimeLimit(e->m_group, kCheckSeconds, &JSCCx::shouldTerminate, e.get());
-    // HostPromiseRejectionTracker's "reject" (EngineHooks::promiseRejection).
-    {
-        const Local tracker = e->newFunction(&trackRejection, "", 2, 0);
-        JSValueRef exception = nullptr;
-        JSGlobalContextSetUnhandledRejectionCallback(e->m_ctx, jsc::object(tracker), &exception);
-        e->check(exception);
-    }
+    // No execution time limit and no rejection tracker: JSC's public API has neither. The runtime's check runs where
+    // script reaches the backend (JSCCx::checkIfDue), and EngineHooks::promiseRejection is never called.
     // One lazy entry per exposed interface (QuickJS's fork change 3): nothing is made until a script uses it.
     for (uint16_t i = 0; i < table.count; i++) {
         if (!table.interfaces[i].exposed) {
@@ -482,8 +466,6 @@ JSCCx::~JSCCx() {
         // From here nothing calls JSC: the context's release finalizes every object (their payloads queued), and the
         // queue is disposed with the engine gone. The roots left go with JSC's heap.
         m_heap->shutDown();
-        // No limit (JSC's own "no time limit" is an infinite one), and no callback into this context from now on.
-        JSContextGroupSetExecutionTimeLimit(m_group, std::numeric_limits<double>::infinity(), nullptr, nullptr);
         JSGlobalContextRelease(m_ctx);
         JSContextGroupRelease(m_group);
         m_heap->reap(this->runtime());
@@ -503,49 +485,39 @@ JSCCx::~JSCCx() {
     // The classes are the process's (processClass), shared by every context.
 }
 
-namespace {
-
-double threadCpuMs() {
-    struct timespec t;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
-    return double(t.tv_sec) * 1000.0 + double(t.tv_nsec) / 1e6;
-}
-
-} // namespace
-
-void JSCCx::checkAfterEntry() noexcept {
-    if (m_glueDepth != 0 || m_stopped) {
+void JSCCx::checkIfDue() noexcept {
+    if (m_stopped) {
         return;
     }
-    const double now = threadCpuMs();
+    // Every binding call comes here, so the common case reads only uptime (about 10 ns; the thread's CPU clock is a
+    // system call, about 120 ns): it passes at least as fast as the thread's CPU, so less than the interval of it means
+    // less of CPU too.
+    const uint64_t uptime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (m_checkedOnce && uptime - m_lastProbeNs < kCheckIntervalNs) {
+        return;
+    }
+    m_lastProbeNs = uptime;
+    // Paced on the thread's CPU, as the slice is: under load uptime runs ahead of it, and a check more often would only
+    // cost more (and move a fake clock that counts checks, the tests'). A reading from another thread (the pool runs a
+    // widget's tasks on either of its threads) says nothing about this one's: that checks at once.
+    const uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     const pthread_t self = pthread_self();
-    if (m_lastCheckThread && pthread_equal(self, m_lastCheckThread) && now - m_lastCheckCpuMs < kCheckSeconds * 1000.0) {
+    if (m_checkedOnce && pthread_equal(self, m_lastCheckThread) && cpu - m_lastCheckCpuNs < kCheckIntervalNs) {
         return;
     }
-    m_lastCheckCpuMs = now;
+    m_checkedOnce = true;
+    m_lastCheckCpuNs = cpu;
     m_lastCheckThread = self;
-    // A stop it latches refuses the next entry.
+    // A stop it latches refuses the binding being called, or raises from the entry that returned, and refuses all
+    // that follows.
     m_hooks.check();
 }
 
-bool JSCCx::shouldTerminate(JSContextRef, void* context) {
-    auto* e = static_cast<JSCCx*>(context);
-    e->m_lastCheckCpuMs = threadCpuMs();
-    e->m_lastCheckThread = pthread_self();
-    if (e->m_stopped || e->m_hooks.check()) {
-        return true;
-    }
-    JSContextGroupSetExecutionTimeLimit(e->m_group, kCheckSeconds, &JSCCx::shouldTerminate, e);
-    return false;
-}
-
 void JSCCx::setStopped() noexcept {
+    // JSC cannot be told to terminate script: from here every binding and every entry is refused, and the script that
+    // runs ends when it returns to host code (Tests/JSC/Expectations.md, "A stop's reach").
     m_stopped = true;
     m_heap->setStopped();
-    if (m_group) {
-        // Terminated at JSC's next check (inside the callback too: it then answers true).
-        JSContextGroupSetExecutionTimeLimit(m_group, 0, &JSCCx::shouldTerminate, this);
-    }
 }
 
 JSValueRef JSCCx::interruptedError() {
@@ -573,7 +545,7 @@ void JSCCx::refuseIfStopped() {
 }
 
 Local JSCCx::entryResult(JSValueRef result, JSValueRef exception) {
-    this->checkAfterEntry();
+    this->checkIfDue();
     if (m_stopped) {
         this->raise(exception ? exception : this->interruptedError());
     }
@@ -654,20 +626,11 @@ void JSCCx::raise(JSValueRef exception) {
 }
 
 JSValueRef JSCCx::callRealm(Realm which, std::initializer_list<JSValueRef> args) {
-    // After a stop the time limit is 0, so JSC terminates script at its next check, which its watchdog's timer decides:
-    // these helpers too, which the host still calls as it builds (a teardown, a report). A call of the host's own, with
-    // no script on the stack, gets the check period instead: the helper runs to its end, and widget script it reaches
-    // (a proxy's trap, the microtasks JSC drains as the call returns) at most kCheckSeconds, a stop's reach on JSC
-    // (Tests/JSC/Expectations.md), its bindings refused.
-    const bool lift = m_stopped && m_glueDepth == 0 && m_group;
-    if (lift) {
-        JSContextGroupSetExecutionTimeLimit(m_group, kCheckSeconds, &JSCCx::shouldTerminate, this);
-    }
+    // The host still calls these helpers after a stop, as it builds (a teardown, a report): they run to their end.
+    // Widget script one reaches (a proxy's trap, the microtasks JSC drains as the call returns) runs too, every binding
+    // it calls refused (a stop's reach on JSC, Tests/JSC/Expectations.md).
     JSValueRef exception = nullptr;
     JSValueRef result = JSObjectCallAsFunction(m_ctx, this->realm(which), nullptr, args.size(), args.begin(), &exception);
-    if (lift) {
-        JSContextGroupSetExecutionTimeLimit(m_group, 0, &JSCCx::shouldTerminate, this);
-    }
     this->check(exception);
     return result;
 }

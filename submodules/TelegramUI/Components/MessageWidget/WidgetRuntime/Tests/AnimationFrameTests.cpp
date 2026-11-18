@@ -101,7 +101,7 @@ WR_TEST(testAnimationFramesHaveALimitOfTheirOwn) {
     CHECK_JS(env, "requestAnimationFrame(() => {}) > 0");
 }
 
-WR_TEST(testStoppedRuntimeRunsNoFrames) {
+WR_QUICKJS_ONLY(testStoppedRuntimeRunsNoFrames) {
     wr_test::HostEnv env;
     env.eval("var ran = false; requestAnimationFrame(() => { ran = true; });");
     wr_test::stopAfter(env.runtime());
@@ -191,7 +191,7 @@ WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
 }
 
 /// A host call on a stopped runtime (here setVisible, which queues a task) neither throws to the host nor runs anything.
-WR_TEST(testSetVisibleNeverThrowsToTheHost) {
+WR_QUICKJS_ONLY(testSetVisibleNeverThrowsToTheHost) {
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
     wr_test::stopAfter(env.runtime());

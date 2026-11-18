@@ -237,7 +237,7 @@ WR_TEST(testAThrowingExtractionFallsBack) {
 // the outermost call, so the microtask checkpoint never runs inside the conversion, and the task's own checkpoint after
 // it drains what the conversion queued. probe() queues M, dispatches an event whose listener logs L, then logs A: called
 // directly in a timer it logs LAM (the control), and so must it inside each conversion (it logged LMA before the fix).
-WR_TEST(testAReportsConversionsRunNoCheckpoint) {
+WR_QUICKJS_ONLY(testAReportsConversionsRunNoCheckpoint) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     env.eval("var logs = {}, current = null;"
@@ -294,7 +294,8 @@ WR_TEST(testAReportsConversionsRunNoCheckpoint) {
     CHECK_EQ(env.runtime().scriptDepth(), 0);
 }
 
-WR_TEST(testUnhandledRejectionIsReported) {
+// QuickJS only: JSC tracks no rejection (Tests/JSC/Expectations.md).
+WR_QUICKJS_ONLY(testUnhandledRejectionIsReported) {
     wr_test::HostEnv env;
     env.eval("var got = []; addEventListener('unhandledrejection', e => got.push([e instanceof PromiseRejectionEvent, e.promise === p, e.reason.message, e.cancelable].join()));"
              "var p = Promise.reject(new Error('r'));");
@@ -304,12 +305,10 @@ WR_TEST(testUnhandledRejectionIsReported) {
     CHECK_JS_EQ(env, "got.join(';')", "true,true,r,true");
     CHECK_EQ(env.host().diagnostics.size(), size_t(1));
     CHECK_EQ(env.host().diagnostics[0].first, std::string("unhandled-rejection"));
-    // Handling it later fires rejectionhandled (never on JSC, which reports a rejection once and never retracts it:
-    // Tests/JSC/Expectations.md).
-    const bool retracts = env.ctx()->kind() == wr::EngineKind::QuickJS;
+    // Handling it later fires rejectionhandled.
     env.eval("var handled = []; addEventListener('rejectionhandled', e => handled.push(e.promise === p)); p.catch(() => {});");
     env.drain();
-    CHECK_JS_EQ(env, "handled.join()", retracts ? "true" : "");
+    CHECK_JS_EQ(env, "handled.join()", "true");
     // Handled in the same script: nothing is reported.
     env.eval("got = []; var q = Promise.reject(1); q.catch(() => {});");
     env.drain();
@@ -319,17 +318,17 @@ WR_TEST(testUnhandledRejectionIsReported) {
     env.eval("var r = Promise.reject(2);");
     env.eval("r.catch(() => {});");
     env.drain();
-    CHECK_JS_EQ(env, "got.length", retracts ? "0" : "1");
-    CHECK_JS_EQ(env, "handled.join()", retracts ? "true" : "");
+    CHECK_JS_EQ(env, "got.length", "0");
+    CHECK_JS_EQ(env, "handled.join()", "true");
     // A canceled unhandledrejection is not reported to the host.
     env.eval("addEventListener('unhandledrejection', e => e.preventDefault()); Promise.reject(3);");
     env.drain();
-    CHECK_EQ(env.host().diagnostics.size(), size_t(retracts ? 1 : 2));
+    CHECK_EQ(env.host().diagnostics.size(), size_t(1));
 }
 
 // Ruling 13 and R4: the rejection lists are capped. A rejection dropped from either list of 1,024 posts the one
-// unhandled-rejection-dropped diagnostic; the outstanding set keeps the newest 256.
-WR_TEST(testRejectionListsAreCapped) {
+// unhandled-rejection-dropped diagnostic; the outstanding set keeps the newest 256. QuickJS only, as above.
+WR_QUICKJS_ONLY(testRejectionListsAreCapped) {
     {
         // The about-to-be-notified list: the 1,025th rejection of one script is dropped.
         wr_test::HostEnv env;
@@ -357,12 +356,8 @@ WR_TEST(testRejectionListsAreCapped) {
         env.drain();
         env.eval("var handled = []; addEventListener('rejectionhandled', e => handled.push(e.reason)); ps.forEach(p => p.catch(() => {}));");
         env.drain();
-        // JSC never retracts a reported rejection: no rejectionhandled (Tests/JSC/Expectations.md).
-        const bool retracts = env.ctx()->kind() == wr::EngineKind::QuickJS;
-        CHECK_JS_EQ(env, "handled.length", retracts ? "256" : "0");
-        if (retracts) {
-            CHECK_JS_EQ(env, "handled[0] + ',' + handled[255]", "1,256");
-        }
+        CHECK_JS_EQ(env, "handled.length", "256");
+        CHECK_JS_EQ(env, "handled[0] + ',' + handled[255]", "1,256");
     }
 }
 
@@ -380,7 +375,7 @@ WR_TEST(testSelfRequeueingMicrotasksStopAtTheLimit) {
 }
 
 // The CPU stop's interrupt is uncatchable: a promise reaction's own catch does not turn it into a rejection.
-WR_TEST(testUncatchableStopSurvivesAPromiseCatch) {
+WR_QUICKJS_ONLY(testUncatchableStopSurvivesAPromiseCatch) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr_test::stopAfter(env.runtime());
@@ -397,7 +392,7 @@ WR_TEST(testUncatchableStopSurvivesAPromiseCatch) {
 // uncatchable error; the job returns normally on a stopped runtime after JS ran (Promise.try turns the stop into a
 // rejection, VENDOR.md entry 8); and a job returns normally on a runtime a native latched, with no JS frame that would
 // poll, before a job that must not run.
-WR_TEST(testAStopInTheCheckpointReachesTheScriptsCaller) {
+WR_QUICKJS_ONLY(testAStopInTheCheckpointReachesTheScriptsCaller) {
     wr_test::ScopedProductSlices slices;
     struct Case {
         const char* microtasks;
@@ -460,7 +455,7 @@ WR_TEST(testAStopInTheCheckpointReachesTheScriptsCaller) {
     }
 }
 
-WR_TEST(testStoppedLoopRunsNothing) {
+WR_QUICKJS_ONLY(testStoppedLoopRunsNothing) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
@@ -478,7 +473,7 @@ WR_TEST(testStoppedLoopRunsNothing) {
     CHECK(!ran);
 }
 
-WR_TEST(testTaskThatExceedsTheLimitStops) {
+WR_QUICKJS_ONLY(testTaskThatExceedsTheLimitStops) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr::Cx* ctx = env.ctx();
@@ -508,11 +503,13 @@ WR_TEST(testTasksReleaseWhatTheyCaptureWithTheRuntime) {
     loop.queueTask(wr::TaskSource::DOMManipulation, wr::makeTask(ctx, [v = counted()](wr::Cx*) {}));
     loop.queueTaskAt(1e9, wr::TaskSource::Timer, wr::makeTask(ctx, [v = counted()](wr::Cx*) {}));
     // The checkpoint after the script moves the rejection to the list being notified and queues its task, which does
-    // not run: the list holds the promise, and the promise its reason.
+    // not run: the list holds the promise, and the promise its reason. JSC tracks no rejection (Tests/JSC/Expectations.md):
+    // nothing holds them there.
     env->eval("Promise.reject(counted())");
     gcCx->collectGarbage();
-    // Only the first may be gone (on JSC it may still linger, as above); the end below counts every finalizer once.
-    CHECK(gcCx->kind() == wr::EngineKind::QuickJS ? g_countedFinalized == 1 : g_countedFinalized <= 1);
+    // Only the first may be gone (on JSC it may still linger, as above, and the rejection's reason may be gone too); the
+    // end below counts every finalizer once.
+    CHECK(gcCx->kind() == wr::EngineKind::QuickJS ? g_countedFinalized == 1 : g_countedFinalized <= 2);
     env.reset();
     CHECK_EQ(g_countedFinalized, 4);
 }

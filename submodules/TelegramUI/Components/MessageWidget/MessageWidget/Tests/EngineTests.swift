@@ -179,7 +179,8 @@ final class EngineTests: MessageWidgetTestCase {
             MessageWidgetIsolationLog.sink = nil
         }
         MessageWidgetEngine.debugOverride = .jsc
-        let instance = try XCTUnwrap(MessageWidgetInstance(source: "<!doctype html><p>x</p><script>for (;;) {}</script>", theme: .light, stoppedLabel: "Stopped", maxMessageLength: 4096, pool: self.pool, waitPolicy: .unbounded, turn: self.turn, scale: 1.0))
+        // A loop that calls a binding: JSC stops script only there (WidgetRuntime/Tests/JSC/Expectations.md).
+        let instance = try XCTUnwrap(MessageWidgetInstance(source: "<!doctype html><p>x</p><script>for (;;) document.body</script>", theme: .light, stoppedLabel: "Stopped", maxMessageLength: 4096, pool: self.pool, waitPolicy: .unbounded, turn: self.turn, scale: 1.0))
         defer {
             instance.destroy()
         }

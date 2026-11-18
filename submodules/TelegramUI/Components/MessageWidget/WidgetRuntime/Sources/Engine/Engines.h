@@ -22,13 +22,13 @@ bool jscAvailable();
 /// boot installs them once on QuickJS; JSC's own built-ins win, so it gets none (spec D12).
 void installQuickJSBuiltins(Cx* ctx);
 
-/// Whether a context of `kind` is `kind`'s: QuickJS always; JSC in a build with it whose private functions resolved.
+/// Whether a context of `kind` is `kind`'s: QuickJS always; JSC in a build with it (in a debug build, where the private
+/// function its tests call resolved: JSCPrivate.h).
 /// Defined in every build (the iOS layer asks it whatever the switch).
 bool engineAvailable(EngineKind kind);
 
-/// The context of engine `kind`. `hooks` outlives it. Throws where `kind` cannot run (JSC outside a build with it, or
-/// where its private functions are missing) or its context cannot be made: the engine is the caller's choice, never
-/// replaced by another.
+/// The context of engine `kind`. `hooks` outlives it. Throws where `kind` cannot run (engineAvailable) or its context
+/// cannot be made: the engine is the caller's choice, never replaced by another.
 std::unique_ptr<Cx> createContext(EngineKind kind, Runtime& runtime, const EngineOptions& options, EngineHooks& hooks);
 
 } // namespace wr

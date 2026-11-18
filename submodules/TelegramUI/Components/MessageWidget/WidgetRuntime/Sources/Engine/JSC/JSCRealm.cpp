@@ -20,7 +20,6 @@ extern const char* const kRealmScript = R"JS((function () {
 delete globalThis.WebAssembly;
 const O = Object, R = Reflect;
 const apply = R.apply, construct = R.construct, defineProperty = O.defineProperty, getOwnPropertyDescriptor = O.getOwnPropertyDescriptor;
-const deleteProperty = R.deleteProperty;
 const getPrototypeOf = O.getPrototypeOf, setPrototypeOf = O.setPrototypeOf, create = O.create, freeze = O.freeze;
 const hasOwnProperty = O.prototype.hasOwnProperty, objectToString = O.prototype.toString;
 const ErrorCtor = Error, TypeErrorCtor = TypeError, WeakMapCtor = WeakMap;
@@ -395,28 +394,6 @@ const realm = {
     },
     // ToNumber(object): ECMA-262 ToNumber, a BigInt from its ToPrimitive a TypeError (JSC's API converts it).
     ToNumber: (v) => +v,
-    // MarkHandled(promise, drop): a reaction that marks a host promise handled, as QuickJS's JS_PromiseMarkAsHandled does
-    // without running script. `then` reads the promise's `constructor` (SpeciesConstructor), which a widget can redefine
-    // on Promise.prototype, with @@species: an own `constructor` of undefined for the call makes it take the intrinsic
-    // Promise. What the promise had of its own is put back; one that cannot take it (non-extensible, a fixed own
-    // property) is left unmarked rather than read.
-    MarkHandled: function (promise, drop) {
-        const own = getOwnPropertyDescriptor(promise, "constructor");
-        try {
-            defineProperty(promise, "constructor", {__proto__: null, value: undefined, writable: true, enumerable: false, configurable: true});
-        } catch (e) {
-            return;
-        }
-        apply(promiseThen, promise, [undefined, drop]);
-        if (own === undefined) {
-            deleteProperty(promise, "constructor");
-        } else {
-            // A descriptor inherits Object.prototype, whose `get` and `set` a widget can define: without a prototype,
-            // defineProperty reads only its own fields.
-            setPrototypeOf(own, null);
-            defineProperty(promise, "constructor", own);
-        }
-    },
     // AttachEdges(owner, map)
     AttachEdges: function (owner, map) {
         try {

@@ -33,7 +33,7 @@ WR_QUICKJS_ONLY(testTheMemoryLimitStillStops) {
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
 }
 
-WR_TEST(testTheStopStaysUncatchable) {
+WR_QUICKJS_ONLY(testTheStopStaysUncatchable) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     HostEnv env;

@@ -96,7 +96,7 @@ public:
     void reap(Runtime& runtime);
     /// The engine goes: from now on nothing calls JSC (roots, edges and finalized payloads are its to drop).
     void shutDown();
-    /// A stop latched: JSC may refuse any call from now on (its time limit is 0), so edges make no JSC call. An edge
+    /// A stop latched: the backend refuses every entry from now on, so edges make no JSC call. An edge
     /// adopted from now on stays a root, uncounted; one released is deregistered from nothing (its Map entry stays,
     /// which keeps the target only as long as the owner).
     void setStopped() noexcept { m_stopped = true; }

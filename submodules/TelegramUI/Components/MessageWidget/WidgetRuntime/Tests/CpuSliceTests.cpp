@@ -37,7 +37,7 @@ std::string logOf(RenderEnv& env) {
 
 } // namespace
 
-WR_TEST(testASliceStopsPastItsTime) {
+WR_QUICKJS_ONLY(testASliceStopsPastItsTime) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     JSEnv env(wr::idl::kTable);
@@ -48,7 +48,7 @@ WR_TEST(testASliceStopsPastItsTime) {
 }
 
 /// widget-sandbox v0.6.0: every task gets the whole slice, so the reason names the slice and the task, never a quota.
-WR_TEST(testTheReasonNamesNoQuota) {
+WR_QUICKJS_ONLY(testTheReasonNamesNoQuota) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     JSEnv env(wr::idl::kTable);
@@ -75,7 +75,7 @@ WR_TEST(testRenderTimeIsNotTheSlices) {
 
 /// The layout queries' hang guard (widget-sandbox v0.6.0: 1000 ms of their time in one task, 100 ms before), checked at
 /// the slice's next poll as upstream's interrupt handler checks it.
-WR_TEST(testQueriesPast1000msStop) {
+WR_QUICKJS_ONLY(testQueriesPast1000msStop) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     JSEnv env(wr::idl::kTable);
@@ -96,7 +96,7 @@ WR_TEST(testQueriesPast1000msStop) {
                                                      "in one timer task (timer)"));
 }
 
-WR_TEST(testTheWallBackstopStops) {
+WR_QUICKJS_ONLY(testTheWallBackstopStops) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     JSEnv env(wr::idl::kTable);
@@ -120,7 +120,7 @@ WR_TEST_IN(timing, testTheThreadClockSkipsSleep) {
 // `loaded` is a task of its own): each script and the load have a full slice of their own, and the parse and our first
 // flush are ours.
 
-WR_TEST(testEachScriptHasItsOwnBootSlice) {
+WR_QUICKJS_ONLY(testEachScriptHasItsOwnBootSlice) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     {
@@ -210,7 +210,7 @@ WR_QUICKJS_ONLY(testScriptInsideTheStyleStepStopsAtTheSlice) {
 
 /// A width change lays out at the call, outside any step: the flush runs in a slice of its own (resize), so the same
 /// getter, reached when the new width starts the animation, stops there.
-WR_TEST(testScriptInAWidthChangesFlushStopsAtTheSlice) {
+WR_QUICKJS_ONLY(testScriptInAWidthChangesFlushStopsAtTheSlice) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env(styleStepPage("@media (min-width: 400px) { #e { animation: k 1s } }"));
     const double wallBefore = slices.clock->wall;
@@ -229,7 +229,7 @@ WR_TEST(testScriptInAWidthChangesFlushStopsAtTheSlice) {
 }
 
 /// The same reached from a theme change.
-WR_TEST(testScriptInAThemeChangesFlushStopsAtTheSlice) {
+WR_QUICKJS_ONLY(testScriptInAThemeChangesFlushStopsAtTheSlice) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env(styleStepPage("@media (prefers-color-scheme: dark) { #e { animation: k 1s } }"));
     wr::HostState& host = wr::HostState::of(env.ctx());
@@ -250,7 +250,7 @@ WR_TEST(testScriptInAThemeChangesFlushStopsAtTheSlice) {
 
 /// Script our renderer calls in a ScriptScope is the widget's: its time is JS and runs against the slice, while the
 /// render time around it stays out of both; a runaway there stops at the slice.
-WR_TEST(testScriptInARenderScopeIsJS) {
+WR_QUICKJS_ONLY(testScriptInARenderScopeIsJS) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     HostEnv env;
@@ -269,7 +269,7 @@ WR_TEST(testScriptInARenderScopeIsJS) {
 
 /// Script that reaches a poll inside a render scope with no ScriptScope around it still ends: the wall-clock backstop,
 /// max(10 x slice, 5 s), counted from the scope's start.
-WR_TEST(testScriptOutsideAScriptScopeMeetsTheBackstop) {
+WR_QUICKJS_ONLY(testScriptOutsideAScriptScopeMeetsTheBackstop) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     HostEnv env;

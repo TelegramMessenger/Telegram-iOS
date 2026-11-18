@@ -390,7 +390,11 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     runs' `performance.now()`, animations, canvases and countdowns milliseconds apart. A difference prints the first tree
     line that differs, with the control's.
 - **A hostile message must not crash, freeze or exhaust the app, and its limits are widget-sandbox's, on the widget
-  thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; the spec is
+  thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; **on JSC, the default engine,
+  only where script calls a binding**: a runaway that calls none holds a pool thread for good, which the user accepted
+  on 2026-11-18 with JSC's public API; it never stops, so the restart policy never counts it, and its bubble scrolled
+  away and back boots it on the other thread: one such message freezes every widget until a relaunch, though main goes
+  on; the spec is
   `docs/superpowers/specs/2026-10-29-message-widgets-cpu-clock-limits-design.md`). The values are upstream's
   `LIMIT_DEFAULTS` (`wr::CpuLimits`, `MessageWidgetCpuLimits.product`), in every build and under both limit policies:
   - **a task's slice, 500 ms of CPU.** Every runtime step (an event, a timer, a frame, each boot script and the
@@ -419,7 +423,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   not the slice's). **Native code is not interruptible** (the user's call: exact parity): a builtin that does not poll
   (a `trim` of 4 MB, BigInt division, a generic `join` of `{length: 2**40}`) runs to its end, and the stop lands at the
   next poll, so one hostile message can hold one of the pool's two threads for as long as that call takes. Once a stop
-  latches nothing is catchable by script (quickjs-ng change 10), so no `try`/`catch` keeps a loop going. A session's
+  latches on QuickJS nothing is catchable by script (quickjs-ng change 10), so no `try`/`catch` keeps a loop going. A session's
   memory limit is 8 MiB under the strict policy, 64 MiB under compat (`WRSession`, from `wr::Limits`); a memory stop is
   fatal. One core task's drain runs at most 256 steps (`maximumStepsPerTask`) and stops once its steps have spent a
   slice of CPU (`cpuLimitMs`; the step that crosses it runs to its own end), and so does the boot's own loop in
@@ -901,21 +905,27 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     `MemoryAccount`, the runtime's own `String` and name table, `EngineHooks`); our QuickJS fork is the backend every
     widget runs on, `Sources/Engine/QuickJS/` (Bazel: `WidgetRuntimeQuickJS`, the only target that depends on
     quickjs-ng), and JavaScriptCore the second, `Sources/Engine/JSC/`, compiled into every build Make.py makes,
-    the uploaded ones too (`--define=wr_engine_jsc=1`: JSC ships, the user's decision of 2026-11-17;
-    `build-system/Make/JSCImportCheck.py` keeps its private imports weak and the debug-only one out of release builds),
+    the uploaded ones too (`--define=wr_engine_jsc=1`: JSC ships, the user's decision of 2026-11-17), **on public API
+    only** (the user, 2026-11-18: no execution time limit, no rejection callback; `build-system/Make/JSCImportCheck.py`
+    fails a release build importing anything the SDK's JavaScriptCore headers do not declare),
     each by `EngineKind` (`Engines.cpp`); its differences are `WidgetRuntime/Tests/JSC/Expectations.md`. **Which engine a widget
     runs** (`MessageWidgetEngine`, any thread): in the app, JSC by default (the user, 2026-11-17), QuickJS when the app
     configuration's `ios_widgets_engine` is `quickjs` for any live account (the server's override, so a rollback takes
     effect; `jsc`, absent or unknown is the default) or Debug Settings ▸ "Widget engine" says QuickJS, and nothing else
-    changes it (the user): a widget on JSC where JSC cannot run (`WRSession.jscAvailable`: its private functions missing;
-    every iOS from 15.0 has them) fails to start, never runs QuickJS instead. Isolation decides first:
+    changes it (the user): a widget on JSC where JSC cannot run (`WRSession.jscAvailable`: a build without it, or a debug
+    build without its test-only private function) fails to start, never runs QuickJS instead. Isolation decides first:
     the extension always runs QuickJS (`ExtensionWidget` passes it whatever the setup says). The registry's key holds
     the engine with the placement, so a flip re-boots each widget in the app once on the new engine and leaves those in
     the extension alone; the bubble lays out again when its last pass's engine is not the current one (`laidOutEngine`).
     `WidgetCoreSetup.engine` carries it to the core and `WRSession`'s `engine:`; a widget's stop and an in-app widget's
     failed start reach the isolation log with it. Each account's vote comes from the one builder its tests use too
-    (`MessageWidgetAppConfiguration.Switches(lookup:)`). Tests: `EngineTests`, `WRSessionJSCTests` (every session case on
-    JSC, rejection tracking and a collection's lifetime among them) and the matrix, all manual:
+    (`MessageWidgetAppConfiguration.Switches(lookup:)`). **On JSC a stop is cooperative and rejections are untracked**:
+    the runtime's check runs only at a binding call, a native job or an entry's return, so a runaway that calls no
+    binding (`for (;;) {}`) is never stopped and holds its pool thread for good, and `unhandledrejection` never fires
+    (the runtime record's "The JSC backend"; `WidgetRuntime/Tests/JSC/Expectations.md`). A test whose widget runs away
+    so pins QuickJS (`MessageWidgetTestCase.runsOnQuickJS`; the corpus and attack scans skip such files on JSC). Tests:
+    `EngineTests`, `WRSessionJSCTests` (every session case on JSC, a collection's lifetime among them) and the matrix,
+    all manual:
     `WidgetRuntimeIOS:WidgetRuntimeIOSTests_iOS<version>` for each installed iOS from 18.6,
     `MessageWidget:MessageWidgetCorpusTests_JSC` (the corpus check on JSC, iOS 27.0: `WR_TEST_ENGINE=jsc`, budgets
     printed, D12) and `MessageWidgetCorpusBootTests_JSC_iOS<version>` (its boot on the others). `build-system/Make/QuickJSImportCheck.py` fails, on every `Make.py build` and `test`,

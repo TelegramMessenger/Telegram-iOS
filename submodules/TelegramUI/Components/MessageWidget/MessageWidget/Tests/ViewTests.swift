@@ -28,6 +28,7 @@ class ViewTests: MessageWidgetTestCase {
     /// A stopped widget is a picture, clipped rather than laid out again at a new width: at a wider one, the strip right
     /// of its document shows the canvas colour, as the view does below a short document, not the bubble through a gap.
     func testTheCanvasCoversTheStripRightOfAStoppedWidget() throws {
+        self.runsOnQuickJS()
         let (instance, view) = self.booted("<!doctype html><body style='margin:0;background:#f00'><div style='height:60px'></div><script>for (;;) {}</script></body>", width: 300.0)
         self.settle(instance)
         XCTAssertNotNil(instance.deadReason, "the widget did not stop")
@@ -358,6 +359,7 @@ class ViewTests: MessageWidgetTestCase {
     }
 
     func testDeadWidgetStopsTakingTouches() throws {
+        self.runsOnQuickJS()
         let instance = self.make("<!doctype html><button id=b onclick='for(;;){}' style='width:100px;height:40px'>x</button>")
         let size = instance.layout(width: 360.0)
         let view = instance.view

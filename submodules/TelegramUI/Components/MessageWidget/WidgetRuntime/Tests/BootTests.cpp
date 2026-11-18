@@ -171,7 +171,7 @@ WR_TEST(testBootReportsTheParseLimits) {
     CHECK_JS(limited, "n > 0 && n < 50");
 }
 
-WR_TEST(testAHangingBootScriptStopsTheRuntime) {
+WR_QUICKJS_ONLY(testAHangingBootScriptStopsTheRuntime) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env(wr_test::BootTag{}, "<!doctype html><script>for (;;) {}</script><script>var ran = true</script>");
     env.drain();
@@ -213,7 +213,7 @@ WR_TEST(testABootTaskThatThrowsStillQueuesTheNext) {
 }
 
 // K4: a runtime that stopped before the boot (here in the hook) boots nothing.
-WR_TEST(testBootingAStoppedRuntimeDoesNothing) {
+WR_QUICKJS_ONLY(testBootingAStoppedRuntimeDoesNothing) {
     wr::BootOptions options{"<!doctype html><script>var ran = true</script>", "https://example.test/s.html", {}};
     std::unique_ptr<wr_test::HostEnv> env = wr_test::HostEnv::booted(options, 1, [](wr_test::HostEnv& e) {
         wr_test::stopAfter(e.runtime());

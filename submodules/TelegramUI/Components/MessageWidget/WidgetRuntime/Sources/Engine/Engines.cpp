@@ -30,7 +30,7 @@ std::unique_ptr<Cx> createContext(EngineKind kind, Runtime& runtime, const Engin
         // context it cannot make, is a widget that fails to start (Runtime::create throws), not a QuickJS one.
 #if defined(WR_ENGINE_JSC)
         if (!jscAvailable()) {
-            throw std::runtime_error("JSC is unavailable on this system (its private functions are missing)");
+            throw std::runtime_error("JSC is unavailable on this system (a private function its debug build calls is missing)");
         }
         return createJSCContext(runtime, options, hooks);
 #else

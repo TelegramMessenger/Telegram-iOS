@@ -1,41 +1,33 @@
-// JavaScriptCore's functions the backend needs that no SDK header declares (spec D7, D9: exported by
-// JavaScriptCore.tbd since iOS 13). Declared here, weak-imported and called directly. Everything with a public
-// equivalent uses it instead: the DOM's bytes reach JSC's collector as ArrayBuffers (JSCMemoryAccount), and the time
-// limit is lifted by an infinite one. If any of these is missing at run time JSC is unavailable, and a widget that
-// asks for it fails to start (all or none, jsc::privateFunctionsAvailable): the engine is the server's or Debug
-// Settings' to change, never the runtime's.
+// The one JavaScriptCore function the backend calls that no SDK header declares, in debug builds only (spec D9): a
+// synchronous collection for tests. A release build, which is what CI uploads, uses JavaScriptCore's public API alone
+// (JSCImportCheck.py checks it). Everything else has a public equivalent or goes without: the DOM's bytes reach JSC's
+// collector as ArrayBuffers (JSCMemoryAccount); the runtime's check runs at binding calls and entry returns instead of
+// on JSC's private execution time limit (JSCCx::checkIfDue); unhandled rejections are not tracked
+// (Tests/JSC/Expectations.md).
 #pragma once
 
 #include <JavaScriptCore/JavaScriptCore.h>
 
+#if !defined(NDEBUG)
 extern "C" {
 
-/// JSContextRefPrivate.h: JSC asks the callback once `limit` seconds of CPU have run since the entry (or since the last
-/// time it answered false); true terminates the script.
-typedef bool (*JSShouldTerminateCallback)(JSContextRef ctx, void* context);
-__attribute__((weak_import)) void JSContextGroupSetExecutionTimeLimit(JSContextGroupRef group, double limit, JSShouldTerminateCallback callback,
-                                                                      void* context);
-/// JSContextRefPrivate.h: `function` is called with the promise and the reason of each rejection still unhandled when
-/// the microtasks drain.
-__attribute__((weak_import)) void JSGlobalContextSetUnhandledRejectionCallback(JSGlobalContextRef ctx, JSObjectRef function, JSValueRef* exception);
-#if !defined(NDEBUG)
-/// JSBasePrivate.h: a full collection now, finalizers included (Cx::collectGarbage, which only tests call). Debug builds
-/// only: a release build, which is what CI uploads, imports one private function fewer (JSCImportCheck.py checks it).
+/// JSBasePrivate.h: a full collection now, finalizers included (Cx::collectGarbage, which only tests call). Weak, so a
+/// system without it still launches; a debug build where it is missing has no JSC (jsc::privateFunctionsAvailable).
 #define WR_JSC_SYNCHRONOUS_COLLECTION 1
 __attribute__((weak_import)) void JSSynchronousGarbageCollectForDebugging(JSContextRef ctx);
-#endif
 
 }
+#endif
 
 namespace wr::jsc {
 
-/// Whether every private function above resolved.
+/// Whether every private function above resolved: always in a release build, which declares none.
 inline bool privateFunctionsAvailable() {
-    return JSContextGroupSetExecutionTimeLimit && JSGlobalContextSetUnhandledRejectionCallback
 #if defined(WR_JSC_SYNCHRONOUS_COLLECTION)
-           && JSSynchronousGarbageCollectForDebugging
+    return JSSynchronousGarbageCollectForDebugging != nullptr;
+#else
+    return true;
 #endif
-        ;
 }
 
 } // namespace wr::jsc

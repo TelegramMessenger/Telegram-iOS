@@ -85,7 +85,7 @@ EventLoop::~EventLoop() {
 
 void EventLoop::reportJobFailure(Cx* ctx, const Local& exception) noexcept {
     // As performMicrotaskCheckpoint reports a job that threw. A stop it meets (a fatal exception, a listener's runaway)
-    // has latched: the engine's next check ends the script.
+    // has latched: the engine refuses what the script does next.
     try {
         reportTheException(ctx, Value(exception));
     } catch (...) {

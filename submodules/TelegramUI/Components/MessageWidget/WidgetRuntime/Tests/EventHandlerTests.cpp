@@ -159,7 +159,7 @@ WR_TEST(testHandlerNamesMatchTheIDL) {
 
 // Ruling R3: compiling a body is a script entry, so a stop inside it stays a stop. A body that closes the function
 // early runs its own code while it compiles (Ruling 15's accepted cost); here that code never ends.
-WR_TEST(testAStopWhileCompilingStaysAStop) {
+WR_QUICKJS_ONLY(testAStopWhileCompilingStaysAStop) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     env.eval("var d = document.createElement('div');"
