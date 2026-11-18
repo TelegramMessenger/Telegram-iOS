@@ -385,7 +385,9 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
             return (nil, strings.Gift_Onchain_WalletRequired_Text, false)
         case .walletCreating:
             return (nil, strings.Gift_Onchain_WalletCreating_Text, true)
-        case .priceChanged, .transactionCreationFailed, .generic:
+        case let .serverProvided(text):
+            return (nil, text, false)
+        case .priceChanged, .transactionCreationFailed, .disallowedStarGift, .paidMessageRequired, .generic:
             return (nil, strings.Gift_Buy_ErrorUnknown, false)
         }
     case let .wallet(error):

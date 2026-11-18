@@ -1603,24 +1603,58 @@ func _internal_deleteStarGift(account: Account, reference: StarGiftReference) ->
     }
 }
 
-func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
-    var flags: Int32 = 0
-    if !added {
-        flags |= (1 << 0)
-    }
+private func requestStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Bool, NoError> {
     return account.postbox.transaction { transaction in
         return reference.apiStarGiftReference(transaction: transaction)
     }
     |> mapToSignal { starGift in
         guard let starGift else {
-            return .complete()
+            return .single(false)
         }
-        return account.network.request(Api.functions.payments.saveStarGift(flags: flags, stargift: starGift))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Bool?, NoError> in
-            return .single(nil)
+        return account.network.request(Api.functions.payments.saveStarGift(flags: added ? 0 : 1, stargift: starGift))
+        |> map { result in
+            if case .boolTrue = result {
+                return true
+            }
+            return false
         }
-        |> ignoreValues
+        |> `catch` { _ in .single(false) }
+    }
+}
+
+func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
+    return requestStarGiftAddedToProfile(account: account, reference: reference, added: added)
+    |> ignoreValues
+}
+
+func _internal_acceptOnchainStarGift(account: Account, messageId: MessageId) -> Signal<Bool, NoError> {
+    guard messageId.peerId.namespace == Namespaces.Peer.CloudUser, messageId.peerId != account.peerId else {
+        return .single(false)
+    }
+    return account.postbox.transaction { transaction in
+        return transaction.getMessage(messageId)?.flags.contains(.Incoming) == true
+    }
+    |> mapToSignal { incoming in
+        return incoming ? requestStarGiftAddedToProfile(account: account, reference: .message(messageId: messageId), added: true) : .single(false)
+    }
+    |> mapToSignal { accepted in
+        guard accepted else {
+            return .single(false)
+        }
+        return account.postbox.transaction { transaction in
+            transaction.updateMessage(messageId) { message in
+                let media: [Media] = message.media.map { media in
+                    guard let action = media as? TelegramMediaAction,
+                          case let .starGiftUnique(gift, upgraded, transferred, saved, canExportDate, transferStars, refunded, prepaidUpgrade, peerId, senderId, savedId, amount, canTransferDate, canResaleDate, dropStars, assigned, fromOffer, canCraftAt, crafted, text, entities, nameHidden) = action.action,
+                          assigned, !fromOffer, !saved, !refunded, amount?.currency == .ton else {
+                        return media
+                    }
+                    return TelegramMediaAction(action: .starGiftUnique(gift: gift, isUpgrade: upgraded, isTransferred: transferred, savedToProfile: true, canExportDate: canExportDate, transferStars: transferStars, isRefunded: refunded, isPrepaidUpgrade: prepaidUpgrade, peerId: peerId, senderId: senderId, savedId: savedId, resaleAmount: amount, canTransferDate: canTransferDate, canResaleDate: canResaleDate, dropOriginalDetailsStars: dropStars, assigned: assigned, fromOffer: fromOffer, canCraftAt: canCraftAt, isCrafted: crafted, text: text, entities: entities, nameHidden: nameHidden))
+                }
+                return .update(storeMessageRewritingCurrent(message).withUpdatedMedia(media))
+            }
+            return true
+        }
     }
 }
 
@@ -4471,7 +4505,7 @@ private final class ResaleGiftsContextImpl {
         self.forCrafting = forCrafting
         self.onchainFixedSalesOnly = onchainFixedSalesOnly
         self.ownListingsExcluded = ownListingsExcluded
-        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting))
+        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting, onchainFixedSalesOnly: onchainFixedSalesOnly))
         
         self.loadMore()
     }
@@ -4692,7 +4726,7 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting))
+        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting, onchainFixedSalesOnly: self.onchainFixedSalesOnly))
         guard self.currencyFilter != filter else {
             return
         }
@@ -4806,8 +4840,8 @@ public final class ResaleGiftsContext {
         public static let ton = CurrencyFilter(rawValue: 1 << 6)
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
 
-        static func supported(forCrafting: Bool) -> CurrencyFilter {
-            return forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
+        static func supported(forCrafting: Bool, onchainFixedSalesOnly: Bool = false) -> CurrencyFilter {
+            return forCrafting || onchainFixedSalesOnly ? [.stars, .ton] : [.stars, .ton, .fragment]
         }
 
         func requestFlags(forCrafting: Bool) -> Int32 {
