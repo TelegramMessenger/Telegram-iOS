@@ -464,3 +464,17 @@ public class InstantPageGalleryController: ViewController, StandalonePresentable
         self.galleryNode.containerLayoutUpdated(layout, navigationBarHeight: self.navigationLayout(layout: layout).navigationFrame.maxY, transition: transition)
     }
 }
+
+extension InstantPageGalleryController: KeyShortcutResponder {
+    /// Escape closes the viewer, the screen on top, never the screen under it.
+    public var keyShortcuts: [KeyShortcut] {
+        return [
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        ]
+    }
+}

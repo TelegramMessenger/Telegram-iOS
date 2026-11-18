@@ -657,3 +657,17 @@ public final class SecretMediaPreviewController: ViewController {
         self.presentingViewController?.dismiss(animated: false, completion: completion)
     }
 }
+
+extension SecretMediaPreviewController: KeyShortcutResponder {
+    /// Escape closes the viewer, the screen on top, never the screen under it.
+    public var keyShortcuts: [KeyShortcut] {
+        return [
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        ]
+    }
+}

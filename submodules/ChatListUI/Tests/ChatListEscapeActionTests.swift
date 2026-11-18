@@ -1,12 +1,12 @@
 import XCTest
 @testable import ChatListUI
 
-/// Escape on a hardware keyboard in the chat lists (issue #257): the Archive opened its search instead of being left,
-/// and an open chat was not closed. The order: a visible search closes, then an open chat, then a pushed list is left,
-/// and only the root list with nothing open opens its search.
+/// Escape on a hardware keyboard in the chat lists: it closes the screen on top. A screen presented over everything
+/// keeps it, then a screen over the list closes, then a visible search, then the screen beside the list; a pushed list
+/// is left, and only the root list with nothing open opens its search.
 final class ChatListEscapeActionTests: XCTestCase {
-    private func action(search: Bool = false, covering: ChatListEscapeScreen? = nil, beside: ChatListEscapeScreen? = nil, canLeave: Bool = false) -> ChatListEscapeAction {
-        return chatListEscapeAction(ChatListEscapeState(isSearchActive: search, coveringScreen: covering, besideScreen: beside, canLeave: canLeave))
+    private func action(presented: Bool = false, search: Bool = false, covering: Bool = false, beside: Bool = false, canLeave: Bool = false) -> ChatListEscapeAction {
+        return chatListEscapeAction(ChatListEscapeState(isUnderPresentedScreen: presented, isSearchActive: search, hasCoveringScreen: covering, hasBesideScreen: beside, canLeave: canLeave))
     }
 
     func testTheRootListOpensItsSearch() {
@@ -23,46 +23,40 @@ final class ChatListEscapeActionTests: XCTestCase {
         XCTAssertEqual(self.action(canLeave: true), .leave)
     }
 
-    func testAChatPushedOverTheListCloses() {
-        XCTAssertEqual(self.action(covering: .chat), .closeChat)
-        XCTAssertEqual(self.action(covering: .chat, canLeave: true), .closeChat)
+    func testAScreenPushedOverTheListCloses() {
+        // A chat, or any other screen that registered no Escape of its own.
+        XCTAssertEqual(self.action(covering: true), .closeScreen)
+        XCTAssertEqual(self.action(covering: true, canLeave: true), .closeScreen)
     }
 
-    func testAChatPushedOverAListWithItsSearchOpenClosesFirst() {
-        // The search is under the chat, out of sight: the chat goes first, the search with the next Escape.
-        XCTAssertEqual(self.action(search: true, covering: .chat), .closeChat)
-        XCTAssertEqual(self.action(search: true, covering: .chat, canLeave: true), .closeChat)
+    func testAScreenPushedOverAListWithItsSearchOpenClosesFirst() {
+        // The search is under the screen, out of sight: the screen goes first, the search with the next Escape.
+        XCTAssertEqual(self.action(search: true, covering: true), .closeScreen)
+        XCTAssertEqual(self.action(search: true, covering: true, canLeave: true), .closeScreen)
     }
 
-    func testAChatBesideTheListCloses() {
-        XCTAssertEqual(self.action(beside: .chat), .closeChat)
-        XCTAssertEqual(self.action(beside: .chat, canLeave: true), .closeChat)
+    func testAScreenBesideTheListCloses() {
+        XCTAssertEqual(self.action(beside: true), .closeScreen)
+        XCTAssertEqual(self.action(beside: true, canLeave: true), .closeScreen)
     }
 
-    func testTheSearchBesideAChatClosesFirst() {
-        // In a split view the list's search is in sight next to the chat.
-        XCTAssertEqual(self.action(search: true, beside: .chat), .deactivateSearch)
-        XCTAssertEqual(self.action(search: true, beside: .chat, canLeave: true), .deactivateSearch)
+    func testTheSearchBesideAScreenClosesFirst() {
+        // In a split view the list's search is in sight next to the screen.
+        XCTAssertEqual(self.action(search: true, beside: true), .deactivateSearch)
+        XCTAssertEqual(self.action(search: true, beside: true, canLeave: true), .deactivateSearch)
     }
 
-    func testAListUnderAnotherScreenDoesNothing() {
-        // That screen keeps Escape: a list it hides neither opens its search nor goes back.
-        XCTAssertEqual(self.action(covering: .other), .none)
-        XCTAssertEqual(self.action(covering: .other, canLeave: true), .none)
-        XCTAssertEqual(self.action(search: true, covering: .other), .none)
-        XCTAssertEqual(self.action(covering: .other, beside: .chat), .none)
+    func testAScreenOverTheListInTheSplitViewClosesBeforeTheOneBeside() {
+        XCTAssertEqual(self.action(covering: true, beside: true), .closeScreen)
     }
 
-    func testAListOverAChatInTheSplitViewClosesTheChatFirst() {
-        // A covering screen wins over the one beside; a chat beside wins over leaving.
-        XCTAssertEqual(self.action(covering: .chat, beside: .chat), .closeChat)
-    }
-
-    func testAnotherScreenBesideTheListKeepsEscape() {
-        // A screen in the split view's details column that is not a chat and has no Escape of its own: Escape does
-        // not reach past it to leave the list or open its search.
-        XCTAssertEqual(self.action(beside: .other), .none)
-        XCTAssertEqual(self.action(beside: .other, canLeave: true), .none)
-        XCTAssertEqual(self.action(search: true, beside: .other), .deactivateSearch)
+    func testNothingUnderAPresentedScreenCloses() {
+        // The media viewer, a story, a sheet: the top screen, which took Escape itself or ignores it. The chat or list
+        // under it neither closes nor opens its search.
+        XCTAssertEqual(self.action(presented: true), .none)
+        XCTAssertEqual(self.action(presented: true, canLeave: true), .none)
+        XCTAssertEqual(self.action(presented: true, search: true), .none)
+        XCTAssertEqual(self.action(presented: true, covering: true), .none)
+        XCTAssertEqual(self.action(presented: true, beside: true), .none)
     }
 }

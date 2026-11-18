@@ -5145,8 +5145,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         return inputShortcuts + folderShortcuts + chatShortcuts
     }
     
-    /// Escape on a hardware keyboard, when no screen in front registered its own (a chat registers none): what is open
-    /// decides (`chatListEscapeAction`). A list missing from the navigation stack only toggles its search, as before.
+    /// Escape on a hardware keyboard, when no screen in front registered its own: the screen on top closes
+    /// (`chatListEscapeAction`). A list missing from the navigation stack only toggles its search, as before.
     private func escapePressed() {
         guard let navigationController = self.navigationController as? NavigationController else {
             self.toggleSearch()
@@ -5181,21 +5181,38 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             coveringController = above.last(where: { !isSplit || $0.navigationPresentation != .master })
             besideController = nil
         }
-        // Only a chat is closed for the list: a screen of another kind keeps Escape, its own or none.
-        func screen(_ controller: ViewController?) -> ChatListEscapeScreen? {
-            return controller.flatMap { $0 is ChatController ? .chat : .other }
+        
+        // A screen presented in the window over the navigation, or by one of these screens, that hides what is under
+        // it (the media viewer, a story, a sheet). A toast or a tooltip does not.
+        var isUnderPresentedScreen = false
+        let isCovering: (ContainableController) -> Bool = { controller in
+            return controller.blocksBackgroundWhenInOverlay || controller.isOpaqueWhenInOverlay
+        }
+        self.view.windowHost?.forEachController { controller in
+            if !controllers.contains(where: { $0 === controller }) && isCovering(controller) {
+                isUnderPresentedScreen = true
+            }
+        }
+        for controller in [listController, self, coveringController, besideController] {
+            controller?.forEachController { presented in
+                if isCovering(presented) {
+                    isUnderPresentedScreen = true
+                }
+                return true
+            }
         }
         
         let state = ChatListEscapeState(
+            isUnderPresentedScreen: isUnderPresentedScreen,
             isSearchActive: !self.displayNavigationBar,
-            coveringScreen: screen(coveringController),
-            besideScreen: screen(besideController),
+            hasCoveringScreen: coveringController != nil,
+            hasBesideScreen: besideController != nil,
             canLeave: self.chatListDisplayNode.inlineStackContainerNode != nil || (tabBarController == nil && index > 0)
         )
         switch chatListEscapeAction(state) {
-        case .closeChat:
-            if let chatController = coveringController ?? besideController {
-                self.closeChatFromEscape(chatController, navigationController: navigationController)
+        case .closeScreen:
+            if let controller = coveringController ?? besideController {
+                self.closeFromEscape(controller, navigationController: navigationController)
             }
         case .deactivateSearch:
             self.deactivateSearch(animated: true)
@@ -5221,10 +5238,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
     }
     
-    /// Through the chat's own Back action: a forum topic shown beside its topic list goes back to all topics, a voice
-    /// message being recorded holds the navigation. Not `executeBack()`, which without a back button runs the left
-    /// item, in selection mode the chat's Clear All.
-    private func closeChatFromEscape(_ controller: ViewController, navigationController: NavigationController) {
+    /// Through the screen's own Back action: a chat's sends a forum topic shown beside its topic list back to all
+    /// topics, and holds the navigation while a voice message is being recorded. Not `executeBack()`, which without a
+    /// back button runs the left item, in a chat's selection mode its Clear All.
+    private func closeFromEscape(_ controller: ViewController, navigationController: NavigationController) {
         if let navigationBar = controller.navigationBar {
             navigationBar.backPressed()
             return
