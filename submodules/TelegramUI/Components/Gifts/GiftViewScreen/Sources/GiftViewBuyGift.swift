@@ -33,6 +33,7 @@ public func buyStarGiftImpl(
             recipientPeerId: recipientPeerId == context.account.peerId ? nil : recipientPeerId,
             acceptedPrice: acceptedPrice.flatMap { $0.currency == .ton ? $0.amount.value : nil },
             skipConfirmation: skipConfirmation,
+            message: message,
             getController: getController,
             updateProgress: updateProgress,
             updateIsBalanceVisible: updateIsBalanceVisible,

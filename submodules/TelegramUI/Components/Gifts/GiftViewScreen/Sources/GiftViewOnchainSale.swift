@@ -169,7 +169,8 @@ public func giftGramsBalance(context: AccountContext) -> Signal<Int64, NoError> 
 private enum StarGiftOnchainSaleStep {
     /// `maxTotal`: the most the wallet may send for a fixed sale, in nanotons (the price with its royalty, plus the
     /// gas allowance): the server's transaction is refused above it.
-    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?, maxTotal: Int64)
+    /// `message`: the name choice and text for the recipient's gift card, nil for a gift bought for oneself.
+    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?, message: GiftMessageScreen.Result?, maxTotal: Int64)
     case list(amount: Int64)
     /// Re-prices a listed lot in place. Only a fixed sale can: the step fails with `.saleInactive` for a Fragment lot,
     /// whose transaction is never sent.
@@ -208,8 +209,9 @@ private func performStarGiftOnchainSaleStep(
     }
     let action: StarGiftOnchainSaleAction
     switch step {
-    case let .buy(expectedAmount, recipientPeerId, _):
-        action = .buy(expectedAmount: expectedAmount, peerId: recipientPeerId)
+    case let .buy(expectedAmount, recipientPeerId, message, _):
+        // Without a message screen (a gift for oneself) the name stays hidden, as for a gift bought inside Telegram.
+        action = .buy(expectedAmount: expectedAmount, peerId: recipientPeerId, hideName: message?.hideName ?? true, text: message?.text, entities: message?.entities)
     case let .list(amount):
         action = .list(amount: amount)
     case let .changePrice(amount):
@@ -222,7 +224,7 @@ private func performStarGiftOnchainSaleStep(
     |> mapToSignal { payload -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> in
         // The buyer confirmed the price with its royalty: a fixed-sale transaction that carries more than that and
         // the gas allowance (in either delivery form) is not signed; the caller asks again with the fresh price.
-        if case let .buy(_, _, maxTotal) = step, case let .fixedSale(sale) = payload {
+        if case let .buy(_, _, _, maxTotal) = step, case let .fixedSale(sale) = payload {
             for messages in [sale.messages, sale.gaslessMessages ?? []] {
                 guard let total = onchainSaleMessagesTotal(messages), total <= maxTotal else {
                     return .fail(.server(.priceChanged))
@@ -457,13 +459,14 @@ public func buyStarGiftOnchainImpl(
     recipientPeerId: EnginePeer.Id? = nil,
     acceptedPrice: Int64? = nil,
     skipConfirmation: Bool = false,
+    message: GiftMessageScreen.Result? = nil,
     getController: @escaping () -> ViewController?,
     updateProgress: @escaping (Bool) -> Void,
     updateIsBalanceVisible: @escaping (Bool) -> Void,
     completion: @escaping () -> Void
 ) {
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
-        buyStarGiftOnchainWithSigningAccess(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
+        buyStarGiftOnchainWithSigningAccess(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
     })
 }
 
@@ -473,6 +476,7 @@ private func buyStarGiftOnchainWithSigningAccess(
     recipientPeerId: EnginePeer.Id? = nil,
     acceptedPrice: Int64? = nil,
     skipConfirmation: Bool = false,
+    message: GiftMessageScreen.Result? = nil,
     getController: @escaping () -> ViewController?,
     updateProgress: @escaping (Bool) -> Void,
     updateIsBalanceVisible: @escaping (Bool) -> Void,
@@ -504,9 +508,9 @@ private func buyStarGiftOnchainWithSigningAccess(
         }
         return
     }
-    let performBuy: () -> Void = {
+    let performBuy: (GiftMessageScreen.Result?) -> Void = { message in
         updateProgress(true)
-        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
+        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, message: message, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
             // `completion` usually closes the screen the purchase was made from (the gift's page): the toast belongs to
@@ -571,6 +575,7 @@ private func buyStarGiftOnchainWithSigningAccess(
                                     recipientPeerId: recipientPeerId,
                                     acceptedPrice: newPrice,
                                     skipConfirmation: true,
+                                    message: message,
                                     getController: getController,
                                     updateProgress: updateProgress,
                                     updateIsBalanceVisible: updateIsBalanceVisible,
@@ -596,15 +601,18 @@ private func buyStarGiftOnchainWithSigningAccess(
 
     /// `earningsToUse`: the Gram earnings to move to the wallet first, when the wallet alone cannot pay.
     let confirmAndBuy: (Int64?) -> Void = { earningsToUse in
-        let proceed: () -> Void = {
+        let proceed: (GiftMessageScreen.Result?) -> Void = { message in
             if let earningsToUse {
-                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earningsToUse, price: payAmount, getController: getController, updateProgress: updateProgress, completion: performBuy)
+                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earningsToUse, price: payAmount, getController: getController, updateProgress: updateProgress, completion: {
+                    performBuy(message)
+                })
             } else {
-                performBuy()
+                performBuy(message)
             }
         }
         if skipConfirmation {
-            proceed()
+            // The message was entered before the first attempt (a changed price asks again without the screens).
+            proceed(message)
             return
         }
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: recipientPeerId ?? context.account.peerId))
@@ -612,7 +620,7 @@ private func buyStarGiftOnchainWithSigningAccess(
             guard let peer, let controller = getController() else {
                 return
             }
-            let presentConfirmation: (GiftMessageScreen?) -> Void = { messageController in
+            let presentConfirmation: (GiftMessageScreen.Result?, GiftMessageScreen?) -> Void = { message, messageController in
                 let alertController = giftPurchaseAlertController(
                     context: context,
                     gift: uniqueGift,
@@ -623,10 +631,10 @@ private func buyStarGiftOnchainWithSigningAccess(
                     commit: { _ in
                         if let messageController {
                             messageController.dismiss(completion: {
-                                proceed()
+                                proceed(message)
                             })
                         } else {
-                            proceed()
+                            proceed(message)
                         }
                     },
                     dismissed: {
@@ -637,26 +645,25 @@ private func buyStarGiftOnchainWithSigningAccess(
                 updateIsBalanceVisible(false)
             }
             if let recipientPeerId, recipientPeerId != context.account.peerId {
-                // A gift for someone else: the message screen first, as for a gift bought inside Telegram.
-                // `payments.buyStarGiftOnchain` takes no message or name choice yet, so what is entered there is not
-                // sent: the screen only leads to the confirmation.
+                // A gift for someone else: the message screen first, as for a gift bought inside Telegram. Its text
+                // and name choice go with `payments.buyStarGiftOnchain` to the recipient's gift card.
                 weak var messageController: GiftMessageScreen?
                 let messageScreen = GiftMessageScreen(
                     context: context,
                     peer: peer,
                     gift: uniqueGift,
                     dismissOnCompletion: false,
-                    completion: { _ in
+                    completion: { message in
                         guard let messageController else {
                             return
                         }
-                        presentConfirmation(messageController)
+                        presentConfirmation(message, messageController)
                     }
                 )
                 messageController = messageScreen
                 controller.push(messageScreen)
             } else {
-                presentConfirmation(nil)
+                presentConfirmation(message, nil)
             }
         })
     }

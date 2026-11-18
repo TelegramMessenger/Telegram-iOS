@@ -382,8 +382,18 @@ func walletTransferResolutionCandidate(_ pending: WalletContext.PendingTransfer,
     if matches.isEmpty {
         matches = transactions.filter { walletGiftPurchaseConfirmation($0, pending: pending) }
     }
-    guard matches.count == 1, let transaction = matches.first, !transaction.id.isEmpty,
+    var isOnchainGiftOperation = false
+    if matches.isEmpty {
+        matches = transactions.filter { walletOnchainGiftOperationConfirmation($0, pending: pending) }
+        isOnchainGiftOperation = true
+    }
+    guard matches.count == 1, var transaction = matches.first, !transaction.id.isEmpty,
           transaction.status == .failed || transaction.status == .completed else { return nil }
+    if isOnchainGiftOperation, let row = walletOnchainGiftOperationHistoryTransaction(transaction, history: history) {
+        // The history already shows this operation, possibly under another of its transactions: that row is the
+        // pending's result, so the lookup's transaction does not become a second row of it.
+        transaction = row
+    }
     guard !history.contains(where: {
         ($0.id == transaction.id || (transaction.transactionHash != nil && $0.transactionHash == transaction.transactionHash))
             && $0.presentationId.hasPrefix("pending:") && $0.presentationId != "pending:\(pending.id)"
@@ -408,6 +418,45 @@ func walletGiftPurchaseConfirmation(_ transaction: WalletContext.Transaction, pe
     return walletEngineAddressesEqual(collectible.address, pending.recipient)
 }
 
+/// A sale step (re-pricing, unlisting, buying a fixed sale) or an offer sends TON to Telegram's contract, and the server
+/// reports the result as an on-chain gift operation, which names no counterparty address to compare the recipient with.
+/// So a settled transaction of that kind, found for the hash of the message a pending sent, is that pending's result.
+/// A collectible leaving the wallet is matched by its own rules instead.
+@available(macOS 10.15, *)
+func walletOnchainGiftOperationConfirmation(_ transaction: WalletContext.Transaction, pending: WalletContext.PendingTransfer) -> Bool {
+    guard pending.collectibleAddress == nil, transaction.onchainGiftAction != nil, !transaction.id.isEmpty else {
+        return false
+    }
+    return transaction.status == .completed || transaction.status == .failed
+}
+
+/// The history's row of the on-chain gift operation `transaction` describes. The server reports one operation under
+/// different transactions of its trace: `wallet.getTransactions` gave a re-pricing a later logical time and the sent
+/// message's hash, `wallet.getTransactionsByMsgHash` the wallet's own transaction (logged 2026-11-18, CrystalBall-796).
+/// So besides the same id or hash, the same action on the same gift at the same time is the same operation.
+@available(macOS 10.15, *)
+func walletOnchainGiftOperationHistoryTransaction(_ transaction: WalletContext.Transaction, history: [WalletContext.Transaction]) -> WalletContext.Transaction? {
+    guard let action = transaction.onchainGiftAction else {
+        return nil
+    }
+    return history.first { row in
+        guard row.onchainGiftAction != nil, !row.id.isEmpty, row.status == .completed || row.status == .failed else {
+            return false
+        }
+        if row.id == transaction.id {
+            return true
+        }
+        if let hash = transaction.transactionHash, row.transactionHash == hash {
+            return true
+        }
+        guard row.onchainGiftAction == action, row.timestamp == transaction.timestamp,
+              let rowGift = row.collectible?.address, let gift = transaction.collectible?.address else {
+            return false
+        }
+        return walletEngineAddressesEqual(rowGift, gift)
+    }
+}
+
 /// The transactions a msg-hash lookup returned that may resolve `pendings`, the transfers sent with that hash.
 @available(macOS 10.15, *)
 func walletTransactionsApplicableToMessageHash(_ transactions: [WalletContext.Transaction], _ msgHash: String, pendings: [WalletContext.PendingTransfer]) -> [WalletContext.Transaction] {
@@ -415,6 +464,7 @@ func walletTransactionsApplicableToMessageHash(_ transactions: [WalletContext.Tr
     return transactions.filter { transaction in
         walletTransactionApplicableToMessageHash(transaction, msgHash, isCollectibleTransfer: isCollectibleTransfer)
             || pendings.contains { walletGiftPurchaseConfirmation(transaction, pending: $0) }
+            || pendings.contains { walletOnchainGiftOperationConfirmation(transaction, pending: $0) }
     }
 }
 

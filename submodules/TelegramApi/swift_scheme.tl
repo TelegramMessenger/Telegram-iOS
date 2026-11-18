@@ -3132,7 +3132,7 @@ payments.depositStarGift#c0a2ea9f flags:# hide_sender:flags.0?true peer:InputPee
 payments.displayStarGift#4aa5f0fe flags:# peer:flags.0?InputPeer slug:string = Bool;
 payments.deleteStarGift#3cdaf8aa stargift:InputSavedStarGift = Bool;
 payments.withdrawStarsRevenueToWallet#5717e709 flags:# ton:flags.0?true peer:InputPeer amount:flags.1?long tmp_password:bytes = Bool;
-payments.buyStarGiftOnchain#f6e8a531 flags:# slug:string expected_amount:long peer:flags.0?InputPeer = payments.StarGiftOnchainSalePayload;
+payments.buyStarGiftOnchain#5c76a369 flags:# show_name:flags.2?true slug:string expected_amount:long peer:flags.0?InputPeer message:flags.1?TextWithEntities = payments.StarGiftOnchainSalePayload;
 payments.updateStarGiftOnchainPrice#c240e3cf slug:string amount:long = payments.StarGiftOnchainSalePayload;
 payments.cancelStarGiftOnchainSale#a24f493a slug:string = payments.StarGiftOnchainSalePayload;
 payments.sendStarGiftOnchainOffer#b57d903e slug:string amount:long duration:int random_id:long = payments.StarGiftOnchainOfferTx;

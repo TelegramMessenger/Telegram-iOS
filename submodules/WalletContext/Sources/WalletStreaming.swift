@@ -1476,7 +1476,17 @@ private func walletStreamingHash(_ hash: String?) -> Data? {
 @available(macOS 10.15, *)
 func walletHistoryTransactionForPending(_ pending: WalletContext.PendingTransfer, transactions: [WalletContext.Transaction]) -> WalletContext.Transaction? {
     let matches = transactions.filter { transaction in
-        (transaction.presentationId == "pending:\(pending.id)" || (pending.transactionHash != nil && transaction.transactionHash == pending.transactionHash)
+        // An on-chain gift operation names no counterparty address and may be an incoming row (a refund), so it is
+        // told by identity alone: the pending's row, its transaction, or the hash of the message it sent.
+        if walletOnchainGiftOperationConfirmation(transaction, pending: pending) {
+            if transaction.presentationId == "pending:\(pending.id)" || (pending.transactionHash != nil && transaction.transactionHash == pending.transactionHash) {
+                return true
+            }
+            if let msgHash = pending.sentTransfer?.msgHash, walletTransactionMatchesMessageHash(transaction, msgHash) {
+                return true
+            }
+        }
+        return (transaction.presentationId == "pending:\(pending.id)" || (pending.transactionHash != nil && transaction.transactionHash == pending.transactionHash)
             || walletTransactionMatchesPendingCollectibleTransfer(transaction, pending: pending))
             && !transaction.id.isEmpty
             && (transaction.status == .failed || transaction.status == .completed)
@@ -1588,12 +1598,22 @@ func walletPendingTransfersReconciledWithHistory(
             removedPendingCount: 0
         )
     }
+    // An on-chain gift operation comes with the hash of the message that started it, not with the hash of the
+    // wallet's own transaction a pending knows (see `walletOnchainGiftOperationHistoryTransaction`).
+    let onchainGiftOperationHashes = Set(transactions.lazy.filter { $0.onchainGiftAction != nil }.compactMap(\.transactionHash))
     var remaining: [WalletContext.PendingTransfer] = []
     remaining.reserveCapacity(pendingTransfers.count)
     var resolvedStreamingTraceIds = Set<String>()
     for pending in pendingTransfers {
         if let transactionHash = pending.transactionHash,
            authoritativeHashes.contains(transactionHash) {
+            if let traceId = pending.streamingTraceId {
+                resolvedStreamingTraceIds.insert(traceId)
+            }
+            continue
+        }
+        if pending.collectibleAddress == nil, let msgHash = pending.sentTransfer?.msgHash,
+           onchainGiftOperationHashes.contains(msgHash) {
             if let traceId = pending.streamingTraceId {
                 resolvedStreamingTraceIds.insert(traceId)
             }
