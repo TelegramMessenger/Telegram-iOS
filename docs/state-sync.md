@@ -1942,7 +1942,10 @@ Each: the rule; why; where enforced; what pins it.
     is not retried. The
     read-state requests retry a transient error and end on a definite answer (`readStateRequestRetryingTransientErrors`,
     "Read state"), and so do the operation-log loops (`requestRetryingTransientErrors`, "Operation logs"; the pinned
-    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). Enforced:
+    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). A live location's
+    refetch (`_internal_refreshLiveLocationMessages`, invariant 14) is a best-effort check over the sync, not part of
+    it: an error is logged and writes nothing, and it is asked again on the chat view's next emission at least 5 minutes
+    later (reopening the chat emits). Enforced:
     `retryingDifferenceRequest`,
     `consecutiveResetDelay`, `staleRestartDelay`, the confirmation and fill retries. Pinned:
     `testDifferenceTooLongWithDialogsNotModifiedRetriesTheReset`,

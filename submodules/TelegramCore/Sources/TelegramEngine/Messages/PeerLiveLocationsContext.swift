@@ -80,7 +80,7 @@ func liveLocationMessageIdsToRevalidate(_ messages: [Message], accountPeerId: Pe
     return result
 }
 
-/// Fetches `messageIds` (cloud messages of one chat) and applies the answer as a history fill applies its
+/// Fetches `messageIds` (cloud messages of one chat: the caller groups them by chat) and applies the answer as a history fill applies its
 /// confirmation (`applyStoredMessageConfirmation`): a message the server still has is stored again from its fresh copy,
 /// one it no longer has (`messageEmpty`, or left out) is deleted as a received deletion deletes it. Only messages still
 /// stored at the version read before the request are touched, so an edit or a deletion received while it was in flight
@@ -91,6 +91,7 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
     }
     return postbox.transaction { transaction -> (Peer, [MessageId: UInt32])? in
         guard let peer = transaction.getPeer(peerId) else {
+            Logger.shared.log("LiveLocation", "not refetching \(messageIds): \(peerId) is not stored")
             return nil
         }
         var versions: [MessageId: UInt32] = [:]
@@ -113,6 +114,7 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
         } else if peerId.namespace == Namespaces.Peer.CloudChannel, let inputChannel = apiInputChannel(peer) {
             request = network.request(Api.functions.channels.getMessages(channel: inputChannel, id: inputMessages))
         } else {
+            Logger.shared.log("LiveLocation", "not refetching \(requestedIds): no input peer")
             return .complete()
         }
         Logger.shared.log("LiveLocation", "refetching \(requestedIds)")

@@ -122,6 +122,19 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         XCTAssertEqual(version?.pts, 12)
     }
 
+    /// An error is not an answer: the live location is left as it is (invariant 14).
+    func testAFailedRefetchChangesNothing() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+
+        let _ = self.fixture.wait(self.refresh([self.messageId(peerId, 10)]))
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == getMessages }.count, 1)
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), liveLocationIndefinitePeriod)
+    }
+
     /// The refetch updates what is stored and adds nothing: a message not stored here is not even asked for.
     func testTheRefetchStoresNoMessageThatIsNotStored() {
         let peerId = self.seedUserChat(self.senderId)
