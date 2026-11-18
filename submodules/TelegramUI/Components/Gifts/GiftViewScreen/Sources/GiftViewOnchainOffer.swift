@@ -122,7 +122,8 @@ private func presentGiftOnchainOfferToast(context: AccountContext, controller: V
         elevatedLayout: false,
         animateInAsReplacement: false,
         action: { _ in return false }
-    ), in: .window(.root))
+    // In a chat the toast belongs to the chat, where it sits above the input field; over the gift's sheet it goes to the window.
+    ), in: controller is ChatController ? .current : .window(.root))
 }
 
 private func giftOnchainOfferTitle(_ gift: StarGift.UniqueGift, dateTimeFormat: PresentationDateTimeFormat) -> String {
@@ -652,7 +653,9 @@ public func presentStarGiftOnchainOfferSale(context: AccountContext, messageId: 
                 let _ = context.engine.payments.markStarGiftOnchainOfferLocally(messageId: messageId, flags: .accepted).startStandalone()
                 screenImpl?()?.setInProgress(false)
                 screenImpl?()?.dismissAnimated()
-                presentGiftOnchainOfferToast(context: context, controller: getController(), title: nil, text: strings.Gift_OnchainOffer_Sale_Sent(amountString).string)
+                // As the buyer's "Offer sent": a title, then the Gram icon and the amount the owner gets.
+                let saleSentAmount = "\(UndoOverlayContent.gramIconPlaceholder)**\(formatTonAmountText(saleAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil))**"
+                presentGiftOnchainOfferToast(context: context, controller: getController(), title: strings.Gift_OnchainOffer_Sale_Sent_Title, text: strings.Gift_OnchainOffer_Sale_Sent(saleSentAmount).string)
             })
         }
     )
