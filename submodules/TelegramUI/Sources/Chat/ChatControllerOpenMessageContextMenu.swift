@@ -237,8 +237,8 @@ extension ChatControllerImpl {
                     tip = .animatedEmoji(text: nil, arguments: nil, file: nil, action: nil)
                     actions.tip = tip
                     
-                    // The pack's title replaces the placeholder in place, so the menu grows to it with an animation
-                    // (`tipSignal`); new items would rebuild the menu at once.
+                    // The pack's title replaces the placeholder in place (`tipSignal`), so the menu grows to it with an
+                    // animation rather than being rebuilt.
                     let context = self.context
                     actions.tipSignal = context.engine.stickers.resolveInlineStickers(fileIds: emojiFileIds)
                     |> mapToSignal { [weak self] files -> Signal<ContextController.Tip?, NoError> in

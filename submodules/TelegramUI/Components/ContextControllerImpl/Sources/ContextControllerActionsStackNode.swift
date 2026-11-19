@@ -902,8 +902,8 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
                         return
                     }
                     strongSelf.tip = tip
-                    // A tip that resolves once the menu is on screen (a placeholder replaced by text of a few lines)
-                    // resizes the menu with an animation; at once, the whole menu jumped in one frame.
+                    // A tip that resolves once the list is laid out (a placeholder replaced by text that wraps to
+                    // several lines) resizes the menu with the same spring as its other changes.
                     requestUpdate(strongSelf.params != nil ? .animated(duration: 0.3, curve: .spring) : .immediate)
                 }).strict()
             }
@@ -1662,7 +1662,8 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             self.scrollView.addSubview(self.node.view)
             self.addSubnode(self.dimNode)
             
-            if let tipSignal = tipSignal {
+            // A list item shows its tip inline (`updateTip` skips it) and runs the signal itself.
+            if let tipSignal = tipSignal, !(item is ContextControllerActionsListStackItem) {
                 self.tipDisposable = (tipSignal
                 |> deliverOnMainQueue).start(next: { [weak self] tip in
                     guard let strongSelf = self else {
