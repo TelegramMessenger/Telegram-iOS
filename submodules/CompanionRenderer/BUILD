@@ -23,7 +23,8 @@ objc_library(
     copts = ["-std=c++17", "-fexceptions"],
     sdk_frameworks = ["Foundation", "Metal", "QuartzCore", "ImageIO", "CoreGraphics"],
     sdk_dylibs = ["c++"],
-    data = [":CompanionResources"],
+    # The chat companion is off for now (`ChatControllerNode.isCompanionAvailable`), so its 3.4 MB of resources stay
+    # out of the app. Turning it back on: `data = [":CompanionResources"],`.
     visibility = ["//visibility:public"],
 )
 

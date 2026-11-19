@@ -3,6 +3,11 @@
 Utyan, a 3D duck living in the top-right corner of a private chat (below the header panels) with a person (not bots,
 service accounts such as Telegram notifications, replies or codes, support, Saved Messages or secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISettings.chatCompanion`).
 
+**Off since 2026-11-19.** No chat shows it: `ChatControllerNode.isCompanionAvailable` is false, the Debug Settings
+switch is not offered (`DebugController`'s entry list) and `CompanionResources.bundle` is not shipped
+(`CompanionRenderer/BUILD`, the `data` line). The code still builds and its tests still run. Turning it back on means
+reverting all three.
+
 - `CompanionBehavior`: all behavior, Foundation-only and driven by `tick(_:)`, so it is deterministic and testable.
   Idle life (blinks, glances, a yawn and sleep after `sleepDelay`; any event interrupts the yawn), reactions to `CompanionEvent`s (messages, typing, reactions
   mapped through `CompanionFeeling`), touch (head/body taps, three taps annoy, petting), a look priority

@@ -347,8 +347,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
 
+    /// Off for now (2026-11-19): no chat shows the companion, its Debug Settings switch is hidden and
+    /// `CompanionResources.bundle` is not shipped (`submodules/CompanionRenderer/BUILD`). Turning it back on means
+    /// all three.
+    private static let isCompanionAvailable: Bool = false
+
     /// The companion lives in private chats with people: no bots, Saved Messages or secret chats.
     private var isCompanionEligible: Bool {
+        guard ChatControllerNode.isCompanionAvailable else { return false }
         guard self.context.sharedContext.immediateExperimentalUISettings.chatCompanion else { return false }
         guard case .standard(.default) = self.chatPresentationInterfaceState.mode else { return false }
         guard case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != self.context.account.peerId else { return false }

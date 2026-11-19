@@ -2468,7 +2468,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         }
         entries.append(.chatMediaEditorLegacy(experimentalSettings.chatMediaEditorLegacy))
         entries.append(.insertWidgetConformanceSet)
-        entries.append(.chatCompanion(experimentalSettings.chatCompanion))
+        // The chat companion is off for now (`ChatControllerNode.isCompanionAvailable`), so its switch is not offered.
         entries.append(.insertWidgetGames)
         entries.append(.mediaGridLegacy(experimentalSettings.mediaGridLegacy))
         entries.append(.sharedMediaGridLegacy(experimentalSettings.sharedMediaGridLegacy))
