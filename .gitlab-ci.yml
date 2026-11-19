@@ -134,6 +134,7 @@ deploy_beta_testflight:
     - tags
   script:
     - python3 -u build-system/Make/Make.py vm-deploy-testflight --waitForLock --ipa="build/artifacts/Telegram.ipa"
+    - python3 -u build-system/Make/DeployBuild.py --configuration="$TELEGRAM_PRIVATE_DATA_PATH/deploy-configurations/appstore-configuration.json" --ipa="build/artifacts/Telegram.ipa" --dsyms="build/artifacts/Telegram.DSYMs.zip"
   environment:
     name: testflight_llc
 

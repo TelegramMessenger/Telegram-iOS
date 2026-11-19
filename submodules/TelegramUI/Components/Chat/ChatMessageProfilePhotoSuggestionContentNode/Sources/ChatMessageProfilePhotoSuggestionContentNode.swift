@@ -196,11 +196,24 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                 let backgroundSize = CGSize(width: width, height: subtitleLayout.size.height + 182.0)
                 
                 return (backgroundSize.width, { boundingWidth in
-                    return (backgroundSize, { [weak self] animation, synchronousLoads, _ in
+                    return (CGSize(width: boundingWidth, height: backgroundSize.height), { [weak self] animation, synchronousLoads, _ in
                         if let strongSelf = self {
+                            let isFirstTime = strongSelf.item == nil
                             strongSelf.item = item
                             
-                            let imageFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((backgroundSize.width - imageSize.width) / 2.0), y: 13.0), size: imageSize)
+                            // A card already on screen follows its new centre with the bubble's own transition.
+                            func updateFrame(_ layer: CALayer, _ frame: CGRect) {
+                                if isFirstTime || layer.frame.isEmpty {
+                                    layer.frame = frame
+                                } else {
+                                    animation.animator.updateFrame(layer: layer, frame: frame, completion: nil)
+                                }
+                            }
+                            
+                            // Centred in the message's width, which reactions wider than the card make wider than it.
+                            let mediaBackgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - width) / 2.0), y: 0.0), size: backgroundSize)
+                            
+                            let imageFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - imageSize.width) / 2.0), y: 13.0), size: imageSize)
                             if let photo = photo {
                                 if mediaUpdated {
                                     strongSelf.fetchDisposable.set(chatMessagePhotoInteractiveFetched(context: item.context, userLocation: .peer(item.message.id.peerId), photoReference: .message(message: MessageReference(item.message), media: photo), displayAtSize: nil, storeToDownloadsPeerId: nil).startStrict())
@@ -213,7 +226,7 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                                 let apply = makeImageLayout(arguments)
                                 apply()
                                 
-                                strongSelf.imageNode.frame = imageFrame
+                                updateFrame(strongSelf.imageNode.layer, imageFrame)
                             }
                                                         
                             if let photo = photo, let video = photo.videoRepresentations.last, let id = photo.id?.id {
@@ -246,6 +259,8 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                                     }
                                     videoNode.play()
                                     
+                                } else if let videoNode = strongSelf.videoNode {
+                                    updateFrame(videoNode.layer, imageFrame)
                                 }
                             } else if let videoNode = strongSelf.videoNode {
                                 strongSelf.videoContent = nil
@@ -254,8 +269,7 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                                 videoNode.removeFromSupernode()
                             }
                             
-                            let mediaBackgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((backgroundSize.width - width) / 2.0), y: 0.0), size: backgroundSize)
-                            strongSelf.mediaBackgroundNode.frame = mediaBackgroundFrame
+                            updateFrame(strongSelf.mediaBackgroundNode.layer, mediaBackgroundFrame)
                                                         
                             strongSelf.mediaBackgroundNode.updateColor(color: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), transition: .immediate)
                             strongSelf.mediaBackgroundNode.update(size: mediaBackgroundFrame.size, transition: .immediate)
@@ -265,13 +279,13 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                             let _ = buttonTitleApply()
                                                         
                             let subtitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0) , y: mediaBackgroundFrame.minY + 127.0), size: subtitleLayout.size)
-                            strongSelf.subtitleNode.frame = subtitleFrame
+                            updateFrame(strongSelf.subtitleNode.layer, subtitleFrame)
                             
                             let buttonTitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonTitleLayout.size.width) / 2.0), y: subtitleFrame.maxY + 18.0), size: buttonTitleLayout.size)
-                            strongSelf.buttonTitleNode.frame = buttonTitleFrame
+                            updateFrame(strongSelf.buttonTitleNode.layer, buttonTitleFrame)
                             
                             let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
-                            strongSelf.buttonNode.frame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: subtitleFrame.maxY + 10.0), size: buttonSize)
+                            updateFrame(strongSelf.buttonNode.layer, CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: subtitleFrame.maxY + 10.0), size: buttonSize))
 
                             if item.controllerInteraction.presentationContext.backgroundNode?.hasExtraBubbleBackground() == true {
                                 if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
@@ -284,7 +298,9 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
                                     strongSelf.insertSubnode(backgroundContent, at: 0)
                                 }
                                 
-                                strongSelf.mediaBackgroundContent?.frame = mediaBackgroundFrame
+                                if let mediaBackgroundContent = strongSelf.mediaBackgroundContent {
+                                    updateFrame(mediaBackgroundContent.layer, mediaBackgroundFrame)
+                                }
                             } else {
                                 strongSelf.mediaBackgroundNode.isHidden = false
                                 strongSelf.mediaBackgroundContent?.removeFromSupernode()
@@ -304,6 +320,11 @@ public class ChatMessageProfilePhotoSuggestionContentNode: ChatMessageBubbleCont
     override public func updateAbsoluteRect(_ rect: CGRect, within containerSize: CGSize) {
         self.absoluteRect = (rect, containerSize)
         
+    }
+    
+    override public func bubblelessLiftParts() -> [ChatMessageBubblelessLiftPart] {
+        // The node is as wide as the message, which reactions can make wider than the card: the card lifts as itself.
+        return [.block(self.mediaBackgroundNode.frame)]
     }
     
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {

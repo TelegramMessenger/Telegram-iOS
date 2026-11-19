@@ -11,9 +11,8 @@
 
 namespace {
 
-wr::Value global(JSContext* ctx, const char* name) {
-    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    return wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, g.get(), name));
+wr::Value global(wr::Cx* ctx, const char* name) {
+    return ctx->get(ctx->globalObject(), name);
 }
 
 } // namespace
@@ -153,7 +152,7 @@ WR_TEST(testComposedPathDuringAndAfterDispatch) {
     CHECK_JS_EQ(env, "log.join()", "inner,body");
 }
 
-WR_TEST(testBudgetStopEndsDispatch) {
+WR_QUICKJS_ONLY(testBudgetStopEndsDispatch) {
     wr_test::ScopedProductSlices slices;
     wr_test::TestHost host;
     {
@@ -169,17 +168,17 @@ WR_TEST(testBudgetStopEndsDispatch) {
         }
         CHECK(aborted);
         CHECK(runtime.stopReason() == wr::StopReason::Cpu);
-        CHECK(JS_ToBool(env.ctx(), global(env.ctx(), "later").get()) == 0);
-        CHECK(JS_IsUndefined(global(env.ctx(), "caught").get()));
+        CHECK(!env.ctx()->toBoolean(global(env.ctx(), "later")));
+        CHECK(env.ctx()->isUndefined(global(env.ctx(), "caught")));
     }
     // Aborted leaves the event reset, also from a passive listener reached through the legacy fallback: no path, no
     // phase, no current target, not dispatching, its own type back and not in a passive listener.
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("document.body.addEventListener('webkitAnimationEnd', () => { for (;;) {} }, { passive: true })");
     wr::Atom animationEnd = wr::Atom::fromUTF8(ctx, "animationend");
     wr::Ref<wr::Event> event = wr::create<wr::Event>(ctx, wr::idl::kEvent, ctx);
-    event->initialize(ctx, animationEnd.get(), true, true);
+    event->initialize(ctx, animationEnd.id(), true, true);
     event->setIsTrusted(true);
     wr::Runtime& runtime = env.runtime();
     wr_test::stopAfter(runtime);
@@ -195,30 +194,30 @@ WR_TEST(testBudgetStopEndsDispatch) {
     CHECK(event->eventPhase(ctx) == wr::Event::None);
     CHECK(event->currentTarget(ctx) == nullptr);
     CHECK(!event->stopPropagationFlag());
-    CHECK(event->typeAtom() == animationEnd.get());
+    CHECK(event->typeAtom() == animationEnd.id());
     event->preventDefault(ctx);
     CHECK(event->defaultPrevented(ctx));
 }
 
 WR_TEST(testFiredEventsAreTrustedAndReachLegacyListeners) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::EventTarget& body = *wr::globalDocument(ctx).body(ctx);
     env.eval("var seen = []; document.body.addEventListener('webkitAnimationEnd', e => seen.push(e.type + ':' + e.isTrusted));");
     wr::Atom animationEnd = wr::Atom::fromUTF8(ctx, "animationend");
-    CHECK(wr::fireEvent(ctx, body, animationEnd.get(), true, false));
+    CHECK(wr::fireEvent(ctx, body, animationEnd.id(), true, false));
     CHECK_JS_EQ(env, "seen.join()", "webkitAnimationEnd:true");
     // An untrusted one does not fall back; a listener for the unprefixed type wins.
     env.eval("document.body.dispatchEvent(new Event('animationend'))");
     CHECK_JS_EQ(env, "seen.length", "1");
     env.eval("var plain = 0; document.body.addEventListener('animationend', () => plain++)");
-    wr::fireEvent(ctx, body, animationEnd.get(), true, false);
+    wr::fireEvent(ctx, body, animationEnd.id(), true, false);
     CHECK_JS(env, "plain === 1 && seen.length === 1");
 }
 
 WR_TEST(testListenedTypesRecordsNewTypes) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::ListenedTypes& types = wr::DOMState::of(ctx).listenedTypes();
     types.takeIfChanged(ctx);
     CHECK(!types.changed());
@@ -233,12 +232,12 @@ WR_TEST(testListenedTypesRecordsNewTypes) {
     env.eval("var f = () => {}; document.body.addEventListener('click', f); document.body.removeEventListener('click', f)");
     CHECK(!types.changed());
     wr::Atom click = wr::Atom::fromUTF8(ctx, "click");
-    CHECK(types.contains(click.get()));
+    CHECK(types.contains(click.id()));
     // A take answers only the types noted since the previous one (PF8), in the order first added: the host
     // accumulates.
     env.eval("document.body.addEventListener('keydown', () => {}); document.body.addEventListener('click', () => {}, true);"
              "document.body.addEventListener('pointerup', () => {})");
     std::vector<std::string> added = {"keydown", "pointerup"};
     CHECK(types.takeIfChanged(ctx) == added);
-    CHECK(types.contains(click.get()));
+    CHECK(types.contains(click.id()));
 }

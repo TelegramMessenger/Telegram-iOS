@@ -166,14 +166,13 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
     private let referenceTimestamp: Int32
     
     private let scrollNode: ASScrollNode
-    private let pageControlBackgroundNode: ASDisplayNode
+    private let pageControlBackgroundNode: WallpaperOptionBackgroundNode
     private let pageControlNode: PageControlNode
 
     private var patternButtonNode: WallpaperOptionButtonNode
     private var colorsButtonNode: WallpaperOptionButtonNode
 
-    private var playButtonNode: HighlightableButtonNode
-    private let playButtonBackgroundNode: NavigationBackgroundNode
+    private let playButtonNode: WallpaperNavigationButtonNode
     private let playButtonPlayImage: UIImage?
     private let playButtonRotateImage: UIImage?
 
@@ -184,6 +183,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
     private let backgroundWrapperNode: ASDisplayNode
     private let backgroundNode: WallpaperBackgroundNode
     private let messagesContainerNode: ASDisplayNode
+    private var topEdgeEffectNode: WallpaperEdgeEffectNode?
     private var dateHeaderNode: ListViewItemHeaderNode?
     private var messageNodes: [ListViewItemNode]?
     private let colorPanelNode: WallpaperColorPanelNode
@@ -248,18 +248,12 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         self.referenceTimestamp = Int32(calendar.date(from: components)?.timeIntervalSince1970 ?? 0.0)
         
         self.scrollNode = ASScrollNode()
-        self.pageControlBackgroundNode = ASDisplayNode()
-        self.pageControlBackgroundNode.backgroundColor = UIColor(rgb: 0x000000, alpha: 0.3)
-        self.pageControlBackgroundNode.cornerRadius = 10.5
+        self.pageControlBackgroundNode = WallpaperOptionBackgroundNode(isDark: true)
         
         self.pageControlNode = PageControlNode(dotSpacing: 7.0, dotColor: .white, inactiveDotColor: UIColor.white.withAlphaComponent(0.4))
 
         self.patternButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Pattern, value: .check(false))
         self.colorsButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_WallpaperColors, value: .colors(false, []))
-
-        self.playButtonBackgroundNode = NavigationBackgroundNode(color: UIColor(white: 0.0, alpha: 0.3))
-        self.playButtonNode = HighlightableButtonNode()
-        self.playButtonNode.insertSubnode(self.playButtonBackgroundNode, at: 0)
 
         self.playButtonPlayImage = generateImage(CGSize(width: 48.0, height: 48.0), rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
@@ -288,7 +282,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
 
         self.playButtonRotateImage = generateTintedImage(image: UIImage(bundleImageName: "Settings/ThemeColorRotateIcon"), color: .white)
 
-        self.playButtonNode.setImage(self.playButtonPlayImage, for: [])
+        self.playButtonNode = WallpaperNavigationButtonNode(content: .icon(image: self.playButtonPlayImage, size: CGSize(width: 48.0, height: 48.0)), dark: true)
         
         self.chatListBackgroundNode = ASDisplayNode()
         
@@ -345,7 +339,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         self.addSubnode(self.scrollNode)
         self.chatListBackgroundNode.addSubnode(self.maskNode)
         self.addSubnode(self.pageControlBackgroundNode)
-        self.addSubnode(self.pageControlNode)
+        self.pageControlBackgroundNode.contentView.addSubnode(self.pageControlNode)
         self.addSubnode(self.patternButtonNode)
         self.addSubnode(self.colorsButtonNode)
         self.addSubnode(self.playButtonNode)
@@ -619,8 +613,6 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         |> deliverOnMainQueue).start(next: { [weak self] color in
             if let strongSelf = self {
                 strongSelf.patternPanelNode.serviceBackgroundColor = color
-                strongSelf.pageControlBackgroundNode.backgroundColor = color
-                strongSelf.playButtonBackgroundNode.updateColor(color: color, transition: .immediate)
             }
         })
     }
@@ -630,6 +622,16 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         self.serviceColorDisposable?.dispose()
         self.wallpaperDisposable.dispose()
         self.patternArgumentsDisposable?.dispose()
+    }
+    
+    /// A tap on the page dots goes to the other page (chat / chat list), as in the theme preview.
+    @objc private func pageControlTapped() {
+        let width = self.scrollNode.bounds.width
+        guard width > 0.0, self.scrollNode.view.isScrollEnabled else {
+            return
+        }
+        let page = Int(round(self.scrollNode.view.contentOffset.x / width))
+        self.scrollNode.view.setContentOffset(CGPoint(x: page == 0 ? width : 0.0, y: 0.0), animated: true)
     }
     
     override func didLoad() {
@@ -645,6 +647,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         self.scrollNode.view.scrollsToTop = false
         
         self.pageControlNode.setPage(0.0)
+        self.pageControlBackgroundNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.pageControlTapped)))
         self.colorPanelNode.view.disablesInteractiveTransitionGestureRecognizer = true
         self.patternPanelNode.view.disablesInteractiveTransitionGestureRecognizer = true
     }
@@ -842,15 +845,15 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
                 case .background:
                     if previousState.backgroundColors.count != self.state.backgroundColors.count {
                         if self.state.backgroundColors.count <= 2 {
-                            self.playButtonNode.setImage(self.playButtonRotateImage, for: [])
+                            self.playButtonNode.setIcon(self.playButtonRotateImage)
                         } else {
-                            self.playButtonNode.setImage(self.playButtonPlayImage, for: [])
+                            self.playButtonNode.setIcon(self.playButtonPlayImage)
                         }
                     }
                 case .accent:
                     break
                 case .messages:
-                    self.playButtonNode.setImage(self.playButtonPlayImage, for: [])
+                    self.playButtonNode.setIcon(self.playButtonPlayImage)
             }
         }
 
@@ -1223,9 +1226,11 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         if case let .peer(peer) = self.resultMode, case .user = peer, !self.state.displayPatternPanel {
             toolbarBottomInset += 58.0
         }
-        let toolbarHeight = 52.0 + toolbarBottomInset
+        // As the wallpaper preview's toolbar (`WallpaperGalleryController.toolbarHeight`): the buttons start 2pt down
+        // and end 12pt above the bottom inset. The Cancel / Set toolbar centres its buttons in the height it is given.
+        let toolbarHeight = 66.0 + toolbarBottomInset
         transition.updateFrame(node: self.toolbarNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - toolbarHeight), size: CGSize(width: layout.size.width, height: toolbarHeight)))
-        self.toolbarNode.updateLayout(size: CGSize(width: layout.size.width, height: 52.0), layout: layout, transition: transition)
+        self.toolbarNode.updateLayout(size: CGSize(width: layout.size.width, height: 56.0), layout: layout, transition: transition)
         
         var bottomInset = toolbarHeight
         let standardInputHeight = layout.deviceMetrics.keyboardHeight(inLandscape: false) + 17.0
@@ -1274,6 +1279,35 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         transition.updatePosition(node: self.backgroundWrapperNode, position: CGPoint(x: backgroundSize.width / 2.0, y: backgroundSize.height / 2.0))
         
         transition.updateBounds(node: self.backgroundWrapperNode, bounds: CGRect(origin: CGPoint(), size: layout.size))
+
+        // The wallpaper's own edge effect under the section tabs, as the chat has under its navigation bar.
+        let topEdgeEffectNode: WallpaperEdgeEffectNode?
+        if let current = self.topEdgeEffectNode {
+            topEdgeEffectNode = current
+        } else if let value = self.backgroundNode.makeEdgeEffectNode() {
+            value.isUserInteractionEnabled = false
+            self.scrollNode.insertSubnode(value, aboveSubnode: self.messagesContainerNode)
+            self.topEdgeEffectNode = value
+            topEdgeEffectNode = value
+        } else {
+            topEdgeEffectNode = nil
+        }
+        if let topEdgeEffectNode {
+            let topExtent: CGFloat = 34.0
+            var edgeEffectFrame = CGRect(origin: CGPoint(), size: CGSize(width: bounds.width, height: max(100.0, navigationBarHeight + topExtent)))
+            edgeEffectFrame.origin.y = navigationBarHeight + topExtent - edgeEffectFrame.height
+            transition.updateFrame(node: topEdgeEffectNode, frame: edgeEffectFrame)
+            // The wallpaper is centred in its container, which shrinks while the colour panel is open.
+            let wallpaperOffsetY = (backgroundSize.height - layout.size.height) / 2.0
+            topEdgeEffectNode.update(
+                rect: edgeEffectFrame.offsetBy(dx: 0.0, dy: -wallpaperOffsetY),
+                edge: WallpaperEdgeEffectEdge(edge: .top, size: 80.0),
+                alpha: 0.75,
+                blur: true,
+                containerSize: layout.size,
+                transition: transition
+            )
+        }
     
         let displayOptionButtons = self.state.section == .background || self.state.section == .messages
         
@@ -1281,7 +1315,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         if displayOptionButtons {
             messagesBottomInset += 56.0
         } else if chatListPreviewAvailable {
-            messagesBottomInset += 37.0
+            messagesBottomInset += 46.0
         }
         self.updateChatsLayout(layout: layout, topInset: navigationBarHeight, transition: transition)
         self.updateMessagesLayout(layout: layout, bottomInset: messagesBottomInset, transition: messagesTransition)
@@ -1290,11 +1324,14 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         
         let pageControlAlpha: CGFloat = chatListPreviewAvailable ? 1.0 : 0.0
         let pageControlSize = self.pageControlNode.measure(CGSize(width: bounds.width, height: 100.0))
-        let pageControlFrame = CGRect(origin: CGPoint(x: floor((bounds.width - pageControlSize.width) / 2.0), y: layout.size.height - bottomInset - 28.0), size: pageControlSize)
-        transition.updateFrame(node: self.pageControlNode, frame: pageControlFrame)
-        transition.updateFrame(node: self.pageControlBackgroundNode, frame: CGRect(x: pageControlFrame.minX - 7.0, y: pageControlFrame.minY - 7.0, width: pageControlFrame.width + 14.0, height: 21.0))
+        // The dots sit in a glass capsule, as in the theme preview.
+        let pageControlGlassSize = CGSize(width: pageControlSize.width + 28.0, height: 30.0)
+        let pageControlGlassFrame = CGRect(origin: CGPoint(x: floor((bounds.width - pageControlGlassSize.width) / 2.0), y: layout.size.height - bottomInset - 38.0), size: pageControlGlassSize)
+        transition.updateFrame(node: self.pageControlBackgroundNode, frame: pageControlGlassFrame)
+        self.pageControlBackgroundNode.updateLayout(size: pageControlGlassSize, transition: transition)
+        self.pageControlBackgroundNode.isUserInteractionEnabled = chatListPreviewAvailable
+        self.pageControlNode.frame = CGRect(origin: CGPoint(x: floor((pageControlGlassSize.width - pageControlSize.width) / 2.0), y: floor((pageControlGlassSize.height - pageControlSize.height) / 2.0)), size: pageControlSize)
         
-        transition.updateAlpha(node: self.pageControlNode, alpha: pageControlAlpha)
         transition.updateAlpha(node: self.pageControlBackgroundNode, alpha: pageControlAlpha)
         transition.updateFrame(node: self.maskNode, frame: CGRect(x: 0.0, y: layout.size.height - bottomInset - 80.0, width: bounds.width, height: 80.0))
         
@@ -1354,8 +1391,6 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         transition.updateAlpha(node: self.colorsButtonNode, alpha: colorsAlpha)
 
         transition.updateFrame(node: self.playButtonNode, frame: playFrame)
-        transition.updateFrame(node: self.playButtonBackgroundNode, frame: CGRect(origin: CGPoint(), size: playFrame.size))
-        self.playButtonBackgroundNode.update(size: playFrame.size, cornerRadius: playFrame.size.height / 2.0, transition: transition)
         transition.updateAlpha(node: self.playButtonNode, alpha: playAlpha)
     }
     

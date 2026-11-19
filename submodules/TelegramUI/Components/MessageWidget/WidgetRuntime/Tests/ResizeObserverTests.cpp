@@ -105,7 +105,7 @@ WR_TEST(testASelfResizingCallbackIsBounded) {
 WR_TEST(testADroppedObserverKeepsObserving) {
     RenderEnv env(kBoxes);
     env.env().eval("(() => { new ResizeObserver(es => log.push(es.length)).observe(a); })(); 1");
-    JS_RunGC(env.env().runtime().jsRuntime());
+    env.env().ctx()->collectGarbage();
     settle(env);
     CHECK_EQ(env.env().eval("log.join()"), std::string("1"));
 }

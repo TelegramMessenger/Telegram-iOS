@@ -128,7 +128,7 @@ WR_TEST(testTheAttributeRules) {
         {N::SVG, "rect", "fill", "oklch(1 0 0)", "0"},
         {N::SVG, "rect", "clip-path", "url(#c)", "0"},
         // widget-sandbox v0.4.0 (sdk-v1 §2.17): env() rewritten as in a stylesheet.
-        {N::SVG, "rect", "fill", "env(safe-area-inset-bottom, red)", "1|fill|var(--tg-content-safe-area-inset-bottom, red)|0"},
+        {N::SVG, "rect", "fill", "env(safe-area-inset-bottom, red)", "1|fill|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom, red))|0"},
         {N::SVG, "rect", "stroke", "env(keyboard-inset-height, red)", "1|stroke|red|0"},
         {N::SVG, "rect", "stroke", "env(keyboard-inset-height)", "0"},
         {N::SVG, "rect", "fill", "url(env(safe-area-inset-bottom))", "0"},

@@ -20,6 +20,9 @@ public enum ChatFinishMediaRecordingAction {
     case preview
     case pause
     case send(viewOnce: Bool)
+    /// A voice recording turns into dictation: the chat lets go of the recorder without stopping it. The input panel
+    /// holds on to it, feeds what it hears to the speech recognizer, and stops it when the dictation ends.
+    case dictate
 }
 
 public final class ChatPanelInterfaceInteractionStatuses {

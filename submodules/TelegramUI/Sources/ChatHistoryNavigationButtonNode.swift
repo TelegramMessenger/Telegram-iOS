@@ -36,6 +36,7 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
     var isEnabled: Bool = true {
         didSet {
             self.tapRecognizer?.isEnabled = self.tapped != nil && self.isEnabled
+            self.accessibilityTraits = self.isEnabled ? .button : [.button, .notEnabled]
         }
     }
     
@@ -110,6 +111,18 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
         self.badgeBackgroundView.contentView.addSubview(self.badgeTextNode.view)
         
         self.frame = CGRect(origin: CGPoint(), size: size)
+        
+        // One element: the label, and the badge as the value, come from `ChatHistoryNavigationButtons`.
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
+    }
+    
+    override func accessibilityActivate() -> Bool {
+        guard self.isEnabled, let tapped = self.tapped else {
+            return false
+        }
+        tapped()
+        return true
     }
     
     func updateTheme(theme: PresentationTheme, preferClearGlass: Bool, backgroundNode: WallpaperBackgroundNode) {

@@ -9,6 +9,7 @@ import LegacyComponents
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import LegacyUI
@@ -489,7 +490,7 @@ public func createChannelController(context: AccountContext, mode: CreateChannel
                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     let text: String?
                     switch error {
-                        case .generic, .tooMuchLocationBasedGroups:
+                        case .generic:
                             text = presentationData.strings.Login_UnknownError
                         case .tooMuchJoined:
                             pushControllerImpl?(oldChannelsController(context: context, intent: .create))
@@ -621,7 +622,7 @@ public func createChannelController(context: AccountContext, mode: CreateChannel
                     navigationController.setViewControllers(viewControllers, animated: false)
                 }
             }
-            if mainController is ActionSheetController {
+            if mainController is AlertScreen {
                 presentControllerImpl?(mainController, nil)
             } else {
                 mainController.navigationPresentation = .flatModal

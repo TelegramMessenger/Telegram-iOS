@@ -154,6 +154,7 @@ public func chatMediaSendLivePhotoPairedVideo(identifier: String) -> Signal<Chat
     return Signal { subscriber in
         let path = chatMediaSendLivePhotoPairedVideoPath(identifier: identifier)
         if let existing = chatMediaSendLivePhotoVideoFromFile(path: path) {
+            chatMediaSendMarkConvertedMediaUsed(path: path)
             subscriber.putNext(existing)
             subscriber.putCompletion()
             return EmptyDisposable

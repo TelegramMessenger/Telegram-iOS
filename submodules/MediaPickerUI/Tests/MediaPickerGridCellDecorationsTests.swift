@@ -159,7 +159,7 @@ final class MediaPickerGridCellDecorationsTests: XCTestCase {
         XCTAssertEqual(mediaPickerGridModeKind(isAssets: false, isDefaultMode: false, isStoryMode: false, forCollage: false), .other)
     }
 
-    func testZoomOnlyInTheChatAttachmentMenu() {
+    func testModeConfiguration() {
         let attachment = mediaPickerGridModeConfiguration(.chatAttachment)
         XCTAssertTrue(attachment.isZoomEnabled)
         XCTAssertEqual(attachment.cellAspect, 1.0)
@@ -168,14 +168,14 @@ final class MediaPickerGridCellDecorationsTests: XCTestCase {
         XCTAssertEqual(attachment.cameraColumns, [3])
 
         let story = mediaPickerGridModeConfiguration(.story)
-        XCTAssertFalse(story.isZoomEnabled)
+        XCTAssertTrue(story.isZoomEnabled)
         XCTAssertEqual(story.cellAspect, 1.227)
         XCTAssertTrue(story.fitsLandscapeImages)
         XCTAssertTrue(story.tracksDownloads)
         XCTAssertEqual(story.cameraColumns, [3, 5])
 
         let other = mediaPickerGridModeConfiguration(.other)
-        XCTAssertFalse(other.isZoomEnabled)
+        XCTAssertTrue(other.isZoomEnabled)
         XCTAssertEqual(other.cellAspect, 1.0)
         XCTAssertFalse(other.fitsLandscapeImages)
         XCTAssertTrue(other.tracksDownloads)

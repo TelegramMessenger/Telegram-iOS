@@ -138,6 +138,10 @@ public extension WalletContext {
         Task { await self.impl.closeTonConnectPresentation(id: id) }
     }
 
+    func dismissTonConnectDiagnostic(id: UUID) {
+        Task { await self.impl.dismissTonConnectDiagnostic(id: id) }
+    }
+
     func refreshTonConnectSessions() {
         Task { await self.impl.updateTonConnectEnvironment(refresh: true) }
     }
@@ -307,6 +311,11 @@ extension WalletContextImpl {
     func updateTonConnectEnvironment(refresh: Bool) {
         let becameAvailable = self.canPresentTonConnect && !self.tonConnectWasAvailable
         self.tonConnectWasAvailable = self.canPresentTonConnect
+        if !self.canPresentTonConnect, self.tonConnectDiagnostic != nil, self.tonConnectDiagnostic?.requestId == nil {
+            // AccountContext drops the alert while presentation is off; a diagnostic without a request kept here would be
+            // shown again once it is back on (the return from the dApp that sends the next transaction).
+            self.tonConnectDiagnostic = nil
+        }
         self.publishTonConnectState()
         guard self.canPresentTonConnect else {
             self.tonConnectPreparationTask?.cancel()
@@ -500,6 +509,10 @@ extension WalletContextImpl {
               self.tonConnectPreparationTask == nil else { return }
         if self.tonConnectActive == nil, !self.tonConnectQueue.isEmpty {
             self.tonConnectActive = self.tonConnectQueue.removeFirst()
+            if self.tonConnectDiagnostic != nil, self.tonConnectDiagnostic?.requestId == nil {
+                self.tonConnectDiagnostic = nil
+                self.publishTonConnectState()
+            }
         }
         if let active = self.tonConnectActive, active.wallet == nil, active.journal == nil, active.valid.with({ $0 }),
            case let .request(lookup, msgId, _) = active.source,
@@ -790,6 +803,12 @@ extension WalletContextImpl {
         self.advanceTonConnectQueue()
     }
 
+    func dismissTonConnectDiagnostic(id: UUID) {
+        guard self.tonConnectDiagnostic?.id == id else { return }
+        self.tonConnectDiagnostic = nil
+        self.publishTonConnectState()
+    }
+
     func closeTonConnectPresentation(id: String) {
         guard let active = self.tonConnectActive, active.id == id, active.status != .processing,
               !active.lifecycle.ownsClaimAttempt else { return }
@@ -934,8 +953,13 @@ extension WalletContextImpl {
                         } catch {
                             try self.checkTonConnect(active)
                             self.logger.error("ton_connect_execution_failed", error)
-                            active.failure = error as? TonConnectFailure ?? .unavailable
-                            body = try await self.runtime.encryptTonConnectError(id: requestId, code: .unknown, wallet: wallet, session: session)
+                            let failure: TonConnectFailure
+                            if let value = error as? TonConnectFailure { failure = value }
+                            else if case .insufficientBalance = walletError(error) { failure = .insufficientBalance }
+                            else { failure = .unavailable }
+                            active.failure = failure
+                            body = try await self.runtime.encryptTonConnectError(id: requestId, code: .unknown,
+                                message: failure == .insufficientBalance ? "Insufficient balance" : nil, wallet: wallet, session: session)
                         }
                     }
                     active.publication = .response(msgId: envelope.msgId, body: body, traceId: envelope.traceId)
@@ -1179,7 +1203,7 @@ extension WalletContextImpl {
         #else
         let platform: TonConnectDevicePlatform = .mac
         #endif
-        return TonConnectDevice(platform: platform, appName: "Telegram", appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
+        return TonConnectDevice(platform: platform, appName: "telegram", appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
     }
 }
 
@@ -1226,7 +1250,7 @@ extension WalletContextImpl {
         let messages = preview.messages.enumerated().map { index, value in
             let amount: String
             switch value.amount {
-            case let .exact(nanograms): amount = nanograms
+            case let .exact(nanograms), let .exactWithMode(nanograms, _): amount = nanograms
             case .all: amount = "all"
             }
             let payload: WalletContext.TonConnectOperationRequest.Message.Payload
@@ -1398,6 +1422,7 @@ public enum TonConnectFailure: Error, Equatable, Sendable {
     case invalidManifest, wrongNetwork
     case bridgeUnavailable, outcomeUnknown
     case keyMismatch, expired, handledElsewhere
+    case insufficientBalance
 
     public var message: String {
         switch self {
@@ -1411,6 +1436,7 @@ public enum TonConnectFailure: Error, Equatable, Sendable {
         case .keyMismatch: return "This connection belongs to a different wallet key."
         case .expired: return "This TON Connect request has expired."
         case .handledElsewhere: return "This request was handled on another device."
+        case .insufficientBalance: return "Not enough funds in the wallet to send this transaction."
         }
     }
 }

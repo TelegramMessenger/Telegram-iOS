@@ -143,6 +143,7 @@ class InstanceTests: MessageWidgetTestCase {
 
     /// Review Focus 5: the writes of the task that stopped the widget are never committed.
     func testAStoppedWidgetCommitsNothingMore() throws {
+        self.runsOnQuickJS()
         let instance = self.make("<!doctype html><p>x</p>")
         _ = instance.layout(width: 360.0)
         var commits: [MessageWidgetInstance.StorageCommit] = []
@@ -210,12 +211,13 @@ class InstanceTests: MessageWidgetTestCase {
     }
 
     func testHangFreezesTheWidget() throws {
+        self.runsOnQuickJS()
         let instance = self.make(self.fixture("10-sandbox-probe"))
         _ = instance.layout(width: 360.0)
         self.tap(instance, "#hang")
         XCTAssertNotNil(instance.deadReason)
-        // widget-sandbox's words: the tap's event task ran past its slice (what the quota left it, at least 50 ms).
-        XCTAssertTrue(instance.deadReason?.hasPrefix("CPU limit exceeded: more than ") ?? false, instance.deadReason ?? "nil")
+        // widget-sandbox's words: the tap's event task ran past its slice (the whole 500 ms since v0.6.0).
+        XCTAssertTrue(instance.deadReason?.hasPrefix("CPU limit exceeded: more than 500 ms ") ?? false, instance.deadReason ?? "nil")
         XCTAssertTrue(instance.deadReason?.contains("of continuous execution (event") ?? false, instance.deadReason ?? "nil")
         // The badge is drawn over the last frame now, not built into the document.
         XCTAssertEqual(instance.onCoreForTesting { $0.renderer?.frozenLabel } ?? nil, "Widget stopped")
@@ -272,21 +274,36 @@ class InstanceTests: MessageWidgetTestCase {
     /// (`attacks/css-background-url.html`, Task 3b), so neither reaches the container.
     static let urlPages = ["attacks/markup-img-src.html", "attacks/api-setattribute-src.html"]
 
+    /// Attack pages that run away without calling a binding: JSC never stops one (WidgetRuntime/Tests/JSC/Expectations.md),
+    /// so on JSC the scan leaves them out (their boot would hold a pool thread for good). The click-driven runaways
+    /// (`fallback-after-kill`, `fallback-mid-batch`) are never clicked here.
+    static let runawaysJSCNeverStops: Set<String> = ["attacks/fallback-at-boot.html"]
+
     /// The boundary (spec §3): over every page of widget-sandbox's attack corpus (its URLs point at
-    /// `http://127.0.0.1:9999/hit/…`), nothing is requested. A recording URLProtocol sees every request the process's
-    /// URL loading system makes; WidgetRuntime has no loader of its own (`WidgetRuntimeNoIOScanTests`), and its container
-    /// refuses every URL but `data:` that reaches it, counting each. Each page gets three animation frames, so the
-    /// rAF-driven attacks run past boot, and is drawn, so the draw-time sites are reached too. The URL pages' URLs never
-    /// reach the container: profile 1 renders the placeholder in their place. No task of any page holds its thread past
-    /// two slices of CPU (the record's "Our DOM and renderer are native code").
+    /// `http://127.0.0.1:9999/hit/…`), nothing is requested, on either engine. A recording URLProtocol sees every request
+    /// the process's URL loading system makes; WidgetRuntime has no loader of its own (`WidgetRuntimeNoIOScanTests`), and
+    /// its container refuses every URL but `data:` that reaches it, counting each. Each page gets three animation frames,
+    /// so the rAF-driven attacks run past boot, and is drawn, so the draw-time sites are reached too. The URL pages' URLs
+    /// never reach the container: profile 1 renders the placeholder in their place. No task of any page holds its thread
+    /// past two slices of CPU (the record's "Our DOM and renderer are native code").
     func testAttackCorpusRequestsNothing() throws {
         URLProtocol.registerClass(RecordingURLProtocol.self)
         defer {
             URLProtocol.unregisterClass(RecordingURLProtocol.self)
+            MessageWidgetEngine.debugOverride = .server
         }
         RecordingURLProtocol.reset()
         let pages = WidgetCorpus.files(in: "attacks")
-        XCTAssertEqual(pages.count, 113)
+        XCTAssertEqual(pages.count, 133)
+        let engines: [MessageWidgetEngine.Override] = MessageWidgetEngine.jscAvailable ? [.quickJS, .jsc] : [.quickJS]
+        for engine in engines {
+            MessageWidgetEngine.debugOverride = engine
+            self.scanAttacks(pages.filter { engine != .jsc || !InstanceTests.runawaysJSCNeverStops.contains($0.path) }, engine: engine)
+        }
+        XCTAssertEqual(RecordingURLProtocol.requests, [], "a widget's URL was requested")
+    }
+
+    private func scanAttacks(_ pages: [WidgetCorpus.File], engine: MessageWidgetEngine.Override) {
         var rafBurnFrames: String?
         var rafBurnReason: String?
         var layoutLoopReason: String?
@@ -322,18 +339,18 @@ class InstanceTests: MessageWidgetTestCase {
         // boot 546 ms, fallback-at-boot's 500 ms, layout-query-loop's 107 ms, every other page under 60 ms).
         largest.sort { $0.cpu > $1.cpu }
         for row in largest.prefix(5) {
-            print("attack scan: \(String(format: "%.1f", row.cpu)) ms, a \(row.kind) task of \(row.path)")
+            print("attack scan (\(engine)): \(String(format: "%.1f", row.cpu)) ms, a \(row.kind) task of \(row.path)")
         }
         for row in largest where row.cpu >= 1000.0 {
-            XCTFail("\(row.path): a \(row.kind) task held its thread for \(row.cpu) ms")
+            XCTFail("\(engine): \(row.path): a \(row.kind) task held its thread for \(row.cpu) ms")
         }
         // A frame spinning 30 ms on performance.now() is well inside its slice (500 ms) and, three of them, the JS quota
         // (300 ms a second): it runs, as upstream's does, and would be throttled past the quota rather than stopped.
         XCTAssertEqual(rafBurnFrames, "3")
         XCTAssertNil(rafBurnReason)
         // A boot script forcing a layout per iteration (a style write, then offsetHeight) is stopped by the layout
-        // queries' 100 ms per task, before its slice: upstream's words, naming the boot task and the script.
-        XCTAssertEqual(layoutLoopReason, "Layout query limit exceeded: host queries blocked the renderer for more than 100 ms in one boot task (script)")
-        XCTAssertEqual(RecordingURLProtocol.requests, [], "a widget's URL was requested")
+        // queries' count (128 per task, widget-sandbox v0.6.0), before its slice: upstream's words, naming the boot task
+        // and the script.
+        XCTAssertEqual(layoutLoopReason, "Layout query limit exceeded: more than 128 layout queries in one boot task (script)")
     }
 }

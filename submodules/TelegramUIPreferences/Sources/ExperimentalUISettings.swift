@@ -65,9 +65,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
     // GroupInstanceCustomImpl (the ios_calls_group_reference_impl app-config flag can
     // also turn it on; live streams always use the custom engine).
     public var groupCallReferenceEngine: Bool
+    // 1:1 calls: an overlay on the call screen that switches the camera's codec and bitrate cap live and shows the
+    // engine's latest video stats (call versions 10.0.0 and 11.0.0).
+    public var callVideoDebugControls: Bool
+    /// A group call's in-app screen share goes out as the camera video of the main connection, on the reference engine.
+    public var groupCallScreenShareAsCamera: Bool
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
-    public var liveStreamV2: Bool
     public var dynamicStreaming: Bool
     public var enableLocalTranslation: Bool
     public var autoBenchmarkReflectors: Bool?
@@ -83,6 +87,12 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var forceClearGlass: Bool
     public var debugRipple: Bool
     public var useInputDecEngine: Bool
+    /// Debug Settings ▸ "Widgets in the runtime extension": message widgets booted from now on run in the Enhanced
+    /// Security extension (iOS 26 and later, a build that embeds it), not in the app.
+    public var widgetsInExtension: Bool
+    /// Debug Settings ▸ "Widget engine": 0 the server's key (`ios_widgets_engine`), 1 QuickJS, 2 JavaScriptCore where it
+    /// is available (MessageWidgetEngine.Override's raw values).
+    public var widgetEngine: Int32
     public var coreListChatBackend: Bool
     public var coreListScrollTrace: Bool
     public var chatMediaEditorLegacy: Bool
@@ -94,9 +104,20 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var inputDecTextBackend: Bool
     public var respectSystemMicrophone: Bool
     public var springSendAnimation: Bool
+    public var chatCompanion: Bool
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
+    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
+    /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
+    public var profileV2: Bool
+    /// Debug Settings ▸ "Chat: voice dictation": a voice recording in the composer can turn into dictation (and then
+    /// Enhance), off by default (`ChatTextInputPanelDictation.isEnabled`).
+    public var chatDictation: Bool
+    /// Debug Settings ▸ "Chat List v2 [Restart App]": the chat list opens on `ChatListV2Screen`, off by default. Read
+    /// once per process at launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch
+    /// `ios_killswitch_disable_chat_list_v2` overrides it (`ChatListV2Switch`).
+    public var chatListV2: Bool
     public var showCrashReportAlerts: Bool?
     public var useModernVideoMessagePipeline: Bool?
     public var videoMessageCameraMode: VideoMessageCameraMode
@@ -133,9 +154,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
             disableCallV2: false,
             experimentalCallMute: false,
             groupCallReferenceEngine: false,
+            callVideoDebugControls: false,
+            groupCallScreenShareAsCamera: false,
             allowWebViewInspection: false,
             disableReloginTokens: false,
-            liveStreamV2: false,
             dynamicStreaming: false,
             enableLocalTranslation: false,
             autoBenchmarkReflectors: nil,
@@ -151,6 +173,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
             forceClearGlass: false,
             debugRipple: false,
             useInputDecEngine: false,
+            widgetsInExtension: false,
+            widgetEngine: 0,
             coreListChatBackend: false,
             coreListScrollTrace: false,
             chatMediaEditorLegacy: false,
@@ -162,7 +186,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
             inputDecTextBackend: false,
             respectSystemMicrophone: false,
             springSendAnimation: false,
+            chatCompanion: false,
             fakeWalletTransfers: false,
+            profileV2: false,
+            chatDictation: false,
+            chatListV2: false,
             useModernVideoMessagePipeline: nil,
             showCrashReportAlerts: nil
         )
@@ -199,9 +227,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         disableCallV2: Bool,
         experimentalCallMute: Bool,
         groupCallReferenceEngine: Bool,
+        callVideoDebugControls: Bool,
+        groupCallScreenShareAsCamera: Bool,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
-        liveStreamV2: Bool,
         dynamicStreaming: Bool,
         enableLocalTranslation: Bool,
         autoBenchmarkReflectors: Bool?,
@@ -217,6 +246,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         forceClearGlass: Bool,
         debugRipple: Bool,
         useInputDecEngine: Bool,
+        widgetsInExtension: Bool,
+        widgetEngine: Int32,
         coreListChatBackend: Bool,
         coreListScrollTrace: Bool,
         chatMediaEditorLegacy: Bool,
@@ -228,7 +259,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         inputDecTextBackend: Bool,
         respectSystemMicrophone: Bool,
         springSendAnimation: Bool,
+        chatCompanion: Bool,
         fakeWalletTransfers: Bool,
+        profileV2: Bool,
+        chatDictation: Bool,
+        chatListV2: Bool,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
         showCrashReportAlerts: Bool? = nil
@@ -263,9 +298,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableCallV2 = disableCallV2
         self.experimentalCallMute = experimentalCallMute
         self.groupCallReferenceEngine = groupCallReferenceEngine
+        self.callVideoDebugControls = callVideoDebugControls
+        self.groupCallScreenShareAsCamera = groupCallScreenShareAsCamera
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
-        self.liveStreamV2 = liveStreamV2
         self.dynamicStreaming = dynamicStreaming
         self.enableLocalTranslation = enableLocalTranslation
         self.autoBenchmarkReflectors = autoBenchmarkReflectors
@@ -281,6 +317,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.forceClearGlass = forceClearGlass
         self.debugRipple = debugRipple
         self.useInputDecEngine = useInputDecEngine
+        self.widgetsInExtension = widgetsInExtension
+        self.widgetEngine = widgetEngine
         self.coreListChatBackend = coreListChatBackend
         self.coreListScrollTrace = coreListScrollTrace
         self.chatMediaEditorLegacy = chatMediaEditorLegacy
@@ -292,7 +330,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = inputDecTextBackend
         self.respectSystemMicrophone = respectSystemMicrophone
         self.springSendAnimation = springSendAnimation
+        self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
+        self.profileV2 = profileV2
+        self.chatDictation = chatDictation
+        self.chatListV2 = chatListV2
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
         self.videoMessageCameraMode = videoMessageCameraMode
@@ -331,9 +373,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableCallV2 = try container.decodeIfPresent(Bool.self, forKey: "disableCallV2") ?? false
         self.experimentalCallMute = try container.decodeIfPresent(Bool.self, forKey: "experimentalCallMute") ?? false
         self.groupCallReferenceEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallReferenceEngine") ?? false
+        self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
+        self.groupCallScreenShareAsCamera = try container.decodeIfPresent(Bool.self, forKey: "groupCallScreenShareAsCamera") ?? false
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
-        self.liveStreamV2 = try container.decodeIfPresent(Bool.self, forKey: "liveStreamV2") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
         self.enableLocalTranslation = try container.decodeIfPresent(Bool.self, forKey: "enableLocalTranslation") ?? false
         self.autoBenchmarkReflectors = try container.decodeIfPresent(Bool.self, forKey: "autoBenchmarkReflectors")
@@ -351,6 +394,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         // `?? false` like its neighbours: an existing settings blob predates this key, and a
         // decode failure here would reset every other experimental flag the user has set.
         self.useInputDecEngine = try container.decodeIfPresent(Bool.self, forKey: "useInputDecEngine") ?? false
+        self.widgetsInExtension = try container.decodeIfPresent(Bool.self, forKey: "widgetsInExtension") ?? false
+        self.widgetEngine = try container.decodeIfPresent(Int32.self, forKey: "widgetEngine") ?? 0
         self.coreListChatBackend = try container.decodeIfPresent(Bool.self, forKey: "coreListChatBackend") ?? false
         self.coreListScrollTrace = try container.decodeIfPresent(Bool.self, forKey: "coreListScrollTrace") ?? false
         self.chatMediaEditorLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatMediaEditorLegacy") ?? false
@@ -362,7 +407,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = try container.decodeIfPresent(Bool.self, forKey: "inputDecTextBackend") ?? false
         self.respectSystemMicrophone = try container.decodeIfPresent(Bool.self, forKey: "respectSystemMicrophone") ?? false
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
+        self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
+        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.chatDictation = try container.decodeIfPresent(Bool.self, forKey: "chatDictation") ?? false
+        self.chatListV2 = try container.decodeIfPresent(Bool.self, forKey: "chatListV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
         self.videoMessageCameraMode = (try container.decodeIfPresent(String.self, forKey: "videoMessageCameraMode")).flatMap(VideoMessageCameraMode.init(rawValue:)) ?? .hdBilinear
@@ -401,9 +450,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.disableCallV2, forKey: "disableCallV2")
         try container.encode(self.experimentalCallMute, forKey: "experimentalCallMute")
         try container.encode(self.groupCallReferenceEngine, forKey: "groupCallReferenceEngine")
+        try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
+        try container.encode(self.groupCallScreenShareAsCamera, forKey: "groupCallScreenShareAsCamera")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
-        try container.encode(self.liveStreamV2, forKey: "liveStreamV2")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
         try container.encode(self.enableLocalTranslation, forKey: "enableLocalTranslation")
         try container.encodeIfPresent(self.autoBenchmarkReflectors, forKey: "autoBenchmarkReflectors")
@@ -419,6 +469,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.forceClearGlass, forKey: "forceClearGlass")
         try container.encodeIfPresent(self.debugRipple, forKey: "debugRipple")
         try container.encodeIfPresent(self.useInputDecEngine, forKey: "useInputDecEngine")
+        try container.encodeIfPresent(self.widgetsInExtension, forKey: "widgetsInExtension")
+        try container.encodeIfPresent(self.widgetEngine, forKey: "widgetEngine")
         try container.encodeIfPresent(self.coreListChatBackend, forKey: "coreListChatBackend")
         try container.encodeIfPresent(self.coreListScrollTrace, forKey: "coreListScrollTrace")
         try container.encodeIfPresent(self.chatMediaEditorLegacy, forKey: "chatMediaEditorLegacy")
@@ -430,7 +482,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.inputDecTextBackend, forKey: "inputDecTextBackend")
         try container.encodeIfPresent(self.respectSystemMicrophone, forKey: "respectSystemMicrophone")
         try container.encodeIfPresent(self.springSendAnimation, forKey: "springSendAnimation")
+        try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
+        try container.encode(self.profileV2, forKey: "profileV2")
+        try container.encode(self.chatDictation, forKey: "chatDictation")
+        try container.encode(self.chatListV2, forKey: "chatListV2")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")
         try container.encode(self.videoMessageCameraMode.rawValue, forKey: "videoMessageCameraMode")

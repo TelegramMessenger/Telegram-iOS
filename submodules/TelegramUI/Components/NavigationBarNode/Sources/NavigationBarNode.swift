@@ -673,6 +673,10 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         })
     }
 
+    public func readaptGlassToBackdrop() {
+        self.readaptGlass()
+    }
+
     private func readaptGlass() {
         self.glassContainer.readaptToBackdrop()
         self.sideColumnContainer?.readaptToBackdrop()

@@ -23,6 +23,8 @@ final class NewsPostFeedbackController {
     var visiblePosts: (() -> Set<AnyHashable>)?
     /// Sends a like or dislike of a post's message.
     var vote: ((NewsPostVote, EngineMessage.Id) -> Void)?
+    /// "Don't show posts from ‹channel›" was chosen on the panel of the post with this message (`hide_channel`).
+    var channelHidden: ((EngineMessage.Id) -> Void)?
     /// The message each panel's post was disliked by, for its Undo's like.
     private var dislikedMessageIds: [AnyHashable: EngineMessage.Id] = [:]
     private let haptic = HapticFeedback()
@@ -80,7 +82,9 @@ final class NewsPostFeedbackController {
             return
         }
         // The dislike stands: the panel can no longer be undone.
-        self.dislikedMessageIds.removeValue(forKey: post)
+        if let messageId = self.dislikedMessageIds.removeValue(forKey: post), choice == .hideChannel {
+            self.channelHidden?(messageId)
+        }
         self.haptic.success()
         self.updated?(false)
         for (index, other) in others.enumerated() {

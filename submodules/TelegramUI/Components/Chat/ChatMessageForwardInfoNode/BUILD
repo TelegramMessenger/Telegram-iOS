@@ -26,6 +26,9 @@ swift_library(
         "//submodules/TelegramUI/Components/MultiAnimationRenderer",
         "//submodules/TelegramUI/Components/TextLoadingEffect",
         "//submodules/AvatarNode",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramUI/Components/EmojiStatusComponent",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
     ],
     visibility = [
         "//visibility:public",

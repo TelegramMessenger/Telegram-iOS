@@ -1777,12 +1777,14 @@ public final class ChatMessageTransferBubbleContentNode: ChatMessageBubbleConten
                         return (CGSize(), { _, _, _ in })
                     })
                 }
-                guard case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted) = action.action else {
+                guard case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted, onrampProviderName) = action.action else {
                     return (0.0, { _ in
                         return (CGSize(), { _, _, _ in })
                     })
                 }
                 let isIncoming = engineMessage.effectivelyIncoming(item.context.account.peerId)
+                // A top-up through an on-ramp provider arrives from the notifications peer: name the provider instead of an unknown sender.
+                let topUpProviderName: String? = item.message.id.peerId.isTelegramNotifications ? onrampProviderName.flatMap { $0.isEmpty ? nil : $0 } : nil
                 let caption = commentEncrypted ? "" : (comment ?? "")
                 let hasEncryptedCaption = commentEncrypted
 
@@ -1805,7 +1807,8 @@ public final class ChatMessageTransferBubbleContentNode: ChatMessageBubbleConten
                     message: engineMessage,
                     isIncoming: isIncoming,
                     amount: amount,
-                    fiatValue: fiatValue
+                    fiatValue: fiatValue,
+                    topUpProviderName: topUpProviderName
                 )
 
                 let (labelLayout, labelApply) = makeLabelLayout(TextNodeLayoutArguments(
@@ -1874,7 +1877,7 @@ public final class ChatMessageTransferBubbleContentNode: ChatMessageBubbleConten
                     insets: UIEdgeInsets()
                 ))
 
-                let peerName = item.message.id.peerId.isTelegramNotifications ? item.presentationData.strings.Notification_GramTransfer_UnknownUser : item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init)?.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder).uppercased() ?? ""
+                let peerName = item.message.id.peerId.isTelegramNotifications ? (topUpProviderName?.uppercased() ?? item.presentationData.strings.Notification_GramTransfer_UnknownUser) : item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init)?.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder).uppercased() ?? ""
                 let (nameLayout, nameApply) = makeNameLayout(TextNodeLayoutArguments(
                     attributedString: NSAttributedString(
                         string: peerName,
@@ -2383,7 +2386,8 @@ private func walletTransferServiceMessageString(
     message: EngineMessage,
     isIncoming: Bool,
     amount: Int64,
-    fiatValue: String?
+    fiatValue: String?,
+    topUpProviderName: String?
 ) -> NSAttributedString {
     let primaryTextColor = serviceMessageColorComponents(theme: presentationData.0, wallpaper: presentationData.1).primaryText
     let regularFont = Font.regular(13.0)
@@ -2408,11 +2412,11 @@ private func walletTransferServiceMessageString(
     let text: PresentationStrings.FormattedString
     if let fiatValue {
         text = isIncoming
-            ? (message.id.peerId.isTelegramNotifications ? strings.Notification_GramTransferUnknown_WithFiat(amountText, fiatValue) : strings.Notification_GramTransfer_WithFiat(peerName, amountText, fiatValue))
+            ? (message.id.peerId.isTelegramNotifications ? (topUpProviderName != nil ? strings.Notification_GramTransferReceived_WithFiat(amountText, fiatValue) : strings.Notification_GramTransferUnknown_WithFiat(amountText, fiatValue)) : strings.Notification_GramTransfer_WithFiat(peerName, amountText, fiatValue))
             : strings.Notification_GramTransfer_WithFiatYou(peerName, amountText, fiatValue)
     } else {
         text = isIncoming
-            ? (message.id.peerId.isTelegramNotifications ? strings.Notification_GramTransferUnknown(amountText) : strings.Notification_GramTransfer(peerName, amountText))
+            ? (message.id.peerId.isTelegramNotifications ? (topUpProviderName != nil ? strings.Notification_GramTransferReceived(amountText) : strings.Notification_GramTransferUnknown(amountText)) : strings.Notification_GramTransfer(peerName, amountText))
             : strings.Notification_GramTransferYou(peerName, amountText)
     }
     let result = NSMutableAttributedString(string: text.string, font: regularFont, textColor: primaryTextColor)

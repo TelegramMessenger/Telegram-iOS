@@ -52,6 +52,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
     private let historyFrameTopOverlayNode: ASDisplayNode
     private let historyFrameTopMaskNode: ASImageNode
     private let collapseNode: HighlightableButtonNode
+    private let collapseAccessibilityNode: AccessibilityAreaNode
     private let headerButtons = ComponentView<Empty>()
     private let title = ComponentView<Empty>()
     
@@ -369,6 +370,11 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
         self.collapseNode.displaysAsynchronously = false
         self.collapseNode.setImage(generateCollapseIcon(theme: self.presentationData.theme), for: [])
         
+        // The handle has no tap of its own (the sheet is dragged down); VoiceOver gets it as a button that closes the player.
+        self.collapseAccessibilityNode = AccessibilityAreaNode()
+        self.collapseAccessibilityNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_Collapse
+        self.collapseAccessibilityNode.accessibilityTraits = [.button]
+        
         self.albumArtBackground = UIVisualEffectView()
         self.albumArtBackground.contentView.addSubview(self.albumArtNode.view)
         self.albumArtNode.isUserInteractionEnabled = false
@@ -494,6 +500,14 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
         self.historyFrameTopOverlayClipNode.addSubnode(self.historyFrameTopOverlayNode)
         self.historyFrameNode.addSubnode(self.historyFrameTopMaskNode)
         self.historyFrameNode.addSubnode(self.collapseNode)
+        self.historyFrameNode.addSubnode(self.collapseAccessibilityNode)
+        self.collapseAccessibilityNode.activate = { [weak self] in
+            guard let self else {
+                return false
+            }
+            self.requestDismiss()
+            return true
+        }
         
         self.historyNode.beganInteractiveDragging = { [weak self] _ in
             self?.controlsNode.collapse()
@@ -737,6 +751,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
         self.historyFrameTopMaskNode.image = generateCornersImage(theme: self.presentationData.theme)
         
         self.collapseNode.setImage(generateCollapseIcon(theme: self.presentationData.theme), for: [])
+        self.collapseAccessibilityNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_Collapse
         
         self.controlsNode.updatePresentationData(self.presentationData)
     }
@@ -814,19 +829,15 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                         guard let self, let peer else {
                             return
                         }
-                        if let controller = self.context.sharedContext.makePeerInfoController(
-                            context: self.context,
-                            updatedPresentationData: nil,
-                            peer: peer,
-                            mode: .myProfile,
-                            avatarInitiallyExpanded: false,
-                            fromChat: false,
-                            requestsContext: nil
-                        ) {
-                            if let navigationController = (self.getParentController() as? OverlayAudioPlayerControllerImpl)?.parentNavigationController {
+                        let context = self.context
+                        Task { @MainActor [weak self] in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, source: self?.getParentController(), push: { [weak self] controller in
+                                guard let self, let navigationController = (self.getParentController() as? OverlayAudioPlayerControllerImpl)?.parentNavigationController else {
+                                    return
+                                }
                                 self.requestDismiss()
                                 navigationController.pushViewController(controller)
-                            }
+                            })
                         }
                     })
                 }
@@ -1021,7 +1032,8 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                                 return
                             }
                             self.requestAdd()
-                        }
+                        },
+                        accessibilityLabel: self.presentationData.strings.VoiceOver_Common_Add
                     )
                 )
             }
@@ -1085,6 +1097,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
         }
         
         transition.updateFrame(node: self.collapseNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -7.0), size: CGSize(width: layout.size.width, height: 30.0)))
+        transition.updateFrame(node: self.collapseAccessibilityNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -7.0), size: CGSize(width: layout.size.width, height: 30.0)))
         
         self.updateHistoryContentOffset(self.historyNode.visibleContentOffset(), transition: transition)
         

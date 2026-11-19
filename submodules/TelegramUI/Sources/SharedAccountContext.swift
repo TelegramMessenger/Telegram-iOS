@@ -17,6 +17,8 @@ import DeviceLocationManager
 import ItemListUI
 import LegacyUI
 import ChatListUI
+import ChatListV2Model
+import ChatListV2Screen
 import PeerInfoUI
 import SettingsUI
 import PasscodeUI
@@ -56,6 +58,8 @@ import ChatMessageItem
 import ChatMessageItemImpl
 import ChatRecentActionsController
 import PeerInfoScreen
+import PeerInfoPaneNode
+import MessageWidget
 import ChatQrCodeScreen
 import QrStudioScreen
 import UndoUI
@@ -133,6 +137,8 @@ import TextProcessingScreen
 import CreateBotScreen
 import EmojiStatusSelectionComponent
 import EntityKeyboard
+import PeerInfoCommon
+import ProfileScreen
 
 private final class AccountUserInterfaceInUseContext {
     let subscribers = Bag<(Bool) -> Void>()
@@ -155,6 +161,14 @@ private struct AccountAttributes: Equatable {
 private enum AddedAccountResult {
     case upgrading(Float)
     case ready(AccountRecordId, Account?, Int32, AccountInitialData)
+}
+
+/// Which accounts a batch of opened accounts holds: all that were added, or, on a cold start with several accounts,
+/// the primary one first and then the rest.
+private enum AddedAccountsStage {
+    case all
+    case primary
+    case rest
 }
 
 private enum AddedAccountsResult {
@@ -199,6 +213,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     public var activeAccountContexts: Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
         return self.activeAccountsPromise.get()
     }
+    private var didPublishActiveAccounts = false
+    private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
+    /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
+    /// `activeAccountContexts` publishes it with all the others: the app's root and the Settings tab's avatar use it.
+    /// `activeAccountContexts` still publishes every account at once, which its users that look an account up by id
+    /// (incoming calls, notifications) rely on.
+    public var launchPrimaryAccountContext: Signal<AccountContext?, NoError> {
+        return self.launchPrimaryAccountContextPromise.get()
+    }
     private let managedAccountDisposables = DisposableDict<AccountRecordId>()
     private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
     public var activeAccountsWithInfo: Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> {
@@ -221,6 +244,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     let testingEnvironment: Bool
 
     private var callStateDisposable: Disposable?
+
+    /// The profile opens in flight (`pushPeerInfoController`): only the latest one pushes, app-wide.
+    private var profileOpenGate = ProfileLatestOnlyGate()
+    private var profileOpenTask: Task<Void, Never>?
     
     private(set) var currentCallStatusBarNode: CallStatusBarNodeImpl?
     
@@ -307,6 +334,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let automaticMediaDownloadSettingsDisposable = MetaDisposable()
     
     private var immediateExperimentalUISettingsValue = Atomic<ExperimentalUISettings>(value: ExperimentalUISettings.defaultSettings)
+    
+    /// Which chat list screen the factory makes, decided once per process (`latchChatListV2`): account switches,
+    /// temporary contexts and later opens all get the same screen. Nil (the old screen) until decided.
+    private let chatListV2Latch = ChatListV2Latch()
+    var chatListV2Enabled: Bool? {
+        return self.chatListV2Latch.decision
+    }
     public var immediateExperimentalUISettings: ExperimentalUISettings {
         return self.immediateExperimentalUISettingsValue.with { $0 }
     }
@@ -677,11 +711,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             return true
         })
         |> deliverOnMainQueue).start(next: { primaryId, records, authRecord in
-            var addedSignals: [Signal<AddedAccountResult, NoError>] = []
+            var addedSignals: [(AccountRecordId, Signal<AddedAccountResult, NoError>)] = []
             var addedAuthSignal: Signal<UnauthorizedAccount?, NoError> = .single(nil)
             for (id, attributes) in records {
                 if self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id}) == nil {
-                    addedSignals.append(accountWithId(accountManager: accountManager, networkArguments: networkArguments, id: id, encryptionParameters: encryptionParameters, supplementary: !applicationBindings.isMainApp, isSupportUser: attributes.isSupportUser, rootPath: rootPath, beginWithTestingEnvironment: attributes.isTestingEnvironment, backupData: attributes.backupData, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround))
+                    addedSignals.append((id, accountWithId(accountManager: accountManager, networkArguments: networkArguments, id: id, encryptionParameters: encryptionParameters, supplementary: !applicationBindings.isMainApp, isSupportUser: attributes.isSupportUser, rootPath: rootPath, beginWithTestingEnvironment: attributes.isTestingEnvironment, backupData: attributes.backupData, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround))
                     |> mapToSignal { result -> Signal<AddedAccountResult, NoError> in
                         switch result {
                             case let .authorized(account):
@@ -701,7 +735,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                             default:
                                 return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []))))
                         }
-                    })
+                    }))
                 }
             }
             if let authRecord = authRecord, authRecord.0 != self.activeAccountsValue?.currentAuth?.id {
@@ -718,8 +752,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
             }
             
-            let mappedAddedAccounts = combineLatest(queue: .mainQueue(), addedSignals)
-            |> map { results -> AddedAccountsResult in
+            let mapAddedResults: ([AddedAccountResult]) -> AddedAccountsResult = { results in
                 var readyAccounts: [(AccountRecordId, Account?, Int32, AccountInitialData)] = []
                 var totalProgress: Float = 0.0
                 var hasItemsWithProgress = false
@@ -739,11 +772,58 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     return .ready(readyAccounts)
                 }
             }
-            
+
+            let mappedAddedAccounts: Signal<(AddedAccountsResult, AddedAccountsStage), NoError>
+            if self.activeAccountsValue == nil, let primaryId, addedSignals.count > 1, let primarySignal = addedSignals.first(where: { $0.0 == primaryId })?.1 {
+                // Cold start with several accounts: the primary account is processed as soon as it is ready and handed
+                // to the app's root (`launchPrimaryAccountContext`), so the chat list does not wait for the slowest of
+                // the others (each opens its database and network). The others are processed together once all of them
+                // are ready, through the same code below, and only then is `activeAccountContexts` published, with all
+                // of them. A database upgrade of the primary account shows its progress; one of the others, which
+                // finishes after the app is on screen, does not. A primary account that opens unauthorized falls back
+                // to one batch.
+                let otherSignals = addedSignals.filter({ $0.0 != primaryId }).map(\.1)
+                mappedAddedAccounts = primarySignal
+                |> mapToSignal { primaryResult -> Signal<(AddedAccountsResult, AddedAccountsStage), NoError> in
+                    switch primaryResult {
+                    case let .upgrading(progress):
+                        return .single((.upgrading(progress), .primary))
+                    case let .ready(_, account, _, _):
+                        if account != nil {
+                            return .single((mapAddedResults([primaryResult]), .primary))
+                            |> then(combineLatest(queue: .mainQueue(), otherSignals)
+                            |> filter { results in
+                                return !results.contains(where: { result in
+                                    if case .upgrading = result {
+                                        return true
+                                    } else {
+                                        return false
+                                    }
+                                })
+                            }
+                            |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                                return (mapAddedResults(results), .rest)
+                            })
+                        } else {
+                            return combineLatest(queue: .mainQueue(), otherSignals)
+                            |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                                return (mapAddedResults([primaryResult] + results), .all)
+                            }
+                        }
+                    }
+                }
+            } else {
+                mappedAddedAccounts = combineLatest(queue: .mainQueue(), addedSignals.map(\.1))
+                |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                    return (mapAddedResults(results), .all)
+                }
+            }
+
             differenceDisposable.set((combineLatest(queue: .mainQueue(), mappedAddedAccounts, addedAuthSignal)
-            |> deliverOnMainQueue).start(next: { mappedAddedAccounts, authAccount in
+            |> deliverOnMainQueue).start(next: { mappedAddedAccountsAndStage, authAccount in
                 print("SharedAccountContextImpl: accounts processed in \(CFAbsoluteTimeGetCurrent() - startTime)")
-                
+                let (mappedAddedAccounts, stage) = mappedAddedAccountsAndStage
+
                 var addedAccounts: [(AccountRecordId, Account?, Int32, AccountInitialData)] = []
                 switch mappedAddedAccounts {
                     case let .upgrading(progress):
@@ -767,6 +847,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 
                 var existingAccountPeerKeys = Set<AccountPeerKey>()
+                if case .rest = stage {
+                    // A duplicate of the primary account's peer is removed as it would have been in one batch.
+                    for (_, context, _) in self.activeAccountsValue!.accounts {
+                        existingAccountPeerKeys.insert(AccountPeerKey(peerId: context.account.peerId, isTestingEnvironment: context.account.testingEnvironment))
+                    }
+                }
                 for accountRecord in addedAccounts {
                     if let account = accountRecord.1 {
                         if existingAccountPeerKeys.contains(AccountPeerKey(peerId: account.peerId, isTestingEnvironment: account.testingEnvironment)) {
@@ -792,6 +878,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                             hadUpdates = true
                         }
                     } else {
+                        Logger.shared.log("SharedAccountContext", "removing record \(accountRecord.0): its account opened unauthorized")
                         let _ = accountManager.transaction({ transaction in
                             transaction.updateRecord(accountRecord.0, { _ in
                                 return nil
@@ -836,7 +923,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     hadUpdates = true
                     self.activeAccountsValue!.currentAuth = authAccount
                 }
-                if hadUpdates {
+                if case .primary = stage {
+                    if let primary = self.activeAccountsValue!.primary {
+                        self.launchPrimaryAccountContextPromise.set(.single(primary))
+                    }
+                    return
+                }
+                if hadUpdates || !self.didPublishActiveAccounts {
+                    self.didPublishActiveAccounts = true
+                    self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })
                     self.activeAccountsPromise.set(.single(self.activeAccountsValue!))
                     
@@ -2124,12 +2219,94 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
     }
     
-    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem) {
-        handleTextLinkActionImpl(context: context, peerId: peerId, navigateDisposable: navigateDisposable, controller: controller, action: action, itemLink: itemLink)
+    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem, sourceView: UIView?, sourceRect: CGRect?) {
+        handleTextLinkActionImpl(context: context, peerId: peerId, navigateDisposable: navigateDisposable, controller: controller, action: action, itemLink: itemLink, sourceView: sourceView, sourceRect: sourceRect)
     }
     
-    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
-        let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat)
+    @MainActor
+    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController? {
+        switch profileScreenRoute(context: context, peer: peer) {
+        case .today:
+            return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+        case .v2IfBotWidgetPage:
+            if !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            }
+        case .v2:
+            break
+        }
+        // A community has no profile.
+        guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
+            return nil
+        }
+        return await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: { true })
+    }
+
+    public func peerHasInfoController(_ peer: EnginePeer) -> Bool {
+        return profilePeerHasInfoScreen(peer)
+    }
+
+    @MainActor
+    public func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?, source: ViewController?, push: @escaping (ViewController) -> Void) {
+        // Only the latest open runs (the async opening): today's pending push blocked touches while it waited, the async
+        // wait doesn't, so a double tap starts two opens. The token does the work: the previous open's is no longer
+        // current, so it builds no screen once its data is read, and pushes nothing. Cancelling its task changes nothing
+        // today (the local read doesn't check for cancellation); it is kept for anything that will.
+        self.profileOpenTask?.cancel()
+        self.profileOpenTask = nil
+        let token = self.profileOpenGate.begin()
+        let route = profileScreenRoute(context: context, peer: peer)
+        if case .today = route {
+            // Today's screen is built and pushed in this turn, with today's timing; an open in flight is superseded.
+            if let controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext) {
+                push(controller)
+            }
+            return
+        }
+        // A community has no profile; an open in flight is superseded all the same.
+        guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
+            return
+        }
+        let hasSource = source != nil
+        self.profileOpenTask = Task { @MainActor [weak source] in
+            let controller: ViewController?
+            if case .v2IfBotWidgetPage = route, !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                // A bot without a widget page, with Profile v2 off: today's screen, once its cached full user is read.
+                guard self.profileOpenGate.isCurrent(token) else {
+                    return
+                }
+                controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            } else {
+                controller = await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: {
+                    return self.profileOpenGate.isCurrent(token)
+                })
+            }
+            guard let controller, self.profileOpenGate.isCurrent(token) else {
+                return
+            }
+            // No push onto a screen the user has left during the wait. The navigation container attaches a controller's
+            // node, not its `view`, so the node's view is what is in a window.
+            if hasSource {
+                guard let source, source.isNodeLoaded, source.displayNode.view.window != nil else {
+                    return
+                }
+            }
+            push(controller)
+        }
+    }
+
+    /// Today's screen (`PeerInfoScreenImpl`) while Profile v2 is off (`profileScreenRoute`), built at once as before v2.
+    private func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+        let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext)
+        controller?.navigationPresentation = .modalInLargeLayout
+        return controller
+    }
+
+    /// The profile once its local data is read (`ProfileScreen`'s async init). `isCurrent`, asked then, false
+    /// builds no screen.
+    @MainActor
+    private func profileScreenAfterLoading(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, entry: ProfileEntry, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?, isCurrent: () -> Bool) async -> ViewController? {
+        let controller = await ProfileScreen(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext, isCurrent: isCurrent)
         controller?.navigationPresentation = .modalInLargeLayout
         return controller
     }
@@ -2536,8 +2713,28 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return createChannelController(context: context, mode: .community, completion: completion)
     }
     
-    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool) -> ChatListController {
-        return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions)
+    /// Decides chat list v2 for this process from the primary account's configuration at launch, the debug flag and
+    /// the last killswitch value that account's server sent (`ChatListV2Switch`); later calls return the first
+    /// decision.
+    func latchChatListV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
+        return self.chatListV2Latch.decide {
+            let debugFlag = self.immediateExperimentalUISettings.chatListV2
+            let serverKillswitch = ChatListV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
+                return appConfiguration.data?[key]
+            })
+            let rememberedKillswitch = ChatListV2SwitchMemory().remembered(accountId: accountId.int64)
+            let result = ChatListV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            return result
+        }
+    }
+    
+    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
+        // The process's decision, never the passed context's configuration: a temporary context's is the default.
+        if self.chatListV2Enabled == true {
+            return ChatListV2Screen(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
+        }
+        return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
     }
     
     public func makePeerSelectionController(_ params: PeerSelectionControllerParams) -> PeerSelectionController {
@@ -3562,7 +3759,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return controller
     }
     
-    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
+    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
         var presentExportAlertImpl: (() -> Void)?
@@ -3573,7 +3770,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         var mode: ContactSelectionControllerMode = .generic
         var currentBirthdays: [EnginePeer.Id: TelegramBirthday]?
         
-        if case let .starGiftTransfer(birthdays, _, _, _, _, showSelf) = source {
+        if case let .starGiftTransfer(birthdays, _, _, _, _, showSelf, _) = source {
             mode = .starsGifting(birthdays: birthdays, hasActions: false, showSelf: showSelf, selfSubtitle: presentationData.strings.Premium_Gift_ContactSelection_TransferSelf)
             currentBirthdays = birthdays
         } else if case let .starGiftDeposit(birthdays, _) = source {
@@ -3592,7 +3789,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         var allowChannelsInSearch = false
         var isChannelGift = false
         let contactOptions: Signal<[ContactListAdditionalOption], NoError>
-        if case let .starGiftTransfer(_, reference, _, _, canExportDate, _) = source {
+        if case let .starGiftTransfer(_, reference, _, _, canExportDate, _, _) = source {
             allowChannelsInSearch = true
             if case let .peer(peerId, _) = reference, peerId.namespace == Namespaces.Peer.CloudChannel {
                 isChannelGift = true
@@ -3731,16 +3928,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             guard let self, let controller else {
                 return
             }
-            if let infoController = self.makePeerInfoController(
-                context: context,
-                updatedPresentationData: nil,
-                peer: peer,
-                mode: .generic,
-                avatarInitiallyExpanded: peer.smallProfileImage != nil,
-                fromChat: false,
-                requestsContext: nil
-            ) {
-                controller.replace(with: infoController)
+            // The screen is replaced once the profile's local data is read.
+            Task { @MainActor [weak controller] in
+                self.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: peer.smallProfileImage != nil, source: controller, push: { [weak controller] infoController in
+                    controller?.replace(with: infoController)
+                })
             }
         }
         
@@ -3772,7 +3964,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         
         presentExportAlertImpl = { [weak controller] in
-            guard let controller, case let .starGiftTransfer(_, reference, gift, _, canExportDate, _) = source, let canExportDate else {
+            guard let controller, case let .starGiftTransfer(_, reference, gift, _, canExportDate, _, savedToProfile) = source, let canExportDate else {
                 return
             }
             let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
@@ -3782,8 +3974,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let giftController = navigationController.viewControllers.last as? ViewController else {
                     return
                 }
-                let alertController = giftMoveToWalletAlertController(context: context, address: walletAddress, commit: { [weak giftController, weak navigationController] in
-                    requestGiftMoveToWallet(context: context, reference: reference, withdraw: withdraw, present: { [weak giftController] c in
+                let alertController = giftMoveToWalletAlertController(context: context, address: walletAddress, keepOnProfile: savedToProfile, commit: { [weak giftController, weak navigationController] keepOnProfile in
+                    requestGiftMoveToWallet(context: context, reference: reference, keepOnProfile: keepOnProfile, withdraw: withdraw, present: { [weak giftController] c in
                         giftController?.present(c, in: .window(.root))
                     }, completion: { [weak giftController, weak navigationController] in
                         guard let navigationController else {
@@ -3851,15 +4043,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 guard let giftController = navigationController.viewControllers.last as? ViewController else {
                     return
                 }
-                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commit: { [weak giftController, weak navigationController] in
+                // The alert stays up with a progress on its button until the deposit is submitted, then closes with the gift screen.
+                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak giftController, weak navigationController] done in
                     guard let completion else {
+                        done()
                         return
                     }
                     let _ = (completion([context.account.peerId])
                     |> deliverOnMainQueue).startStandalone(error: { [weak giftController] _ in
+                        done()
                         let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
                         giftController?.present(alertController, in: .window(.root))
                     }, completed: { [weak giftController, weak navigationController] in
+                        done()
                         guard let navigationController else {
                             return
                         }
@@ -3878,7 +4074,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         presentTransferAlertImpl = { [weak controller] peer in
             let gift: StarGift.UniqueGift
             let transferStars: Int64
-            if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _) = source {
+            if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _, _) = source {
                 gift = transferGift
                 transferStars = transferGiftStars
             } else if case let .starGiftDeposit(_, depositGift) = source {
@@ -3932,56 +4128,63 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                                     return
                                 }
                                 dismissAlertImpl?()
-                                
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                if !isChannelGift {
-                                    if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                        if let controller = context.sharedContext.makePeerInfoController(
-                                            context: context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: .gifts,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        ) {
-                                            controllers.append(controller)
-                                        }
-                                    } else {
-                                        var foundController = false
-                                        for controller in controllers.reversed() {
-                                            if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+
+                                // The stack edit and its follow-ups. A channel's profile (its Gifts) is appended: then
+                                // they wait for the profile's local data.
+                                func editStack(navigationController: NavigationController, profileController: ViewController?) {
+                                    var controllers = navigationController.viewControllers
+                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
+                                    if !isChannelGift {
+                                        if peer.id.namespace == Namespaces.Peer.CloudChannel {
+                                            if let profileController {
+                                                controllers.append(profileController)
+                                            }
+                                        } else {
+                                            var foundController = false
+                                            for controller in controllers.reversed() {
+                                                if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+                                                    chatController.hintPlayNextOutgoingGift()
+                                                    foundController = true
+                                                    break
+                                                }
+                                            }
+                                            if !foundController {
+                                                let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                                                 chatController.hintPlayNextOutgoingGift()
-                                                foundController = true
-                                                break
+                                                controllers.append(chatController)
                                             }
                                         }
-                                        if !foundController {
-                                            let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
-                                            chatController.hintPlayNextOutgoingGift()
-                                            controllers.append(chatController)
+                                    }
+                                    navigationController.setViewControllers(controllers, animated: true)
+                                
+                                    Queue.mainQueue().after(0.3) {
+                                        let tooltipController = UndoOverlayController(
+                                            presentationData: presentationData,
+                                            content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
+                                            elevatedLayout: false,
+                                            action: { _ in return true }
+                                        )
+                                        if let lastController = navigationController.viewControllers.last as? ViewController {
+                                            lastController.present(tooltipController, in: .window(.root))
+                                        }
+                                    
+                                        Queue.mainQueue().after(0.5) {
+                                            var controllers = navigationController.viewControllers
+                                            controllers = controllers.filter { !($0 is GiftViewScreen) }
+                                            navigationController.setViewControllers(controllers, animated: false)
                                         }
                                     }
                                 }
-                                navigationController.setViewControllers(controllers, animated: true)
-                                
-                                Queue.mainQueue().after(0.3) {
-                                    let tooltipController = UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
-                                        elevatedLayout: false,
-                                        action: { _ in return true }
-                                    )
-                                    if let lastController = navigationController.viewControllers.last as? ViewController {
-                                        lastController.present(tooltipController, in: .window(.root))
+                                if !isChannelGift && peer.id.namespace == Namespaces.Peer.CloudChannel {
+                                    Task { @MainActor [weak navigationController] in
+                                        let profileController = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .gifts, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil)
+                                        guard let navigationController else {
+                                            return
+                                        }
+                                        editStack(navigationController: navigationController, profileController: profileController)
                                     }
-                                    
-                                    Queue.mainQueue().after(0.5) {
-                                        var controllers = navigationController.viewControllers
-                                        controllers = controllers.filter { !($0 is GiftViewScreen) }
-                                        navigationController.setViewControllers(controllers, animated: false)
-                                    }
+                                } else {
+                                    editStack(navigationController: navigationController, profileController: nil)
                                 }
                             })
                         }
@@ -4503,6 +4706,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return stickerMediaPickerController(context: context, getSourceRect: getSourceRect, completion: completion, dismissed: dismissed)
     }
     
+    public func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
+        return emojiClearGroupContextController(presentationData: presentationData, title: title, sourceView: sourceView, sourceRect: sourceRect, action: action)
+    }
+    
     public func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?) {
         return avatarMediaPickerController(context: context, peerType: peerType, getSourceRect: getSourceRect, canDelete: canDelete, performDelete: performDelete, completion: completion, dismissed: dismissed)
     }
@@ -4558,18 +4765,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             guard let self else {
                 return
             }
-            if let infoController = self.makePeerInfoController(
-                context: context,
-                updatedPresentationData: nil,
-                peer: peer,
-                mode: .generic,
-                avatarInitiallyExpanded: peer.smallProfileImage != nil,
-                fromChat: false,
-                requestsContext: nil
-            ) {
-                if let navigationController = self.mainWindow?.viewController as? NavigationController {
-                    navigationController.pushViewController(infoController)
-                }
+            Task { @MainActor [weak self] in
+                self?.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: peer.smallProfileImage != nil, push: { infoController in
+                    if let navigationController = self?.mainWindow?.viewController as? NavigationController {
+                        navigationController.pushViewController(infoController)
+                    }
+                })
             }
         }, completion: completion)
     }
@@ -4619,6 +4820,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             mode = .suggestedPost(mode: .admin, price: current, timestamp: timestamp, completion: completion)
         case let .starGiftOffer(peer, gift, completion):
             mode = .starGiftOffer(peer: peer, gift: gift, completion: completion)
+        case let .starGiftOnchainOffer(gift, completion):
+            mode = .starGiftOnchainOffer(gift: gift, completion: completion)
         }
         return StarsWithdrawScreen(context: context, mode: mode)
     }
@@ -4770,55 +4973,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         )
     }
 
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController {
+    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
         return WalletCollectibleScreen(
             context: context,
             walletContext: walletContext,
             collectible: collectible,
             stickerHost: stickerHost,
             collectibleSent: collectibleSent,
+            giftUpdated: giftUpdated,
             moveToGifts: { collectible, controller, completion in
                 guard let slug = collectible.giftSlug else {
                     return
                 }
-                let _ = (combineLatest(
-                    context.engine.payments.getUniqueStarGift(slug: slug)
-                    |> map(Optional.init)
-                    |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
-                        return .single(nil)
-                    },
-                    context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-                )
-                |> deliverOnMainQueue).start(next: { [weak controller] gift, peer in
-                    guard let controller, let gift, let peer else {
-                        return
-                    }
-                    let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
-                        let navigationController = controller?.navigationController as? NavigationController
-                        var didFinish = false
-                        let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
-                            guard !didFinish else {
-                                return
-                            }
-                            didFinish = true
-                            completion()
-                            done()
-                        })
-                        |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
-                            if !didFinish {
-                                didFinish = true
-                                done()
-                            }
-                            guard let lastController = navigationController?.viewControllers.last as? ViewController else {
-                                return
-                            }
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                            lastController.present(alertController, in: .window(.root))
-                        })
-                    })
-                    controller.present(alertController, in: .window(.root))
-                })
+                presentGiftMoveFromWalletToProfile(context: context, slug: slug, controller: controller, completion: completion)
             }
         )
     }
@@ -4838,6 +5005,14 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
         let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), shareStory: shareStory, openChatTheme: openChatTheme)
+        controller.disposed = {
+            dismissed?()
+        }
+        return controller
+    }
+    
+    public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
+        let controller = GiftViewScreen(context: context, subject: .profileGift(context.account.peerId, profileGift), profileGiftsContext: profileGiftsContext)
         controller.disposed = {
             dismissed?()
         }
@@ -4970,9 +5145,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func makeShareScreen(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        if params.immediateExternalShare {
-            return self.makeShareController(context: context, params: params)
-        }
         func mapSubject(_ subject: ShareControllerSubject) -> (ShareScreenSubject, ShareControllerSubject.MediaParameters?) {
             switch subject {
             case let .url(url): return (.url(url), nil)
@@ -5013,6 +5185,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         screen.canSendInHighQuality = params.canSendInHighQuality
         screen.actionCompleted = params.actionCompleted
+        screen.externalShareStarted = params.externalShareStarted
         screen.sent = { ids in
             shared = true
             params.completed?(ids)
@@ -5025,18 +5198,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ShareScreenHostController(screen: screen, theme: theme)
     }
 
-    public func makeShareController(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        let controller = ShareController(context: context, subject: params.subject, presetText: params.presetText, preferredAction: params.preferredAction, showInChat: params.showInChat, fromForeignApp: params.fromForeignApp, segmentedValues: params.segmentedValues, externalShare: params.externalShare, immediateExternalShare: params.immediateExternalShare, immediatePeerId: params.immediatePeerId, updatedPresentationData: params.updatedPresentationData, forceTheme: params.forceTheme, forcedActionTitle: params.forcedActionTitle, shareAsLink: params.shareAsLink, collectibleItemInfo: params.collectibleItemInfo)
-        controller.actionCompleted = params.actionCompleted
-        controller.dismissed = params.dismissed
-        controller.completed = params.completed
-        controller.enqueued = params.enqueued
-        controller.shareStory = params.shareStory
-        controller.debugAction = params.debugAction
-        controller.onMediaTimestampLinkCopied = params.onMediaTimestampLinkCopied
-        controller.parentNavigationController = params.parentNavigationController
-        controller.canSendInHighQuality = params.canSendInHighQuality
-        return controller
+    public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool) {
+        ShareController.presentExternalShare(context: context, subject: subject, shareAsLink: shareAsLink)
     }
     
     public func makeMiniAppListScreenInitialData(context: AccountContext) -> Signal<MiniAppListScreenInitialData, NoError> {
@@ -5198,8 +5361,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ChannelMembersSearchControllerImpl(params: params)
     }
     
-    public func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController {
-        return NewContactScreen(context: context, initialData: NewContactScreen.initialData(peer: peer, firstName: firstName, lastName: lastName, phoneNumber: phoneNumber, shareViaException: shareViaException), completion: completion)
+    public func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, contactData: DeviceContactExtendedData?, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController {
+        return NewContactScreen(context: context, initialData: NewContactScreen.initialData(peer: peer, firstName: firstName, lastName: lastName, phoneNumber: phoneNumber, shareViaException: shareViaException, contactData: contactData), completion: completion)
     }
     
     public func makeLoginEmailSetupController(context: AccountContext, blocking: Bool, emailPattern: String?, canAutoDismissIfNeeded: Bool, navigationController: NavigationController?, completion: @escaping () -> Void, dismiss: @escaping () -> Void) -> ViewController {
@@ -5285,7 +5448,110 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
 }
 
+/// The entry the profile opens `peer` with (every profile is v2's since slice 10; the Settings tab, built by
+/// `TelegramRootController`, is today's screen until a settings screen of its own replaces it). Nil: a community, which
+/// has no profile.
+private func profileEntryForPeer(context: AccountContext, peer: EnginePeer, mode: PeerInfoControllerMode) -> ProfileEntry? {
+    guard profilePeerHasInfoScreen(peer), let kind = ProfileV2Kind(peer: peer, accountPeerId: context.account.peerId) else {
+        return nil
+    }
+    return profileEntry(profileV2Entry(mode: mode), for: kind)
+}
+
+/// `PeerInfoControllerMode` as the entry the v2 profile honours (`ProfileEntry`, tested in PeerInfoPaneNode).
+private func profileV2Entry(mode: PeerInfoControllerMode) -> ProfileEntry {
+    switch mode {
+    case .generic:
+        return .generic
+    case let .calls(messages):
+        return .calls(messages: messages)
+    case let .group(sourceMessageId):
+        return .group(sourceMessageId: sourceMessageId)
+    case let .reaction(messageId):
+        return .reaction(messageId: messageId)
+    case .gifts:
+        return .gifts
+    case .groupsInCommon:
+        return .groupsInCommon
+    case let .monoforum(channelId):
+        return .monoforum(channelId: channelId)
+    case let .storyAlbum(id):
+        return .storyAlbum(id: id)
+    case let .giftCollection(id):
+        return .giftCollection(id: id)
+    case let .media(kind, messageIndex):
+        let mappedKind: PeerInfoSwitchToMediaTarget.Kind
+        switch kind {
+        case .photoVideo:
+            mappedKind = .photoVideo
+        case .file:
+            mappedKind = .file
+        }
+        return .media(PeerInfoSwitchToMediaTarget(kind: mappedKind, messageIndex: messageIndex))
+    case let .forumTopic(thread):
+        return .forumTopic(thread)
+    case .chatSideList:
+        // Saved Messages without its Chats tab for the account (slice 7a, today's `hidesSavedMessagesChats`); `profileEntry`
+        // opens every other kind generic, as today's channel branch ignores the mode.
+        return .chatSideList
+    case .recommendedChannels:
+        return .recommendedChannels
+    case .upgradableGifts:
+        return .upgradableGifts
+    case .myProfile:
+        return .myProfile
+    case .myProfileGifts:
+        return .myProfileGifts
+    }
+}
+
+/// Which screen a profile opens on (`ProfileV2Killswitch.opensProfileV2`, read at every open).
+private enum ProfileScreenRoute {
+    /// Today's screen (`PeerInfoScreenImpl`).
+    case today
+    case v2
+    /// Profile v2 is off, but this is a bot: v2 if its profile is its widget page (`botProfileIsWidgetPage`), which
+    /// lives there; today's screen otherwise.
+    case v2IfBotWidgetPage
+}
+
+/// Profile v2 is off unless Debug Settings ▸ "Profile v2" turns it on, or a bot's profile is its widget page; the
+/// server's killswitch still switches it off.
+private func profileScreenRoute(context: AccountContext, peer: EnginePeer) -> ProfileScreenRoute {
+    let appConfigurationValue: (String) -> Any? = { key in
+        return context.getAppConfigValue(key)
+    }
+    if ProfileV2Killswitch.opensProfileV2(debugFlag: context.sharedContext.immediateExperimentalUISettings.profileV2, botHasProfileWidget: false, appConfigurationValue: appConfigurationValue) {
+        return .v2
+    }
+    if case let .user(user) = peer, user.botInfo != nil, ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: true, appConfigurationValue: appConfigurationValue) {
+        return .v2IfBotWidgetPage
+    }
+    return .today
+}
+
+/// Whether a bot's profile opens as its widget page (`ProfileScreen.updateWidgetPage`'s test): the debug page armed for
+/// this open, or a widget in its cached full user while widgets render and the widget API is not parked
+/// (`botProfileWidgetApiIsAvailable`). A bot not cached yet has none: its first open with Profile v2 off is today's
+/// screen.
+@MainActor
+private func botProfileIsWidgetPage(context: AccountContext, botId: EnginePeer.Id) async -> Bool {
+    if MessageWidgetProfilePageDebug.hasNextOpen {
+        return true
+    }
+    guard botProfileWidgetApiIsAvailable, MessageWidgetAvailability.renderingEnabled else {
+        return false
+    }
+    let cachedData = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.CachedData(id: botId)).get()
+    return (cachedData as? CachedUserData)?.botProfileWidget != nil
+}
+
+/// Today's screen for a profile, as the factory built it before Profile v2: while v2 is off (`profileScreenRoute`).
 private func peerInfoControllerImpl(context: AccountContext, updatedPresentationData: (PresentationData, Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext? = nil) -> ViewController? {
+    // A community has no profile screen (`peerHasInfoController`).
+    guard profilePeerHasInfoScreen(peer) else {
+        return nil
+    }
     var switchToMediaTarget: PeerInfoSwitchToMediaTarget?
     switch mode {
     case let .media(kind, index):
@@ -5300,7 +5566,7 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
     default:
         break
     }
-    
+
     if case .legacyGroup = peer {
         return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: nil, callMessages: [], switchToMediaTarget: switchToMediaTarget)
     } else if case .channel = peer {
@@ -5341,7 +5607,7 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
         var switchToGroupsInCommon = false
         var switchToStoryFolder: Int64?
         var hidesSavedMessagesChats = false
-        
+
         switch mode {
         case let .calls(messages):
             callMessages = messages
@@ -5396,4 +5662,8 @@ private func useFlatModalCallsPresentation(context: AccountContext) -> Bool {
         return false
     }
     return true
+}
+
+private func emojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
+    return makeEmojiClearGroupContextController(presentationData: presentationData, title: title, sourceView: sourceView, sourceRect: sourceRect, action: action)
 }

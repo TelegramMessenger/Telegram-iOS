@@ -225,10 +225,8 @@ func chatHistoryEntriesForView(
             }
         }
         
-        if skipViewOnceMedia, let minAutoremoveOrClearTimeout = message.minAutoremoveOrClearTimeout {
-            if minAutoremoveOrClearTimeout <= 60 {
-                continue loop
-            }
+        if skipViewOnceMedia, message.hasMediaViewTimer, message.minAutoremoveOrClearTimeout != viewOnceTimeout {
+            continue loop
         }
         
         var contentTypeHint: ChatMessageEntryContentType = .generic
@@ -559,6 +557,51 @@ func chatHistoryEntriesForView(
             } else if case let .peer(peerId) = location, peerId.isVerificationCodes {
                 entries.insert(.ChatInfoEntry(.botInfo(title: "", text: presentationData.strings.VerificationCodes_DescriptionText, photo: nil, video: nil, peer: nil, managedByBot: nil), presentationData), at: 0)
             } else if let cachedPeerData = cachedPeerData as? CachedUserData {
+                // A bot's owner (`peerSettings.bot_owner_id`), under the bot's description: inserted first, so the
+                // description below lands above it. Not for the owner themself.
+                var displayBotOwner = location.threadId == nil
+                if let subject, case .pinnedMessages = subject {
+                    displayBotOwner = false
+                }
+                if displayBotOwner, let chatPeer, cachedPeerData.botInfo != nil, let botOwnerId = cachedPeerData.peerStatusSettings?.botOwnerId, botOwnerId != context.account.peerId, let botOwner = cachedPeerDataPeers[botOwnerId] {
+                    let text = presentationData.strings.Chat_BotInvite_OwnedBy(EnginePeer(chatPeer).compactDisplayTitle, EnginePeer(botOwner).compactDisplayTitle)
+                    var entities: [MessageTextEntity] = []
+                    for range in text.ranges {
+                        entities.append(MessageTextEntity(range: range.range.lowerBound ..< range.range.upperBound, type: .Bold))
+                    }
+                    let message = Message(
+                        stableId: UInt32.max - 1003,
+                        stableVersion: 0,
+                        id: MessageId(peerId: chatPeer.id, namespace: Namespaces.Message.Local, id: -3),
+                        globallyUniqueId: nil,
+                        groupingKey: nil,
+                        groupInfo: nil,
+                        threadId: nil,
+                        timestamp: 3,
+                        flags: [.Incoming],
+                        tags: [],
+                        globalTags: [],
+                        localTags: [],
+                        customTags: [],
+                        forwardInfo: nil,
+                        author: chatPeer,
+                        text: "",
+                        attributes: [],
+                        media: [TelegramMediaAction(action: .customText(
+                            text: text.string,
+                            entities: entities,
+                            additionalAttributes: nil
+                        ))],
+                        peers: SimpleDictionary<PeerId, Peer>(),
+                        associatedMessages: SimpleDictionary<MessageId, Message>(),
+                        associatedMessageIds: [],
+                        associatedMedia: [:],
+                        associatedThreadInfo: nil,
+                        associatedStories: [:]
+                    )
+                    entries.insert(.MessageEntry(message, presentationData, false, nil, .none, ChatMessageEntryAttributes(rank: nil, isContact: false, contentTypeHint: .generic, updatingMedia: nil, isPlaying: false, isCentered: false, authorStoryStats: nil, displayContinueThreadFooter: false, pinToTop: false)), at: 0)
+                }
+                
                 if let botInfo = cachedPeerData.botInfo, !botInfo.description.isEmpty {
                     if location.threadId == nil {
                         if let subject, case .pinnedMessages = subject {

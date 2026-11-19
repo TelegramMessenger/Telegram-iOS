@@ -425,6 +425,8 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
             }
         } else {
             if let user = peer as? TelegramUser {
+                // A bot the account owns: its removal is answered without the bot (below).
+                let isEditableBot = peer.id != accountPeerId && user.botInfo?.flags.contains(.canEdit) == true
                 let request: Signal<Api.photos.Photo, MTRpcError>
                 if peer.id == accountPeerId {
                     var flags: Int32 = 0
@@ -520,15 +522,26 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                         } |> mapError { _ -> UploadPeerPhotoError in }
                     } else {
                         var updatedUsers: [TelegramUser] = []
+                        var returnedPhoto: Api.Photo?
                         switch photo {
                         case let .photo(photoData):
-                            let (_, apiUsers) = (photoData.photo, photoData.users)
+                            let (apiPhoto, apiUsers) = (photoData.photo, photoData.users)
+                            returnedPhoto = apiPhoto
                             updatedUsers = apiUsers.map { TelegramUser(user: $0) }
                         }
                         return postbox.transaction { transaction -> UpdatePeerPhotoStatus in
                             updatePeersCustom(transaction: transaction, peers: updatedUsers, update: { (_, updatedPeer) -> Peer? in
                                 return updatedPeer
                             })
+                            // The server answers an own bot's removal with the bot's photo now (`photoEmpty`) and no
+                            // users, so the bot kept the removed photo here until it was next fetched: its photo is set
+                            // from the returned one, as an upload sets the photo it returns.
+                            if isEditableBot, !fallback, !updatedUsers.contains(where: { $0.id == peer.id }), let currentPeer = transaction.getPeer(peer.id) as? TelegramUser {
+                                let representations = returnedPhoto.flatMap(userProfilePhoto).map(parsedTelegramProfilePhoto) ?? []
+                                updatePeersCustom(transaction: transaction, peers: [currentPeer.withUpdatedPhoto(representations)], update: { (_, updatedPeer) -> Peer? in
+                                    return updatedPeer
+                                })
+                            }
                             if fallback {
                                 transaction.updatePeerCachedData(peerIds: Set([peer.id])) { peerId, cachedPeerData in
                                     if let cachedPeerData = cachedPeerData as? CachedUserData {
@@ -687,12 +700,12 @@ private func userProfilePhoto(_ photo: Api.Photo) -> Api.UserProfilePhoto? {
 private func copyDownloadedPhotoSizes(mediaBox: MediaBox, representations: [TelegramMediaImageRepresentation], videoRepresentations: [TelegramMediaImage.VideoRepresentation], to image: TelegramMediaImage, peerPhoto: [TelegramMediaImageRepresentation]) {
     var downloadedPaths: [String: String] = [:]
     for resource in representations.map({ $0.resource }) + videoRepresentations.map({ $0.resource }) {
-        if let resource = resource as? CloudPhotoSizeMediaResource, let path = mediaBox.completedResourcePath(id: resource.id) {
+        if let resource = resource as? CloudPhotoSizeMediaResource, let path = mediaBox.completedResourceStoragePath(id: resource.id) {
             downloadedPaths[resource.sizeSpec] = path
         }
     }
     func store(_ id: MediaResourceId, sizeSpec: String) {
-        guard let path = downloadedPaths[sizeSpec], mediaBox.completedResourcePath(id: id) == nil, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        guard let path = downloadedPaths[sizeSpec], mediaBox.completedResourceStoragePath(id: id) == nil, let data = MediaBoxContent.read(path: path) else {
             return
         }
         mediaBox.storeResourceData(id, data: data, synchronous: true)

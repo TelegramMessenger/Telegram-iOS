@@ -361,29 +361,35 @@ void replaceTail(css_token_vector& values, size_t from, std::string_view text) {
 
 // MARK: env()
 
-/// The env() names the validator rewrites to the root variable the renderer sets (sdk-policy.ts
-/// SAFE_AREA_ENV_VARIABLES): exact names, as in CSS.
-std::optional<std::string_view> safeAreaVariable(std::string_view name) {
+/// The env() names the validator rewrites to the two root variables the renderer sets, the device's edges and the
+/// client's chrome (sdk-policy.ts SAFE_AREA_ENV_VARIABLES, widget-sandbox bot-profile): exact names, as in CSS.
+std::optional<std::pair<std::string_view, std::string_view>> safeAreaVariables(std::string_view name) {
     if (name == "safe-area-inset-top") {
-        return "--tg-content-safe-area-inset-top";
+        return std::pair<std::string_view, std::string_view>{"--tg-safe-area-inset-top", "--tg-content-safe-area-inset-top"};
     }
     if (name == "safe-area-inset-right") {
-        return "--tg-content-safe-area-inset-right";
+        return std::pair<std::string_view, std::string_view>{"--tg-safe-area-inset-right", "--tg-content-safe-area-inset-right"};
     }
     if (name == "safe-area-inset-bottom") {
-        return "--tg-content-safe-area-inset-bottom";
+        return std::pair<std::string_view, std::string_view>{"--tg-safe-area-inset-bottom", "--tg-content-safe-area-inset-bottom"};
     }
     if (name == "safe-area-inset-left") {
-        return "--tg-content-safe-area-inset-left";
+        return std::pair<std::string_view, std::string_view>{"--tg-safe-area-inset-left", "--tg-content-safe-area-inset-left"};
     }
     return std::nullopt;
 }
 
-/// widget-sandbox v0.4.0 (sdk-v1 §2.17, css-sanitizer.ts): every env() in `values`, at any depth, as the validator
-/// rewrites it. A safe-area inset becomes var(--tg-content-safe-area-inset-…[, fallback]) (`safeArea`); another name
-/// becomes its fallback (`resolved`). False, which drops the declaration, for another name without a fallback or with an
-/// empty one (a safe-area inset keeps an empty one: `var(--…,)`), and for an env() that is not a name with an optional
-/// fallback.
+/// A fallback that is one number equal to 0 (`0`, `0.0`): upstream's resolveEnv writes it `0px`, a length a sum can add.
+bool isUnitlessZero(const css_token_vector& fallback) {
+    return fallback.size() == 1 && fallback[0].type == litehtml::NUMBER && fallback[0].n.number == 0;
+}
+
+/// widget-sandbox bot-profile (sdk-v1 §2.17, css-sanitizer.ts resolveEnv): every env() in `values`, at any depth, as the
+/// validator rewrites it. A safe-area inset becomes the sum of the two layers,
+/// calc(var(--tg-safe-area-inset-…,0px) + var(--tg-content-safe-area-inset-…[, fallback])) (`safeArea`), a unitless 0
+/// fallback written 0px and an empty one left out; another name becomes its fallback (`resolved`). False, which drops the
+/// declaration, for another name without a fallback or with an empty one, and for an env() that is not a name with an
+/// optional fallback.
 bool rewriteEnv(css_token_vector& values, bool& safeArea, bool& resolved) {
     for (size_t i = 0; i < values.size(); i++) {
         if (values[i].type != litehtml::CV_FUNCTION && values[i].type != litehtml::ROUND_BLOCK &&
@@ -423,14 +429,17 @@ bool rewriteEnv(css_token_vector& values, bool& safeArea, bool& resolved) {
             while (to > from && isWhitespace(args[to - 1])) {
                 to--;
             }
-            // An empty fallback, as upstream's resolveEnv reads it: kept for a safe-area inset (var() takes one), nothing
-            // to resolve to for another name.
+            // An empty fallback, with or without whitespace: none for a safe-area inset, nothing to resolve to for
+            // another name.
             fallback = css_token_vector(args.begin() + std::ptrdiff_t(from), args.begin() + std::ptrdiff_t(to));
         }
         css_token_vector replacement;
-        if (const std::optional<std::string_view> variable = safeAreaVariable(name)) {
-            const std::string rest = fallback ? (fallback->empty() ? std::string(",") : ", " + litehtml::get_repr(*fallback)) : std::string();
-            replacement = tokensOf("var(" + std::string(*variable) + rest + ")");
+        if (const auto variables = safeAreaVariables(name)) {
+            std::string rest;
+            if (fallback && !fallback->empty()) {
+                rest = isUnitlessZero(*fallback) ? std::string(", 0px") : ", " + litehtml::get_repr(*fallback);
+            }
+            replacement = tokensOf("calc(var(" + std::string(variables->first) + ",0px) + var(" + std::string(variables->second) + rest + "))");
             safeArea = true;
         } else if (fallback && !fallback->empty()) {
             replacement = std::move(*fallback);

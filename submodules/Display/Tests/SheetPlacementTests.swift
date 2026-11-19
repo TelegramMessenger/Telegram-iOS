@@ -60,23 +60,27 @@ final class SheetPlacementTests: XCTestCase {
 
     // MARK: sheetBandPlacement
 
-    func test_band_unfoldedLandscape_sheetKeepsClearOfTheRightStrip() {
+    func test_band_unfoldedLandscape_sheetKeepsClearOfTheRightStripCentredOnTheScreen() {
         // The status corner (84x120) is at the top of the right strip: the whole sheet, not only its content,
-        // stays left of it, so the content is centred on the sheet and nothing of the sheet runs under the block.
+        // stays left of it, so the content is centred on the sheet and nothing of the sheet runs under the block. It
+        // keeps as far from the left edge, centred on the screen, not flush with that edge (#182).
         let p = sheetBandPlacement(containerSize: CGSize(width: 951.0, height: 669.0), safeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 21.0, right: 84.0))
-        XCTAssertEqual(p?.minX, 0.0)
-        XCTAssertEqual(p?.width, 867.0)
+        XCTAssertEqual(p?.minX, 84.0)
+        XCTAssertEqual(p?.width, 783.0)
         XCTAssertEqual(p?.contentSideInsets, UIEdgeInsets())
+        if let p {
+            XCTAssertEqual(p.minX + p.width / 2.0, 951.0 / 2.0)
+        }
     }
 
-    func test_band_coverLandscape_sheetKeepsToTheBand() {
+    func test_band_coverLandscape_sheetKeepsClearOfTheStripCentredOnTheScreen() {
         let left = sheetBandPlacement(containerSize: self.coverLandscape, safeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 21.0, right: 84.0))
-        XCTAssertEqual(left?.minX, 0.0)
-        XCTAssertEqual(left?.width, 594.0)
+        XCTAssertEqual(left?.minX, 84.0)
+        XCTAssertEqual(left?.width, 510.0)
         XCTAssertEqual(left?.contentSideInsets, UIEdgeInsets())
         let right = sheetBandPlacement(containerSize: self.coverLandscape, safeInsets: UIEdgeInsets(top: 0.0, left: 84.0, bottom: 21.0, right: 0.0))
         XCTAssertEqual(right?.minX, 84.0)
-        XCTAssertEqual(right?.width, 594.0)
+        XCTAssertEqual(right?.width, 510.0)
         XCTAssertEqual(right?.contentSideInsets, UIEdgeInsets())
     }
 

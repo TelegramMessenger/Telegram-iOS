@@ -60,19 +60,59 @@ extension ReplayContext {
         var messages = messages
 
         if case .UpperHistoryBlock = location {
+            // A stored draft's row goes to the first message by its author that replaces it, once per replay
+            // (`liveTypingDraftStableIdsTakenByMessages`). Anyone else's message (the account's own, sent from another
+            // device) cancels the draft without turning the partial reply into it.
+            let takeDraftRow: (Int, UInt32, PeerId) -> Void = { index, stableId, authorId in
+                guard authorId == messages[index].authorId, self.liveTypingDraftStableIdsTakenByMessages.insert(stableId).inserted else {
+                    return
+                }
+                messages[index] = messages[index].withUpdatedCustomStableId(stableId)
+            }
             for i in 0 ..< messages.count {
                 let message = messages[i]
                 let chatPeerId = message.id.peerId
                 let key = PeerAndThreadId(peerId: chatPeerId, threadId: message.threadId)
                 let allKey = PeerAndThreadId(peerId: chatPeerId, threadId: nil)
 
-                if liveTypingDraftUpdates[key] != nil {
+                // The draft ends with its author's message: an update the server delivers after it, dated no later,
+                // must not start the draft again. Recorded for the draft's own ids only, under both keys a thread
+                // draft is stored at, so another topic's peer-wide copy is not ended by it.
+                let endDraft: (Int64, PeerId) -> Void = { id, authorId in
+                    guard authorId == message.authorId else {
+                        return
+                    }
+                    self.liveTypingDraftIdsEndedByMessages[key, default: [:]][id] = message.timestamp + liveTypingDraftMessageEndSlack
+                    self.liveTypingDraftIdsEndedByMessages[allKey, default: [:]][id] = message.timestamp + liveTypingDraftMessageEndSlack
+                }
+                // A stop ends its draft whoever the message is from; the `.cancel` below replaces it in both lists, the
+                // peer-wide one holding every topic's stops.
+                for (stopKey, updates) in [(key, liveTypingDraftUpdates[key]), (allKey, liveTypingDraftUpdates[allKey])] {
+                    for update in updates ?? [] {
+                        if case let .stop(randomId, timestamp) = update {
+                            self.liveTypingDraftIdsEndedByMessages[stopKey, default: [:]][randomId] = timestamp + liveTypingDraftStopSlack
+                        }
+                    }
+                }
+                if let discarded = liveTypingDraftUpdates[key] {
+                    for update in discarded {
+                        if case let .update(value) = update {
+                            endDraft(value.id, value.authorId)
+                        }
+                    }
+                    if let currentDraft = transaction.getCurrentTypingDraft(location: key) {
+                        endDraft(currentDraft.id, currentDraft.authorId)
+                        // The draft's last update came in this batch too: the message still takes over the row on
+                        // screen, or the reply would be drawn anew and its reveal start again.
+                        takeDraftRow(i, currentDraft.stableId, currentDraft.authorId)
+                    }
                     liveTypingDraftUpdates[key] = [.cancel(updatedTimestamp: message.timestamp)]
                     liveTypingDraftUpdates[allKey] = [.cancel(updatedTimestamp: message.timestamp)]
                 } else if let currentDraft = transaction.getCurrentTypingDraft(location: key) {
+                    endDraft(currentDraft.id, currentDraft.authorId)
                     liveTypingDraftUpdates[key] = [.cancel(updatedTimestamp: message.timestamp)]
                     liveTypingDraftUpdates[allKey] = [.cancel(updatedTimestamp: message.timestamp)]
-                    messages[i] = messages[i].withUpdatedCustomStableId(currentDraft.stableId)
+                    takeDraftRow(i, currentDraft.stableId, currentDraft.authorId)
                 }
             }
         }
@@ -274,6 +314,8 @@ extension ReplayContext {
     }
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+        // An id that names no stored message names no chat: the counters that could count it are forgotten.
+        let attributed = transaction.messageIdsForGlobalIds(ids).count
         var resourceIds: [MediaResourceId] = []
         transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
             addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
@@ -282,6 +324,9 @@ extension ReplayContext {
             let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
         }
         deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+        if attributed < Set(ids).count {
+            forgetMessageCountersOfUnattributedIds(transaction: transaction)
+        }
     }
     
     func applyDeleteMessages(_ ids: [MessageId]) {
@@ -328,7 +373,12 @@ extension ReplayContext {
         }
     }
     
-    func applyUpdateMessagePoll(_ pollId: MediaId, _ apiPoll: Api.Poll?, _ results: Api.PollResults) {
+    func applyUpdateMessagePoll(_ pollId: MediaId, _ apiPoll: Api.Poll?, _ results: Api.PollResults, _ messageId: MessageId?, _ threadId: Int64?) {
+        // The message the update names, if it is not stored: its vote membership by id (min results say nothing). A
+        // stored message's poll moves through the media update below.
+        if let messageId, !transaction.messageExists(id: messageId), let hasUnseenVotes = TelegramMediaPollResults(apiResults: results).hasUnseenVotes {
+            updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: [.pollVote], isMember: hasUnseenVotes)
+        }
         if let poll = transaction.getMedia(pollId) as? TelegramMediaPoll {
             var updatedPoll = poll
             let resultsMin: Bool
@@ -373,7 +423,17 @@ extension ReplayContext {
                 }
             }
             updatedPoll = updatedPoll.withUpdatedResults(TelegramMediaPollResults(apiResults: results), min: resultsMin)
+            // A read of the message's votes here the server has not acknowledged: the update may predate it, so it is
+            // kept seen (`messageCounterKeptOut`). An update naming no message is applied as it is.
+            var keptOutMessage: Message?
+            if let messageId, updatedPoll.results.hasUnseenVotes == true, transaction.getPendingMessageAction(type: .readReactionOrPollVote, id: messageId) != nil {
+                updatedPoll = updatedPoll.withoutUnreadResults()
+                keptOutMessage = transaction.getMessage(messageId)
+            }
             updateMessageMedia(transaction: transaction, id: pollId, media: updatedPoll)
+            if let keptOutMessage {
+                messageCounterKeptOut(transaction: transaction, id: keptOutMessage.id, threadId: keptOutMessage.threadId, kind: .pollVote)
+            }
         }
     }
     
@@ -415,11 +475,40 @@ extension ReplayContext {
         })
     }
     
-    func applyUpdateChatInputState(_ peerId: PeerId, _ threadId: Int64?, _ inputState: SynchronizeableChatInputState?) {
-        _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: inputState)
+    /// A server draft (M6b task 8, owner: "Newer wins"): applied only when its date is at or after the local draft's
+    /// timestamp, as `_internal_applyFetchedChatInputStates` guards a fetched one; an older one is skipped (logged) and the
+    /// local draft goes on syncing. A draft without a date, or a chat without a local draft, is applied as before.
+    func applyUpdateChatInputState(_ peerId: PeerId, _ threadId: Int64?, _ inputState: SynchronizeableChatInputState?, date: Int32?) {
+        if let date {
+            let stored: StoredPeerChatInterfaceState?
+            if let threadId {
+                stored = transaction.getPeerChatThreadInterfaceState(peerId, threadId: threadId)
+            } else {
+                stored = transaction.getPeerChatInterfaceState(peerId)
+            }
+            // A local clear keeps its time too (`localDraftTimestamp`; the truth server's drafts, finding C'; owner,
+            // 2026-11-05: "Timestamp clears (Recommended)"): an older server draft does not undo it.
+            if let data = stored?.data, let localTimestamp = (try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: data))?.localDraftTimestamp, date < localTimestamp {
+                Logger.shared.log("State", "draft of \(peerId) thread \(String(describing: threadId)) dated \(date) is older than the local draft's \(localTimestamp): skipped")
+                return
+            }
+        }
+        // A server clear keeps its date, as a local one does.
+        _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: inputState, clearedAt: inputState == nil ? date : nil)
     }
     
-    func applyUpdateMessageReactions(_ messageId: MessageId, _ reactions: Api.MessageReactions) {
+    func applyUpdateMessageReactions(_ messageId: MessageId, _ threadId: Int64?, _ reactions: Api.MessageReactions) {
+        if !transaction.messageExists(id: messageId) {
+            // A message that is not stored: its reaction membership by id (min reactions carry no unread ones).
+            if case let .messageReactions(messageReactionsData) = reactions, (messageReactionsData.flags & (1 << 0)) == 0 {
+                updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: [.reaction], isMember: ReactionsMessageAttribute(apiReactions: reactions).hasUnseen)
+            }
+            return
+        }
+        // A read of the message's reactions here the server has not acknowledged: the update may predate it, so it is
+        // kept seen (`messageCounterKeptOut`).
+        let readPending = transaction.getPendingMessageAction(type: .readReactionOrPollVote, id: messageId) != nil
+        var keptOutThreadId: Int64??
         transaction.updateMessage(messageId, update: { currentMessage in
             var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
 
@@ -429,6 +518,10 @@ extension ReplayContext {
                 if let attribute = attributes[j] as? ReactionsMessageAttribute {
                     added = true
                     updatedReactions = attribute.withUpdatedResults(reactions)
+                    if readPending && updatedReactions.hasUnseen {
+                        updatedReactions = updatedReactions.withAllSeen()
+                        keptOutThreadId = .some(currentMessage.threadId)
+                    }
 
                     if updatedReactions == attribute {
                         return .skip
@@ -438,18 +531,20 @@ extension ReplayContext {
                 }
             }
             if !added {
+                if readPending && updatedReactions.hasUnseen {
+                    updatedReactions = updatedReactions.withAllSeen()
+                    keptOutThreadId = .some(currentMessage.threadId)
+                }
                 attributes.append(updatedReactions)
             }
 
-            var tags = currentMessage.tags
-            if updatedReactions.hasUnseen {
-                tags.insert(.unseenReaction)
-            } else {
-                tags.remove(.unseenReaction)
-            }
+            let tags = currentMessage.tags
 
             return .update(StoreMessage(updating: currentMessage, attributes: attributes, tags: tags))
         })
+        if let keptOutThreadId {
+            messageCounterKeptOut(transaction: transaction, id: messageId, threadId: keptOutThreadId, kind: .reaction)
+        }
     }
     
     func applyUpdateAudioTranscription(_ messageId: MessageId, _ id: Int64, _ isPending: Bool, _ text: String) {

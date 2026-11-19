@@ -206,6 +206,7 @@ final class ChatSendMessageContextScreenComponent: Component {
         private var updateSourcePositionsDisplayLink: SharedDisplayLinkDriver.Link?
         
         private var stableSourceSendButtonFrame: CGRect?
+        private var sourceSendButtonInitialScale: CGFloat?
         
         override init(frame: CGRect) {
             self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
@@ -468,7 +469,14 @@ final class ChatSendMessageContextScreenComponent: Component {
             } else {
                 switch self.presentationAnimationState {
                 case .initial:
-                    sendButtonScale = 0.75
+                    // The copy takes over from the size the source has when the menu opens: usually pressed in, but
+                    // not if the finger lifted while the menu's data was loading and the source has grown back.
+                    if let sourceSendButtonInitialScale = self.sourceSendButtonInitialScale {
+                        sendButtonScale = sourceSendButtonInitialScale
+                    } else {
+                        sendButtonScale = (component.sourceSendButton.asyncdisplaykit_node as? ChatSendMessageActionSheetControllerSourceSendButtonNode)?.sendButtonDisplayScale ?? 0.75
+                        self.sourceSendButtonInitialScale = sendButtonScale
+                    }
                 default:
                     sendButtonScale = 1.0
                 }

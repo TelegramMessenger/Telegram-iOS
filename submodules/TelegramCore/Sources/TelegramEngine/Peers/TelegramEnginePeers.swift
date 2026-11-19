@@ -290,6 +290,11 @@ public extension TelegramEngine {
             return _internal_toggleCommunityPeerLink(account: self.account, communityId: communityId, peerId: peerId, action: action)
         }
 
+        /// Unlinks the peer, then updates the community's linked chats and a channel's link locally.
+        public func unlinkCommunityPeer(communityId: PeerId, peerId: PeerId) -> Signal<Never, CommunityPeerLinkError> {
+            return _internal_unlinkCommunityPeer(account: self.account, communityId: communityId, peerId: peerId)
+        }
+
         public func communityPeerLinkRequests(communityId: PeerId, offset: String?, limit: Int32) -> Signal<CommunityPeerLinkRequests, NoError> {
             return _internal_communityPeerLinkRequests(account: self.account, communityId: communityId, offset: offset, limit: limit)
         }
@@ -384,6 +389,10 @@ public extension TelegramEngine {
 
         public func updateChannelSlowModeInteractively(peerId: PeerId, timeout: Int32?) -> Signal<Void, UpdateChannelSlowModeError> {
             return _internal_updateChannelSlowModeInteractively(postbox: self.account.postbox, network: self.account.network, accountStateManager: self.account.stateManager, peerId: peerId, timeout: timeout)
+        }
+
+        public func reportBotInvitationSpam(botPeerId: PeerId) -> Signal<Bool, NoError> {
+            return _internal_reportBotInvitationSpam(account: self.account, botPeerId: botPeerId)
         }
 
         public func reportPeer(peerId: PeerId, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
@@ -517,8 +526,8 @@ public extension TelegramEngine {
             return _internal_createChannel(account: self.account, title: title, description: description, username: username)
         }
 
-        public func createSupergroup(title: String, description: String?, username: String? = nil, isForum: Bool = false, location: (latitude: Double, longitude: Double, address: String)? = nil, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
-            return _internal_createSupergroup(postbox: self.account.postbox, network: self.account.network, stateManager: account.stateManager, title: title, description: description, username: username, isForum: isForum, location: location, isForHistoryImport: isForHistoryImport, ttlPeriod: ttlPeriod)
+        public func createSupergroup(title: String, description: String?, username: String? = nil, isForum: Bool = false, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
+            return _internal_createSupergroup(postbox: self.account.postbox, network: self.account.network, stateManager: account.stateManager, title: title, description: description, username: username, isForum: isForum, isForHistoryImport: isForHistoryImport, ttlPeriod: ttlPeriod)
         }
 
         public func deleteChannel(peerId: PeerId) -> Signal<Void, DeleteChannelError> {
@@ -952,6 +961,26 @@ public extension TelegramEngine {
         public func toggleBotEmojiStatusAccess(peerId: PeerId, enabled: Bool) -> Signal<Never, ToggleBotEmojiStatusAccessError> {
             return _internal_toggleBotEmojiStatusAccess(account: self.account, peerId: peerId, enabled: enabled)
         }
+
+        public func requestBotProfileWidgetQueryAnswer(botId: PeerId, data: Data, queryType: BotWidgetQueryType = .data(withWallet: false)) -> Signal<Data?, BotWidgetQueryError> {
+            return _internal_requestBotProfileWidgetQueryAnswer(account: self.account, botId: botId, data: data, queryType: queryType)
+        }
+
+        public func requestBotProfileWidgetPublicData(botId: PeerId, hash: Int64? = nil) -> Signal<BotProfileWidgetPublicData, BotProfileWidgetError> {
+            return _internal_requestBotProfileWidgetPublicData(account: self.account, botId: botId, hash: hash)
+        }
+
+        public func pollBotProfileWidgetPublicData(botId: PeerId) -> Signal<Never, NoError> {
+            return _internal_pollBotProfileWidgetPublicData(account: self.account, botId: botId)
+        }
+
+        public func editBotProfileWidgetData(publicData: String, cacheTime: Int32? = nil) -> Signal<Never, BotProfileWidgetError> {
+            return _internal_editBotProfileWidgetData(account: self.account, publicData: publicData, cacheTime: cacheTime)
+        }
+
+        public func editBotProfileWidgetChatData(userId: PeerId, chatData: String) -> Signal<Never, BotProfileWidgetError> {
+            return _internal_editBotProfileWidgetChatData(account: self.account, userId: userId, chatData: chatData)
+        }
         
         public func updateCustomVerification(botId: PeerId, peerId: PeerId, value: UpdateCustomVerificationValue) -> Signal<Never, UpdateCustomVerificationError> {
             return _internal_updateCustomVerification(account: self.account, botId: botId, peerId: peerId, value: value)
@@ -1176,11 +1205,25 @@ public extension TelegramEngine {
 
         public func setOpaqueChatInterfaceState(peerId: PeerId, threadId: Int64?, state: OpaqueChatInterfaceState) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
+                // A cleared draft keeps when it was cleared, by the device's clock as a draft's timestamp is (the truth
+                // server's drafts, finding C'; owner, 2026-11-05: "Timestamp clears (Recommended)"): a server draft older
+                // than the clear does not undo it. A draft that stays empty keeps its earlier clear.
+                let previousData = threadId.flatMap { transaction.getPeerChatThreadInterfaceState(peerId, threadId: $0)?.data } ?? (threadId == nil ? transaction.getPeerChatInterfaceState(peerId)?.data : nil)
+                let previousState = previousData.flatMap { try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: $0) }
+                var clearedAt: Int32?
+                if state.synchronizeableInputState == nil {
+                    if previousState?.synchronizeableInputState != nil {
+                        clearedAt = Int32(Date().timeIntervalSince1970)
+                    } else {
+                        clearedAt = previousState?.clearedAt
+                    }
+                }
                 guard let data = try? AdaptedPostboxEncoder().encode(InternalChatInterfaceState(
                     synchronizeableInputState: state.synchronizeableInputState,
                     historyScrollMessageIndex: state.historyScrollMessageIndex,
                     mediaDraftState: state.mediaDraftState,
-                    opaqueData: state.opaqueData
+                    opaqueData: state.opaqueData,
+                    clearedAt: clearedAt
                 )) else {
                     return
                 }
@@ -1345,7 +1388,7 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
-        public func setChannelForumMode(id: EnginePeer.Id, isForum: Bool, displayForumAsTabs: Bool, displayForumAsSidebar: Bool) -> Signal<Never, NoError> {
+        public func setChannelForumMode(id: EnginePeer.Id, isForum: Bool, displayForumAsTabs: Bool, displayForumAsSidebar: Bool = false) -> Signal<Never, NoError> {
             return _internal_setChannelForumMode(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager, peerId: id, isForum: isForum, displayForumAsTabs: displayForumAsTabs, displayForumAsSidebar: displayForumAsSidebar)
         }
         

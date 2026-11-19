@@ -6,6 +6,7 @@ import AsyncDisplayKit
 import TelegramAudio
 import UniversalMediaPlayer
 import RangeSet
+import AudioFeatureExtraction
 
 public enum PeerMessagesMediaPlaylistId: Equatable, SharedMediaPlaylistId {
     case peer(EnginePeer.Id)
@@ -276,6 +277,9 @@ public protocol MediaManager: AnyObject {
     
     func filteredPlaylistState(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId, type: MediaManagerPlayerType) -> Signal<SharedMediaPlayerItemPlaybackState?, NoError>
     func filteredPlayerAudioLevelEvents(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId, type: MediaManagerPlayerType) -> Signal<Float, NoError>
+    /// The music player's audio as analysis frames while it plays this item (the profile's beat analysis), on demand: the
+    /// extraction runs only while subscribed (`MediaPlayer.audioFeatureEvents`).
+    func filteredMusicPlayerAudioFeatures(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId) -> Signal<[AudioFeatureFrame], NoError>
     
     func setOverlayVideoNode(_ node: OverlayMediaItemNode?)
     func hasOverlayVideoNode(_ node: OverlayMediaItemNode) -> Bool
@@ -368,6 +372,10 @@ public protocol ManagedAudioRecorder: AnyObject {
     func resume()
     func stop()
     func takenRecordedData() -> Signal<RecordedAudioData?, NoError>
-    
+
     func updateTrimRange(start: Double, end: Double, updatedEnd: Bool, apply: Bool)
+
+    /// Hands `tap` every chunk of samples the recorder keeps (16-bit mono PCM at `sampleRate` Hz) as it is captured,
+    /// on the recorder's own queue, until the returned disposable is disposed.
+    func addSampleTap(_ tap: @escaping (_ samples: UnsafeBufferPointer<Int16>, _ sampleRate: Double) -> Void) -> Disposable
 }

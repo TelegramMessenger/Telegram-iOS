@@ -43,6 +43,7 @@ public final class GlassControlPanelComponent: Component {
 
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
+    public let glassBlurRadius: CGFloat?
     public let leftItem: Item?
     public let rightItem: Item?
     public let centralItem: Item?
@@ -54,6 +55,7 @@ public final class GlassControlPanelComponent: Component {
     public init(
         theme: PresentationTheme,
         preferClearGlass: Bool = false,
+        glassBlurRadius: CGFloat? = nil,
         leftItem: Item?,
         centralItem: Item?,
         rightItem: Item?,
@@ -64,6 +66,7 @@ public final class GlassControlPanelComponent: Component {
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
+        self.glassBlurRadius = glassBlurRadius
         self.leftItem = leftItem
         self.centralItem = centralItem
         self.rightItem = rightItem
@@ -78,6 +81,9 @@ public final class GlassControlPanelComponent: Component {
             return false
         }
         if lhs.preferClearGlass != rhs.preferClearGlass {
+            return false
+        }
+        if lhs.glassBlurRadius != rhs.glassBlurRadius {
             return false
         }
         if lhs.leftItem != rhs.leftItem {
@@ -194,7 +200,8 @@ public final class GlassControlPanelComponent: Component {
                         background: leftItem.background,
                         items: leftItem.items,
                         minWidth: leftItem.minWidth ?? availableSize.height,
-                        textHorizontalInset: leftItem.textHorizontalInset
+                        textHorizontalInset: leftItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width, height: availableSize.height)
@@ -262,7 +269,8 @@ public final class GlassControlPanelComponent: Component {
                         background: rightItem.background,
                         items: rightItem.items,
                         minWidth: rightItem.minWidth ?? availableSize.height,
-                        textHorizontalInset: rightItem.textHorizontalInset
+                        textHorizontalInset: rightItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width, height: availableSize.height)
@@ -347,7 +355,8 @@ public final class GlassControlPanelComponent: Component {
                         background: centralItem.background,
                         items: centralItem.items,
                         minWidth: centralItem.minWidth ?? (centralItem.keepWide ? 165.0 : availableSize.height),
-                        textHorizontalInset: centralItem.textHorizontalInset
+                        textHorizontalInset: centralItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius
                     )),
                     environment: {},
                     containerSize: maxCentralItemSize

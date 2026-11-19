@@ -22,10 +22,24 @@ public final class InstantPageMultiTextAdapter: ASDisplayNode, TextNodeProtocol 
         let frameOrigin: CGPoint
     }
 
-    private let entries: [InternalEntry]
-    private let combinedString: NSAttributedString
+    private var entries: [InternalEntry]
+    private var combinedString: NSAttributedString
 
     public init(entries: [Entry]) {
+        let (internalEntries, combinedString) = InstantPageMultiTextAdapter.combine(entries)
+        self.entries = internalEntries
+        self.combinedString = combinedString
+        super.init()
+        self.isUserInteractionEnabled = false
+    }
+
+    /// Replaces the entries, for a relayout that moves the same text: a selection driven over this adapter keeps its
+    /// range and re-measures it (`TextSelectionNode.updateLayout()`).
+    public func update(entries: [Entry]) {
+        (self.entries, self.combinedString) = InstantPageMultiTextAdapter.combine(entries)
+    }
+
+    private static func combine(_ entries: [Entry]) -> ([InternalEntry], NSAttributedString) {
         let separator = NSAttributedString(string: "\n\n")
         let combined = NSMutableAttributedString()
         var internalEntries: [InternalEntry] = []
@@ -37,16 +51,13 @@ public final class InstantPageMultiTextAdapter: ASDisplayNode, TextNodeProtocol 
                 combined.append(separator)
             }
         }
-        self.entries = internalEntries
         // `currentText` is what Translate / Share / Look Up receive for a selection, so the inline-attachment
         // placeholder (`U+FFFC`) must not reach them as a literal object-replacement box. Substituting a
         // space is safe for every OTHER consumer because it is length-preserving in UTF-16 — the offsets
         // `attributesAtPoint` and `textRangeRects(in:)` hand out stay valid — and `markdownForRange` reads
         // the per-entry strings, not this one, so the emoji marker it emits is unaffected.
         combined.replaceOccurrences(ofPlaceholder: instantPageInlineAttachmentPlaceholder, with: " ")
-        self.combinedString = combined
-        super.init()
-        self.isUserInteractionEnabled = false
+        return (internalEntries, combined)
     }
 
     public var currentText: NSAttributedString? {

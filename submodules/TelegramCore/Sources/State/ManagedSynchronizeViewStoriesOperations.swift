@@ -5,6 +5,7 @@ internal import TelegramApi
 import MtProtoKit
 
 private final class ManagedSynchronizeViewStoriesOperationsHelper {
+    /// The running entry of each peer, by its merged index, and its run.
     var operationDisposables: [PeerId: (Int32, Disposable)] = [:]
     
     func update(_ entries: [PeerMergedOperationLogEntry]) -> (disposeOperations: [Disposable], beginOperations: [(PeerMergedOperationLogEntry, MetaDisposable)]) {
@@ -13,13 +14,16 @@ private final class ManagedSynchronizeViewStoriesOperationsHelper {
         
         var validPeerIds: [PeerId] = []
         for entry in entries {
-            guard let operation = entry.contents as? SynchronizeViewStoriesOperation else {
+            guard let _ = entry.contents as? SynchronizeViewStoriesOperation else {
                 continue
             }
             validPeerIds.append(entry.peerId)
-            var replace = true
+            // An entry already running is not started again (M6's O-3: every view emission started every entry again
+            // and overwrote the old run without disposing it, so each emission sent the request again). A newer entry
+            // of the peer (a higher story) replaces the running one.
+            var replace = false
             if let current = self.operationDisposables[entry.peerId] {
-                if current.0 != operation.storyId {
+                if current.0 != entry.mergedIndex {
                     disposeOperations.append(current.1)
                     replace = true
                 }
@@ -28,7 +32,7 @@ private final class ManagedSynchronizeViewStoriesOperationsHelper {
             }
             if replace {
                 let disposable = MetaDisposable()
-                self.operationDisposables[entry.peerId] = (operation.storyId, disposable)
+                self.operationDisposables[entry.peerId] = (entry.mergedIndex, disposable)
                 beginOperations.append((entry, disposable))
             }
         }
@@ -70,7 +74,17 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tagLocalIndex:
     } |> switchToLatest
 }
 
-func managedSynchronizeViewStoriesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+/// On the core path (the Lean sync core on, in the main app: `mainApp`; the share extension and Siri keep this loop, A5)
+/// the entries go to the outbox's machine, the highest story of a peer sent (M6b); otherwise each runs here.
+func managedSynchronizeViewStoriesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager, mainApp: Bool = true) -> Signal<Void, NoError> {
+    if mainApp && stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .viewedStories, runner: SyncCoreOutboxRunner(pick: .newest, run: { transaction, entries, _, attempt in
+            guard let entry = entries.last, let operation = entry.contents as? SynchronizeViewStoriesOperation, let peer = transaction.getPeer(entry.peerId) else {
+                return .complete()
+            }
+            return pushStoriesAreSeen(postbox: postbox, network: network, stateManager: stateManager, peer: peer, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let helper = Atomic<ManagedSynchronizeViewStoriesOperationsHelper>(value: ManagedSynchronizeViewStoriesOperationsHelper())
         
@@ -118,11 +132,11 @@ func managedSynchronizeViewStoriesOperations(postbox: Postbox, network: Network,
     }
 }
 
-private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation) -> Signal<Void, NoError> {
+private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     guard let inputPeer = apiInputPeer(peer) else {
         return .complete()
     }
-    return network.request(Api.functions.stories.readStories(peer: inputPeer, maxId: operation.storyId))
+    return requestRetryingTransientErrors(network.request(Api.functions.stories.readStories(peer: inputPeer, maxId: operation.storyId)), once: once, logTag: "SynchronizeViewStories", describe: { "stories.readStories" })
     |> `catch` { _ -> Signal<[Int32], NoError> in
         return .single([])
     }

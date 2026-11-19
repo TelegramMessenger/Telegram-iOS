@@ -35,6 +35,8 @@ import ContextMenuScreen
 import NavigationBarNode
 import ContextUI
 import ContextControllerImpl
+import AlertComponent
+import ComponentFlow
 
 private var installedSharedLogger = false
 
@@ -404,8 +406,13 @@ public class ShareRootControllerImpl {
                 |> filter { $0.primary != nil }
                 |> take(1)
                 |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> in
-                    guard let primary = accounts.primary else { return .complete() }
+                    guard var primary = accounts.primary else { return .complete() }
                     let contexts = accounts.accounts.map { $0.1 }
+                    // A Saved Messages shortcut names its own account's user: open that account, where the
+                    // peer is Saved Messages, rather than select it as a regular user in the primary one.
+                    if let immediatePeerId, let context = contexts.first(where: { $0.account.peerId == immediatePeerId }) {
+                        primary = context
+                    }
                     let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext, accounts: contexts)
                     return combineLatest(contexts.map { accountContext in
                         accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))
@@ -901,14 +908,28 @@ public class ShareRootControllerImpl {
                 guard let strongSelf = self else {
                     return
                 }
-                let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.Share_AuthTitle, text: presentationData.strings.Share_AuthDescription, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                    //inForeground.set(false)
-                    self?.getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
-                })])
+                let controller = AlertScreen(title: presentationData.strings.Share_AuthTitle, text: presentationData.strings.Share_AuthDescription, actions: [
+                    .init(title: presentationData.strings.Common_OK, type: .default, action: {
+                        //inForeground.set(false)
+                        self?.getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                    })
+                ], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                 strongSelf.mainWindow?.present(controller, on: .root)
             }, completed: {}))
         }
     }
+}
+
+private func chatImportErrorAlertScreen(presentationData: PresentationData, text: String) -> AlertScreen {
+    return AlertScreen(
+        content: [
+            AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: text)))
+        ],
+        actions: [
+            .init(title: presentationData.strings.Common_OK, type: .default)
+        ],
+        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+    )
 }
 
 private func attemptChatImport(
@@ -991,8 +1012,7 @@ private func attemptChatImport(
                     }
                     
                     if let errorText = errorText {
-                        let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                        })])
+                        let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                         mainWindow?.present(controller, on: .root)
                     } else {
                         controller.inProgress = true
@@ -1019,8 +1039,7 @@ private func attemptChatImport(
                             }
                             
                             if let errorText = errorText {
-                                let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                                })])
+                                let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                                 mainWindow?.present(controller, on: .root)
                             } else {
                                 let text: String
@@ -1034,10 +1053,12 @@ private func attemptChatImport(
                                 case let .alert(textValue):
                                     text = textValue
                                 }
-                                let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                                }), TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, action: {
-                                    beginWithPeer(peer.id)
-                                })], parseMarkdown: true)
+                                let controller = AlertScreen(title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [
+                                    .init(title: presentationData.strings.Common_Cancel),
+                                    .init(title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, type: .default, action: {
+                                        beginWithPeer(peer.id)
+                                    })
+                                ], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                                 mainWindow?.present(controller, on: .root)
                             }
                         }, error: { error in
@@ -1058,8 +1079,7 @@ private func attemptChatImport(
                             case .notMutualContact:
                                 errorText = presentationData.strings.ChatImport_UserErrorNotMutual
                             }
-                            let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                            })])
+                            let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                             mainWindow?.present(controller, on: .root)
                         })
                     }
@@ -1072,7 +1092,7 @@ private func attemptChatImport(
                     } else {
                         resolvedGroupTitle = "Group"
                     }
-                    let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, action: {
+                    let controller = AlertScreen(configuration: AlertScreen.Configuration(actionAlignment: .vertical), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [.init(title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, type: .default, action: {
                         var signal: Signal<EnginePeer.Id?, NoError> = _internal_createSupergroup(postbox: context.account.stateManager.postbox, network: context.account.stateManager.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
                         |> map(Optional.init)
                         |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
@@ -1106,8 +1126,7 @@ private func attemptChatImport(
                             } else {
                             }
                         })
-                    }), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                    })], actionLayout: .vertical, parseMarkdown: true)
+                    }), .init(title: presentationData.strings.Common_Cancel)], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                     mainWindow?.present(controller, on: .root)
                 }
                 
@@ -1154,10 +1173,12 @@ private func attemptChatImport(
                         case let .alert(textValue):
                             text = textValue
                         }
-                        let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                        }), TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, action: {
-                            beginWithPeer(peer.id)
-                        })], parseMarkdown: true)
+                        let controller = AlertScreen(title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [
+                            .init(title: presentationData.strings.Common_Cancel),
+                            .init(title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, type: .default, action: {
+                                beginWithPeer(peer.id)
+                            })
+                        ], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                         mainWindow?.present(controller, on: .root)
                     }, error: { error in
                         controller?.inProgress = false
@@ -1177,8 +1198,7 @@ private func attemptChatImport(
                         case .notMutualContact:
                             errorText = presentationData.strings.ChatImport_UserErrorNotMutual
                         }
-                        let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                        })])
+                        let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                         mainWindow?.present(controller, on: .root)
                     })
                 }
@@ -1237,8 +1257,7 @@ private func attemptChatImport(
                         }
                         
                         if let errorText = errorText {
-                            let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                            })])
+                            let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                             mainWindow?.present(controller, on: .root)
                         } else {
                             if case .user = peer {
@@ -1253,10 +1272,12 @@ private func attemptChatImport(
                                 case let .alert(textValue):
                                     text = textValue
                                 }
-                                let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                                }), TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, action: {
-                                    beginWithPeer(peer.id)
-                                })], parseMarkdown: true)
+                                let controller = AlertScreen(title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [
+                                    .init(title: presentationData.strings.Common_Cancel),
+                                    .init(title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, type: .default, action: {
+                                        beginWithPeer(peer.id)
+                                    })
+                                ], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                                 mainWindow?.present(controller, on: .root)
                             } else {
                                 let text: String
@@ -1270,10 +1291,12 @@ private func attemptChatImport(
                                 case let .alert(textValue):
                                     text = textValue
                                 }
-                                let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                                }), TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, action: {
-                                    beginWithPeer(peer.id)
-                                })], parseMarkdown: true)
+                                let controller = AlertScreen(title: presentationData.strings.ChatImport_SelectionConfirmationAlertTitle, text: text, actions: [
+                                    .init(title: presentationData.strings.Common_Cancel),
+                                    .init(title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, type: .default, action: {
+                                        beginWithPeer(peer.id)
+                                    })
+                                ], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                                 mainWindow?.present(controller, on: .root)
                             }
                         }
@@ -1295,8 +1318,7 @@ private func attemptChatImport(
                         case .notMutualContact:
                             errorText = presentationData.strings.ChatImport_UserErrorNotMutual
                         }
-                        let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                        })])
+                        let controller = chatImportErrorAlertScreen(presentationData: presentationData, text: errorText)
                         mainWindow?.present(controller, on: .root)
                     })
                 }
@@ -1308,7 +1330,7 @@ private func attemptChatImport(
                     } else {
                         resolvedGroupTitle = "Group"
                     }
-                    let controller = standardTextAlertController(theme: AlertControllerTheme(presentationData: presentationData), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, action: {
+                    let controller = AlertScreen(configuration: AlertScreen.Configuration(actionAlignment: .vertical), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [.init(title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, type: .default, action: {
                         var signal: Signal<EnginePeer.Id?, NoError> = _internal_createSupergroup(postbox: context.account.postbox, network: context.account.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
                         |> map(Optional.init)
                         |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
@@ -1342,8 +1364,7 @@ private func attemptChatImport(
                             } else {
                             }
                         })
-                    }), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                    })], actionLayout: .vertical, parseMarkdown: true)
+                    }), .init(title: presentationData.strings.Common_Cancel)], updatedPresentationData: (initial: presentationData, signal: .single(presentationData)))
                     mainWindow?.present(controller, on: .root)
                 }
                 
@@ -1353,4 +1374,24 @@ private func attemptChatImport(
             beginShare()
         })
     })
+}
+
+private final class ShareControllerSwitchableAccount: Equatable {
+    let account: ShareControllerAccountContext
+    let peer: EnginePeer
+
+    init(account: ShareControllerAccountContext, peer: EnginePeer) {
+        self.account = account
+        self.peer = peer
+    }
+
+    static func ==(lhs: ShareControllerSwitchableAccount, rhs: ShareControllerSwitchableAccount) -> Bool {
+        if lhs.account !== rhs.account {
+            return false
+        }
+        if lhs.peer != rhs.peer {
+            return false
+        }
+        return true
+    }
 }

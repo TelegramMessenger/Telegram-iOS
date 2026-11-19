@@ -1361,6 +1361,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
     var dismissInputImpl: (() -> Void)?
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var errorImpl: (() -> Void)?
     var scrollToRankImpl: (() -> Void)?
     
@@ -1473,36 +1474,35 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         }
     }, dismissAdmin: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        var items: [ActionSheetItem] = []
-        items.append(ActionSheetButtonItem(title: presentationData.strings.Channel_Moderator_AccessLevelRevoke, color: .destructive, font: .default, enabled: true, action: { [weak actionSheet] in
-            actionSheet?.dismissAnimated()
-            
-            updateState { current in
-                return current.withUpdatedUpdating(true)
-            }
-            if peerId.namespace == Namespaces.Peer.CloudGroup {
-                updateRightsDisposable.set((context.engine.peers.removeGroupAdmin(peerId: peerId, adminId: adminId)
-                |> deliverOnMainQueue).start(error: { _ in
-                }, completed: {
-                    updated(nil)
-                    dismissImpl?()
-                }))
-            } else {
-                updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: nil, rank: nil) |> deliverOnMainQueue).start(error: { _ in
+        let alertScreen = AlertScreen(
+            context: context,
+            title: presentationData.strings.Channel_Moderator_DismissAlert_Title,
+            text: presentationData.strings.Channel_Moderator_DismissAlert_Text,
+            actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Channel_Moderator_DismissAlert_Action, type: .defaultDestructive, action: {
+                    updateState { current in
+                        return current.withUpdatedUpdating(true)
+                    }
+                    if peerId.namespace == Namespaces.Peer.CloudGroup {
+                        updateRightsDisposable.set((context.engine.peers.removeGroupAdmin(peerId: peerId, adminId: adminId)
+                        |> deliverOnMainQueue).start(error: { _ in
+                        }, completed: {
+                            updated(nil)
+                            dismissImpl?()
+                        }))
+                    } else {
+                        updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: nil, rank: nil) |> deliverOnMainQueue).start(error: { _ in
                     
-                }, completed: {
-                    updated(nil)
-                    dismissImpl?()
-                }))
-            }
-        }))
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        presentControllerImpl?(actionSheet, nil)
+                        }, completed: {
+                            updated(nil)
+                            dismissImpl?()
+                        }))
+                    }
+                })
+            ]
+        )
+        presentControllerImpl?(alertScreen, nil)
     }, dismissInput: {
         dismissInputImpl?()
     }, animateError: {
@@ -1525,8 +1525,11 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
             guard let peer else {
                 return
             }
-            if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(controller)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, source: getControllerImpl?(), push: { controller in
+                    pushControllerImpl?(controller)
+                })
             }
         })
     })
@@ -2198,7 +2201,10 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
     }
-    
+    getControllerImpl = { [weak controller] in
+        return controller
+    }
+
     let hapticFeedback = HapticFeedback()
     errorImpl = { [weak controller] in
         hapticFeedback.error()

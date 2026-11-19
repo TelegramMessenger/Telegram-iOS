@@ -1,7 +1,8 @@
 # Message widgets: the native runtime (`WidgetRuntime`)
 
-A native runtime for message widgets on iOS. It is a C++ DOM built into our QuickJS fork, parsed by our gumbo fork,
-and rendered by feeding litehtml the DOM directly, with no JavaScript sandbox, no JavaScript validator and no HTML
+A native runtime for message widgets on iOS. It is a C++ DOM over a JavaScript engine that it reaches only through
+its engine layer ("The engine layer", below; QuickJS, our fork, is the backend), parsed by our gumbo fork, and rendered
+by feeding litehtml the DOM directly, with no JavaScript sandbox, no JavaScript validator and no HTML
 in between. Its design was approved 2026-10-16 and amended 2026-10-17 (there is no validator, and the runtime owns
 litehtml's container and outputs a layer tree) and 2026-10-18 (no comparison harness against the old runtime, and the
 switch in M1d with no flag); this document is its record. It was built in milestones M1a–M1d, then the widgets v0.1.0
@@ -76,7 +77,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 
 | Path | What |
 |---|---|
-| `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime` | The runtime. `Sources/Support` (values, errors, `JSAllocator`), `Sources/Runtime` (the runtime, its counted caps, its CPU limits and clocks: `Limits.h`, `CpuLimits.h`), `Sources/DOM`, `IDL/` (the WebIDL it binds), `Tests/` |
+| `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime` | The runtime. `Sources/Engine` (the engine layer) and `Sources/Engine/QuickJS` (its QuickJS backend), `Sources/Support` (errors, callbacks, platform objects, promises, `Allocator`), `Sources/Runtime` (the runtime, its counted caps, its CPU limits and clocks: `Limits.h`, `CpuLimits.h`), `Sources/DOM`, `IDL/` (the WebIDL it binds), `Tests/` (`Tests/QuickJS/`: the backend's own) |
 | `build-system/WidgetIDL` | The WebIDL → C++ binding generator (Swift), run by a Bazel genrule |
 | `third-party/quickjs-ng` | QuickJS fork, changes 1–12 in `VENDOR.md`; since 2026-10-30 change 1 (the interrupt poll every 100 operations) is reverted to the stock 10,000, and changes 2 (the work counter) and 11 (charged loaded-module walks) are removed. M1a added change 3 (host auto-init), change 4 (class prototype on first use) and change 5 (string access). M1b added change 6 (a host-class global), 7 (host time and randomness), 8–10 (the final stop: a `Promise` executor, the memory-limit hook, nothing catchable once stopped), 11 (charged loaded-module walks, since removed) and 12 (no dumps unless asked for, so every build configuration counts memory the same) |
 | `third-party/gumbo` | gumbo fork (moved out of twidget's litehtml in M1a; litehtml links it). Changes 1–13 in `VENDOR.md` |
@@ -90,7 +91,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 | `…/WidgetRuntime/Sources/Host/TelegramWidget.*`, `IDL/telegram.webidl` | The SDK (V2a, widget-sandbox v0.1.0 sdk-v1.md): `TelegramWidget` v1, `HapticFeedback`, `navigator` (`language`, the clipboard and sharing refused) |
 | `…/WidgetRuntime/Sources/Host/{Links,ThemeParams,Storage,Inert}.*` | V2a: the link rules and routes, the theme palette, Web Storage, and the network and dialog APIs that do nothing |
 | `…/WidgetRuntime/Sources/Host/{Crypto,Base64,Encoding,StructuredClone,URL,URLParser,Abort,Blob,Sequences}.*`, `IDL/builtins.webidl` | V5a: the built-ins, each against its own standard |
-| `…/WidgetRuntime/Sources/Host/{Intl.h,IntlCore.cpp,IntlNumberFormat.cpp,IntlDateTimeFormat.cpp,IntlText.cpp}`, `third-party/widget-sandbox/ios/` | V5b: Intl over widget-sandbox's `intl` capability (`Host::intl`), answered in the app by widget-sandbox's iOS glue |
+| `…/WidgetRuntime/Sources/Engine/QuickJS/Intl/{Intl.h,IntlCore.cpp,IntlNumberFormat.cpp,IntlDateTimeFormat.cpp,IntlText.cpp}`, `third-party/widget-sandbox/ios/` | V5b: Intl over widget-sandbox's `intl` capability (`Host::intl`), answered in the app by widget-sandbox's iOS glue. The QuickJS backend's: the built-ins QuickJS lacks (`installQuickJSBuiltins`, the `EngineBuiltins` extension) |
 | `…/WidgetRuntime/Sources/Host/ICU.h`, `…/Sources/Render/Bidi.{h,cpp}` | The system ICU's public part (character properties, case mapping, IDNA) and UAX #9 over it |
 | `…/WidgetRuntime/Sources/Canvas/`, `…/WidgetRuntimeIOS/Sources/CanvasBitmap.{h,mm}` | V5d: Canvas 2D (the interpreter, the context and its objects, the canvas and img elements) and the iOS bitmap |
 | `…/WidgetRuntime/Sources/Animation/`, `IDL/web-animations.webidl`, `Sources/Support/Promises.*`, `third-party/wpt/web-animations` | V5e: Web Animations (the objects, easing, interpolation and timing, the per-runtime `AnimationState` with the update step and the sampler) and its WPT; `Sources/Animation/PROVENANCE.md` lists what is ported from where |
@@ -105,10 +106,142 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 | `…/MessageWidget/MessageWidget/Sources` | The app's widget: `MessageWidgetCore` (on `WRSession` since M1d), `MessageWidgetInstance`, the pool, handshake, registry and view; `WidgetFrame.swift` holds the tile drawer (`WidgetTileDrawer`) |
 | `…/MessageWidget/MessageWidgetRendering/Sources/WidgetTreeRenderer.swift` | M1d: a session's published tree, its height and changed rects, and the frozen badge |
 
+## The engine layer
+
+The runtime reaches its JavaScript engine only through `WidgetRuntime/Sources/Engine/` (the design:
+`docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md`), so a backend is added or
+replaced without touching the DOM, the host or the renderer. JavaScriptCore (`Sources/Engine/JSC/`, below) is the default
+for widgets in the app, compiled into every build; QuickJS (`Sources/Engine/QuickJS/`) runs where the server's
+`ios_widgets_engine` or Debug Settings says so, and in the runtime extension; nothing else picks an engine (a JSC
+widget where JSC cannot run fails to start: `MessageWidgetEngine`; the rules are in
+`submodules/TelegramUI/Components/MessageWidget/CLAUDE.md`).
+
+- **Where things are.** `Sources/Engine/`: `Cx.h` (one widget's context and the value API), `Value.h` (`Value`,
+  `Local`, `Held`, `Root`), `Heap.h`, `Tracer.h`, `Memory.h` (the memory account), `String.h`, `Atom.h` and
+  `AtomTable.h` (the name table), `Interfaces.h` (the interface table every engine's glue shares), `Convert.h`,
+  `Hooks.h` (what a backend asks the runtime), `Engine.h` (`EngineKind`, `ValueBits`) and `Engines.h` (each backend's
+  factory and `createContext`, the one dispatch by kind). `Sources/Engine/QuickJS/`: `QuickJSCx` (the context, its
+  value API in `QuickJSCxValueAPI.cpp`), `QuickJSHeap` (counted references and edges), `QuickJSEngine.cpp` (the engine's
+  setup, hooks and teardown), `Glue.h` (what the generated QuickJS glue calls), `QuickJSValues` (between the neutral
+  types and QuickJS's), `QuickJSErrors`, `QuickJSInterfaces.cpp`, `Bindings/QuickJSConversions.cpp` (`Convert.h`'s
+  definitions) and `Intl/`.
+- **Bazel.** `WidgetRuntimeEngine` is `Sources/{Engine,Runtime,Support}/`, with no engine's headers (the engine
+  layer's headers include `Runtime.h`, so they are one layer); `WidgetRuntimeQuickJS` is the backend's core, the only
+  target that depends on `//third-party/quickjs-ng:quickjs`; `WidgetRuntimeSupport` is `Engines.cpp` over both. The
+  backend's parts over the DOM (`Bindings/`, `Intl/`) and the generated QuickJS glue (`Generated/QuickJSBindings.*`)
+  build with `WidgetRuntime`, whose headers they use.
+- **`Cx`.** Every method that can fail throws `Thrown` with the engine's exception pending; a stop is an exception no
+  script catches. It covers entering the thread (`enterThread`), collection and the heap's counts (`collectGarbage`,
+  `heapStatistics`), evaluation, the value API (making, testing and converting values; properties by name, index or
+  `Atom`; functions and native constructors; arrays, typed arrays and buffers; promises and jobs; exceptions) and the
+  intrinsics the runtime reads. `Runtime::from(ctx)` is its runtime, `ctx->kind()` its engine.
+- **Values** (spec D14). A `Local` is a call's parameter, return or temporary, on the stack only; a `Value` a counted
+  reference for code running in a call; a `Held` an edge a payload holds, set with its owner and reported in its
+  `trace` (`Tracer`); a `Root` a value the runtime itself holds (host state), never traced. None names an engine type:
+  each is a context or heap and `ValueBits` only the backend reads.
+- **Memory** (D15). Payloads and the containers inside them allocate through the context's `MemoryAccount`
+  (`wr::Allocator`, `create<T>`), so the DOM counts toward the widget's memory limit on any engine. On QuickJS the
+  account is QuickJS's allocator and `reportExternalBytes` does nothing.
+- **Strings** (spec §6). `wr::String` is the runtime's string type (latin1 or UTF-16 units, reference-counted, charged
+  to the account); the DOM keeps its text data and attribute values as Strings. A String C++ makes has a buffer of its
+  own, and the engine string it becomes when it first crosses is kept as its twin, so it crosses as that one string
+  from then on. On QuickJS, whose heap is the account, a String made from a QuickJS string views that string's
+  characters and holds a counted reference to it (`String::borrow`): text script and the DOM share is one string,
+  counted once, and converting a script's string costs no copy (so a text past a cap still stops with the cap's
+  reason, not Memory: `StrictLimitsTests.testAHugeTextStopsWithTheTextLimitNotMemory`). QuickJS appends in place only
+  to a string nothing else references, so a borrowed view never changes. An engine whose heap is not the account (JSC)
+  copies at the boundary. A caller that keeps only a prefix (a diagnostic) converts with `Cx::toStringPrefix`.
+- **Names.** Every name the DOM or the host keeps is an `Atom` of the `AtomTable` (one counted entry per name, its text
+  charged to the account), which the engine owns (`Cx::attachAtomTable`); each backend keeps its own key per entry
+  (QuickJS: a `JSAtom`), and QuickJS shuts the table down before `JS_FreeRuntime` (`QuickJSEngine.cpp`), whose last
+  finalizers release names. The interface table's reflected and event-handler names are interned at first use
+  (`Runtime::tableAtom`). Keys a script chooses (an object `structuredClone` copies, a record, a wallet call's objects)
+  never become names: `Cx::forEachOwnKey` hands them over as engine strings from the engine's own snapshot, and `get`
+  and `defineData` take them as they are.
+- **Bindings.** WidgetIDL emits a neutral half (`Generated/Bindings.*`) and each engine's glue
+  (`Generated/QuickJSBindings.*`), indexed alike (`Interfaces.h`). A hand-written member that converts `any` itself
+  calls `convert<T>` (`Convert.h`), whose definitions are each backend's; a type no backend defines is a link error.
+- **Hooks** (§7). The backend calls the runtime through `EngineHooks`: the periodic check (QuickJS's interrupt
+  handler), the memory-limit refusal (inside the allocator: it allocates nothing and never throws), the wall clock, a
+  refused module and a promise rejection. Built-ins an engine lacks are its `EngineBuiltins` extension (QuickJS's Intl).
+- **The check.** `build-system/Make/QuickJSImportCheck.py` (before every `Make.py build` and `test`) fails any file
+  under `submodules/TelegramUI/Components/MessageWidget/` outside `Sources/Engine/QuickJS/` and `Tests/QuickJS/` that
+  includes a QuickJS header or names its API or the backend's own (`qjs::`); comments and strings do not count. There
+  is no allowlist. JavaScriptCore is held to `Sources/Engine/JSC/` and `Tests/JSC/` the same way.
+- **Tests.** The runtime's suites reach the engine through `Cx` and `Runtime` (the leak checks compare
+  `Cx::heapStatistics`); what tests QuickJS itself (its Intl, the generated glue, its own fatal errors) is in
+  `Tests/QuickJS/` (`:WidgetRuntimeQuickJSTests`, `:WidgetRuntimeBindingTests`).
+
+### The JSC backend
+
+- **What it is.** `Sources/Engine/JSC/` (Bazel `WidgetRuntimeJSC`): JavaScriptCore's C API, the value-API glue
+  (`ctx->glue() == Glue::ValueAPI`: the generated bindings through `Cx`). **Public API only** in what ships (the
+  user, 2026-11-18): the one private function, declared in `JSCPrivate.h`, weak-imported and called directly, is a
+  synchronous collection for tests, in debug builds only (spec D9). JSC's execution time limit and its unhandled
+  rejection callback are private and not used, so a stop cannot interrupt script and nothing tracks rejections (below).
+  In a debug build without the collection `jscAvailable()` is false and making a JSC context throws: the widget fails to
+  start (no fallback to QuickJS but the server's or Debug Settings'). JSC's built-ins win (D5: its Date, Math.random, Intl), with WebAssembly removed (the sandbox leaves it
+  out). Each widget is a context group of its own; a payload's edges are a Map in a private field of its object
+  (`JSCRealm.cpp`'s `EdgesStamp`; a WeakMap of Maps cost a collection quadratic in nesting depth); a native's arguments
+  are stack `Local`s that JSC's conservative stack scan keeps (D14); the DOM's bytes reach its collector as
+  public no-copy ArrayBuffers over address space nothing touches, one for each 256 KiB the account allocates (one per
+  allocation made 40,000 style writes pass a slice), which JSC counts as allocated
+  (`JSCMemoryAccount::reportExternalBytes`, D15). **Stops are cooperative**: the runtime's check runs where script
+  reaches the backend, at a binding call, a native job and an entry's return, at most every 5 ms of the thread's CPU
+  (`JSCCx::checkIfDue`). A stop refuses every binding and entry from then on: script can catch a refused binding's
+  error, but nothing it does has an effect, and it ends when it returns. **A runaway that calls no binding**
+  (`for (;;) {}`, a `try`/`catch` loop around a refused binding, an endless microtask chain, a catastrophic regular
+  expression) **is never stopped**: it holds its pool thread for good, and the widget never shows its stop (its queue
+  never drains; main's waits are capped, so the app goes on, with one pool thread fewer). Since it never stops, the
+  restart policy never counts it: its bubble scrolled away and back boots it again on the other thread, so **one such
+  message can hold both pool threads**, and every widget in the app stays frozen until the app is relaunched. The user
+  accepted the hazard (2026-11-18). The server's `ios_widgets_engine` = `quickjs` keeps it from recurring, but cannot
+  free threads already held: widgets made after the flip queue behind them until a relaunch. Tests of a pure
+  runaway run on QuickJS (`WR_QUICKJS_ONLY`, `MessageWidgetTestCase.runsOnQuickJS`, the scans' JSC skip lists).
+  **No rejection tracking**: `unhandledrejection`, `rejectionhandled` and their reports never happen on JSC, and
+  `markPromiseHandled` does nothing. JSC drains microtasks as each outermost API call
+  returns: a promise the host resolves with no script on the stack is resolved at the checkpoint.
+- **The switch** (D11). `--define=wr_engine_jsc=1`, which Make.py sets for every configuration, the release ones CI
+  uploads included: JSC ships, as the default engine (the user, 2026-11-17), which the server's key can override
+  (`build-system/Make/JSCImportCheck.py`'s `SWITCH_CONFIGURATIONS`; macOS host builds always have it).
+  `JSCImportCheck.py`, after every `Make.py build`, fails a release build whose .ipa imports anything from
+  JavaScriptCore that the SDK's JavaScriptCore headers do not declare (App Store review rejects non-public API, as
+  with ICU), a debug build that imports any private function but the debug-only one
+  (`JSSynchronousGarbageCollectForDebugging`, compiled out under NDEBUG) or imports that one strongly, and a build
+  without the switch that imports anything from JavaScriptCore.
+- **Differences from QuickJS**, each with its cause: `Tests/JSC/Expectations.md` (D10). The shared suite runs on JSC
+  (`:WidgetRuntimeJSCSuiteTests`, `WR_TEST_ENGINE=jsc`; cases that test QuickJS itself are `WR_QUICKJS_ONLY`), as do
+  the generated glue's tests (`:WidgetRuntimeJSCBindingTests`), WPT (`:WidgetRuntimeJSCWPTTests` against
+  `wpt-expectations-jsc.txt`) and the JSC backend's own cases (`:WidgetRuntimeJSCTests`). The corpus runs alike on both
+  engines (`testTheCorpusRunsAlikeOnQuickJSAndJSC`, with Intl and `Math.pow` made the same). Tests on JSC pin Date and
+  Math.random to the host's (`Cx::pinHostClock`, `setRandomSeed`: QuickJS's xorshift64*).
+- **Measured** (2026-11-17, Apple M5 Max, macOS 27.0, `-c opt`; spec D12: recorded, the user decides at M3). Turning
+  JSC's JIT off (`JSC_useJIT=false`) changed none of these numbers; an iOS app gets no JIT.
+  - The corpus boot (`:WidgetRuntimeCorpusBootTests`, 279 documents, `WR_TEST_ENGINE` per engine): a boot's CPU median
+    1.86 ms on QuickJS and 3.54 on JSC (JSC / QuickJS per document: median 1.93, p90 3.0, max 4.5), p90 5.7 and 8.6,
+    max 24.1 and 36.8 (`showcase/3d/03-orbits`, the one past main's 20 ms wait on both); the first flush alike (median
+    0.68 and 0.65 ms); the virtual second's CPU alike (max 181 and 188 ms), its JS at most 10.9 and 21.0 ms. No document
+    stopped, throttled or past the corpus check's budgets on either; the same 3 have a step past the 10 ms demotion
+    line on both; each reports the same failures on both. Memory after the boot is the account's: QuickJS's heap and
+    the DOM (median 445 KB) against the DOM alone on JSC (125 KB), whose own heap is uncounted.
+  - The engines side by side (`:WidgetRuntimeEngineBenchTests`, manual; JSC / QuickJS): a context with its DOM and
+    Window 1.1–1.4 ms against 0.2–0.4 (4–7×); pure JS 0.22–1.7× (a numeric loop 1.55×, 200k objects sorted 0.22×,
+    strings joined 1.7×); global reads 3.5× (the global is a class-callback object; a local read is 0.5×); bindings
+    2.3–8×: 20k elements made and appended 5–7×, an `id` set and read 5.3×, `style.width` set 2.4×, a 1 KB
+    `textContent` set and read 8× (each crossing copies the string), `querySelectorAll` 1.8×, an event dispatched to a
+    listener 7.5×.
+  - A builtin that does not poll (a generic join of 2^27 holes): QuickJS holds the thread 760–770 ms and never stops
+    (the script ends before its next poll); JSC stops it at its slice, 502 ms.
+  - On the iOS 27.0 simulator (`MessageWidgetCorpusTests_JSC`, the app's corpus check with taps and timers on JSC):
+    every widget behaves as on QuickJS; past a budget only the two QuickJS's check exempts too (the throttling demo,
+    `11-live-scripts/16-pixel-bare`, and `12-motion-lab/09-mo-bare`'s queries under the tap grid); none demoted by its
+    boot, no tap past its time. Its boot passes on iOS 18.6, 26.0, 26.5 and 27.1.
+
 ## How it works
 
-- **Nodes are QuickJS objects** whose payload is a C++ object. Interfaces are engine built-ins: static generated
-  tables, an auto-init global entry per interface name, and each class's prototype made the first time it is used.
+- **Nodes are engine objects** whose payload is a C++ object (a platform object). On QuickJS, interfaces are engine
+  built-ins: static generated tables, an auto-init global entry per interface name, and each class's prototype made
+  the first time it is used.
   A widget pays only for the interfaces it touches.
 - **Bindings come from WebIDL.** `IDL/*.webidl` are hand-kept subsets of the vendored WPT IDL. The generator emits
   the glue and the C++ classes implement the members. Indexed interfaces get `@@iterator` =
@@ -139,20 +272,55 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   else renders as the DOM holds it (spec §4 item 3).
 - **The layer tree.** `WidgetContainer::record` draws litehtml's paint calls into plain data (text shaped by the host,
   images decoded). `LayerMirror` publishes the same painting as `Context`, `Box` and `Inline` nodes with stable ids,
-  context-relative origins and clip chains, built by one walk of litehtml's own `draw()` loop
-  (`walk_paint_order`, twidget edit 20) and then kept current by operations the fork reports at its mutation points.
-  Nothing is compared on a patched flush. litehtml's render tree is made once, at the boot: a block-level child of a block formatting context inserted or
-  removed is linked or unlinked alone, its parent and the other children keeping their render items (twidget edit 89;
-  the cases it does not link are named, `structure: <op>: <why>`), any other patch that gives up a render item replaces
-  the render subtree of its nearest boundary in place and keeps the rest (edit 74), and the mirror re-places what a
-  link or a replacement brings: the old items' nodes go, and a walk that captures only the new subtree (and the runs of
-  the inline contexts it paints in) builds its nodes, inserted by the placement rule. A change
-  of paint order or visibility anywhere but a plain in-flow block is re-placed the same way, and so is the root's
-  replacement (an edit of the document element, a media query or the viewport), the root Context keeping its id. The
-  boot's publish is `Insert`s of the whole tree, the root's first; a report the mirror cannot place stops the widget as an
-  inconsistency (`LayerMirror::Inconsistent`). `record()` stays as the
-  oracle: a mirror flattens to what it records, after `wr_test::normalized` drops empty clip pairs and lone
-  `del_clip`s.
+  context-relative origins and clip chains, built by one walk of litehtml's own `draw()` loop (`walk_paint_order`,
+  twidget edit 20) and then kept current by operations the fork reports at its mutation points. Nothing is compared on a
+  patched flush but a re-placement's nodes with those of the items it keeps (below). litehtml's render tree is made
+  once, at the boot: a block-level child of a block formatting context inserted or removed is linked or unlinked alone,
+  its parent and the other children keeping their render items (twidget edit 89; the cases it does not link are named,
+  `structure: <op>: <why>`), and so is a child of an inline context or of an inline (a paragraph's text or a `<span>` in
+  it, a decorated block's `textContent`: edit 95, refusing a block-level child and a fresh inline holding a block), and
+  so is a floated or positioned child (edit 96: the positioned lists refetched after a link mark every ancestor of a
+  positioned box out of flow, which no relayout boundary or layout cache skips), as is one whose box a restyle changes
+  (shown, hidden, made a flex box, floated or positioned: edits 92, 101, its own subtree made again; in an inline
+  context or an inline too, a `<span>` shown or made an inline-block: edit 116), as is a table's row inserted into or
+  removed from a row group (edit 100: the grid made again in place) and a flex container's child (edit 102: an anonymous
+  wrapper made or dropped with it), a block context's run that changes gets a new anonymous block holding its kept
+  pieces (edit 109: a span inserted into a run, a block made inline), a child moved within its parent keeps its element
+  and render items (edit 110: the parent's children put in DOM order, the moved ones told linked; the runtime keeps the
+  node's entry), and a block container whose children flip its formatting context gets a new item of the other kind
+  holding its children's items as they were (edit 106: a cell's block shown or hidden), a restyle, text or structure
+  change inside a `display: none` subtree that no id reaches replaces nothing (edits 97, 117: the svg painter draws only
+  SVG-named elements, and by reference only through an id, resolved to its first bearer: an SVG-named element bearing
+  one at or above the change, or below a restyled element, an element bearing one brought, taken or moved, or an id the
+  session changed), a restyle that changes no box (paint; geometry, on any box; text metrics; an animation's or a
+  transition's own properties; a background longhand; a corner radius, whose overflow clip and backdrop the mirror
+  computes again throughout the restyled subtree, edit 104; a custom property its declarer changes, whose readers' edit
+  99's judge checks, edit 105) keeps every item, which reads again what its making took of style (edits 63, 93), as does
+  an attribute only selectors read (a data attribute, `title`, `role`, `aria-*`, `hidden`'s value, …) set, changed or
+  removed (edits 103, 107: one reaches the render only through the rules that match on it and `attr()`), as does a
+  restyle of the outer box's properties (`display`, `float`, `position`) that leaves the box as it was (edit 108: judged
+  at the commit, after the restyle), a `<table>`'s own restyle included (edit 111: its presentational attributes map
+  into its own style, which the match makes again), a change inside an `<svg>` changes none (the svg is one leaf item
+  whose painter reads what it holds: its shapes' attributes and style, structure and text there, and the svg's own
+  attributes unless they change its box keep the tree, the svg told to draw again; an `<a>` or a `::before` there still
+  replaces: edit 94; SVG content a `<use>` or a `url(#…)` draws by id from outside any `<svg>`, restyled, has the mirror
+  capture every `<svg>` again, as a change inside one does: the restyled element, an ancestor or an element below it
+  SVG-named and bearing an id, `litehtml::document::drawn_by_id`; its text changed is not captured again yet), any other
+  patch that gives up a render item replaces the render subtree of its nearest boundary in place and keeps the rest
+  (edit 74), and the mirror re-places what a link or a replacement brings: the old items' nodes go, and a walk that
+  captures only the new subtree (and the runs of the inline contexts it paints in) builds its nodes, inserted by the
+  placement rule. A change of paint order or visibility anywhere but a plain in-flow block (a group that starts or ends
+  on a box holding contexts, an inline element, a float or a positioned box; a box shown under a restyled one; the
+  document element's) is re-placed the same way, but a node the walk builds for a render item the re-placement keeps
+  (the same item, alive) takes the id of the node that stood for it (its Box, its own Context, whose kind changes with
+  its group, an inline context's runs by index) and gets Move, Frame, Clip, Content or Group for what changed
+  (`LayerMirror::Update::replace`, `keepAt`): only what starts or stops painting is inserted or removed, and a line's
+  runs split around an inline group or joined again. The root's replacement (an edit of the document element, a media
+  query or the viewport) is re-placed as a link is, the root Context keeping its id. A text replacement's new pieces
+  join the mirror's tables, so a later change of paint order above them finds them. The boot's publish is `Insert`s of
+  the whole tree, the root's first; a report the mirror cannot place stops the widget as an inconsistency
+  (`LayerMirror::Inconsistent`). `record()` stays as the oracle: a mirror flattens to what it records, after
+  `wr_test::normalized` drops empty clip pairs and lone `del_clip`s.
 - **Taps and events (M1d).** The host's pointer phases (`HostState::pointer`) are hit-tested on the runtime's own
   layout and dispatched as touch browsers dispatch a tap, each phase one trusted task (spec §5 has the order and the
   click rule). Each finger is its own pointer with a press of its own, up to `kMaxPointers` (5; a down past them, or
@@ -323,8 +491,8 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
 - **Stack.** No recursion grows with input size. Cloning, `isEqualNode`, serialization and gumbo's destroy are
   iterative. The parse builder, the selector matcher and litehtml's componentizer recurse only to fixed caps (see
   Limits). Tests run deep inputs on 512 KiB stacks.
-- **Memory.** DOM allocations go through QuickJS's allocator (`js_malloc*`, `wr::JSAllocator`), so they count
-  against the widget's memory limit. The documented exceptions are two transient parse structures on the system
+- **Memory.** DOM allocations go through the context's memory account (`MemoryAccount`, `wr::Allocator`, `create<T>`;
+  on QuickJS its allocator), so they count against the widget's memory limit. The documented exceptions are two transient parse structures on the system
   heap:
   - gumbo's tree;
   - litehtml's selector tokens.
@@ -412,7 +580,14 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   profile 1's types and the placeholder (V4), and refuses and counts everything else, and `RenderHost` is never handed
   a URL, only the decoded bytes of an accepted image; the placeholder is the one SVG it is ever handed. Nothing in the runtime or the libraries compiled into it opens a URL, a file or a socket:
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
-  `testAttackCorpusLoadsNothing` runs the 110 attack documents and `testLoadsAreRefused` pins each path. The fork's SVG
+  `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
+  the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, that `parser-scope-oob` compiles
+  and sums to 187, v0.6.2's parser scope fix, and what each of v0.6.3's and v0.6.4's `render-*` pages must draw or do:
+  the nested flex, grid and table boxes stop at the layout limit, the gradients and markers draw, the over-long variable
+  takes its fallback with the style budget untouched, the path data after a closepath ends there, the `<use>` fan-out
+  draws, `bolder` on the root is 700; and v0.6.5's: `deep-nesting` stops at the nesting depth, `paint-filter-depth`
+  and `paint-backdrop-replay` at the paint limit) and `testLoadsAreRefused` pins each
+  path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
   `uint_ptr` handle; fonts and images are held by `std::shared_ptr` and every paint argument is copied. Published, it
@@ -475,11 +650,11 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   walk in a dry mode that decides and makes nothing) and builds again, in
   cut mode, each node whose fate differs from its entry; an element's own attribute change it still renders is set in
   place, whatever its length (`RenderTree.h`, "The caps"). Near litehtml's text-piece, pseudo-element or style-byte
-  cap (a `summary`'s master content counting at its most: twidget edit 84) the commit replays the style pass in a
-  build's order, within `kPatchSelectorSteps`, a replay cut there stopping the widget (`RenderTree::stopInternally`)
-  frozen on the tree published before. The document's html, head or body
-  cut at one is built again through the root, cut as a build cuts it (`RenderTree::flushRoot`). A
-  cap's `render-limit` diagnostic is
+  cap (a `summary`'s master content counting at its most: twidget edit 84; content a cap cut in the session where a
+  build would not have, a content rule cut or `attr()` or `counters()` content cut back to its old pieces: edit 115) the
+  commit replays the style pass in a build's order, within `kPatchSelectorSteps`, a replay cut there stopping the widget
+  (`RenderTree::stopInternally`) frozen on the tree published before. The document's html, head or body cut at one is
+  built again through the root, cut as a build cuts it (`RenderTree::flushRoot`). A cap's `render-limit` diagnostic is
   posted when a flush first reaches it, and again only after a flush that did not (`RenderTree::publishLimits`,
   `testDiagnosticsPostOncePerHit`).
 - **The fork keeps its discipline** (`third-party/twidget/VENDOR.md`): each edit is numbered, cites the code it
@@ -513,7 +688,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   own width) and the height. A size change, or a publish that changed everything, answers nil, everything.
 - **Layout queries** (V3, `Sources/DOM/Geometry.cpp`, `IDL/cssom-view.webidl`): `getBoundingClientRect`,
   `getClientRects` (`DOMRect`, `DOMRectList`), the client and scroll sizes (nothing scrolls: `scrollTop`/`scrollLeft`
-  read 0 and ignore writes), `HTMLElement`'s offsets, `document.elementFromPoint` and `innerWidth`/`innerHeight` (the
+  read 0, and their writes and `scroll()`/`scrollTo()`/`scrollBy()` change nothing but count one operation each, v0.6.0), `HTMLElement`'s offsets, `document.elementFromPoint` and `innerWidth`/`innerHeight` (the
   layout width and the document's height: a widget has no viewport). Each flushes what is pending
   (`RenderTree::flushForQuery`) and reads the published layout (`borderBox`, `clientRects`, `nodeAt`, `boxMetrics`).
   The flush runs in a query render scope: its CPU time is the task's layout-query time, kept out of the slice and
@@ -666,8 +841,9 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
     (`collectRenderChanges`), and one is journaled only when its declarations' text changed: a seek is visible in the
     same task, and a paused or filling animation costs no relayout per frame. A change of only paint-only properties
     (`transform`, `opacity`, colours, `filter`, `visibility`, …) keeps litehtml's render tree and republishes as mirror
-    operations, as a class change does, and so does one of a box's geometry (`width`, `left`, margins, padding:
-    twidget edit 63); a property that shapes the render tree (`display`, `position`, `float`, …) replaces a render
+    operations, as a class change does, and so does one of a box's geometry (`width`, `left`, margins, padding, border
+    widths: twidget edit 63) or of text metrics (`font-size`, `font-weight`, `line-height`, …: edit 93), on any box; a
+    property that shapes the render tree (`display`, `position`, `float`, …) replaces a render
     subtree, as it does in an inline style or a class's rules, and the mirror places it, as it re-places an element that
     becomes or stops being a paint group anywhere but in flow (an animation's first and last frames). A property's
     underlying value is what the animations below give, else the element's inline declaration, else the reference
@@ -732,7 +908,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
     names reach listeners when nothing listens to the standard name.
   - *Not in V5f:* the reversing shortening factor (a transition reversed mid-way takes its full duration back),
     `transition-behavior: allow-discrete`, `@starting-style`, animations of `::before`/`::after` and computed values.
-- **Intl** (V5b, ECMA-402 2024, `Sources/Host/Intl*.cpp`) over widget-sandbox's `intl` capability: `NumberFormat`,
+- **Intl** (V5b, ECMA-402 2024, `Sources/Engine/QuickJS/Intl/Intl*.cpp`, the QuickJS backend's) over widget-sandbox's `intl` capability: `NumberFormat`,
   `DateTimeFormat`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Collator` and `getCanonicalLocales`, with
   `formatToParts` for the first two and `resolvedOptions` and `supportedLocalesOf` for all six; `Number`/`BigInt`/
   `Date.prototype.toLocale*String` and `String.prototype.localeCompare` go through the same code, and
@@ -947,43 +1123,60 @@ did. The order of the checks is upstream's glue's (`packages/ios` `SandboxEngine
 - posts no bridge call but `ready` (`refusedInPreview` reports, and `postBridgeCall` is the floor);
 - never reads its storage preload or commits (`Storage::load`, `commitIfChanged`).
 
-## The content safe area (widget-sandbox v0.4.0)
+## The safe areas and the profile page (widget-sandbox v0.4.0, bot-profile)
 
-sdk-v1 §2.17, §3 (`contentSafeArea`, `safeArea`), §5.12.
+sdk-v1 §2.17, §2.19, §3 (`contentSafeArea`, `deviceSafeArea`, `surface`), §5.12, §5.15.
 A widget with no caption below it gets the client's time over its bottom corner, and is told the band and the corner it
-takes. The bubble's numbers and its touches are the message widgets guide's ("The time over the widget").
+takes. The bubble's numbers and its touches are the message widgets guide's ("The time over the widget"). On the bot's
+profile page (`surface` `profile`) the content layer is the page's header and button, inside a second layer, the device's
+edges.
 
-- **The value** (`wr::ContentSafeArea`, `ThemeParams.h`): `{ top, right, bottom, left, cornerLeft, cornerRight }` in CSS
-  px, checked as upstream's `checkContentSafeArea` (an inset 0–64, a corner 0–200, the range before the rounding to two
-  decimals; anything else 0: `testTheValuesAreCheckedAsUpstreamChecksThem`).
+- **The surface** (`HostState::WidgetContextState::surface`, from `twidget::WidgetContext::surface`): `TelegramWidget.surface`
+  (`'message'` / `'profile'`); a page has no chat type whatever the host passes, and `setResizeAnchor` checks its argument
+  and does nothing there. The geometry of each place is generated from `profile.json`'s `tables.surfaces`
+  (`wr::profile::surfaceGeometry`: height bounds, viewport, resize anchor, each side's maximum, infinity for none).
+  `ProfilePageTests`.
+- **The values** (`ThemeParams.h`): `wr::ContentSafeArea` `{ top, right, bottom, left, cornerLeft, cornerRight }` and
+  `wr::SafeAreaInset` `{ top, right, bottom, left }` in CSS px, checked against the surface as upstream's
+  `checkContentSafeArea` and `checkSafeArea` (a bubble: an inset 0–64, a corner 0–200, the device layer 0; a page: any
+  finite number >= 0, the corners 0; the range before the rounding to two decimals; anything else 0:
+  `testTheValuesAreCheckedAsUpstreamChecksThem`, `testAPagesLayersHaveNoRanges`). The context is set before either
+  layer (`MessageWidgetCore.boot`).
 - **CSS** (`css::policy`'s `rewriteEnv`, run by `declaration` and `value`, so stylesheets, style attributes, CSSOM writes,
   substituted values and the SVG attributes whose value is CSS meet it alike): `env(safe-area-inset-top|right|bottom|left[, fb])`
-  becomes `var(--tg-content-safe-area-inset-…[, fb])` (Augment: `CSS.supports` and `@supports` say yes), an empty
-  fallback kept (`env(safe-area-inset-bottom,)` is `var(--…-bottom,)`, as upstream's rewrite keeps it); another name
+  becomes the sum of both layers, `calc(var(--tg-safe-area-inset-…,0px) + var(--tg-content-safe-area-inset-…[, fb]))`
+  (Augment: `CSS.supports` and `@supports` say yes), a fallback that is one number equal to 0 written `0px` and an empty
+  one (with or without whitespace) left out; another name
   becomes its fallback (Rewrite: they say no), or the declaration is dropped without one or with an empty one; names are
   exact, as in CSS; `url()` takes one string, so `env()` inside it stays out. The SVG attributes whose value is CSS are
   the profile's (`CSSValuedSVGAttributes`: paint, colours, urls, as upstream's validator judges them); any other SVG
   attribute is kept as written, as upstream keeps it, so `env()` in a `stroke-width` or a `width` is the renderer's own:
   0, or its fallback, never the band. `SafeAreaCSSTests` (`testAnSVGAttributeIsRewrittenWhenItsValueIsCSS`),
   `CSSPolicyTests`, `MarkupPolicyTests`.
-- **The root variables**: the six `--tg-content-safe-area-*`, each `!important`, always set (`0px` until the host says),
-  after the theme's (`RenderOptions::contentSafeAreaDeclarations`, apart from the theme's `rootDeclarations` so either
-  changes alone; `wr::rootDeclarationsOf` joins them for the builder and the tests' parse paths). The UA layer's
-  `body{padding-bottom:var(--tg-content-safe-area-inset-bottom,0px)}` comes from the profile's `uaStylesheet` (an origin
-  of its own: any author rule on the body's padding wins).
+- **The root variables**: the six `--tg-content-safe-area-*`, then the four `--tg-safe-area-inset-*`, each `!important`,
+  always set (`0px` until the host says), then on a page `--tg-viewport-height` (0 < h <= 4000, two decimals; none in a
+  bubble), after the theme's (`RenderOptions::contentSafeAreaDeclarations`, `safeAreaDeclarations`,
+  `viewportDeclarations`, apart from the theme's `rootDeclarations` so each changes alone; `wr::rootDeclarationsOf` joins
+  them for the builder and the tests' parse paths). `--tg-viewport-height` is a variable only: the renderer's viewport
+  (`RenderOptions::viewportHeight`) does not change. The UA layer pads the body by the sum of both layers on all four
+  sides (the profile's `uaStylesheet`, an origin of its own: any author rule on the body's padding wins).
 - **The host's value** (`HostState`): `setInitialContentSafeArea` before the boot's first layout (in the variables and in
   `TelegramWidget.contentSafeAreaInset`, no event); `setContentSafeArea` after it: an equal value (once checked) is
   nothing; otherwise the variables change and the document lays out at the call (`flushForHostChange` of kind
   `safeArea`), and a `safeArea` task, which the CPU windows never defer (`TaskKind::SafeArea`, outside `CpuBudget`'s
   deferrable kinds), gives script a fresh frozen object and fires `contentSafeAreaChanged` once (nothing if script
   already has the numbers). While the boot's tasks run it waits for the load with the state changes, in order (the held
-  inputs: upstream's inputs wait for its boot). A stopped widget takes nothing. `SafeAreaTests`.
-- **`TelegramWidget.contentSafeAreaInset`**: upstream's field order, frozen, the same object until a change
-  (`HostState::contentSafeAreaGeneration`); `contentSafeAreaChanged` is an `onEvent` type.
-- **Upward**: `WRSession.setContentSafeAreaTop:…` (before the boot the initial value, after it a change),
-  `MessageWidgetCore.boot(…contentSafeArea:)` and `setContentSafeArea`, `MessageWidgetInstance.contentSafeArea` (Swift
-  `SafeAreaTests`): a change is a waited `.layout` task, which a frozen widget is not given
-  (`testAFrozenWidgetQueuesNoChange`; one that failed to start still gets it, and its core drops it).
+  inputs: upstream's inputs wait for its boot). A stopped widget takes nothing. `SafeAreaTests`. The device layer is the
+  same (`setInitialSafeArea`, `setSafeArea`, `safeAreaChanged`, held in order with the others: `DeviceSafeAreaTests`);
+  the viewport too, with no event (`setInitialViewportHeight`, `setViewportHeight`).
+- **`TelegramWidget.contentSafeAreaInset` and `safeAreaInset`**: upstream's field order, frozen, the same object until a
+  change (`HostState::contentSafeAreaGeneration`, `safeAreaGeneration`); `contentSafeAreaChanged` and `safeAreaChanged`
+  are `onEvent` types.
+- **Upward**: `WRSession.setContentSafeAreaTop:…`, `setSafeAreaTop:…` and `setViewportHeight:` (before the boot the
+  initial value, after it a change), `MessageWidgetCore.boot(…contentSafeArea:safeArea:viewportHeight:)` and its setters,
+  `MessageWidgetInstance.contentSafeArea`, `safeArea` and `viewportHeight` (Swift `SafeAreaTests`, `PageSurfaceTests`): a
+  change is a waited `.layout` task (`.setContentSafeArea`, `.setSafeArea`, `.setViewportHeight`), which a frozen widget
+  is not given (`testAFrozenWidgetQueuesNoChange`; one that failed to start still gets it, and its core drops it).
 
 ## The wallet (widget-sandbox v0.5.0)
 
@@ -1289,10 +1482,10 @@ reader select of the published layout, built on the widget's queue while its bub
 | Animation events | 4,096 per frame | `AnimationState.h` `kMaxQueuedEvents` | dropped | the reference's `MAX_EVENTS_PER_FRAME` |
 | URL input and href | 1,048,576 UTF-16 code units | `URLParser.h` `kMaxURLLength` | the URL fails to parse (`TypeError`); a setter that would pass it leaves the URL as it was | bounds the parser's native strings (browsers cap near 2 MiB); a stored href always parses back |
 | Widget source | none since V1: the client adds no size check of its own (widget-sandbox v0.1.0, tgw-format.md; integration.md, "The widget payload": the server bounds it); the parse's count limits (above) and the memory limit guard the runtime (`WRSessionTests.testALargeSourceIsNotRefused`); the parse runs outside any slice | `WRSession bootWithSource:`, `ParseLimits` | — | M1d's 256 KiB `kMaxSourceBytes` removed; the parse's work ceiling went with the work units (2026-10-30) |
-| A task's CPU slice | 500 ms of the widget thread's CPU (`cpuLimitMs`) for a boot task (each boot script and the load their own; the parse and the first flush are not the widget's) and otherwise min(500 ms, max(what the JS quota has left, 50 ms)); a wall-clock backstop of max(10 × slice, 5 s) | `wr::CpuLimits`, `MessageWidgetCpuLimits.product`, `Runtime::beginSlice`, `Runtime::interrupt`, the vendored `twidget::CpuBudget::decide` | a stop, `StopReason::Cpu`: "CPU limit exceeded: more than 500 ms of continuous execution (<where>)", naming the quota when it shrank the slice | widget-sandbox v0.3.0's `cpuLimitMs`, the same in every build and under both policies |
-| JS quota | 300 ms of the widget's JS per 1,000 ms window (`cpuQuotaMs`, `cpuQuotaWindowMs`), in ten buckets; our renderer's time is not JS | `EventLoop` (`m_jsBudget`), `twidget::CpuBudget` | deferrable tasks (timer, frame, viewport, resize, theme, bridge) wait apart until the retry time, in order, frames collapsed into one, none dropped; boot, events and visibility run; `cpu-throttled` at most once a second. `cpuKillAfterMs` 0: throttling never stops a widget | `cpuQuotaMs`, `cpuQuotaWindowMs`, `cpuKillAfterMs` |
+| A task's CPU slice | 500 ms of the widget thread's CPU (`cpuLimitMs`) for every task, whatever the JS quota has left (widget-sandbox v0.6.0; until then min(500 ms, max(quota left, 50 ms)) but for a boot task); a wall-clock backstop of max(10 × slice, 5 s) | `wr::CpuLimits`, `MessageWidgetCpuLimits.product`, `Runtime::beginSlice`, `Runtime::interrupt`, the vendored `twidget::CpuBudget::decide` | a stop, `StopReason::Cpu`: "CPU limit exceeded: more than 500 ms of continuous execution (<where>)" | widget-sandbox's `cpuLimitMs`, the same in every build and under both policies |
+| JS quota | 300 ms of the widget's JS per 1,000 ms window (`cpuQuotaMs`, `cpuQuotaWindowMs`), in ten buckets; time a task spends past it is a debt of at most one more quota, paid into the window as its buckets leave (v0.6.0); our renderer's time is not JS | `EventLoop` (`m_jsBudget`), `twidget::CpuBudget` | deferrable tasks (timer, frame, viewport, resize, theme, bridge) wait apart until the retry time, in order, frames collapsed into one, none dropped; boot, events and visibility run; `cpu-throttled` at most once a second. `cpuKillAfterMs` 0: throttling never stops a widget | `cpuQuotaMs`, `cpuQuotaWindowMs`, `cpuKillAfterMs` |
 | Main-thread window | 100 ms per window (`mainThreadQuotaMs`) of the step's layout-query time plus 0.025 ms an operation and 0.002 ms a canvas command (`CpuBudget::opsCostMs`); our renderer's other flushes are charged to no window | `EventLoop::endStep` (`m_hostBudget`) | as the JS quota: deferrable tasks wait | `mainThreadQuotaMs`, upstream's `opsCostMs` |
-| Layout queries | 100 ms of a task's layout-query flushes | `Runtime::queryBudgetSpent` (`kQueryBudgetMs`), `layoutForQuery` | a stop, `StopReason::LayoutQuery`: "Layout query limit exceeded: host queries blocked the renderer for more than 100 ms in one <kind> task (<where>)" | upstream's `queryBudgetMs` |
+| Layout queries | 128 per task, counted as upstream's shim counts round trips (an answer cached by question until the next operation: `Runtime::countQuery`; at most 4,096 cached questions, `kMaxQueryAnswers`, as they live outside the heap), and 1,000 ms of their flushes' time (v0.6.0; 100 ms of time before) | `Runtime::queryLimitHit` (the vendored `CpuBudget::queryLimitHit`), `layoutForQuery` | a stop, `StopReason::LayoutQuery`: "Layout query limit exceeded: more than 128 layout queries in one <kind> task (<where>)" or "… host queries blocked the renderer for more than 1000 ms in one <kind> task (<where>)" | upstream's `queryLimitHit`, `queryLimitReason` |
 | Steps per core task | 256 | `MessageWidgetCore.maximumStepsPerTask`, `drain` | the rest runs at the next wake; a step the CPU windows defer ends the drain | a widget that keeps a task runnable cannot hold its thread: a drain (and the boot's loop) stops once a slice of CPU (`cpuLimitMs`) is spent, whatever its steps' kinds |
 | Memory, stack | 8 MiB (compat 64 MiB), 1 MiB | `WRSession` from `Limits::memoryBytes` | a memory stop is fatal: the runtime goes, the last tree stays | widget-sandbox v0.3.0's `memoryLimitBytes` |
 | Tap slop | 8 CSS px on either axis | `Taps.h` `kTapSlop` | the move is not delivered; once past it, no click | the old renderer's |
@@ -1304,12 +1497,16 @@ reader select of the published layout, built on the widget's queue while its bub
 | Text value | 32,768 UTF-16 units (compat 65,536): a Text's data, a text attribute (`alt label placeholder title value`, `data-*`, `aria-*`), the strings of a `style` or a sheet, a canvas string, a Path2D's data | `Limits::textValueUnits`, `Builder.h` `renderTextFit`, `LimitStops.h` | strict: the widget stops ("Text limit exceeded: a text value of N characters (max 32768)"); compat: the Text renders nothing (`text-node`), the attribute or style is left out (`text-budget`) | widget-sandbox v0.3.0's `maxText` |
 | Document text | 49,152 UTF-16 units (compat 262,144), of which 8,192 complex-script (>= U+0590) | `Limits::textBudgetUnits`, `kComplexTextBudgetUnits` | strict: a stop ("…the document's text is over 49152 characters"); compat, and complex script under both: what does not fit in tree order renders nothing (`text-budget`) | `textBudget`, `complexTextBudget` |
 | Attribute value | 8,192 UTF-16 units, any attribute, an inline style included (compat: none) | `Limits::attributeUnits`, `Builder.cpp` `scanAttributes` | a stop ("Attribute limit exceeded: …") | `maxAttr` |
-| Operations per batch | 10,000 (compat: none), counted as upstream's shim sends a flush's difference (capture.ts): a node's first insertion 2, a later insertion or removal 1, a move (removed and inserted in one batch) 1 in all, an attribute or a text changed in a batch 1 however often, a property of an inline style added before the batch set or removed through the CSSOM 1 per property (a style added in the batch, `cssText` and `setAttribute('style')` 1 in all), nothing for a node first inserted in the same batch, a removal from a tree outside the document (a fragment's, a detached element's) nothing, a sole text replaced by a new one (`textContent`, `replaceChildren` with a string) 1, each canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes | `Runtime::addOps`, `Node::countsChange`, `m_announcedBatch`, `m_removedBatch`, `replaceAllChildren`, `CSSStyleDeclaration::countPropertyChange`, `EventLoop` | a stop ("Ops limit exceeded: N operations in one batch (max 10000)") | `maxOps` (upstream counts its wire batches; ours are the same points) |
+| Operations per batch | 10,000 (compat: none), counted as upstream's shim sends a flush's difference (capture.ts): a renderer call (`scrollTo`, `scrollBy`, `scroll`, the scroll offsets' setters, pointer capture, ResizeObserver's observe and unobserve) 1 (v0.6.0), a node's first insertion 2, a later insertion or removal 1, a move (removed and inserted in one batch) 1 in all, an attribute or a text changed in a batch 1 however often, a property of an inline style added before the batch set or removed through the CSSOM 1 per property (a style added in the batch, `cssText` and `setAttribute('style')` 1 in all), nothing for a node first inserted in the same batch, a removal from a tree outside the document (a fragment's, a detached element's) nothing, a sole text replaced by a new one (`textContent`, `replaceChildren` with a string) 1, each canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes | `Runtime::addOps`, `Node::countsChange`, `m_announcedBatch`, `m_removedBatch`, `replaceAllChildren`, `CSSStyleDeclaration::countPropertyChange`, `EventLoop` | a stop ("Ops limit exceeded: N operations in one batch (max 10000)") | `maxOps` (upstream counts its wire batches; ours are the same points) |
 | CSS rules, `@keyframes` | 400 and 32 over the applied sheets, as written (compat: none); judged by the boot's build, and after it by every patch whose sheets change, over all the applied sheets in tree order (`RenderTree::planSheets`) | `Render/CSSRuleCount.cpp` (a port of upstream's `countCssRules`), `Builder.cpp` | a stop | `maxCssRules`, `maxKeyframes` |
-| Canvas commands | 10,000 to one canvas in one batch (compat 400,000) | `CanvasContext2D` `command` | `RangeError("Canvas limit exceeded: …")` (compat: dropped) | `maxCanvasCmds` |
+| Canvas commands | 4,000 to one canvas in one batch (compat 400,000; 10,000 before v0.6.0) | `CanvasContext2D` `command` | `RangeError("Canvas limit exceeded: …")` (compat: dropped) | `maxCanvasCmds` |
 | Canvas pixels | the connected canvases' width × height together, 2048² (compat: the bitmap allocator's own cap); judged by a walk of the whole document: the boot's build, and after it the cut walk, where a canvas in a new subtree or a canvas resized sends its patch (`Builder.cpp` refuses one outside the walk) | `Builder.cpp` `m_canvasPixels`, `RenderTree.cpp` ("a canvas's size changed") | a stop ("Canvas limit exceeded: canvases of N pixels together (max 4194304)") | `maxCanvasPixels` |
 | A `data:` image's pixels | 1024² as its header claims (PNG, GIF, WebP, JPEG read from the decoded start), under both policies | `Host/DataImageSize.cpp`, `CSSPolicy` `imageSource` | the 48 px placeholder; unreadable bytes are a broken image | `MAX_IMAGE_PIXELS` (upstream's constant) |
-| Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
+| Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside (the render walk's bound; compat's only node cap) | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
+| Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered, whatever the batch changed (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk at the start of every flush pass, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Nesting depth (v0.6.5) | 1,024 levels: `<html>` 1, `<body>` 2, each element, Text or Comment one deeper than its parent; the attached tree only; compared after the node cap, in the same walk (compat: none) | `Limits::nestingDepth`, `RenderTree::checkDocumentNodes` | a stop ("Nesting depth limit exceeded: N levels (max 1024)"); the published tree stays | `MAX_NESTING_DEPTH` (`checkTotals`) |
+| Boxes laid out in one layout (v0.6.3) | 100,000 + 50 per element, counted by the litehtml fork in every layout of the build and the patches (a box laid out afresh, a measurement included; under every policy: a layout past it would not end). The heaviest corpus document lays out 5,163, 4.5% of its budget | twidget edit 202, `RenderTree::layOut` | a stop ("Layout limit exceeded: one layout laid out more than N boxes (max 100000 + 50 per element)", the `layout-limit` diagnostic); nothing of that layout is published | twidget's layout bound (`renderer-violation: layout limit`) |
+| Heavy boxes (v0.6.0) | 16 boxes with a blurred box-shadow, a filter, a backdrop-filter or opacity below 1 (a disabled or pressed `<button>`'s opacity aside), or a running animation of one of them; of them 2 with backdrop-filter (compat: not counted) | `Render/PaintPolicy` (the rule, ported), `PaintLedger`, `RenderTree::countPaint` | a stop ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… N boxes with backdrop-filter (max 2)", the `paint-limit` / `backdrop-limit` diagnostic); the frame that passed it is the frozen one, drawn without the effects | `PAINT_HEAVY_BOXES`, `PAINT_BACKDROP_BOXES` (paint-policy.ts) |
 | A refused `<img src>` (V4) | the 48 × 48 placeholder, `twplaceholder:` | `WidgetContainer::kPlaceholderURL`, `placeholderSVG` | — | the reference's placeholder; the element loads at 48 × 48 |
 | `matchMedia` query (V4) | 1,024 UTF-16 units as written | `MediaQueries.h` `kMaxMatchMediaUnits` | `matches` is false | the reference host's query length |
 | A math function (fidelity) | a tree of at most 64 nodes; 32 arguments to `min()`, `max()` or `clamp()`; nesting to 16 | `calc_node::max_nodes` (twidget edit 48) | the declaration is invalid, so not applied | a cached declaration's one tree is evaluated for every element it styles at every layout, inside a flush that nothing interrupts, and a `var()` splice can make one declaration as large as the style budget |
@@ -1441,35 +1638,106 @@ tiles at 3×, frames from the real display link):
   GPU; the cost on a device is unmeasured.
 
 The corpus runs incrementally (`:WidgetRuntimeCorpusIncrementalTests`, every corpus document with the attacks and the
-client's fixtures, 367 documents, in the corpus goldens' deterministic mode: the boot, 3 s, a 6 × 4 grid of taps, 120
-frames): each builds once, at the boot, and none stops for an inconsistency. The randomized oracles fail on any flush
+client's fixtures, 405 documents, in the corpus goldens' deterministic mode: the boot, 3 s, a 6 × 4 grid of taps, 120
+frames): each builds once, at the boot, and none stops for an inconsistency (15 stop at a limit, the CPU clock or the
+memory limit). The randomized oracles fail on any flush
 that builds or stops the widget:
-`testRandomEditsMatchARebuild`, 6,105 flushes over 31 groups, 5,565 patched and the rest clean, and
-`testOpsMatchAFreshMirror`, 4,085 flushes, every one published as operations (40 of them batches an animation frame
-published twice). A predicate's refusal is named by its reason (twidget edit 76). Structure beside
+`testRandomEditsMatchARebuild`, 6,716 flushes over 34 groups, 6,116 patched and the rest clean, and
+`testOpsMatchAFreshMirror`, 4,485 flushes, 4,445 published as operations and none a build (40 of them batches an
+animation frame published twice). A predicate's refusal is named by its reason (twidget edit 76). Structure beside
 `::before`/`::after` content patches (near a cap the commit replays the style pass in a build's order: twidget edit
-84), and counters run again in a build's order at the commit (edit 78).
+84), and counters run again in a build's order at the commit (edit 78), where a counted element's `::before` and
+`::after` are compared with those its render tree holds once the run has printed them (edit 118).
 
-Churn (2026-10-30; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
-`::before`'s, an `::after`'s or a form control part's layers counted with their element, on the corpus run above, 367
-documents): 58,562 flushes removed 467,779 layers, 410,002 of them re-created as churn (6,986 elements). By the fork's
-reason for replacing render subtrees, the layers of an element the runtime built again apart: `property: font-size`
-110,836; none at all (the mirror's own re-placements) 78,424; `rule: animation` 44,128; `element: svg` 38,794;
-`structure: remove: in an inline context` 25,119; `text: pieces not placeable` 17,703; `attribute: points` 16,579;
-`attribute: stroke` 15,957; `pseudo-element children` 13,936 (a match that changes nothing keeps an element's `::before`
-and `::after`, twidget edit 91, and a change of its own style makes them again, as every frame of an animation does);
-the other structure refusals (`a float or an out-of-flow box` 11,362, `in an inline` 2,393); `rule: transition` 9,217;
-the rest under 4,600 each. A kept node's own change beside structure is set in place (an element's attributes, an
-animation frame's included, and a Text's pieces), so an element built again though unchanged (`(built again)`) is 372
-layers; where that change restyles the element's box (`hidden`, `display`, `font-size`, `transition`), the attribute
-path replaces the boundary above the element, as it does for the same change without structure. The most churned
-documents: `htmlbubbles-ported/09-code-review/02-leo-bare.html` 135,662,
-`htmlbubbles-ported/08-analytics/09-bot-bare.html` 40,342, `htmlbubbles-ported/06-trip-lisbon/10-ana-bare.html` 30,472.
-The randomized oracles: `testRandomEditsMatchARebuild` 141,855 of 170,937 removed (`structure: …: renders nothing`
-31,392, `attribute: hidden` 22,394, `rule: background-attachment` 17,042, `property: display` 9,408, `structure: remove:
-in an inline context` 7,982, `(built again)` 7,042, nearly all the document element replaced, `RenderTree::flushRoot`),
-`testOpsMatchAFreshMirror` 45,411 of 61,649 (`structure: …: renders nothing` 7,065, `(built again)` 6,922, `attribute:
-hidden` 6,179). A flush's churn goes under the first reason its session gave.
+Churn (2026-11-11; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
+`::before`'s, an `::after`'s or a form control part's layers counted with their element, on the corpus run above):
+78,257 flushes removed 18,996 layers, 319 of them re-created as churn (75 elements). By the fork's reason for replacing
+render subtrees, the layers of an element the runtime built again apart (none now): `text: pieces not placeable` 77,
+`element: a` 76 (an anchor's patch: `apply_matching`'s memo path drops `:link`), `attribute: disabled` 33; the rest
+under 25 each; none at all (the mirror's own re-placements) 0. A kept node's own change beside structure is set in place
+(an element's attributes, an animation frame's included, and a Text's pieces); a block-level child of a block formatting
+context links and unlinks alone (twidget edit 89), and so does one whose box a restyle changes (edit 92; floated or
+positioned too, edit 101; in an inline context or an inline too, edit 116), a child of an inline context or of an inline
+(edit 95) and a floated or positioned child (edit 96); a child moved within its parent keeps its element and render
+items (edit 110); a table's row inserted into or removed from a row group (edit 100), and a row group or caption into or
+from a table (edit 113); a block context's other children beside an unchanged run of table parts outside a table, its
+anonymous table kept (edit 112); a flex container's child (edit 102); a block container whose formatting context flips
+gets a new item holding its children's (edit 106); a restyle that changes no box keeps every item (edit 93), and so do
+an attribute's change that only selectors read (edits 103, 107), a box property restyled to the same box (edit 108), a
+table's own restyle (edit 111), a block context's run that changes (edit 109) and a corner radius's (edit 104), the
+element's `::before` and `::after` with it when they print and match as they did (edit 98) or made again and linked
+alone when they do not (edit 114; a counted element's once the counter run has printed them: edit 118; one that comes or
+goes has its owner's other children matched again for their places, as each sheet's pass of a build counts it: edit
+120), and under a theme or a custom property changed on its declarer what an element reads through `var()` keeps it only
+where a kept restyle would (edits 99, 105); a change inside an `<svg>` changes none but an `<a>`'s, or a `::before`'s
+that comes, goes or prints otherwise, there (edits 94, 98); a restyle, text or structure change inside a `display: none`
+subtree that no id reaches replaces nothing (edits 97, 117); and the mirror's own re-placement keeps the layers of the
+items it keeps (`LayerMirror::Update::keepAt`). The corpus's churn through the steps, each against the run just before
+it with the same runtime: 358,320 before edit 93 → 211,753 (2,509 flushes less; 13 more, +47: the mirror re-placing, a
+flush later, a paint group a replacement used to make with its subtree) → 171,200 after edit 94 (`element: svg` and the
+SVG attributes gone) → 81,770 after the mirror kept its kept items' layers (the none bucket's 77,506) → 62,276 after
+edit 95 (`in an inline context`, nearly all 09-me-bare's `textContent` on blocks of inline content) → 34,911 after edit
+96 (10-ana-bare's confetti of absolutely positioned bits) → 17,404 after edit 97 (−17,507: `text: pieces not placeable`
+15,368, nearly all 06-shop-bare's, 07-zoe-bare's and 03-bot-bare's counters in hidden panels, and `renders nothing`
+2,038) → 12,417 after edit 98 (`pseudo-element children` 5,227 → 125, nearly all 06-music-player's spinning disc, whose
+`::after` reads a `var()`; unchanged by edit 99) → 6,489 after edit 100 (−5,928, `renders nothing` 5,892 of it: nearly
+all 02-leo-bare's note rows, a table row inserted and removed a tap) → 5,511 after edit 101 (`attribute: hidden` 1,738 →
+807: 10-bot-bare's absolutely positioned leaderboard rows shown and hidden) → 5,220 after edit 102 (flex rows' children,
+spread over 01-ci-pipeline, 10-ana-bare, 06-kai-bare, 03-poll and others) → 3,270 after edit 103 (12-fuzz's `data-css`,
+set beside the inline style it mirrors: 1,529 → 6) → 3,201 after edit 104 (corner radii: 07-calendar-grid's 36,
+03-hotel-booking's 26, 12-fuzz's last 6) → 2,319 after edit 105 (custom properties changed on their declarer:
+06-dana-bare's 262, 03-bot-bare's 240, 08-priya-bare's and the others' `--fx-from` 147, `--mv` 86 and the rest) → 1,961
+after edit 106 (07-leo-bare's cell, 348 → 0) → 1,935 after edit 107 (`attribute: hidden` 381 → 0, most of it now `rule:
+display`) → 1,782 after edit 108 (09-filter-chips 126 → 0, 08-priya-bare 24 → 0) → 1,469 after edit 109 (04-deploy-log
+143 → 0, 04-flash-sale 44 → 0, the tip calculator 41 → 0) → 993 after edit 110 (04-live-poll's re-sort by `appendChild`,
+488 → 12: its `(built again)` 372 and `(moved)` 104) → 780 after edit 111 (`element: table` 213 → 0: 05-sam-bare's and
+06-nora-bare's boards restyled by class; edits 112 and 113 leave it there: the corpus puts no table part outside a table
+and inserts no row group) → 607 after edit 114 (`pseudo-element children` 125 → 0, 02-weekly-bare's counted stories 124
+→ 12; `rule: content` 81 → 0: table-sort's and sortable-table's arrows linked alone; 04-live-poll's, 01-order-status's
+and 05-subscription-plans' marks, 18, are made again in a grid's items, whose plan refuses: `structure: restyle: in a
+grid`) → 555 after edit 116 (02-guide's 36, 07-weekly's 12 and 11-nora-bare's 4: spans shown, hidden and swapped in
+inline contexts and inlines, linked alone) → 344 after edit 117 (restyles and id-less SVG content under hidden
+ancestors: 02-ana-bare's 61, 01-order-status's 52, 01-bot-bare's 38, 05-recipe's 22, 16-fuzz's 14, 06-music-player's 12,
+04-shop-bare's 8, 01-guide-bare's 3, bot-demos/01-order's 1) → 332 after edit 118 (02-weekly-bare's 12: a hovered
+story's counter `::before`, its print compared once the counter run has printed it) → 338 on master's corpus
+(widget-sandbox v0.6.1's launch limits stop runaway animations, 78,256 flushes instead of 1,313,058;
+bot-demos/07-wallet's `attribute: disabled` 6 new) → 338 after edit 120 and after edits 124 and 125 (owners matched
+again for their `::before` and `::after`, no flush churning more) → 319 after edits 126 and 127 (03-kai-bare's 16 under
+`rule: align-items` and 06-music-player's 3 under `rule: color-scheme`), none more since edit 94. A flush's churn goes
+under its commit's reason (its first seed's, those a link took left out), so what a flush still re-creates moves to its
+next reason when the first goes. The most churned documents: `attacks/activation-animation-events.html` 74,
+`showcase/commerce/04-flash-sale.html` 56, `generated/with-profile/18-create-a-currency-converter-for-usd-eur.html` 25
+(`htmlbubbles-ported/06-trip-lisbon/02-ana-bare.html` 61 and `showcase/commerce/01-order-status.html` 56 before edit
+117; `htmlbubbles-ported/05-long-reads/02-weekly-bare.html` 124 before edit 114 and 12 before edit 118;
+`htmlbubbles-ported/10-game-night/05-sam-bare.html` 140 before edit 111; `showcase/work/04-live-poll.html` 488 before
+edit 110; `common/live/04-deploy-log.html` 143 before edit 109; `htmlbubbles-ported/09-code-review/07-leo-bare.html` 348
+before edit 106; `htmlbubbles-ported/08-analytics/06-dana-bare.html` 262 before edit 105;
+`htmlbubbles-ported/03-stress-test/12-fuzz.html` 1,529 before edit 103;
+`htmlbubbles-ported/08-analytics/10-bot-bare.html` 883 before edit 101;
+`htmlbubbles-ported/09-code-review/02-leo-bare.html` 135,662 before edit 93 and 5,656 before edit 100;
+`showcase/life/06-music-player.html` 4,422 before edit 98, 3 before edits 126 and 127). The randomized oracles, each
+with a "text styles" group (a text-style edit kind of its own, `IncrementalEdits.cpp`): `testRandomEditsMatchARebuild`
+28,394 of 48,484 removed (125,494 before edit 93, 103,715 before edit 94, 99,170 before the mirror kept its layers,
+97,647 before edit 95, 89,955 before edit 96, 89,946 before edit 97, 54,347 before edit 98, 54,037 before edit 100,
+53,717 before edit 101, 53,700 before edit 102, 53,678 before edit 103, 52,792 before edit 105, 52,415 before edit 106,
+51,355 before edit 107, 51,270 before edit 108, 48,302 before edit 109, 42,537 before edit 110, 42,507 before edit 111,
+41,996 before edit 112, 39,664 before edit 113, 37,359 before edit 114, 36,320 before edit 116, 36,053 before edit 117,
+28,403 before edit 118; `structure: the document element replaced` 6,788, the document's own head or body inserted,
+removed or swapped; `property: display` 591, `rule: display` 1,295 (3,570 and 5,521 before edit 117, which drops the
+seeds under a hidden ancestor that no id reaches; 6,490 and 2,960 before edit 116, whose links free a flush of its first
+seed, so that its churn goes under its next reason; `rule: display` 6,400 before edit 108; `attribute: hidden` 6,108
+before edit 107), `structure: remove: inline content` gone (4,168 before edit 109), the tables' (`a table part outside a
+table`, `in a table`, `a row group holding what is not a row`) 7,242 (one flush's 12 moves between it and `structure:
+remove: several render items` as its first seed changes; 7,199 before edit 117, whose drops move some flushes' churn to
+them; 7,072 before edit 116, by its relabelling; `element: table` 1,005 → 0 at edit 111, the restyles that still churn
+now under their own reasons; `a table part outside a table` 4,965 → 3,115 at edit 112, the rest a run that changes or
+one in an inline context, 3,480 since some flushes' first reason moved there; `in a table` 3,332 → 587 at edit 113),
+`attribute: dir` 2,430, `pseudo-element children` 420 (1,865 before edit 114)), `testOpsMatchAFreshMirror` 18,370 of
+28,942 (44,470, 40,005, 38,777, 37,164, 33,951, 33,942, 26,473, 26,432, 26,250, 26,233, 26,211, 26,150, 25,469, 25,427,
+25,192, 23,123, 23,103, 22,781, 21,747, 20,059, 19,782, 19,616, 18,370 before the same steps; `structure: the document
+element replaced` 6,788, `rule: display` 1,239, `attribute: dir` 1,470, `property: display` 462); no flush of theirs
+churns more than before any step but two of the ops oracle's at edit 95 (+7: a table part put into an inline-block
+inside a `<span>`, which a fresh build splits the span around, so edit 74's boundary is above the span).
 
 KB are deterministic on one platform (the units were too, while they existed): the same on every run and, since
 quickjs-ng change 12, in every build configuration (before it, a build without `NDEBUG` made every string larger).
@@ -1664,6 +1932,68 @@ shown in the window, and the top-up offered for a short balance (§5.13).
    settles); this runtime is the shim and the glue in one, so it refuses the call where it is made, reading at most 256
    values.
 
+## Divergences from widget-sandbox v0.6.0 (for the maintainers)
+
+v0.6.0 (2026-11-02, the launch's limits) is followed as the maintainer's notes ask, with these differences. Each was a
+ruling of the plan's (`docs/superpowers/plans/2026-11-02-message-widgets-v0.6.0.md`).
+
+1. **No bundles, so no stamp.** This client runs none of upstream's bundles or glue, so `VERSION.json`'s stamp check
+   (`bundle-mismatch`) has nothing to check. `VersionTests` checks instead that the vendored `twidget::version`,
+   `sdk_policy.h`'s profile and the runtime's `TelegramWidget.profile` agree with `VERSION.json`.
+2. **No validator.** Our DOM and our renderer's profile enforcement are native and run inside the widget's step, so their
+   time is already the step's (the DOM's in the JS slice; the flush's in our renderer's time, which no window charges,
+   as before). There is no `markLoaded`: we have no text churn bucket (v0.1.0's divergence 1).
+3. **A batch is a task.** Upstream's shim now hands a long flush over in parts of about 1,000 DOM operations, so only
+   method calls, CSSOM properties and one node's own changes can pass its 10,000-operation cap. Our batch stays the
+   task (or a layout query's flush), its DOM operations counted with the rest, so a task of more than 10,000 DOM
+   operations stops here and not upstream. With the 2,000-node cap no honest widget comes near it. Our renderer patches
+   per batch and draws per frame already, so the parts' "draw per frame, not per package" needs nothing.
+4. **Native questions.** `matchMedia`, canvas `measureText` and `isPointInPath` are answered natively here and count
+   no layout query (upstream's are host round trips that count); `innerWidth`/`innerHeight` count none (upstream's are
+   the host's numbers). A script animation's state change does not drop the cached answers (the next operation does).
+5. **An `<svg>` is one box.** Our renderer draws an `<svg>` as one replaced box: the `<svg>` element counts like any
+   box, but its shapes have no box or computed style of their own here, so translucent or filtered shapes inside it
+   count nothing (paint-policy.ts counts SVG elements like HTML ones). Pseudo-elements' animations render nothing here
+   (unchanged), so rule 5 never applies to a `::before`/`::after` (its own values still count).
+6. **The frozen frame without effects** is drawn by the painter (`WRTree.drawsEffects`), not by a stylesheet: every
+   transparency goes, a disabled button's dimming included (upstream keeps a disabled button's), and a box at opacity
+   0 is not drawn (upstream's `visibility: hidden`), a pseudo-element's too (upstream's layer turns a pseudo-element
+   at opacity 0 opaque: its `visibility` fix reaches elements only). Box shadows go as upstream's: an element keeps its
+   layers without blur, a pseudo-element none (each recorded shadow says whether a `::before` or an `::after` drew it,
+   twidget edit 119). The frame is the one that passed the limit, as upstream's.
+7. **For the maintainers: three corpus widgets pass the paint limit once tapped.** Our corpus check presses a 4 × 6 grid
+   on every corpus widget, and three then pass 16 heavy boxes by the rule as written, as any renderer counting by
+   paint-policy.ts would: `generated/without-profile/14-build-a-color-palette-generator-pick-a` (its saved chips each
+   carry a blurred shadow: 17), `htmlbubbles-ported/07-shop/10-shop` (its items fade in with an opacity keyframe: 24),
+   `htmlbubbles-ported/08-analytics/03-bot-bare` (its bars are dimmed with opacity: 25). Like v0.6.0's six reworked
+   widgets, they would mute with colour instead. The check expects them stopped (`pastThePaintLimitOnceTapped`).
+   Mario (this client's `Fixtures/13-mario-super-lite`) painted its level in one task, 8,539 commands to one canvas:
+   it now records the painting and replays it 3,500 commands a task.
+8. **Counting points.** Upstream counts once per animation frame; we count at the end of every flush that changed
+   styles (each batch, a layout query's included), at an animation's start or end, and at every host change. A batch
+   that briefly passes the limit and returns within one frame stops here.
+
+## Divergences from widget-sandbox v0.6.5 (for the maintainers)
+
+v0.6.5 (2026-11-12, the nesting-depth cap) is followed with these differences.
+
+1. **No glue to fix.** The release's deep-document fix makes upstream's shim and renderer core walk with loops, so a
+   widget about 1,000 deep no longer dies in the glue's stack. This client has no glue: our DOM's walks, the parser's
+   build (bounded, below), the cap's own walk and the heavy-box scan do not recurse per level, and the renderer lays
+   out 256 levels (litehtml's cap, `render-limit` `depth`). `StrictLimitsTests.testADeepDocumentRunsOnASmallStack`
+   runs a 1,024-deep document, moved, removed and set through `innerHTML`, on a 512 KiB stack.
+2. **Parsed markup nests 256 deep.** The parse keeps 256 levels of what it builds and drops what is deeper
+   (`ParseLimits::maxDepth`, inside gumbo's own 512), in a document and in `innerHTML` alike, so only script reaches the
+   cap; upstream's parser builds 1,000 levels of markup (`deep-dom.test.ts`). The cap still stops script past 1,024.
+3. **The heavy-box count sees rendered boxes.** A box past the renderer's 256 levels has no computed style here and
+   counts nothing, so `paint-filter-depth` stops with "Paint limit exceeded: 253 boxes …" where upstream counts 600.
+   The stop is the same.
+4. **Every batch counts, and a Text is a level.** The cap's walk runs at the start of every flush pass that follows
+   operations, whether or not the batch changed what the renderer draws (a change under an element past the render's
+   depth journals nothing), as upstream counts after every batch; as v0.6.0's divergence 3 says, a batch is
+   a task or a layout query's flush. Every node of the document counts a level, a Text included, as upstream's mirror
+   holds it: `deep-nesting` stops at 1,104 levels (its 1,100 divs under `#r`, and their Text).
+
 ## What the corpus still trips on
 
 `CorpusTests.testEveryCorpusWidgetStartsAndFetchesNothing` boots every corpus file but `attacks` with no crash and no
@@ -1679,7 +2009,10 @@ Host tests, from the repo root:
 ```sh
 ./build-input/bazel-9.2.0-darwin-arm64 test \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTimingTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeRandomEditsTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBindingTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeQuickJSTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeIntlCasesTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeBidiTests \
   //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeNoWorkUnitsScanTests \
@@ -1689,6 +2022,41 @@ Host tests, from the repo root:
 ./build-input/bazel-9.2.0-darwin-arm64 test //third-party/gumbo:GumboForkTests   # alone: its timing case is flaky under load
 ```
 
+**One binary, three targets.** `:WidgetRuntimeTests` builds every `Tests/*Tests.cpp` case into one binary, and three
+targets run it by category (`Tests/wr_test.h`: `WR_TEST_IN(category, name)`, selected by `WR_TEST_CATEGORY`):
+- `:WidgetRuntimeTests` runs the cases of no category, 8 shards;
+- `:WidgetRuntimeTimingTests` runs the cases that compare run times (`timing`), alone (`exclusive`), since tests beside
+  them skew the times. A new case that compares durations goes there.
+- `:WidgetRuntimeRandomEditsTests` runs the random-edit oracle, `testRandomEditsMatchARebuild0`…`7` (`randomEdits`), 8
+  shards. Each slice runs whole groups, largest first by the CPU seconds each group's summary line prints
+  (`kRandomEditCosts`): add a heavy new group there.
+
+The binary run by hand, with no `WR_TEST_CATEGORY`, runs every case.
+
+**Under AddressSanitizer**, where litehtml poisons a destroyed render item (twidget edit 128), so a read through a stale
+render-item pointer is reported. `make_shared` and the mirror's `weak_ptr`s keep that memory allocated, so plain ASan
+cannot see such a read. `testAnSvgRestyleBesideARemovalReadsNoRemovedItem` and
+`testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem` (`RenderStructurePatchTests`; the second is issue #247's
+shape, a security report: an `::after`'s element goes with its item, so the read was a freed element's, and a release
+build crashed) fail this way when `LayerMirror::Update::svgsAgain` reads a re-placement's old items through their keys.
+It reads only the item an entry still holds (`ItemInfo::item.lock()`), as `collect()`'s text and geometry reports do:
+
+```sh
+./build-input/bazel-9.2.0-darwin-arm64 test \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeCorpusIncrementalTests \
+  --copt=-fsanitize=address --linkopt=-fsanitize=address --copt=-fno-omit-frame-pointer --copt=-Wno-macro-redefined \
+  --local_test_jobs=1 --test_timeout=3600 --test_output=errors
+```
+
+widget-sandbox v0.6.0's limits are in `:WidgetRuntimeTests` too: `VersionTests` (the vendored versions agree with
+`VERSION.json`), `PaintPolicyTests` (the heavy-box rule against `fixtures/paint-policy.json`), `HeavyBoxTests` (our
+renderer's count and its stop: conformance `auto/37`–`43`'s shapes), `LayoutQueryLimitTests` (128 queries, 1000 ms, the
+shim's cache keys), and `StrictLimitsTests`, `OpsLimitTests`, `CanvasLimitsTests`, `CSSRuleLimitTests` for the node
+cap and (v0.6.5) the nesting depth, renderer calls, 4000 canvas commands and escaped braces; `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone`,
+`testAFrameWithoutEffectsDrawsNoPseudoElementShadow` and `testAFrameWithoutEffectsKeepsATransparentPseudoElementHidden`
+(iOS) the stopped frame. Tests of other limits that need more than 2000 nodes or 16 heavy boxes scope those off
+(`wr_test::strictWithoutNodeCap`, `strictWithoutPaintCount`).
 V4's profile suites are in `:WidgetRuntimeTests` (listed under "Profile enforcement (V4)"); the fork's hooks are
 `//third-party/twidget:TwidgetProfileHooksTests`; `:WidgetRuntimeBuilderHtml5libTests` guards that the DOM's parse stays
 unfiltered.
@@ -1816,6 +2184,23 @@ The corpus is `third-party/widget-sandbox/corpus` (`//third-party/widget-sandbox
 
 ## Open
 
+- **widget-sandbox v0.6.0's deferred minors** (the final review of `e471fb84b4..5ce852fa5f`; none stops an honest widget
+  wrongly):
+  - every flush with live animations walks them and rebuilds each running script animation's paint from its keyframes
+    (`RenderTree::countPaint`'s scripted sync): cache it per animation, as upstream's `scriptedPaint` WeakMap does;
+  - the heavy-box ledger is fed under compat too (marks, the CSS-event hook, removal's walk): gate it on
+    `Limits::countsPaint`;
+  - a flush whose batch holds a change of the widget's (a Text's included) marks every element its patch restyled, the
+    elements that only moved animated values included (`RenderTree::markPaintRestyled`), so a widget that changes a
+    Text each frame beside running animations re-reads those boxes every frame (measured on the host: 400 boxes
+    animating `transform` and a Text changed per frame, 400 boxes read per frame; whole-frame CPU within run-to-run
+    noise of the same page without the Text change, 13.8–14.8 ms): mark only what the widget's own changes reach;
+  - nodes inserted under a parent no build renders (a profile-dropped element) do not dirty the journal, so the node
+    cap is checked only at the next batch that does (bounded by the heap);
+  - `WalletContextImpl.widgetWalletKey` reads the TON Connect identity outside `performOperation` (check that
+    `withFfi` alone orders it after a transfer in flight);
+  - Task 8's stress-kit measure run on the harness was not repeated: the tag left `stress/run.schema.json` as it was,
+    and `WidgetHarnessStressTests` runs the runner with the version 2 manifest.
 - **V6, the release checks** (the client spec's §5). The pass by eye of the visual conformance set is done on the
   simulator (light, dark, incoming, the largest text size, every widget re-created by scrolling): every row matches
   its picture but `visual/02`'s tiled row and `visual/13`'s popover and button label, both the set's ("Rendering

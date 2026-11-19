@@ -305,6 +305,12 @@ private final class ProxySettingsServerItemNode: ItemListRevealOptionsItemNode {
                     } else {
                         strongSelf.activateArea.accessibilityValue = ""
                     }
+                    var accessibilityCustomActions = strongSelf.revealOptionsAccessibilityCustomActions(peerRevealOptions)
+                    if reorderControlSizeAndApply != nil {
+                        // VoiceOver's alternative to dragging the row by its reorder control.
+                        accessibilityCustomActions.append(contentsOf: strongSelf.itemListReorderAccessibilityCustomActions(strings: item.strings))
+                    }
+                    strongSelf.activateArea.view.accessibilityCustomActions = accessibilityCustomActions.isEmpty ? nil : accessibilityCustomActions
                     
                     if let updateInfoIconImage = updateInfoIconImage {
                         strongSelf.infoIconNode.image = updateInfoIconImage

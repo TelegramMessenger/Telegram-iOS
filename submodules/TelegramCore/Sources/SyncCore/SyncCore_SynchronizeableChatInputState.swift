@@ -140,17 +140,28 @@ class InternalChatInterfaceState: Codable {
     let historyScrollMessageIndex: MessageIndex?
     let mediaDraftState: MediaDraftState?
     let opaqueData: Data?
+    /// When the draft was cleared, with none since (the truth server's drafts, finding C'; owner, 2026-11-05:
+    /// "Timestamp clears (Recommended)"): a server draft older than the clear does not undo it. An optional key, so
+    /// earlier states (without it) read as before and earlier builds ignore it.
+    let clearedAt: Int32?
 
     init(
         synchronizeableInputState: SynchronizeableChatInputState?,
         historyScrollMessageIndex: MessageIndex?,
         mediaDraftState: MediaDraftState?,
-        opaqueData: Data?
+        opaqueData: Data?,
+        clearedAt: Int32? = nil
     ) {
         self.synchronizeableInputState = synchronizeableInputState
         self.historyScrollMessageIndex = historyScrollMessageIndex
         self.mediaDraftState = mediaDraftState
         self.opaqueData = opaqueData
+        self.clearedAt = synchronizeableInputState == nil ? clearedAt : nil
+    }
+
+    /// The local draft's time a server draft must be newer than: the draft's, or the clear's when there is none.
+    var localDraftTimestamp: Int32? {
+        return self.synchronizeableInputState?.timestamp ?? self.clearedAt
     }
 }
 
@@ -188,7 +199,8 @@ public struct MediaDraftState: Codable, Equatable {
     }
 }
 
-func _internal_updateChatInputState(transaction: Transaction, peerId: PeerId, threadId: Int64?, inputState: SynchronizeableChatInputState?) {
+/// `clearedAt`: with no `inputState`, when the draft was cleared (a server clear's date); nil keeps the stored one.
+func _internal_updateChatInputState(transaction: Transaction, peerId: PeerId, threadId: Int64?, inputState: SynchronizeableChatInputState?, clearedAt: Int32? = nil) {
     var previousState: InternalChatInterfaceState?
     if let threadId = threadId {
         if let peerChatInterfaceState = transaction.getPeerChatThreadInterfaceState(peerId, threadId: threadId), let data = peerChatInterfaceState.data {
@@ -216,7 +228,8 @@ func _internal_updateChatInputState(transaction: Transaction, peerId: PeerId, th
         synchronizeableInputState: inputState,
         historyScrollMessageIndex: previousState?.historyScrollMessageIndex,
         mediaDraftState: previousState?.mediaDraftState,
-        opaqueData: previousState?.opaqueData
+        opaqueData: previousState?.opaqueData,
+        clearedAt: clearedAt ?? previousState?.clearedAt
     )) {
         let storedState = StoredPeerChatInterfaceState(
             overrideChatTimestamp: overrideChatTimestamp,

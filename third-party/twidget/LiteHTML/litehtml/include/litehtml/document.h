@@ -13,6 +13,7 @@
 #include <functional>
 #include <unordered_map>
 #include <map>
+#include <set>
 #include <unordered_set>
 #include <vector>
 
@@ -96,7 +97,8 @@ namespace litehtml
         virtual void item_geometry_changed(const render_item* item, unsigned what) = 0;
         // commit_patch restyled `el` and its subtree with the render tree kept (a neutral attribute change, edit 17);
         // `paint_order`: a rule that started or stopped matching declares a property that decides paint order or a
-        // paint group (opacity, transform, transform-origin, filter, visibility, -lh-anim).
+        // paint group (opacity, transform, transform-origin, filter, visibility, -lh-anim), the element's own or its
+        // ::before's or ::after's, whose rules are the element's (edit 98).
         virtual void element_restyled(const element* el, bool paint_order) = 0;
         // The inline context whose text pieces replace_text_renderers replaced.
         virtual void text_replaced(const render_item* inline_context) = 0;
@@ -211,6 +213,31 @@ namespace litehtml
         void     note_layout_check_mismatch() { s_layout_mismatches.fetch_add(1, std::memory_order_relaxed); }
         void     note_layout_dirty(render_item* item) { m_layout_marked.push_back(item); }
         void     note_relayout_root(render_item* item) { m_relayout_roots.push_back(item); }
+        // Telegram (VENDOR.md edit 202): the layout budget. One layout (render()) lays out at most `budget` boxes afresh
+        // (render_item::render past its cache, a measurement included); past it every further box returns at once, laid
+        // out by nothing and cached by nothing, and layout_over_budget() says so until the next render(). 0: no budget.
+        // A box that measures its children several times per layout and caches two measurements repeats the work at
+        // every level of nested flex, grid or table boxes: 2^depth layouts, all inside this call.
+        uint64_t m_layout_budget      = 0;
+        uint64_t m_layouts_fresh      = 0;
+        bool     m_layout_over_budget = false;
+        void     set_layout_budget(uint64_t boxes) { m_layout_budget = boxes; }
+        uint64_t layout_budget() const { return m_layout_budget; }
+        // The boxes the last (or current) render() laid out afresh.
+        uint64_t layouts_fresh() const { return m_layouts_fresh; }
+        bool     layout_over_budget() const { return m_layout_over_budget; }
+        // Counts one box laid out afresh; false past the budget.
+        bool     charge_layout()
+        {
+            if(m_layout_over_budget)
+                return false;
+            if(++m_layouts_fresh > m_layout_budget && m_layout_budget != 0)
+            {
+                m_layout_over_budget = true;
+                return false;
+            }
+            return true;
+        }
         uint64_t m_render_tree_serial = 0;
         uint64_t m_positioned_epoch   = UINT64_MAX;
         uint64_t m_positioned_tree    = UINT64_MAX;
@@ -299,14 +326,20 @@ namespace litehtml
         // The parents asked in the session that it reaches no child of: removals keep them so, an insertion of an element a
         // rule names asks again.
         std::unordered_set<const element*>      m_patch_position_unreached;
+        // Telegram (VENDOR.md edit 123): the elements whose ::before or ::after came or went after the commit styled
+        // the subtrees the session inserted (m_moved_watch, set from then to match_moved_fresh), each once; the fresh
+        // subtrees below them were matched with their children's old places.
+        std::vector<std::shared_ptr<element>>   m_patch_moved_owners;
+        bool                                    m_moved_watch = false;
         // Telegram (VENDOR.md edit 88): with :empty in the sheets, the parents the session's changes of children touched,
         // each with whether it was empty (:empty's answer) before the session's first change.
         std::vector<std::pair<std::shared_ptr<element>, bool>> m_patch_empty_parents;
         std::unordered_set<const element*>      m_patch_empty_noted;
         // Telegram (VENDOR.md edit 74): what decides where a patch replaces render subtrees. An element's outer box, the
         // part of its style its parent's render structure reads; the session's seeds (the elements the sites that give
-        // up the kept tree changed); the outer boxes of the seeds and their ancestors as they were before the session
-        // (record_boxes, first value wins); and the items replaced since the last layout, alive until it runs.
+        // up the kept tree changed, each with the reason its site gave, edit 92); the outer boxes of the seeds and their
+        // ancestors as they were before the session (record_boxes, first value wins); and the items replaced since the
+        // last layout, alive until it runs.
         struct outer_box
         {
             style_display    display;
@@ -314,15 +347,32 @@ namespace litehtml
             element_position position;
             bool             operator==(const outer_box&) const = default;
         };
+        struct patch_seed
+        {
+            std::shared_ptr<element> el;
+            std::string              why;
+        };
         static outer_box                        outer_box_of(const element& el);
         void                                    record_boxes(const std::shared_ptr<element>& seed);
         void                                    note_replacement(const std::shared_ptr<element>& seed, std::string why);
-        std::vector<std::shared_ptr<element>>   replacement_boundaries(const std::vector<std::shared_ptr<element>>& seeds,
+        std::vector<std::shared_ptr<element>>   replacement_boundaries(const std::vector<patch_seed>& seeds,
                                                                        const std::unordered_map<const element*, outer_box>& boxes) const;
-        std::vector<std::shared_ptr<element>>   m_patch_seeds;
+        std::vector<patch_seed>                 m_patch_seeds;
+        // Telegram (VENDOR.md edit 108): the elements whose restyle refused only their outer box's properties (display,
+        // float, position), with the reason they would have had: the commit makes a seed of each whose box changed.
+        std::vector<patch_seed>                 m_patch_box_checks;
         // Telegram (VENDOR.md edit 17): the session's matched-again elements that declared custom properties before or
         // after; commit_patch matches again the elements below them that read var().
         std::vector<std::shared_ptr<element>>   m_patch_custom_tops;
+        // Telegram (VENDOR.md edits 99, 105): the elements the session matched again, keeping their trees, whose styles or
+        // whose ::before's or ::after's read var(), and the custom properties whose values the session changed without
+        // a refusal of their declarers (the root's declarations, edit 80, by name; all of them when the environment is
+        // parsed again under them, edit 79; a declarer's own, kept by rematch_settle, edit 105): commit_patch judges what
+        // those read through var() then (check_var_readers).
+        std::vector<std::shared_ptr<element>>   m_patch_var_matched;
+        std::set<std::string>                   m_patch_changed_customs;
+        // The custom properties `after` declares otherwise than `before` (root declarations), into m_patch_changed_customs.
+        void note_changed_customs(const std::string& before, const std::string& after);
         // Telegram (VENDOR.md edit 17): how many elements' styles read var() (html_tag::reads_var).
         int                                     m_var_readers = 0;
         // Telegram (VENDOR.md edit 78): the session matched a counted element again, took one away or added one, so
@@ -332,6 +382,10 @@ namespace litehtml
         std::vector<std::weak_ptr<element>>     m_last_restyled;
         std::unordered_map<const element*, outer_box> m_patch_boxes;
         std::vector<std::shared_ptr<render_item>> m_replaced_hold;
+        // Telegram (VENDOR.md edit 106): the tables whose cells or captions the commit's links flipped, their grids made
+        // again once the links are done; and the grids the link steps made again.
+        std::vector<std::shared_ptr<render_item>> m_pending_regrids;
+        uint64_t                                  m_table_regrids = 0;
         // The replacements made and not yet told to the render observer: (old, new), the old item alive here.
         std::vector<std::pair<std::shared_ptr<render_item>, std::shared_ptr<render_item>>> m_pending_replacements;
         // Telegram (VENDOR.md edit 89): the parents whose children the session inserted or removed, each once, with the
@@ -343,13 +397,37 @@ namespace litehtml
             std::shared_ptr<element> parent;
             const char*              op;
             size_t                   first;
+            // Edit 97: a subtree the session inserted under it, removed from it or moved within it holds an element
+            // bearing an id (edit 117).
+            bool id_content = false;
         };
         std::vector<structure_change>           m_patch_structure;
         std::unordered_map<const element*, size_t> m_patch_structure_noted; // its place in m_patch_structure
+        // Telegram (VENDOR.md edit 114): the ::before and ::after a match of the session made again (the old ones printed
+        // or matched otherwise), fresh children of their owner's plan at the commit; and the owners, seeds instead when
+        // the commit replays the style pass (edit 84).
+        std::vector<std::shared_ptr<element>> m_patch_generated;
+        std::vector<std::shared_ptr<element>> m_patch_generated_owners;
+        // Telegram (VENDOR.md edit 114): whether a match may still make a ::before or ::after again: from the session's
+        // start until the commit, its own matches done, takes the remade ones as fresh children.
+        bool m_generated_window = false;
+        // Telegram (VENDOR.md edit 118): the elements whose ::before or ::after a match before the commit's counter run put
+        // back though it printed otherwise (its counters are a build's only in that run), held until the run, which
+        // matches each of them, counted or not; and whether the run is matching (its own prints wait for nothing).
+        std::vector<std::shared_ptr<element>> m_patch_print_deferred;
+        bool m_counters_running = false;
+        // Telegram (VENDOR.md edit 94): the <svg>s whose content the session's structure changed (nothing inside an svg
+        // has a render item), each told restyled at the commit for its painter to draw again.
+        std::vector<std::shared_ptr<element>> m_patch_svgs;
         std::vector<std::shared_ptr<render_item>> m_pending_links;
         std::vector<std::shared_ptr<render_item>> m_pending_unlinks;
         void note_structure(const std::shared_ptr<element>& parent, const char* op, size_t index);
         mutable uint64_t                        m_replacement_steps = 0;
+        // Telegram (VENDOR.md edit 116): holds_block_box's answer for each element it was asked about or stepped through,
+        // kept while commit_patch plans and links (the styles and the tree settled), so nested link parents step
+        // through each element once.
+        mutable std::unordered_map<const element*, bool> m_block_box_memo;
+        mutable bool                                     m_block_box_memo_on = false;
         // Telegram (VENDOR.md edit 17): pieces the session replaced or forgot (replaced text, a re-matched element's
         // pseudo-element content), kept alive until commit_patch and not counted by text_element_allowed, so that a patch
         // counts what a fresh build would; the count of the text pieces they hold.
@@ -380,6 +458,10 @@ namespace litehtml
         int                                     m_session_document_text   = 0;
         size_t                                  m_session_style_bytes     = 0;
         int                                     m_session_build_elements  = 0;
+        // Telegram (VENDOR.md edit 115): the pieces and the pseudo-elements the caps refused (text_element_allowed,
+        // pseudo_element_allowed); rematch_finish compares a match's.
+        uint64_t                                m_text_refusals           = 0;
+        uint64_t                                m_pseudo_refusals         = 0;
         uint64_t                                m_generated_replays       = 0;
         int64_t                                 m_replay_step_limit       = INT64_MAX;
         int64_t                                 m_last_replay_steps       = 0;
@@ -400,6 +482,12 @@ namespace litehtml
         // Telegram (VENDOR.md edit 18): the subtrees insert_subtree linked in the session, which
         // commit_patch styles as a fresh subtree is styled.
         std::vector<std::shared_ptr<element>>   m_patch_inserted;
+        // Telegram (VENDOR.md edit 110): the children move_children moved in the session, kept children at a new place,
+        // which the commit's link step tells linked.
+        std::unordered_set<const element*>      m_patch_moved;
+        // Telegram (VENDOR.md edit 117): the elements whose id the session set, changed or removed (which element an id
+        // resolves to), whose seeds under a display:none ancestor commit_patch keeps.
+        std::unordered_set<const element*>      m_patch_ids_changed;
         // Telegram (VENDOR.md edit 18): the tags the ::before/::after content rules name, and whether one could make a
         // form control's parts' content (it names an lh-* part, or `*`); read from the sheets once (they never change
         // after finalize).
@@ -431,6 +519,10 @@ namespace litehtml
         // one with an `of S` list that reads them, anywhere.
         bool                                    m_backward_positions = false;
         bool                                    m_backward_of_lists  = false;
+        // Telegram (VENDOR.md edit 124): a rule whose subject has no type and no pseudo-element, just right of a sibling
+        // combinator (p + *, or in a selector list inside the subject: div > :is(span + *)): it can match a ::before or an
+        // ::after by its place among its owner's children.
+        bool                                    m_generated_siblings = false;
         uint64_t                                m_position_scans = 0;
         int                                     m_ids_selectable = -1;
         std::unordered_set<string_id>           m_left_classes;
@@ -447,6 +539,11 @@ namespace litehtml
         // Telegram (VENDOR.md edit 77): the session's attribute changes whose names reach beyond their elements, each
         // with its attributes before the session; matched over their reach by match_attribute_reach.
         std::vector<std::pair<std::shared_ptr<element>, string_map>> m_patch_attribute_changes;
+        // Telegram (VENDOR.md edit 126): each element set_element_attributes matched in the session, with the count of
+        // the session's changes whose names a rule reads beyond their element (the m_patch_attribute_changes condition)
+        // after its own change; the commit matches again one a later such change followed.
+        std::vector<std::pair<std::shared_ptr<element>, uint64_t>> m_patch_set_matched;
+        uint64_t                                m_patch_reaching_changes = 0;
         static constexpr int                    max_build_depth    = 256;
         static constexpr int                    max_build_elements = 20000;
         static constexpr int                    max_table_cells    = 200000;
@@ -517,6 +614,10 @@ namespace litehtml
         std::shared_ptr<element> svg_element_by_id(const std::string& id) const;
         void      note_svg() { m_has_svg = true; }
         bool      has_svg() const { return m_has_svg; }
+        // Telegram (VENDOR.md edit 117): whether `el` is SVG-named and bears an id, which a <use> or a url(#…) can
+        // draw from anywhere in the document, with its subtree (svg_element_by_id resolves the id; the svg painter
+        // draws only SVG-named elements). WidgetRuntime's layer mirror asks it too.
+        static bool drawn_by_id(const element& el);
         void      invalidate_paint() const { m_paint_generation = m_paint_generation + 1 == 0 ? 1 : m_paint_generation + 1; }
         bool      culls_paint() const { return m_cull_paint; }
         void      set_culls_paint(bool cull) { m_cull_paint = cull; }
@@ -606,9 +707,9 @@ namespace litehtml
         bool replace_text(const std::shared_ptr<element>& parent, size_t first, size_t count, const char* text,
                           std::vector<std::shared_ptr<element>>& pieces);
         // Whether replace_text(parent, first, count, text, ...) would succeed. False for: a raw-text parent; a parent
-        // inside a form control (select, option, optgroup, datalist, textarea, input, progress, meter) or an
-        // svg, whose generated content or drawing reads its text; a run that is not `count` text pieces; and a text
-        // that would take the document past the text cap. `pending_growth` is the net piece growth of replacements
+        // inside a form control (select, option, optgroup, datalist, textarea, input, progress, meter), whose generated
+        // content reads its text; a run that is not `count` text pieces; and a text that would take the document past
+        // the text cap. `pending_growth` is the net piece growth of replacements
         // already planned but not yet made (new minus old pieces), which the cap counts. `growth`, when given, gets
         // this replacement's net growth (new minus old pieces). The cap counts logically: a session's replaced pieces
         // do not count even while something still holds them.
@@ -622,7 +723,8 @@ namespace litehtml
         // attribute of `el` and re-matches it, as apply_retag does, with the match epoch bumped first; the work joins the
         // patch session commit_patch ends. Form controls (an input) re-run their parse_attributes with children swapped
         // out. Answers false, changing nothing, where litehtml.md section (c) 3-5 says the change cannot be patched: an
-        // element outside the types apply_retag re-reads completely (restylable_in_place's, and img, a, input, svg), one
+        // element outside the types attribute_patch_kind accepts (those apply_retag re-reads completely, an svg among
+        // them, and img, a, input and table), one
         // that is not in the document or sits inside a <select>, and the caps (edits 17, 19). A name in an ancestor position
         // of a selector, sibling selectors, counters (edit 78) and an inline style touching --* or var( are patched over
         // what they reach. Setting what is already there answers true and changes nothing.
@@ -678,7 +780,8 @@ namespace litehtml
         // Asked after the commit's own matching, `restyling` when the commit restyles anything: whether the generated content
         // or the style budget may now be cut elsewhere than a fresh build cuts them. True past the style budget for any
         // restyle; else when the session changed what the cut reads (generated content made or dropped and not made again
-        // equal, the document's text pieces, the style bytes, the elements) and the pseudo-element cap was reached or the
+        // equal, or cut by a cap in a match whose rules changed, edit 115; the document's text pieces, the style bytes, the
+        // elements) and the pseudo-element cap was reached or the
         // elements and pseudo-elements pass it, or the text-piece cap was reached with content rules in the sheets, or the
         // generated pieces could reach it (a build makes an element's content again for each rule while the last is
         // alive: the document's text, the generated pieces and the most a pseudo-element held while making its next
@@ -827,8 +930,9 @@ namespace litehtml
         // reach's tops are restyled with their subtrees.
         void rematch_reach(const std::vector<std::shared_ptr<element>>& reach);
         // The session's attribute changes recorded for their reach, matched over it (edit 77); at the first of
-        // set_pseudo_classes and commit_patch, so before the session's pseudo-class flips.
-        void match_attribute_reach();
+        // set_pseudo_classes and commit_patch, so before the session's pseudo-class flips. A change on an element out of
+        // the document then waits for the commit's call (`at_commit` false), which drops it (edit 121).
+        void match_attribute_reach(bool at_commit);
         // rematch's: `el` declared custom properties before or after it was matched again (m_patch_custom_tops).
         void note_custom_top(const std::shared_ptr<element>& el)
         {
@@ -848,6 +952,8 @@ namespace litehtml
         // Telegram (VENDOR.md edit 74): the elements and render items commit_patch's replacements have stepped through;
         // tests.
         uint64_t replacement_steps() const { return m_replacement_steps; }
+        // Telegram (VENDOR.md edit 106): the grids the link steps made again (render_item_table::regrid), for tests.
+        uint64_t table_regrids() const { return m_table_regrids; }
         // Telegram (VENDOR.md edit 18): structure patched in place. Each of these joins the patch session commit_patch
         // ends (edit 16), and commit_patch rebuilds the render tree from the root after any of them.
         // What planned structure changes add to the caps, which a caller planning several changes threads through each
@@ -875,6 +981,19 @@ namespace litehtml
         // rebuilding; its pieces stop counting against the text cap at once and stay alive until commit_patch. Answers
         // false, changing nothing, when can_remove_subtree does.
         bool remove_subtree(const std::shared_ptr<element>& subtree);
+        // Telegram (VENDOR.md edit 110): `parent`'s children put in the patch session in the order `order` gives, which
+        // holds each of its children once but its generated ones (a ::before stays first, an ::after last). The
+        // children off a longest run kept in its old order move, and go into `moved`: none when the order is the one
+        // they have, which changes nothing. A moved child keeps its element and render subtree: commit_patch matches it
+        // again where the sheets reach siblings (edit 90), replays generated content in the new order near a cap (edit
+        // 84), and its parent's link places its item anew and tells it linked. A few passes over the children and the
+        // run's binary searches, every step counted (replacement_steps). Answers false, changing nothing, when
+        // can_move_children does or `order` is not such an order.
+        bool move_children(const std::shared_ptr<element>& parent, const std::vector<std::shared_ptr<element>>& order,
+                           std::vector<std::shared_ptr<element>>* moved = nullptr);
+        // Whether move_children would take `parent`: refused for the document element, and as a structure change's
+        // parent is (not a rendered element, raw text, inside an element that reads its children, generated content).
+        bool can_move_children(const std::shared_ptr<element>& parent);
         // Telegram (VENDOR.md edit 82): the document element replaced by `root`, a detached html_tag subtree the caller
         // built as insert_subtree's, in the patch session (opened here unless one is): the old tree goes as a removal does
         // and `root` comes as an insertion does, :root and the root declarations its own, styled fresh at the commit with
@@ -912,7 +1031,21 @@ namespace litehtml
         // one of `parent`'s element children (positions_reach): a change to them then changes how the others match.
         bool structure_reaches_siblings(const std::shared_ptr<element>& parent);
         bool positions_reach(const std::shared_ptr<element>& parent);
+        // Telegram (VENDOR.md edit 124): whether a rule can match `owner`'s ::before or ::after by its place among the
+        // owner's children: the owner has one at an end, and a rule with a type-less subject reads that place (a sibling
+        // combinator just left of it, m_generated_siblings, or a positional pseudo-class in it under a parent the owner
+        // can be, m_subject_positions). Its generated content is remade only by the owner's own match.
+        bool generated_places_reach(const std::shared_ptr<element>& owner);
         void note_position_parent(const std::shared_ptr<element>& parent);
+        // Telegram (VENDOR.md edits 42, 120): the commit's re-match of each noted position parent's other element children,
+        // round by round until none is pending (a ::before or ::after that comes or goes in a match notes its owner);
+        // `session_notes` for the first call, whose first round leaves the fresh children to their own styling.
+        void match_position_children(const std::unordered_set<const element*>& fresh,
+                                     std::unordered_set<const element*>& matched_here, bool session_notes);
+        // Telegram (VENDOR.md edit 123): every element of the fresh subtrees below a moved owner (m_patch_moved_owners)
+        // that a positional or sibling rule reaches, at any depth, matched again in tree order, as the drain matches a
+        // fresh child; `fresh_roots` holds the subtrees the session inserted.
+        void match_moved_fresh(const std::unordered_set<const element*>& fresh_roots);
         // Telegram (VENDOR.md edit 88): whether :empty is in the sheets, and whether sibling combinators are (a parent's
         // :empty can then reach its later siblings' subtrees); notes a parent the session changes the children of.
         bool empty_in_sheets() { return (selector_scope() & 8) != 0; }
@@ -1020,6 +1153,9 @@ namespace litehtml
         // Telegram (VENDOR.md edit 17): the attributes `el` would hold after the change (list_index and the like kept).
         bool     attribute_target(const std::shared_ptr<element>& el, const char* name, const char* value, string_map& attrs);
         void     begin_patch_session();
+        // Telegram (VENDOR.md edits 126, 127, the review): an <input>'s lh-* parts removed before it is matched again in
+        // place: parse_attributes makes them again and, with the children swapped out, would not see the old ones.
+        void     drop_input_parts(const std::shared_ptr<element>& el);
         void     release_pieces(const std::shared_ptr<element>& root);
         // Telegram (VENDOR.md edit 91): release_pieces undone, for a subtree that goes back into the tree.
         void     unrelease_pieces(const std::shared_ptr<element>& root);
@@ -1034,9 +1170,14 @@ namespace litehtml
                                      const std::vector<std::shared_ptr<element>>& new_text, bool keep_tree = false,
                                      const std::vector<std::shared_ptr<element>>& retext = {},
                                      const std::unordered_set<const element*>& background_only = {});
-        // Telegram (VENDOR.md edits 17, 27, 62, 63): rematch `el` with `attrs`; whether the render tree may be kept (only
+        // Telegram (VENDOR.md edit 93): what making the render items of `root`'s subtree took of style, read again after
+        // its restyle: each item's outlines, each anonymous box's style (one made from `root` above its item too: a flex
+        // item's wrapper), and the grid and border spacing of each table inside, or around a table part; a block split out
+        // of an inline below `root`, which sits under none of its items, with what is under it.
+        void     read_kept_items(const std::shared_ptr<element>& root);
+        // Telegram (VENDOR.md edits 17, 27, 62, 63, 93): rematch `el` with `attrs`; whether the render tree may be kept (only
         // when `check`): every changed attribute is `class`, `style` or the animated declarations, and every changed
-        // property is paint-only, or geometry-only on a box that is not inline (the caller lays the document out again).
+        // property is paint-only, unrendered, geometry or a text property (the caller lays the document out again).
         bool     apply_retag(const std::shared_ptr<element>& el, const string_map& attrs, bool check);
         // Telegram (VENDOR.md edit 75): apply_retag's matching and its answer, for an element whose attributes were
         // `attrs_before` before the caller changed them (or are, when nothing changed them). rematch_begin, the three
@@ -1059,11 +1200,16 @@ namespace litehtml
             string_map                                        attrs_before;
             // Telegram (VENDOR.md edit 84): the element's generated content before the match, by its shape and text.
             std::string                                       generated_before;
-            // Telegram (VENDOR.md edit 91): the element's ::before and ::after before the match, which
-            // forget_matched_styles drops (their charges given back) and rematch_settle puts back when the match changes
-            // nothing; and whether one's style read var(), read before the drop forgets it.
+            uint64_t text_refusals   = 0; // edit 115: m_text_refusals and m_pseudo_refusals before the match
+            uint64_t pseudo_refusals = 0;
+            // Telegram (VENDOR.md edits 91, 98): the element's ::before and ::after before the match, which
+            // forget_matched_styles drops (their charges given back) and rematch_settle puts back when the match keeps
+            // the element's tree and they print as the new ones do; and whether one's style read var(), read before the
+            // drop forgets it.
             std::vector<std::shared_ptr<element>>             generated_aside;
             bool                                              generated_reads_var = false;
+            // Telegram (VENDOR.md edit 99): whether the element's own style read var(), read before the drop forgets it.
+            bool                                              reads_var_before = false;
         };
         rematch_state rematch_begin(const std::shared_ptr<element>& el, bool check, const string_map& attrs_before);
         void          rematch_pass(const rematch_state& state, int sheet);
@@ -1074,8 +1220,21 @@ namespace litehtml
         // with their styles, when it made the same ones, each printing as it did and matched by the same rules; false,
         // nothing changed, otherwise.
         bool          take_back_generated(const rematch_state& state);
+        // Telegram (VENDOR.md edit 114): the same for each ::before and ::after alone: one printing and matched as its old
+        // one, and not `forced` (a rule of its declared what a put-back cannot keep), goes back; the others are `remade`.
+        // The number put back. With `print_waits` (edit 118: a counted element matched before the counter run) one of the
+        // same shape (its print with each text's characters left out) goes back whatever it prints, the element noted in
+        // m_patch_print_deferred when the print differed: the run's match compares it.
+        size_t        take_back_each_generated(const rematch_state& state, bool forced_before, bool forced_after,
+                                               std::vector<std::shared_ptr<element>>& remade, bool print_waits);
+        // Telegram (VENDOR.md edit 99): each noted reader (m_patch_var_matched) whose var()s name a custom property the
+        // session changed (m_patch_changed_customs, and what declarers chain from those) is judged as a kept restyle of
+        // those properties: a seed (`var(): <property>`) for one a kept restyle would not keep, marked for a paint-order
+        // one, and told restyled.
+        void          check_var_readers();
         // Telegram (VENDOR.md edit 78): every counted element's counters made again in a build's order: the counter
-        // values cleared everywhere, then each counted element matched again, pass by pass in tree order.
+        // values cleared everywhere, then each counted element matched again, pass by pass in tree order, with each
+        // element whose print waited for it (edit 118).
         void          rerun_counters();
         // Telegram (VENDOR.md edit 79): the master sheet and the document's sheets parsed as finalize parses them, through
         // their caches (keyed by the scheme, and by the viewport where a text may hold a viewport unit: environment_key),
@@ -1122,25 +1281,119 @@ namespace litehtml
         void release_render_subtrees(const std::vector<render_item*>& tops);
         std::shared_ptr<render_item> make_render_subtree(const std::shared_ptr<element>& el,
                                                          const std::shared_ptr<render_item>& parent);
-        // Telegram (VENDOR.md edit 89): how a parent's render children follow the session's changes to its children: why
-        // they cannot be linked ("" when they can), else the children in order (a fresh block-level child to make and link,
-        // or an item kept) and the items of the children removed. `fresh`: the subtrees the session inserted.
+        // Telegram (VENDOR.md edits 89, 95): how a parent's render children follow the session's changes to its children:
+        // why they cannot be linked ("" when they can), else the children in order (a fresh child to make and link, or an
+        // item kept) and the items of the children removed. `fresh`: the subtrees the session inserted. `relinked`
+        // (edit 92): children whose outer box the session changed, made and linked as fresh ones, their items unlinked as
+        // removed ones'.
         struct child_link
         {
             std::shared_ptr<element>     fresh;
             std::shared_ptr<render_item> item;
+            bool                         wrap = false; // edit 102: a flex item an anonymous block wraps
+            std::vector<child_link>      run;          // edit 106: an anonymous inline context's children
         };
+        // `flip` (edit 106): the parent gets a new item of the other formatting context, `children` its children.
         struct link_plan
         {
             std::string                               refusal;
             std::vector<child_link>                   children;
             std::vector<std::shared_ptr<render_item>> unlinked;
+            bool                                      flip = false;
         };
-        link_plan plan_link(const std::shared_ptr<element>& parent, const std::unordered_set<const element*>& fresh) const;
-        // Applies `plan`: the removed children's render subtrees unlinked, the fresh ones made and linked, the list items
-        // numbered again (those whose number changed added to `renumbered`, those linked to `linked`).
+        link_plan plan_link(const std::shared_ptr<element>& parent, const std::unordered_set<const element*>& fresh,
+                            const std::unordered_set<const element*>& relinked = {}) const;
+        // Telegram (VENDOR.md edit 106): plan_link's plan for a block container whose formatting context the session flips
+        // (`to_block`: a block-level child among inline content; else the last one gone): its new item's children as
+        // render_item_block::init makes them from the children now, out of the current items.
+        link_plan plan_flip(const std::shared_ptr<element>& parent, const std::shared_ptr<render_item>& item, bool to_block,
+                            const std::unordered_set<const element*>& fresh,
+                            const std::unordered_set<const element*>& relinked) const;
+        // Telegram (VENDOR.md edit 106): a planned flip: the parent's new item made of the kept items and the made ones,
+        // in its old item's place (its parent's children, its element's renders; its table queued for its grid), its kept
+        // list items numbered again, the replacement told with the old item holding only what goes.
+        void flip_render_item(const std::shared_ptr<element>& parent, const link_plan& plan,
+                              const std::unordered_set<const element*>& fresh,
+                              const std::unordered_set<const element*>& relinked,
+                              std::vector<std::shared_ptr<element>>& renumbered,
+                              std::vector<std::shared_ptr<element>>& linked);
+        // Telegram (VENDOR.md edits 89, 106): a linked parent's kept list items numbered again.
+        void number_list_items(const std::shared_ptr<element>& parent, const std::unordered_set<const element*>& fresh,
+                               const std::unordered_set<const element*>& relinked,
+                               std::vector<std::shared_ptr<element>>& renumbered);
+        // Telegram (VENDOR.md edit 106): the flipped cells' and captions' tables make their grids again, once each.
+        void regrid_flipped_tables(bool root_replaced);
+        // Telegram (VENDOR.md edits 74, 106): `gone`'s items leave the layout's lists and their elements.
+        void release_render_items(const std::unordered_set<render_item*>& gone);
+        // Telegram (VENDOR.md edit 102): plan_link's plan for a parent whose live item `item` is a flex container: its
+        // flex items as render_item_flex::init makes them from the children now (a block box its own item, any other
+        // element wrapped in an anonymous block, a run of text pieces one anonymous block), matched in order; a made
+        // item where an inline's split reaches the container refuses (edit 116).
+        link_plan plan_flex_link(const std::shared_ptr<element>& parent, const std::shared_ptr<render_item>& item,
+                                 const std::unordered_set<const element*>& fresh,
+                                 const std::unordered_set<const element*>& relinked) const;
+        // Telegram (VENDOR.md edit 100): how a row group's render children follow the session's changes to its
+        // children, which plan_link refuses (a table's rows and row groups are no element's registered items):
+        // `applies` when `group` is a row group (`display: table-row-group`, which tbody, thead and tfoot are, or an
+        // author's -header-group or -footer-group, which the table wraps in an anonymous one, so that it refuses), or a
+        // table (`table`, `inline-table`: its row groups and captions, edit 113); then why its children cannot be linked
+        // ("" when they can), else its render children in order (a fresh child to make, or an item kept), the removed
+        // children's items, its table's item and its own (the table's for a table).
+        struct table_link
+        {
+            bool                                      applies = false;
+            std::string                               refusal;
+            std::vector<child_link>                   children;
+            std::vector<std::shared_ptr<render_item>> unlinked;
+            std::shared_ptr<render_item>              table;
+            std::shared_ptr<render_item>              group_item;
+        };
+        table_link plan_table_link(const std::shared_ptr<element>&         group,
+                                   const std::unordered_set<const element*>& fresh) const;
+        // Telegram (VENDOR.md edit 100): a planned row group linked: the removed rows' items unlinked, each fresh row's
+        // subtree made as a build makes a table's (not inited: the grid inits its cells), and the table's grid made
+        // again; a planned table likewise, a fresh row group's rows the grid's fresh rows and a fresh caption inited
+        // (edit 113).
+        void link_table_rows(const table_link& plan, std::vector<std::shared_ptr<element>>& linked);
+        // Telegram (VENDOR.md edit 97): whether `el` bears an SVG element's name (the svg painter draws only those, by
+        // reference or not), and whether its subtree, itself included, holds an element bearing an id, which a <use> or
+        // a url(#…) resolves (edit 117: what an <svg> reaches in a hidden subtree is what an id reaches).
+        static bool svg_named(const element& el);
+        // Telegram (VENDOR.md edit 97): whether `el` or an ancestor is display:none (its subtree makes no render item).
+        static bool under_display_none(const element& el);
+        bool        holds_id_bearer(const element& el) const;
+        // Telegram (VENDOR.md edit 117): what an <svg> can reach in a hidden subtree is what an id reaches. Whether
+        // `el` or an ancestor is drawn by id (drawn_by_id), whether an element below it is (a restyle's inherited style
+        // reaches what a <use> draws of it: its `visibility`, a <text>'s font), and whether an ancestor of `el`, not
+        // `el` itself, is display:none. Each element's answer is kept in `memo` (one per question) for the commit, each
+        // step counted.
+        bool        drawn_by_id_in_chain(const element& el, std::unordered_map<const element*, bool>& memo) const;
+        // Telegram (VENDOR.md edit 121): whether `el` is in the document (its ancestors reach the root): what the
+        // session removed gave its style charges back when it left, and the commit neither restyles it, matches it again
+        // nor takes it as a seed. Each element's answer is kept in `memo`, each step counted.
+        bool        in_document(const element& el, std::unordered_map<const element*, bool>& memo) const;
+        bool        holds_drawn_id(const element& el, std::unordered_map<const element*, bool>& memo) const;
+        bool        hidden_above(const element& el, std::unordered_map<const element*, bool>& memo) const;
+        // Telegram (VENDOR.md edit 95): whether `el`'s subtree holds what splits an inline above it: a non-float block box
+        // or a table part (wrapped in an anonymous table, a block box), below `el` at any depth.
+        bool holds_block_box(const element& el) const;
+        // Telegram (VENDOR.md edit 116): whether `el`, made where split_inlines can reach it, splits an inline: it makes an
+        // item and is a non-float block box, a table part fix_tables_layout wraps, or holds one (holds_block_box).
+        bool splits_an_inline(const element& el) const;
+        // Telegram (VENDOR.md edit 116): whether a split of an inline ancestor reaches `parent`'s children
+        // (under_inline_split), `parent` not itself the block box such a split is made around.
+        bool split_reaches(const element& parent) const;
+        // Telegram (VENDOR.md edits 95, 116): plan_link's plan for a parent whose live item `item` is an inline context
+        // or, with `in_inline`, an inline: its fresh and relinked children made where they go.
+        link_plan plan_inline_link(const std::shared_ptr<element>& parent, const std::shared_ptr<render_item>& item,
+                                   bool in_inline, const std::unordered_set<const element*>& fresh,
+                                   const std::unordered_set<const element*>& relinked) const;
+        // Applies `plan`: the removed and relinked children's render subtrees unlinked, the fresh and relinked ones made and
+        // linked, the list items numbered again (those whose number changed added to `renumbered`, those linked to
+        // `linked`).
         void link_render_children(const std::shared_ptr<element>& parent, const link_plan& plan,
                                   const std::unordered_set<const element*>& fresh,
+                                  const std::unordered_set<const element*>& relinked,
                                   std::vector<std::shared_ptr<element>>& renumbered,
                                   std::vector<std::shared_ptr<element>>& linked);
         void replace_root_render();

@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import WidgetItems
+import AvatarPlaceholderColors
 
 private extension UIColor {
     convenience init(rgb: UInt32) {
@@ -12,16 +13,6 @@ private let UIScreenScale = UIScreen.main.scale
 private func floorToScreenPixels(_ value: CGFloat) -> CGFloat {
     return floor(value * UIScreenScale) / UIScreenScale
 }
-
-private let gradientColors: [NSArray] = [
-    [UIColor(rgb: 0xff516a).cgColor, UIColor(rgb: 0xff885e).cgColor],
-    [UIColor(rgb: 0xffa85c).cgColor, UIColor(rgb: 0xffcd6a).cgColor],
-    [UIColor(rgb: 0x665fff).cgColor, UIColor(rgb: 0x82b1ff).cgColor],
-    [UIColor(rgb: 0x54cb68).cgColor, UIColor(rgb: 0xa0de7e).cgColor],
-    [UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfd).cgColor],
-    [UIColor(rgb: 0x2a9ef1).cgColor, UIColor(rgb: 0x72d5fd).cgColor],
-    [UIColor(rgb: 0xd669ed).cgColor, UIColor(rgb: 0xe0a2f3).cgColor],
-]
 
 enum AvatarClipStyle {
     case round
@@ -60,7 +51,7 @@ private let deviceColorSpace: CGColorSpace = {
     }
 }()
 
-private func avatarViewLettersImage(size: CGSize, peerId: Int64, accountPeerId: Int64, letters: [String]) -> UIImage? {
+private func avatarViewLettersImage(size: CGSize, peer: WidgetDataPeer?, letters: [String]) -> UIImage? {
     UIGraphicsBeginImageContextWithOptions(size, false, 0.0)
     let context = UIGraphicsGetCurrentContext()
     
@@ -68,9 +59,8 @@ private func avatarViewLettersImage(size: CGSize, peerId: Int64, accountPeerId: 
     context?.addEllipse(in: CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height))
     context?.clip()
     
-    let colorIndex = abs(Int(accountPeerId + peerId))
-    
-    let colorsArray = gradientColors[colorIndex % gradientColors.count]
+    // The app's gradient, computed when the widget read the peer (`makeWidgetDataPeer`).
+    let colorsArray = avatarPlaceholderColors(gradientIndex: peer?.placeholderGradientIndex).map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]
     let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray, locations: &locations)!
     
@@ -175,7 +165,7 @@ func avatarImage(accountPeerId: Int64?, peer: WidgetDataPeer?, size: CGSize, sty
     } else if let path = peer?.avatarPath, let image = UIImage(contentsOfFile: path), let roundImage = avatarRoundImage(size: size, source: image, style: style) {
         return roundImage
     } else {
-        return avatarViewLettersImage(size: size, peerId: peer?.id ?? 1, accountPeerId: accountPeerId ?? 1, letters: peer?.letters ?? [" "])!
+        return avatarViewLettersImage(size: size, peer: peer, letters: peer?.letters ?? [" "])!
     }
 }
 
@@ -186,7 +176,7 @@ private final class AvatarView: UIImageView {
         if let path = peer.avatarPath, let image = UIImage(contentsOfFile: path), let roundImage = avatarRoundImage(size: size, source: image, style: style) {
             self.image = roundImage
         } else {
-            self.image = avatarViewLettersImage(size: size, peerId: peer.id, accountPeerId: accountPeerId, letters: peer.letters)
+            self.image = avatarViewLettersImage(size: size, peer: peer, letters: peer.letters)
         }
     }
     

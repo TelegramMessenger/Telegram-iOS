@@ -3,9 +3,11 @@
 // processing algorithm registered as a listener when a handler is activated.
 #pragma once
 
-#include "quickjs.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Support/Allocator.h"
-#include "Sources/Support/Values.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -14,7 +16,7 @@ class EventTarget;
 
 /// One handler of a target. The references are counted; EventHandlerMap::trace reports them.
 struct EventHandlerEntry {
-    HeldAtom type;
+    Atom type;
     /// undefined: null. A JS string when `uncompiled`: the content attribute's body. Otherwise the callback object.
     Held value;
     bool uncompiled = false;
@@ -29,12 +31,13 @@ struct EventHandlerEntry {
 /// An entry is valid until the next findOrAdd, so anything that can run script looks it up again afterwards.
 class EventHandlerMap {
 public:
-    explicit EventHandlerMap(JSRuntime* rt) : m_entries(JSAllocator<EventHandlerEntry>(rt)) {}
-    EventHandlerEntry* find(JSContext* ctx, JSAtom type);
+    explicit EventHandlerMap(MemoryAccount& memory) : m_entries(Allocator<EventHandlerEntry>(memory)) {}
+    EventHandlerEntry* find(Cx* ctx, AtomId type);
     /// Throws std::bad_alloc at the memory limit.
-    EventHandlerEntry& findOrAdd(JSContext* ctx, JSAtom type);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const;
-    void dispose(JSRuntime* rt);
+    EventHandlerEntry& findOrAdd(Cx* ctx, AtomId type);
+    void trace(Tracer& t) const;
+    /// Clears every entry's edges: `owner` is the event target whose map this is.
+    void dispose(PlatformObject& owner);
 
 private:
     Vector<EventHandlerEntry> m_entries;
@@ -44,17 +47,17 @@ private:
 // body) stops the widget.
 /// The IDL attribute's getter ("get the current value of the event handler", compiling a body): a new reference to
 /// the callback object, or null.
-JSValue getEventHandler(JSContext* ctx, EventTarget& target, JSAtom type);
+Value getEventHandler(Cx* ctx, EventTarget& target, AtomId type);
 /// The IDL attribute's setter ([LegacyTreatNonObjectAsNull]: a non-object deactivates).
-void setEventHandler(JSContext* ctx, EventTarget& target, JSAtom type, JSValueConst value);
+void setEventHandler(Cx* ctx, EventTarget& target, AtomId type, const Local& value);
 /// A content attribute's new body: stored uncompiled (with `scopeElement` as its scope, unless `owner` is the window),
 /// then the handler is activated. Runs no script.
-void setEventHandlerBody(JSContext* ctx, EventTarget& owner, JSAtom type, const String& body, Element& scopeElement);
+void setEventHandlerBody(Cx* ctx, EventTarget& owner, AtomId type, const String& body, Element& scopeElement);
 /// HTML "deactivate an event handler": the value becomes null and the listener is removed. Runs no script.
-void clearEventHandler(JSContext* ctx, EventTarget& owner, JSAtom type);
+void clearEventHandler(Cx* ctx, EventTarget& owner, AtomId type);
 /// HTML "determine the target of an event handler": the target whose map holds `type`'s handler. That is the window for
 /// a body (or frameset) element's window-reflecting handlers, and `target` otherwise. nullptr when such an element has
 /// no window: its node document is not the window's, or the runtime has no host state (a DOM-only runtime).
-EventTarget* eventHandlerOwner(JSContext* ctx, EventTarget& target, JSAtom type);
+EventTarget* eventHandlerOwner(Cx* ctx, EventTarget& target, AtomId type);
 
 } // namespace wr

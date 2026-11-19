@@ -60,6 +60,10 @@ public final class ItemListRevealOptionsGestureRecognizer: UIPanGestureRecognize
 
 /// `ItemListRevealOptionsItemView` (ItemListRevealOptionsItemView.swift) is this class's plain-view twin, ported line by
 /// line. Keep the two in step: a change to one's mechanics belongs in the other.
+/// The name a list that does not scroll on a `UIScrollView` gives its scroll pan (chat list v2's CoreList pan), so a row's
+/// horizontal reveal recognizer is waited for by it as by a scroll view's pan.
+public let itemListRevealListScrollPanName = "ItemListUI.listScrollPan"
+
 open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerDelegate {
     private var validLayout: (CGSize, CGFloat, CGFloat)?
     
@@ -478,7 +482,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     open func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         // A scrolling pan must wait for the horizontal recognizer's vertical
         // rejection; otherwise it wins before the 25-point horizontal deadzone.
-        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
+        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && (otherGestureRecognizer.view is UIScrollView || otherGestureRecognizer.name == itemListRevealListScrollPanName)
     }
 
     @objc private func revealTapGesture(_ recognizer: UITapGestureRecognizer) {

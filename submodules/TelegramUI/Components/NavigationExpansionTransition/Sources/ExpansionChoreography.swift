@@ -98,6 +98,9 @@ public struct ExpansionFrame: Equatable {
     public var originContent: CGFloat
     public var flight: CGFloat
     public var flightAlpha: CGFloat
+    /// The photo path's tail (the expanded photo's fade, blur band and reflection), carried by the flying photo: none on
+    /// the circle, all of it on the expanded photo (the prototype's `tail`, ProfileMorph.swift:758); 0 on the circle path.
+    public var photoTail: CGFloat
 }
 
 /// The prototype's scene as a function: one geometry, one path, one clock value → one frame.
@@ -111,6 +114,9 @@ public struct ExpansionChoreography {
     /// A pressed glass's light and the content's wash under it.
     public static let glassLight: CGFloat = 0.1
     public static let originWash: CGFloat = 0.3
+    /// A held header's landing per unit of overshoot (`ExpansionGeometry.holdsHeader`): the regular profile's, whose
+    /// 100 pt avatar grows from the chat's 38 pt photo, so its pill lands as the regular profile's dismiss does.
+    public static let heldHeaderLanding: CGFloat = (100.0 - 38.0) / 38.0
     public static let companionWash: CGFloat = 0.55
 
     public let geometry: ExpansionGeometry
@@ -127,7 +133,8 @@ public struct ExpansionChoreography {
         self.path = path
         self.duration = duration
         var moment: CGFloat?
-        if path == .origin, geometry.companion != nil, geometry.avatar != nil {
+        // A held header (`ExpansionGeometry.holdsHeader`) is never knocked: the island it grows around holds still.
+        if path == .origin, geometry.companion != nil, geometry.avatar != nil, !geometry.holdsHeader {
             let probe = ExpansionChoreography(geometry: geometry, path: path, duration: duration, impactMoment: nil)
             for i in 0 ... 600 {
                 let time = CGFloat(i) / 600.0
@@ -165,8 +172,12 @@ public struct ExpansionChoreography {
         return -7.0 * exp(-7.0 * tau) * sin(26.0 * tau)
     }
 
-    /// The card's and the labels' landing scale per unit of overshoot past 0, the circle's growth ratio.
+    /// The card's and the labels' landing scale per unit of overshoot past 0, the circle's growth ratio (a held header's,
+    /// the regular profile's).
     var landing: CGFloat {
+        if self.geometry.holdsHeader {
+            return ExpansionChoreography.heldHeaderLanding
+        }
         guard let avatar = self.geometry.avatar, self.geometry.companionPhotoDiameter > 0.0 else {
             return 0.0
         }
@@ -278,6 +289,27 @@ public struct ExpansionChoreography {
                     x = ExpansionCurve.mix(label.sourceCenter.x, destinationCenter.x, text) + sway
                     y = anchorY - ExpansionCurve.mix(anchor.sourceCenter.y - label.sourceCenter.y, anchor.destinationCenter.y - label.destinationCenter.y, text)
                 }
+                if g.holdsHeader {
+                    // The two headers' labels stand where they are through the flight, cross-fading at a common width,
+                    // gliding the point or so their layouts differ by on the clock alone; nothing rides them. Where the
+                    // pill is alone (a press at the open's start, the close's landing) they are lifted and landed with it,
+                    // as the regular profile's are.
+                    let held = min(max(sizeT, 0.0), 1.0)
+                    let heldWidth = ExpansionCurve.mix(label.sourceSize.width, destinationSize.width, held)
+                    let (heldSourceAlpha, heldDestinationAlpha) = ExpansionCurve.crossfade(held)
+                    let glide = CGPoint(x: ExpansionCurve.mix(label.sourceCenter.x, destinationCenter.x, held), y: ExpansionCurve.mix(label.sourceCenter.y, destinationCenter.y, held))
+                    var heldCenter = CGPoint(x: pivot.x + (glide.x - pivot.x) * groupScale, y: pivot.y + (glide.y - pivot.y) * groupScale)
+                    heldCenter.y += rise
+                    let heldWash = 1.0 - ExpansionChoreography.originWash * min(max(press.origin, 0.0), 1.0) * (1.0 - fillC)
+                    labelFrames.append(ExpansionLabelFrame(
+                        center: heldCenter,
+                        sourceScale: heldWidth / max(1.0, label.sourceSize.width) * groupScale,
+                        destinationScale: heldWidth / max(1.0, destinationSize.width) * groupScale,
+                        sourceAlpha: heldSourceAlpha * heldWash,
+                        destinationAlpha: heldDestinationAlpha * heldWash
+                    ))
+                    continue
+                }
                 if label == anchor {
                     page = y - destinationCenter.y
                 }
@@ -363,7 +395,8 @@ public struct ExpansionChoreography {
             companionContent: 1.0 - ExpansionCurve.smooth(ExpansionCurve.ramp(fill, 0.0, 0.3)),
             originContent: 1.0 - ExpansionCurve.smooth(ExpansionCurve.ramp(fill, 0.0, 0.3)),
             flight: edge,
-            flightAlpha: clock.phase((0.05, 0.6), (0.1, 0.6))
+            flightAlpha: clock.phase((0.05, 0.6), (0.1, 0.6)),
+            photoTail: growsIntoPhoto ? ExpansionCurve.smooth(ExpansionCurve.ramp(expandC, 0.05, 0.55)) : 0.0
         )
     }
 }

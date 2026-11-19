@@ -15,9 +15,10 @@ import JoinLinkPreviewUI
 import PresentationDataUtils
 import UrlWhitelist
 import UndoUI
+import ContextUI
 import BrowserUI
 
-func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem) {
+func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem, sourceView: UIView?, sourceRect: CGRect?) {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     
     let presentImpl: (ViewController, Any?) -> Void = { controllerToPresent, _ in
@@ -42,8 +43,10 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                     )
                     navigateDisposable.set((peerSignal |> take(1) |> deliverOnMainQueue).start(next: { peer in
                         if let controller = controller, let peer = peer {
-                            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                (controller.navigationController as? NavigationController)?.pushViewController(infoController)
+                            Task { @MainActor [weak controller] in
+                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { [weak controller] infoController in
+                                    (controller?.navigationController as? NavigationController)?.pushViewController(infoController)
+                                })
                             }
                         }
                     }))
@@ -190,89 +193,123 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                     }
             }
         case .longTap:
+            let presentMenu: ([ContextMenuItem]) -> Void = { items in
+                let referenceView: UIView = sourceView ?? controller.view
+                let referenceRect: CGRect
+                if let sourceView, let sourceRect {
+                    referenceRect = sourceRect.intersects(sourceView.bounds) ? sourceRect : sourceView.bounds
+                } else if let sourceView {
+                    referenceRect = sourceView.bounds
+                } else {
+                    referenceRect = CGRect(origin: CGPoint(x: controller.view.bounds.midX, y: controller.view.bounds.midY), size: CGSize())
+                }
+                let contextController = makeContextController(
+                    presentationData: presentationData,
+                    source: .reference(TextLinkContextReferenceContentSource(sourceView: referenceView, sourceRect: referenceRect)),
+                    items: .single(ContextController.Items(content: .list(items))),
+                    gesture: nil
+                )
+                controller.presentInGlobalOverlay(contextController)
+            }
             switch itemLink {
                 case let .url(url, _):
                     let canOpenIn = availableOpenInOptions(context: context, item: .url(url: url)).count > 1
                     let openText = canOpenIn ? presentationData.strings.Conversation_FileOpenIn : presentationData.strings.Conversation_LinkDialogOpen
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
                     let (displayUrl, _) = parseUrl(url: url, wasConcealed: false)
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                        ActionSheetTextItem(title: displayUrlRevealingLoginPart(url) ?? displayUrl),
-                        ActionSheetButtonItem(title: openText, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            openLinkImpl(url)
-                        }),
-                        ActionSheetButtonItem(title: presentationData.strings.ShareMenu_CopyShareLink, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            UIPasteboard.general.string = url
-                            
-                            let content: UndoOverlayContent
-                            if url.hasPrefix("tel:") {
-                                content = .copy(text: presentationData.strings.Conversation_PhoneCopied)
-                            } else if url.hasPrefix("mailto:") {
-                                content = .copy(text: presentationData.strings.Conversation_EmailCopied)
-                            } else {
-                                content = .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied)
-                            }
-                            
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            controller.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                        }),
-                        ActionSheetButtonItem(title: presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            if let link = URL(string: url) {
-                                let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-                            }
-                        })
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    controller.present(actionSheet, in: .window(.root))
+                    var items: [ContextMenuItem] = []
+                    items.append(.action(ContextMenuActionItem(text: displayUrlRevealingLoginPart(url) ?? displayUrl, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)))
+                    items.append(.separator)
+                    items.append(.action(ContextMenuActionItem(text: openText, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Browser"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        openLinkImpl(url)
+                    })))
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.ShareMenu_CopyShareLink, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        UIPasteboard.general.string = url
+                        
+                        let content: UndoOverlayContent
+                        if url.hasPrefix("tel:") {
+                            content = .copy(text: presentationData.strings.Conversation_PhoneCopied)
+                        } else if url.hasPrefix("mailto:") {
+                            content = .copy(text: presentationData.strings.Conversation_EmailCopied)
+                        } else {
+                            content = .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied)
+                        }
+                        
+                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                        controller.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                    })))
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddToReadingList, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        if let link = URL(string: url) {
+                            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
+                        }
+                    })))
+                    presentMenu(items)
                 case let .mention(mention):
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                        ActionSheetTextItem(title: mention),
-                        ActionSheetButtonItem(title: presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            openPeerMentionImpl(mention)
-                        }),
-                        ActionSheetButtonItem(title: presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            UIPasteboard.general.string = mention
-                            
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            controller.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_UsernameCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                        })
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    controller.present(actionSheet, in: .window(.root))
+                    var items: [ContextMenuItem] = []
+                    items.append(.action(ContextMenuActionItem(text: mention, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)))
+                    items.append(.separator)
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        openPeerMentionImpl(mention)
+                    })))
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        UIPasteboard.general.string = mention
+                        
+                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                        controller.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_UsernameCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                    })))
+                    presentMenu(items)
                 case let .hashtag(_, hashtag):
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                        ActionSheetTextItem(title: hashtag),
-                        ActionSheetButtonItem(title: presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            let searchController = HashtagSearchController(context: context, peer: nil, query: hashtag)
-                            (controller.navigationController as? NavigationController)?.pushViewController(searchController)
-                        }),
-                        ActionSheetButtonItem(title: presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            UIPasteboard.general.string = hashtag
-                            
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            controller.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_HashtagCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                        })
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    controller.present(actionSheet, in: .window(.root))
+                    var items: [ContextMenuItem] = []
+                    items.append(.action(ContextMenuActionItem(text: hashtag, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)))
+                    items.append(.separator)
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Search"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        let searchController = HashtagSearchController(context: context, peer: nil, query: hashtag)
+                        (controller.navigationController as? NavigationController)?.pushViewController(searchController)
+                    })))
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.default)
+                        UIPasteboard.general.string = hashtag
+                        
+                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                        controller.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_HashtagCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                    })))
+                    presentMenu(items)
             }
+    }
+}
+
+private final class TextLinkContextReferenceContentSource: ContextReferenceContentSource {
+    private let sourceView: UIView
+    private let sourceRect: CGRect
+
+    init(sourceView: UIView, sourceRect: CGRect) {
+        self.sourceView = sourceView
+        self.sourceRect = sourceRect
+    }
+
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        // The reference rect is the view's bounds inset by these insets: they narrow it down to the link.
+        let bounds = self.sourceView.bounds
+        let insets = UIEdgeInsets(top: self.sourceRect.minY - bounds.minY, left: self.sourceRect.minX - bounds.minX, bottom: bounds.maxY - self.sourceRect.maxY, right: bounds.maxX - self.sourceRect.maxX)
+        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds, insets: insets)
     }
 }

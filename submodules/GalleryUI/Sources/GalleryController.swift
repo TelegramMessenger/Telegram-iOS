@@ -17,6 +17,8 @@ import ScreenCaptureDetection
 import UndoUI
 import TranslateUI
 import UrlWhitelist
+import ContextUI
+import AppBundle
 
 private func tagsForMessage(_ message: Message) -> MessageTags? {
     //TODO:rewrite to take all media (effectiveMedia returns all rich-text media; we stop at the first)
@@ -769,6 +771,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
     private let centralItemRightBarButtonItems = Promise<[UIBarButtonItem]?>(nil)
     private let centralItemNavigationStyle = Promise<GalleryItemNodeNavigationStyle>()
     private let centralItemFooterContentNode = Promise<(GalleryFooterContentNode?, GalleryOverlayContentNode?)>()
+    private weak var currentFooterContentNode: GalleryFooterContentNode?
     private let centralItemAttributesDisposable = DisposableSet();
     
     private let _hiddenMedia = Promise<(MessageId, Media)?>(nil)
@@ -1058,7 +1061,9 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                         
                                         if isFirstTime {
                                             isFirstTime = false
-                                            if item is UniversalVideoGalleryItem {
+                                            // A video opens with its controls hidden, except under VoiceOver (see
+                                            // `GalleryControllerNode.setControlsHidden`).
+                                            if item is UniversalVideoGalleryItem && !isVoiceOverRunningForLayout {
                                             } else {
                                                 strongSelf.galleryNode.areControlsHidden = false
                                             }
@@ -1131,6 +1136,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
         }))
         
         self.centralItemAttributesDisposable.add(self.centralItemFooterContentNode.get().start(next: { [weak self] footerContentNode, overlayContentNode in
+            self?.currentFooterContentNode = footerContentNode
             self?.galleryNode.updatePresentationState({
                 $0.withUpdatedFooterContentNode(footerContentNode).withUpdatedOverlayContentNode(overlayContentNode)
             }, transition: .animated(duration: 0.4, curve: .spring))
@@ -1225,12 +1231,11 @@ public class GalleryController: ViewController, StandalonePresentableController,
                         } else if canOpenIn {
                             openText = presentationData.strings.Conversation_FileOpenIn
                         }
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        
-                        var items: [ActionSheetItem] = []
-                        items.append(ActionSheetTextItem(title: displayUrlRevealingLoginPart(url) ?? cleanUrl))
-                        items.append(ActionSheetButtonItem(title: openText, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                        var items: [ContextMenuItem] = galleryActionOptionsHeaderItems(text: displayUrlRevealingLoginPart(url) ?? cleanUrl)
+                        items.append(.action(ContextMenuActionItem(text: openText, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: isPhoneNumber ? "Chat/Context Menu/Call" : "Chat/Context Menu/Browser"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
                             if let strongSelf = self {
                                 if canOpenIn {
                                     strongSelf.actionInteraction?.openUrlIn(url)
@@ -1239,18 +1244,22 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                     strongSelf.actionInteraction?.openUrl(url, false, forceExternal)
                                 }
                             }
-                        }))
+                        })))
                         if let phoneNumber = phoneNumber {
-                            items.append(ActionSheetButtonItem(title: presentationData.strings.Conversation_AddContact, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddContact, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor)
+                            }, action: { _, f in
+                                f(.default)
                                 if let strongSelf = self {
                                     strongSelf.dismiss(forceAway: false)
                                     strongSelf.actionInteraction?.addContact(phoneNumber)
                                 }
-                            }))
+                            })))
                         }
-                        items.append(ActionSheetButtonItem(title: canAddToReadingList ? presentationData.strings.ShareMenu_CopyShareLink : presentationData.strings.Conversation_ContextMenuCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                            actionSheet?.dismissAnimated()
+                        items.append(.action(ContextMenuActionItem(text: canAddToReadingList ? presentationData.strings.ShareMenu_CopyShareLink : presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
                             UIPasteboard.general.string = cleanUrl
                             
                             let content: UndoOverlayContent
@@ -1264,29 +1273,27 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                 content = .copy(text: presentationData.strings.Conversation_TextCopied)
                             }
                             self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                        }))
+                        })))
                         if canAddToReadingList {
-                            items.append(ActionSheetButtonItem(title: presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddToReadingList, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+                            }, action: { _, f in
+                                f(.default)
                                 if let link = URL(string: url) {
                                     let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
                                 }
-                            }))
+                            })))
                         }
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case let .peerMention(peerId, mention):
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        var items: [ActionSheetItem] = []
+                        var items: [ContextMenuItem] = []
                         if !mention.isEmpty {
-                            items.append(ActionSheetTextItem(title: mention))
+                            items.append(contentsOf: galleryActionOptionsHeaderItems(text: mention))
                         }
-                        items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
                             if let strongSelf = self {
                                 strongSelf.dismiss(forceAway: false)
                                 
@@ -1297,88 +1304,73 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                     }
                                 })
                             }
-                        }))
+                        })))
                         if !mention.isEmpty {
-                            items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                                actionSheet?.dismissAnimated()
+                            items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                            }, action: { _, f in
+                                f(.default)
                                 UIPasteboard.general.string = mention
                                 
                                 let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_UsernameCopied)
                                 self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                            }))
+                            })))
                         }
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case let .textMention(mention):
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: mention),
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                if let strongSelf = self {
-                                    strongSelf.dismiss(forceAway: false)
-                                    strongSelf.actionInteraction?.openPeerMention(mention)
-                                }
-                            }),
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                                actionSheet?.dismissAnimated()
-                                UIPasteboard.general.string = mention
-                                
-                                let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
-                                self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                            })
-                        ]), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                        var items: [ContextMenuItem] = galleryActionOptionsHeaderItems(text: mention)
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            if let strongSelf = self {
+                                strongSelf.dismiss(forceAway: false)
+                                strongSelf.actionInteraction?.openPeerMention(mention)
+                            }
+                        })))
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            UIPasteboard.general.string = mention
+                            
+                            let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
+                            self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                        })))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case let .botCommand(command):
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        var items: [ActionSheetItem] = []
-                        items.append(ActionSheetTextItem(title: command))
-                        items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                            actionSheet?.dismissAnimated()
+                        var items: [ContextMenuItem] = galleryActionOptionsHeaderItems(text: command)
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
                             UIPasteboard.general.string = command
                             
                             let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
                             self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                        }))
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                        })))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case let .hashtag(peerName, hashtag):
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: hashtag),
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                if let strongSelf = self {
-                                    strongSelf.dismiss(forceAway: false)
-                                    strongSelf.actionInteraction?.openHashtag(peerName, hashtag)
-                                }
-                            }),
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                                actionSheet?.dismissAnimated()
-                                UIPasteboard.general.string = hashtag
-                                
-                                let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_HashtagCopied)
-                                self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                            })
-                        ]), ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                })
-                            ])
-                        ])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                        var items: [ContextMenuItem] = galleryActionOptionsHeaderItems(text: hashtag)
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Search"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            if let strongSelf = self {
+                                strongSelf.dismiss(forceAway: false)
+                                strongSelf.actionInteraction?.openHashtag(peerName, hashtag)
+                            }
+                        })))
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            UIPasteboard.general.string = hashtag
+                            
+                            let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_HashtagCopied)
+                            self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                        })))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case let .timecode(timecode, text):
                         let isCopyLink: Bool
                         if message.id.namespace == Namespaces.Message.Cloud, let _ = message.peers[message.id.peerId] as? TelegramChannel, !(message.media.first is TelegramMediaAction) {
@@ -1387,64 +1379,60 @@ public class GalleryController: ViewController, StandalonePresentableController,
                             isCopyLink = false
                         }
                         
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: text),
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                if let strongSelf = self {
-                                    strongSelf.dismiss(forceAway: false)
-                                    strongSelf.galleryNode.pager.centralItemNode()?.processAction(.timecode(timecode))
+                        var items: [ContextMenuItem] = galleryActionOptionsHeaderItems(text: text)
+                        items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_LinkDialogOpen, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Play"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            if let strongSelf = self {
+                                strongSelf.dismiss(forceAway: false)
+                                strongSelf.galleryNode.pager.centralItemNode()?.processAction(.timecode(timecode))
+                            }
+                        })))
+                        items.append(.action(ContextMenuActionItem(text: isCopyLink ? strongSelf.presentationData.strings.Conversation_ContextMenuCopyLink : strongSelf.presentationData.strings.Conversation_LinkDialogCopy, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: isCopyLink ? "Chat/Context Menu/Link" : "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                        }, action: { _, f in
+                            f(.default)
+                            if isCopyLink, let channel = message.peers[message.id.peerId] as? TelegramChannel {
+                                let _ = (context.engine.messages.exportMessageLink(peerId: message.id.peerId, messageId: message.id, isThread: false)
+                                |> map { result -> String? in
+                                    return result
                                 }
-                            }),
-                            ActionSheetButtonItem(title: isCopyLink ? strongSelf.presentationData.strings.Conversation_ContextMenuCopyLink : strongSelf.presentationData.strings.Conversation_LinkDialogCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                                actionSheet?.dismissAnimated()
-                                if isCopyLink, let channel = message.peers[message.id.peerId] as? TelegramChannel {
-                                    let _ = (context.engine.messages.exportMessageLink(peerId: message.id.peerId, messageId: message.id, isThread: false)
-                                    |> map { result -> String? in
-                                        return result
-                                    }
-                                    |> deliverOnMainQueue).start(next: { link in
-                                        if let link = link {
-                                            UIPasteboard.general.string = link + "?t=\(Int32(timecode))"
-                                            
-                                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                            
-                                            var warnAboutPrivate = false
-                                            if channel.addressName == nil {
-                                                warnAboutPrivate = true
-                                            }
-                                            
-                                            Queue.mainQueue().after(0.2, {
-                                                let content: UndoOverlayContent
-                                                if warnAboutPrivate {
-                                                    content = .linkCopied(title: nil, text: presentationData.strings.Conversation_PrivateMessageLinkCopiedLong)
-                                                } else {
-                                                    content = .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied)
-                                                }
-                                                self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                                            })
-                                        } else {
-                                            UIPasteboard.general.string = text
-                                            
-                                            let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
-                                            self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                                |> deliverOnMainQueue).start(next: { link in
+                                    if let link = link {
+                                        UIPasteboard.general.string = link + "?t=\(Int32(timecode))"
+                                        
+                                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                                        
+                                        var warnAboutPrivate = false
+                                        if channel.addressName == nil {
+                                            warnAboutPrivate = true
                                         }
-                                    })
-                                } else {
-                                    UIPasteboard.general.string = text
-                                
-                                    let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
-                                    self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                                }
-                            })
-                        ]), ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
+                                        
+                                        Queue.mainQueue().after(0.2, {
+                                            let content: UndoOverlayContent
+                                            if warnAboutPrivate {
+                                                content = .linkCopied(title: nil, text: presentationData.strings.Conversation_PrivateMessageLinkCopiedLong)
+                                            } else {
+                                                content = .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied)
+                                            }
+                                            self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                                        })
+                                    } else {
+                                        UIPasteboard.general.string = text
+                                        
+                                        let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
+                                        self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                                    }
                                 })
-                            ])
-                        ])
-                        strongSelf.present(actionSheet, in: .window(.root))
+                            } else {
+                                UIPasteboard.general.string = text
+                            
+                                let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
+                                self?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                            }
+                        })))
+                        strongSelf.presentActionOptionsContextMenu(items: items, presentationData: presentationData)
                     case .ad:
                         break
                 }
@@ -1468,6 +1456,21 @@ public class GalleryController: ViewController, StandalonePresentableController,
         default:
             break
         }
+    }
+    
+    /// A caption entity's long-press menu, anchored at the entity the caption footer recorded (else at the footer).
+    private func presentActionOptionsContextMenu(items: [ContextMenuItem], presentationData: PresentationData) {
+        var location: CGPoint?
+        if let footerContentNode = self.currentFooterContentNode as? ChatItemGalleryFooterContentNode, let pendingLocation = footerContentNode.pendingActionOptionsLocation {
+            footerContentNode.pendingActionOptionsLocation = nil
+            location = pendingLocation
+        }
+        if location == nil, self.isNodeLoaded {
+            let sourceView: UIView = self.currentFooterContentNode?.view ?? self.view
+            location = sourceView.convert(CGPoint(x: sourceView.bounds.midX, y: sourceView.bounds.midY), to: nil)
+        }
+        let contextController = makeContextController(presentationData: presentationData, source: .location(GalleryActionOptionsLocationContentSource(location: location ?? CGPoint())), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+        self.presentInGlobalOverlay(contextController)
     }
     
     required init(coder aDecoder: NSCoder) {
@@ -2028,6 +2031,15 @@ public class GalleryController: ViewController, StandalonePresentableController,
     
     public var keyShortcuts: [KeyShortcut] {
         var keyShortcuts: [KeyShortcut] = []
+        // Escape closes the viewer, the screen on top, never the chat under it.
+        keyShortcuts.append(
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        )
         keyShortcuts.append(
             KeyShortcut(
                 title: "",
@@ -2114,4 +2126,24 @@ public class GalleryController: ViewController, StandalonePresentableController,
         }
         self.dismiss(forceAway: true)
     }
+}
+
+private final class GalleryActionOptionsLocationContentSource: ContextLocationContentSource {
+    private let location: CGPoint
+    
+    init(location: CGPoint) {
+        self.location = location
+    }
+    
+    func transitionInfo() -> ContextControllerLocationViewInfo? {
+        return ContextControllerLocationViewInfo(location: self.location, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+/// The long-pressed entity's text as a non-interactive header, as the old sheet's text item showed it.
+private func galleryActionOptionsHeaderItems(text: String) -> [ContextMenuItem] {
+    return [
+        .action(ContextMenuActionItem(text: text, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)),
+        .separator
+    ]
 }

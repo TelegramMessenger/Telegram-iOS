@@ -125,4 +125,36 @@ final class ReplyThreadOpenPlanTests: XCTestCase {
     func testNotSentAlwaysRefills() {
         XCTAssertEqual(replyThreadReconcile(serverHasComments: true, serverAnchor: .around(800), fill: .notSent), .refill(.around(800)))
     }
+
+    // MARK: - The core path's plan (I-4)
+
+    /// A post whose thread is known locally: the machine's fill of that thread goes beside getDiscussionMessage.
+    func testCoreKnownThreadIsParallelOnThatThread() {
+        XCTAssertEqual(replyThreadCorePlan(.parallel(self.target, .around(800)), commentsPeerId: self.group, knownThreadId: 77), .parallel(.groupThread(peerId: self.group, threadId: 77), .around(800)))
+    }
+
+    /// A cold open: the machine needs the thread's id, which only the answer gives.
+    func testCoreUnknownThreadIsSequential() {
+        XCTAssertEqual(replyThreadCorePlan(.parallel(self.target, .around(800)), commentsPeerId: self.group, knownThreadId: nil), .sequential)
+        XCTAssertEqual(replyThreadCorePlan(.parallel(self.target, .around(800)), commentsPeerId: nil, knownThreadId: 77), .sequential)
+    }
+
+    func testCoreOtherPlansAreSequential() {
+        XCTAssertEqual(replyThreadCorePlan(.discussionOnly, commentsPeerId: self.group, knownThreadId: 77), .sequential)
+        XCTAssertEqual(replyThreadCorePlan(.sequential, commentsPeerId: self.group, knownThreadId: 77), .sequential)
+    }
+
+    /// The fill of a thread known locally counts only when getDiscussionMessage names that thread: a stale one (the
+    /// channel changed its discussion group) refills the server's.
+    func testCoreKnownThreadMatchesOnlyTheServersThread() {
+        let plan = replyThreadCorePlan(.parallel(self.target, .around(800)), commentsPeerId: self.group, knownThreadId: 77)
+        guard case let .parallel(target, _) = plan else {
+            XCTFail("not parallel: \(plan)")
+            return
+        }
+        XCTAssertTrue(replyThreadFillMatchesServerThread(target: target, actualPeerId: nil, actualThreadId: nil, serverPeerId: self.group, serverThreadId: 77))
+        XCTAssertFalse(replyThreadFillMatchesServerThread(target: target, actualPeerId: nil, actualThreadId: nil, serverPeerId: self.group, serverThreadId: 78))
+        let other = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(3))
+        XCTAssertFalse(replyThreadFillMatchesServerThread(target: target, actualPeerId: other, actualThreadId: 77, serverPeerId: other, serverThreadId: 77))
+    }
 }

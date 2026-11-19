@@ -3,33 +3,6 @@ import QuartzCore
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The drags of a press its widget takes for itself (SDK v1 §5.5): with `horizontal` the chat's horizontal gestures
-/// (swipe-to-reply, the back swipe) stay off the touch. A vertical drag is never the widget's, whatever it declares:
-/// the chat always scrolls (the user, 2026-10-23: "widgets should not be able to prevent vertical scrolling, ever").
-struct MessageWidgetGestureClaim: OptionSet {
-    let rawValue: Int
-
-    static let horizontal = MessageWidgetGestureClaim(rawValue: 1 << 0)
-}
-
-/// What a press answered when it went down (SDK v1 §5.5): the drags it claims for the widget, whether it landed on
-/// something the widget handles, and whether its hold is the widget's (`touch-action: none`: the widget gets
-/// `contextmenu`, the bubble opens no menu), else the bubble's (a hold opens the message's menu).
-struct MessageWidgetPress: Equatable {
-    var claim: MessageWidgetGestureClaim
-    var takesTaps: Bool
-    var hold: Bool = false
-
-    /// No live widget answered (none booted, or it stopped: a stopped widget is a picture): the bubble's.
-    static let none = MessageWidgetPress(claim: [], takesTaps: false)
-    /// The widget did not answer within the wait (a busy game): its taps and its hold are taken for it (no menu, the
-    /// chat's lock and step-back), its drags are the chat's.
-    static let unanswered = MessageWidgetPress(claim: [], takesTaps: true, hold: true)
-    /// An iPad pointer's press, as the policy's mouse answers it whatever its touch-action: its holds and sideways drags
-    /// are the widget's (`MessageWidgetCore.touch`).
-    static let pointer = MessageWidgetPress(claim: .horizontal, takesTaps: true, hold: true)
-}
-
 /// What presses a widget's pointer, as the gesture policy tells them apart: a finger or a pencil is a touch; an iPad's
 /// trackpad or mouse (a `UITouch` of type `.indirectPointer`) is a mouse, with its button (0 primary, 2 secondary).
 struct MessageWidgetPointerKind: Equatable {
@@ -73,6 +46,11 @@ public final class MessageWidgetView: UIView {
     public private(set) var bottomCornerColors: (left: CGColor?, right: CGColor?) = (nil, nil)
     /// Called on main when `bottomCornerColors` changes.
     public var onBottomCornerColorsChange: ((_ left: CGColor?, _ right: CGColor?) -> Void)?
+    /// The document's canvas colour as the view last drew it (`WidgetFrame.canvasColor`): a host showing the canvas past
+    /// the view (a bot's profile page bouncing at either end) takes it from here.
+    public private(set) var canvasColor: CGColor?
+    /// Called on main when `canvasColor` changes.
+    public var onCanvasColorChange: ((CGColor?) -> Void)?
 
     init(instance: MessageWidgetInstance) {
         self.instance = instance
@@ -122,6 +100,14 @@ public final class MessageWidgetView: UIView {
     /// the answer starts the press: the recognizer adopts it when the touch reaches it.
     public func claimsHorizontalDrag(at point: CGPoint) -> Bool {
         return self.touchRecognizer?.beginPressEarly(at: point).claim.contains(.horizontal) ?? false
+    }
+
+    /// Whether the touch under way at `point` is a drag its press claims sideways that the widget is still to take, for
+    /// the chat list's scroll pan, which asks as it is about to begin (`takesHorizontalDragTest`): a fast swipe or a
+    /// stall can deliver the first move past both the pan's threshold and the widget's 4 pt at once, and the pan would
+    /// begin first. Unlike `claimsHorizontalDrag(at:)` it starts nothing.
+    public func takesHorizontalDrag(at point: CGPoint) -> Bool {
+        return self.touchRecognizer?.takesHorizontalDrag(near: point) ?? false
     }
 
     /// Whether the press at `point` claims its hold for the widget (`MessageWidgetPress.hold`, touch-action: none), for
@@ -281,6 +267,10 @@ public final class MessageWidgetView: UIView {
         if corners.0 != self.bottomCornerColors.left || corners.1 != self.bottomCornerColors.right {
             self.bottomCornerColors = (corners.0, corners.1)
             self.onBottomCornerColorsChange?(corners.0, corners.1)
+        }
+        if frame.canvasColor != self.canvasColor {
+            self.canvasColor = frame.canvasColor
+            self.onCanvasColorChange?(frame.canvasColor)
         }
     }
 
@@ -597,6 +587,19 @@ final class MessageWidgetTouchRecognizer: UIGestureRecognizer {
     /// question at a touch's down can come before anything else heard of the touch.
     func pressAnswerOrBegin(at point: CGPoint) -> MessageWidgetPress {
         return self.pressAnswer(near: point) ?? self.beginPressEarly(at: point)
+    }
+
+    /// Whether the finger nearest `point` presses a drag its press claims sideways that is still the widget's to take: its
+    /// direction not decided yet, or a finger went sideways and the pans are kept out (`preventsPans`). For a pan above
+    /// asking as it is about to begin, which a move delivered past both its threshold and `claimDistance` lets it do before
+    /// this recognizer has seen the move. Starts nothing, and a finger decided vertical answers false: that drag is the
+    /// chat's.
+    func takesHorizontalDrag(near point: CGPoint) -> Bool {
+        let distance = { (location: CGPoint) in hypot(location.x - point.x, location.y - point.y) }
+        guard let finger = self.tracked.min(by: { distance($0.lastLocation) < distance($1.lastLocation) }), finger.press.claim.contains(.horizontal) else {
+            return false
+        }
+        return !finger.directionDecided || self.preventsPans
     }
 
     /// Two answers to one touch come in different views' coordinates, converted back to this one: equal up to rounding.

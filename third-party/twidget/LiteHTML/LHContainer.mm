@@ -3171,8 +3171,11 @@ void LHContainer::for_each_tile(const lh::background_layer& layer, CGSize tile,
         startY -= std::ceil((startY - CGRectGetMinY(clip)) / tile.height) * tile.height;
         endY = CGRectGetMaxY(clip);
     }
+    // At most 10,000 tiles, and (edit 206) at most 10,000 rows: a row that draws nothing (an empty clip across, or an x so
+    // large that adding the width does not move it) never counted a tile, and a clip 3e38 tall went on forever.
     int guard = 0;
-    for(CGFloat y = startY; y < endY && guard < 10000; y += tile.height)
+    int rows  = 0;
+    for(CGFloat y = startY; y < endY && guard < 10000 && rows < 10000; y += tile.height, ++rows)
         for(CGFloat x = startX; x < endX && guard < 10000; x += tile.width, ++guard)
             fn(CGRectMake(x, y, tile.width, tile.height));
 }
@@ -3971,6 +3974,15 @@ void LHContainer::draw_borders(lh::uint_ptr hdc, const lh::borders& borders, con
     CGPathRelease(ring);
 }
 
+// Edit 208: the device-pixel rect of `r` the context can still draw, so a raster covers only what this tile shows (the
+// layers a raster's groups open are bitmaps of its size, which older systems allocate at once). Null when none is.
+static CGRect VisibleIntegralDeviceRect(CGContextRef ctx, CGRect r)
+{
+    CGRect device = CGRectIntegral(CGContextConvertRectToDeviceSpace(ctx, r));
+    CGRect clip   = CGRectIntegral(CGContextConvertRectToDeviceSpace(ctx, CGContextGetClipBoundingBox(ctx)));
+    return CGRectIntersection(device, clip);
+}
+
 bool LHContainer::draw_cached(lh::uint_ptr hdc, const lh::position& box, uint64_t key, const std::function<void(lh::uint_ptr)>& paint)
 {
     if(lh::g_paint_trace)
@@ -3995,7 +4007,9 @@ bool LHContainer::draw_cached(lh::uint_ptr hdc, const lh::position& box, uint64_
     auto ctx = reinterpret_cast<CGContextRef>(hdc);
     if(!ctx)
         return false;
-    CGRect device   = CGRectIntegral(CGContextConvertRectToDeviceSpace(ctx, r));
+    CGRect device = VisibleIntegralDeviceRect(ctx, r);
+    if(CGRectIsNull(device) || CGRectIsEmpty(device))
+        return true;
     CGRect integral = CGContextConvertRectToUserSpace(ctx, device);
     std::string cacheKey = "svg:";
     AppendInteger(cacheKey, static_cast<uintptr_t>(key));
@@ -4025,7 +4039,10 @@ void LHContainer::draw_isolated(lh::uint_ptr hdc, const lh::position& box, const
         paint(hdc);
         return;
     }
-    CGRect integral = CGContextConvertRectToUserSpace(ctx, CGRectIntegral(CGContextConvertRectToDeviceSpace(ctx, R(box))));
+    CGRect visible = VisibleIntegralDeviceRect(ctx, R(box));
+    if(CGRectIsNull(visible) || CGRectIsEmpty(visible))
+        return;
+    CGRect integral = CGContextConvertRectToUserSpace(ctx, visible);
     if(DrawRasterized(ctx, integral, std::string(), [&](CGContextRef c) { paint(reinterpret_cast<lh::uint_ptr>(c)); }, false))
         return;
     CGContextSaveGState(ctx);
@@ -4492,11 +4509,27 @@ void LHContainer::begin_group(lh::uint_ptr hdc, const lh::paint_group& group)
         CGContextConcatCTM(ctx, own);
         if(group.opacity < 1 && !g.hidden && m_hidden_depth == 0)
         {
-            CGContextSetAlpha(ctx, group.opacity);
-            const CGFloat margin    = group.exact_bounds && s_exact_group_bounds.load(std::memory_order_relaxed) ? 2 : 64;
-            CGRect        layerRect = CGRectIntersection(CGRectInset(R(group.bounds), -margin, -margin), CGContextGetClipBoundingBox(ctx));
-            CGContextBeginTransparencyLayerWithRect(ctx, CGRectIsNull(layerRect) ? CGRectZero : layerRect, nullptr);
-            g.layer = true;
+            if(m_raster_layers >= kMaxRasterTransparencyLayers)
+            {
+                // Edit 208: past the cap a group gets no layer of its own (each is a bitmap of its clip, which older
+                // systems allocate at once: 240 nested <g opacity> in an SVG took 119 MB to paint one tile on iOS 18.6):
+                // it paints at full opacity, or not at all at 0, as the host's LayerTreePainter does past its own cap.
+                if(group.opacity <= 0)
+                {
+                    g.hidden = true;
+                    m_hidden_depth++;
+                    CGContextClipToRect(ctx, CGRectZero);
+                }
+            }
+            else
+            {
+                CGContextSetAlpha(ctx, group.opacity);
+                const CGFloat margin    = group.exact_bounds && s_exact_group_bounds.load(std::memory_order_relaxed) ? 2 : 64;
+                CGRect        layerRect = CGRectIntersection(CGRectInset(R(group.bounds), -margin, -margin), CGContextGetClipBoundingBox(ctx));
+                CGContextBeginTransparencyLayerWithRect(ctx, CGRectIsNull(layerRect) ? CGRectZero : layerRect, nullptr);
+                g.layer = true;
+                m_raster_layers++;
+            }
         }
     }
     m_groups.push_back(g);
@@ -4518,7 +4551,10 @@ void LHContainer::end_group(lh::uint_ptr hdc)
     {
         auto ctx = reinterpret_cast<CGContextRef>(hdc);
         if(g.layer)
+        {
             CGContextEndTransparencyLayer(ctx);
+            m_raster_layers--;
+        }
         CGContextRestoreGState(ctx);
     }
     if(g.hidden)
@@ -5075,6 +5111,17 @@ void LHHostContainer::drawListMarkerImage(CGContextRef ctx, const lh::list_marke
     c.apply_clips(ctx, r);
     DrawCGImage(ctx, image, r);
     CGContextRestoreGState(ctx);
+}
+
+// Telegram (VENDOR.md edit 207).
+void LHHostContainer::purgeSharedCaches()
+{
+    LHContainer::purge_caches();
+}
+
+size_t LHHostContainer::sharedCachedFontCount()
+{
+    return LHContainer::cached_font_count();
 }
 
 void LHHostContainer::setBackdropSource(std::function<CGImageRef(const void*, CGRect, CGFloat, CGFloat, bool)> source)

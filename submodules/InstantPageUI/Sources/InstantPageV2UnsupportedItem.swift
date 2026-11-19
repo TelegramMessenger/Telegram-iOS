@@ -6,6 +6,7 @@ import UnsupportedContentPill
 /// A laid-out "this build cannot render this content" card, standing in for one or more
 /// `InstantPageBlock.unsupported` blocks.
 public struct InstantPageV2UnsupportedItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let layout: UnsupportedContentPillLayout
     /// Carried on the item because the view is built later, from the item alone — the layout pass

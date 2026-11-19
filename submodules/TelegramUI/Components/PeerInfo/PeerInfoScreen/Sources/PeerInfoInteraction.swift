@@ -6,12 +6,12 @@ import TelegramCore
 import SwiftSignalKit
 import AccountContext
 import StatisticsUI
+import PeerInfoData
 
 final class PeerInfoInteraction {
     let openChat: (EnginePeer.Id?) -> Void
     let openUsername: (String, Bool, Promise<Bool>?) -> Void
     let openPhone: (String, ASDisplayNode, ContextGesture?, Promise<Bool>?) -> Void
-    let editingOpenNotificationSettings: () -> Void
     let editingOpenSoundSettings: () -> Void
     let editingToggleShowMessageText: (Bool) -> Void
     let requestDeleteContact: () -> Void
@@ -49,7 +49,7 @@ final class PeerInfoInteraction {
     let openPeerInfo: (EnginePeer, Bool) -> Void
     let performMemberAction: (PeerInfoMember, PeerInfoMemberAction) -> Void
     let openPeerInfoContextMenu: (PeerInfoContextSubject, ASDisplayNode, CGRect?) -> Void
-    let performBioLinkAction: (TextLinkItemActionType, TextLinkItem) -> Void
+    let performBioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode?, CGRect?) -> Void
     let requestLayout: (Bool) -> Void
     let openEncryptionKey: () -> Void
     let openSettings: (PeerInfoSettingsSection) -> Void
@@ -94,7 +94,6 @@ final class PeerInfoInteraction {
     init(
         openUsername: @escaping (String, Bool, Promise<Bool>?) -> Void,
         openPhone: @escaping (String, ASDisplayNode, ContextGesture?, Promise<Bool>?) -> Void,
-        editingOpenNotificationSettings: @escaping () -> Void,
         editingOpenSoundSettings: @escaping () -> Void,
         editingToggleShowMessageText: @escaping (Bool) -> Void,
         requestDeleteContact: @escaping () -> Void,
@@ -133,7 +132,7 @@ final class PeerInfoInteraction {
         openPeerInfo: @escaping (EnginePeer, Bool) -> Void,
         performMemberAction: @escaping (PeerInfoMember, PeerInfoMemberAction) -> Void,
         openPeerInfoContextMenu: @escaping (PeerInfoContextSubject, ASDisplayNode, CGRect?) -> Void,
-        performBioLinkAction: @escaping (TextLinkItemActionType, TextLinkItem) -> Void,
+        performBioLinkAction: @escaping (TextLinkItemActionType, TextLinkItem, ASDisplayNode?, CGRect?) -> Void,
         requestLayout: @escaping (Bool) -> Void,
         openEncryptionKey: @escaping () -> Void,
         openSettings: @escaping (PeerInfoSettingsSection) -> Void,
@@ -177,7 +176,6 @@ final class PeerInfoInteraction {
     ) {
         self.openUsername = openUsername
         self.openPhone = openPhone
-        self.editingOpenNotificationSettings = editingOpenNotificationSettings
         self.editingOpenSoundSettings = editingOpenSoundSettings
         self.editingToggleShowMessageText = editingToggleShowMessageText
         self.requestDeleteContact = requestDeleteContact

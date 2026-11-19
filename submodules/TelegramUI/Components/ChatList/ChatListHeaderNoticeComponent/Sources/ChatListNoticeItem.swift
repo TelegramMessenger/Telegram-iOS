@@ -360,13 +360,18 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
                         TelegramEngine.EngineData.Item.Peer.Peer(id: newBotConnectionReview.botId)
                     )
                     |> deliverOnMainQueue).startStandalone(next: { peer in
-                        guard let peer, let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                        guard let peer else {
                             return
                         }
-                        if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                            navigationController.pushViewController(controller)
-                        } else {
-                            context.sharedContext.mainWindow?.present(controller, on: .root)
+                        // The item node isn't on the main actor. No source: the profile opens on the window's root.
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { controller in
+                                if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
+                                    navigationController.pushViewController(controller)
+                                } else {
+                                    context.sharedContext.mainWindow?.present(controller, on: .root)
+                                }
+                            })
                         }
                     })
                 }

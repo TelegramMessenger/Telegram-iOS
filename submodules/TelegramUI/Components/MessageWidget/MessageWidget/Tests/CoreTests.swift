@@ -23,6 +23,29 @@ class CoreTests: MessageWidgetTestCase {
         }
     }
 
+    /// The equality gate's clocks (M6's gate run): two cores made a real 30 ms apart on one pinned media clock and page
+    /// clock read the same `performance.now()` and `performance.timeOrigin`. The time origins were read from the real
+    /// clocks before the core pinned them, so each run's animations and countdowns sat a few real milliseconds apart.
+    func testPinnedClocksPinTheTimeOrigin() throws {
+        MessageWidgetCore.mediaTimeForTesting = { 5000.0 }
+        defer {
+            MessageWidgetCore.mediaTimeForTesting = nil
+        }
+        let clock = WidgetPinnedClock(epochMs: 1_800_000_000_000, seed: 9)
+        func read() -> String {
+            let core = MessageWidgetCore(source: "<p>x</p>", stoppedLabel: "Stopped", maxMessageLength: 4096, timers: MessageWidgetTimers(), scale: 1.0, pinnedPageClock: clock)
+            defer {
+                self.onWorker { core.teardown() }
+            }
+            _ = self.boot(core)
+            return self.onWorker { core.evaluate("performance.now() + '|' + performance.timeOrigin") } ?? "nil"
+        }
+        let first = read()
+        Thread.sleep(forTimeInterval: 0.03)
+        XCTAssertEqual(read(), first)
+        XCTAssertEqual(first, "0|1800000000000")
+    }
+
     /// A tile that cannot be drawn though the widget has published (its bitmap past the renderer's pixel cap here, a
     /// refused allocation on a device) keeps the last frame up, as the drawer always has, and says so in the diagnostics.
     func testATileThatCannotBeDrawnIsADiagnostic() throws {
@@ -222,7 +245,9 @@ class CoreTests: MessageWidgetTestCase {
         _ = instance.layout(width: 360.0)
         XCTAssertTrue(self.pump(until: { instance.throttledStepsForTesting > 0 }, timeout: 5.0), "the second timer was never deferred")
         instance.setVisible(false)
-        XCTAssertTrue(self.pump(until: { instance.evaluateForTesting("log.join()") == "heavy,next" }, timeout: 6.0), "the retry never ran it")
+        // Each check is a step under the 10 ms quota: polled every 5 ms on JSC (the app's default, whose entries cost
+        // more than QuickJS's) the checks alone kept the widget throttled.
+        XCTAssertTrue(self.pump(until: { instance.evaluateForTesting("log.join()") == "heavy,next" }, timeout: 6.0, interval: 0.1), "the retry never ran it")
         XCTAssertNil(instance.deadReason)
     }
 

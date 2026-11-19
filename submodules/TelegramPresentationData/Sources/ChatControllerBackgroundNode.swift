@@ -12,7 +12,9 @@ import FastBlur
 
 private var backgroundImageForWallpaper: (TelegramWallpaper, Bool, UIImage)?
 
-public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper initialWallpaper: TelegramWallpaper, mediaBox: MediaBox, composed: Bool = true, knockoutMode: Bool, cached: Bool = true) -> UIImage? {
+/// `allowsUnblurredFallback: false` returns nil, rather than the unblurred original, for a blurred image wallpaper whose
+/// blurred representation is not generated yet, for a caller that loads the blurred one asynchronously instead.
+public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper initialWallpaper: TelegramWallpaper, mediaBox: MediaBox, composed: Bool = true, knockoutMode: Bool, cached: Bool = true, allowsUnblurredFallback: Bool = true) -> UIImage? {
     var wallpaper = initialWallpaper
     if knockoutMode, let theme = theme {
         switch theme.name {
@@ -68,7 +70,7 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
                         })
                         backgroundImage = image
                     }
-                    if backgroundImage == nil, let path = mediaBox.completedResourcePath(largest.resource) {
+                    if backgroundImage == nil, allowsUnblurredFallback || !(settings.blur && composed), let path = mediaBox.completedResourcePath(largest.resource) {
                         succeed = false
                         backgroundImage = UIImage(contentsOfFile: path)?.precomposed()
                     }
@@ -86,7 +88,7 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
                         })
                         backgroundImage = image
                     }
-                    if backgroundImage == nil, let path = mediaBox.completedResourcePath(file.file.resource) {
+                    if backgroundImage == nil, allowsUnblurredFallback || !(file.settings.blur && composed), let path = mediaBox.completedResourcePath(file.file.resource) {
                         succeed = false
                         backgroundImage = UIImage(contentsOfFile: path)?.precomposed()
                     }
@@ -97,6 +99,24 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
         }
     }
     return backgroundImage
+}
+
+// A quick heavy blur of a small image, standing in for a wallpaper's blurred image while that is loaded or generated.
+// Made on the main thread: the context is at most 240 px (a tiny thumbnail's 40 px, scaled by 6), so a larger thumbnail
+// costs no more and is blurred as heavily.
+private func blurredWallpaperPlaceholder(thumbnailImage: UIImage) -> UIImage {
+    let thumbnailContextSize = CGSize(width: thumbnailImage.size.width * 6.0, height: thumbnailImage.size.height * 6.0).aspectFittedOrSmaller(CGSize(width: 240.0, height: 240.0))
+    guard let thumbnailContext = DrawingContext(size: thumbnailContextSize, scale: 1.0) else {
+        return thumbnailImage
+    }
+    thumbnailContext.withFlippedContext { c in
+        if let image = thumbnailImage.cgImage {
+            c.draw(image, in: CGRect(origin: CGPoint(), size: thumbnailContextSize))
+        }
+    }
+    telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
+    telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
+    return thumbnailContext.generateImage() ?? thumbnailImage
 }
 
 private var signalBackgroundImageForWallpaper: (TelegramWallpaper, Bool, UIImage)?
@@ -149,16 +169,23 @@ public func chatControllerBackgroundImageSignal(wallpaper: TelegramWallpaper, me
             case let .image(representations, settings):
                 if let largest = largestImageRepresentation(representations) {
                     if settings.blur {
+                        // While the blurred image is generated (a custom wallpaper just set), a blurred copy of the
+                        // smallest representation stands in for it.
+                        let smallest = smallestImageRepresentation(representations)
                         return mediaBox.cachedResourceRepresentation(largest.resource, representation: CachedBlurredWallpaperRepresentation(), complete: true, fetch: true, attemptSynchronously: true)
                         |> map { data -> (UIImage?, Bool)? in
                             if data.complete {
                                 return (UIImage(contentsOfFile: data.path)?.precomposed(), true)
+                            } else if let smallest, smallest.resource.id != largest.resource.id, let path = mediaBox.completedResourcePath(smallest.resource), let thumbnailImage = UIImage(contentsOfFile: path)?.precomposed() {
+                                return (blurredWallpaperPlaceholder(thumbnailImage: thumbnailImage), false)
                             } else {
                                 return nil
                             }
                         }
                         |> afterNext { image in
-                            cacheWallpaper(image?.0)
+                            if let image, image.1 {
+                                cacheWallpaper(image.0)
+                            }
                         }
                     } else if let path = mediaBox.completedResourcePath(largest.resource) {
                         return .single((UIImage(contentsOfFile: path)?.precomposed(), true))
@@ -189,37 +216,26 @@ public func chatControllerBackgroundImageSignal(wallpaper: TelegramWallpaper, me
                                 cacheWallpaper(image?.0)
                             }
                         } else {
+                            // Blurred where the original is, downloading it into the account's media box if neither
+                            // has it; the result is kept in `mediaBox` as its blurred representation, never as its
+                            // original, which would be blurred again there and shown with the blur off.
+                            let blurringMediaBox = mediaBox.completedResourcePath(file.file.resource) != nil ? mediaBox : accountMediaBox
                             return Signal { subscriber in
-                                let fetch = fetchedMediaResource(mediaBox: accountMediaBox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.wallpaper(wallpaper: WallpaperReference.slug(file.slug), resource: file.file.resource)).start()
+                                let fetch = blurringMediaBox === accountMediaBox ? fetchedMediaResource(mediaBox: accountMediaBox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.wallpaper(wallpaper: WallpaperReference.slug(file.slug), resource: file.file.resource)).start() : EmptyDisposable
                                 var didOutputBlurred = false
-                                let data = accountMediaBox.cachedResourceRepresentation(file.file.resource, representation: representation, complete: true, fetch: true, attemptSynchronously: true).start(next: { data in
+                                let data = blurringMediaBox.cachedResourceRepresentation(file.file.resource, representation: representation, complete: true, fetch: true, attemptSynchronously: true).start(next: { data in
                                     if data.complete {
                                         if let image = UIImage(contentsOfFile: data.path)?.precomposed() {
-                                            mediaBox.copyResourceData(file.file.resource.id, fromTempPath: data.path)
+                                            if blurringMediaBox !== mediaBox, let blurredData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
+                                                mediaBox.storeCachedResourceRepresentation(file.file.resource, representation: representation, data: blurredData)
+                                            }
                                             subscriber.putNext((image, true))
                                         }
                                     } else if !didOutputBlurred {
                                         didOutputBlurred = true
                                         if let immediateThumbnailData = file.file.immediateThumbnailData, let decodedData = decodeTinyThumbnail(data: immediateThumbnailData) {
                                             if let thumbnailImage = UIImage(data: decodedData)?.precomposed() {
-                                                let thumbnailContextSize = CGSize(width: thumbnailImage.size.width * 6.0, height: thumbnailImage.size.height * 6.0)
-                                                guard let thumbnailContext = DrawingContext(size: thumbnailContextSize, scale: 1.0) else {
-                                                    subscriber.putNext((thumbnailImage, false))
-                                                    return
-                                                }
-                                                thumbnailContext.withFlippedContext { c in
-                                                    if let image = thumbnailImage.cgImage {
-                                                        c.draw(image, in: CGRect(origin: CGPoint(), size: thumbnailContextSize))
-                                                    }
-                                                }
-                                                telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
-                                                telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
-                                                
-                                                if let blurredThumbnailImage = thumbnailContext.generateImage() {
-                                                    subscriber.putNext((blurredThumbnailImage, false))
-                                                } else {
-                                                    subscriber.putNext((thumbnailImage, false))
-                                                }
+                                                subscriber.putNext((blurredWallpaperPlaceholder(thumbnailImage: thumbnailImage), false))
                                             }
                                         }
                                     }
@@ -257,24 +273,7 @@ public func chatControllerBackgroundImageSignal(wallpaper: TelegramWallpaper, me
                                         didOutputBlurred = true
                                         if let immediateThumbnailData = file.file.immediateThumbnailData, let decodedData = decodeTinyThumbnail(data: immediateThumbnailData) {
                                             if let thumbnailImage = UIImage(data: decodedData)?.precomposed() {
-                                                let thumbnailContextSize = CGSize(width: thumbnailImage.size.width * 6.0, height: thumbnailImage.size.height * 6.0)
-                                                guard let thumbnailContext = DrawingContext(size: thumbnailContextSize, scale: 1.0) else {
-                                                    subscriber.putNext((thumbnailImage, false))
-                                                    return
-                                                }
-                                                thumbnailContext.withFlippedContext { c in
-                                                    if let image = thumbnailImage.cgImage {
-                                                        c.draw(image, in: CGRect(origin: CGPoint(), size: thumbnailContextSize))
-                                                    }
-                                                }
-                                                telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
-                                                telegramFastBlurMore(Int32(thumbnailContextSize.width), Int32(thumbnailContextSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)
-                                                
-                                                if let blurredThumbnailImage = thumbnailContext.generateImage() {
-                                                    subscriber.putNext((blurredThumbnailImage, false))
-                                                } else {
-                                                    subscriber.putNext((thumbnailImage, false))
-                                                }
+                                                subscriber.putNext((blurredWallpaperPlaceholder(thumbnailImage: thumbnailImage), false))
                                             }
                                         }
                                     }

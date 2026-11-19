@@ -41,29 +41,35 @@ struct PollBubbleView: View {
                 ReplyHeaderView(header: header, style: BubbleStyle.resolve(isOutgoing: isOutgoing))
             }
             Text(typeLabel.uppercased())
-                .font(.system(size: 9, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondaryColor)
             Text(poll.question)
-                .font(.caption).bold()
+                .font(.footnote.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(poll.options, id: \.position) { option in
                 optionRow(option)
             }
             if let explanation = poll.explanation {
                 Text(explanation)
-                    .font(.system(size: 9))
+                    .font(.caption2)
                     .foregroundStyle(secondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if canVote {
                 Button(action: onVote) {
-                    Text("Vote").font(.caption2).bold().frame(maxWidth: .infinity)
+                    Text("Vote")
+                        .font(.caption2.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(style.playFill.opacity(isOutgoing ? 0.22 : 0.2)))
+                        .foregroundStyle(style.playFill)
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(.plain)
+                .padding(.top, 2)
             }
             Text(voterCountLabel)
-                .font(.system(size: 9))
+                .font(.caption2)
                 .foregroundStyle(secondaryColor)
         }
         .padding(8)
@@ -79,12 +85,12 @@ struct PollBubbleView: View {
     private func optionRow(_ option: PollOptionVisual) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                optionGlyph(option).font(.system(size: 11))
-                Text(option.text).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                optionGlyph(option).font(.system(size: 13))
+                Text(option.text).font(.footnote).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if poll.resultsVisible {
                     Text("\(option.votePercentage)%")
-                        .font(.system(size: 9)).foregroundStyle(secondaryColor)
+                        .font(.caption2).foregroundStyle(secondaryColor)
                 }
             }
             if poll.resultsVisible {

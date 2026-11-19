@@ -1,5 +1,6 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
 load("@build_bazel_rules_apple//apple:ios.bzl", "ios_application", "ios_ui_test", "ios_unit_test")
+load("//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:extension.bzl", "widget_runtime_extension")
 load("@build_bazel_rules_apple//apple:resources.bzl", "apple_resource_group")
 load("//build-system/bazel-utils:plist_fragment.bzl", "plist_fragment")
 load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
@@ -116,9 +117,17 @@ swift_library(
     visibility = ["//Tests:__subpackages__"],
 )
 
+# The message widget runtime extension, bound to the harness (WidgetRuntimeExtensionTests).
+widget_runtime_extension(
+    name = "WidgetHarnessRuntimeExtension",
+    host_bundle_id = "org.telegram.WidgetHarness",
+    host_executable = "WidgetHarness",
+)
+
 ios_application(
     name = "WidgetHarness",
     bundle_id = "org.telegram.WidgetHarness",
+    extensions = [":WidgetHarnessRuntimeExtension"],
     families = ["iphone"],
     # As the composer harness: LegacyComponents references MPVolumeView, which a standalone app must link itself.
     linkopts = ["-framework", "MediaPlayer"],
@@ -136,6 +145,7 @@ ios_application(
         "//third-party/widget-sandbox:WidgetStressBundle",
         ":WidgetHarnessFixtures",
         ":WidgetHarnessConformanceBaseline",
+        ":WidgetHarnessRuntimeExtension_ExtensionPoint",
     ],
     deps = [
         "//Tests/Common:Main",
@@ -164,6 +174,9 @@ swift_library(
         "//submodules/AccountContext",
         # MessageWidgetKillSwitch and MessageWidgetView, for the availability tests.
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+        # The runtime extension's protocol and its service in this process, for WidgetRuntimeExtensionTests.
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
         # The stress kit's runner, for its smoke test.
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStress",
         # TextSelectionNodeView and its node, for the selection tests.
@@ -185,10 +198,15 @@ ios_unit_test(
     env = {"REUSE_GLOBAL_SIMULATOR": "1"},
     # ConformanceSetTests runs the 40 runs of the conformance set, each waiting up to 20 s.
     size = "large",
+    # Alone: beside other tests, auto/19-limits' conformance run lost ten of its checks (eight never published in its
+    # 20 s, two image-decode checks failed).
+    tags = ["exclusive"],
     linkopts = ["-framework", "MediaPlayer"],
     minimum_os_version = "15.0",
     runner = ":WidgetHarnessTestRunner",
     test_host = ":WidgetHarness",
+    # Fixtures 01–05, for WidgetRuntimeExtensionTests.
+    resources = ["//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures"],
     deps = [":WidgetHarnessTestsLib"],
     visibility = ["//Tests:__subpackages__"],
 )
@@ -204,6 +222,8 @@ ios_ui_test(
     env = {"REUSE_GLOBAL_SIMULATOR": "1"},
     # Every test launches the harness app (36, about 300 s on a loaded machine: past medium's limit).
     size = "large",
+    # Alone: double taps and drags are timed gestures, which other tests running beside them broke.
+    tags = ["exclusive"],
     minimum_os_version = "15.0",
     runner = ":WidgetHarnessUITestRunner",
     test_host = ":WidgetHarness",

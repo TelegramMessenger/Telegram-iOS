@@ -186,12 +186,6 @@ struct SqlitePreparedStatement {
     }
 }
 
-private let databaseFileNames: [String] = [
-    "db_sqlite",
-    "db_sqlite-shm",
-    "db_sqlite-wal"
-]
-
 /// Result codes that mean the database could not be reached right now: a lock held by
 /// another process (the notification service extension shares this file with the app), an
 /// I/O or resource failure. They are not a verdict about the file's content, so they must
@@ -242,6 +236,13 @@ private struct TablePairKey: Hashable {
 }
 
 public final class SqliteValueBox: ValueBox {
+    public func releaseMemory() {
+        precondition(self.queue.isCurrent())
+        if let database = self.database, let handle = database.handle {
+            sqlite3_db_release_memory(handle)
+        }
+    }
+
     private let lock = NSRecursiveLock()
     
     fileprivate let basePath: String
@@ -398,6 +399,17 @@ public final class SqliteValueBox: ValueBox {
         let path = basePath + "/db_sqlite"
 
         postboxLog("Instance \(self) opening sqlite at \(path)")
+
+        var ownerLock: SqliteValueBoxOwnerLock?
+        if self.removeDatabaseOnError && !self.inMemory, let encryptionParameters = encryptionParameters, encryptionParameters.forceEncryptionIfNoSet || encryptionParameters.previous != nil {
+            ownerLock = SqliteValueBoxOwnerLock.acquire(databasePath: path, timeout: SqliteValueBox.ownerLockTimeout)
+            if ownerLock == nil {
+                postboxLog("Opening without the owner lock")
+            }
+        }
+        defer {
+            ownerLock?.release()
+        }
         
         #if DEBUG
         let exists = FileManager.default.fileExists(atPath: path)
@@ -470,6 +482,7 @@ public final class SqliteValueBox: ValueBox {
         postboxLog("Did open DB at \(path)")
         if self.removeDatabaseOnError && !self.inMemory {
             SqliteValueBox.clearOpenFailures(databasePath: path)
+            SqliteValueBox.removeStaleReencryptionDirectory(databasePath: path)
         }
 
         sqlite3_busy_timeout(database.handle, 5 * 1000)
@@ -509,17 +522,79 @@ public final class SqliteValueBox: ValueBox {
                 if case .unreadable = keyedProbe {
                     postboxLog("Encryption key is invalid")
 
-                    // removeDatabaseOnError already folds in isReadOnly / isTemporary.
-                    if !self.removeDatabaseOnError {
-                        return nil
+                    var openedWithPreviousKey = false
+                    if let previous = encryptionParameters.previous, !self.inMemory {
+                        let previousHexKey = SqliteValueBox.cipherHexKey(key: previous.key, salt: previous.salt)
+                        switch SqliteValueBox.openCipherConnection(path: path, readOnly: isReadOnly, hexKey: previousHexKey) {
+                        case let .success(previousDatabase):
+                            switch SqliteValueBox.probeSchema(previousDatabase) {
+                            case .readable:
+                                database = previousDatabase
+                                openedWithPreviousKey = true
+                                if self.removeDatabaseOnError {
+                                    postboxLog("Database opens with the previous encryption key, reencrypting it to the current key")
+                                    guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: previousHexKey, encryptionParameters: encryptionParameters) else {
+                                        return nil
+                                    }
+                                    database = reencryptedDatabase
+                                } else {
+                                    postboxLog("Database opens with the previous encryption key; this connection does not own it, keeping the previous key")
+                                }
+                            case let .unavailable(code):
+                                let _ = SqliteValueBox.closeConnection(previousDatabase)
+                                return self.failForUnavailableDatabase(code: code)
+                            case .unreadable:
+                                let _ = SqliteValueBox.closeConnection(previousDatabase)
+                                postboxLog("Previous encryption key is invalid too")
+                            }
+                        case let .failure(openError):
+                            postboxLog("Couldn't open DB for the previous encryption key: sqlite \(openError.code), errno \(openError.systemErrno)")
+                            return self.failForUnavailableDatabase(code: openError.code)
+                        }
                     }
 
-                    database = self.recreateEncryptedDatabase(path: path, hexKey: hexKey)
+                    if !openedWithPreviousKey && !self.inMemory {
+                        switch SqliteValueBox.openCipherConnection(path: path, readOnly: isReadOnly, hexKey: hexKey) {
+                        case let .success(currentDatabase):
+                            switch SqliteValueBox.probeSchema(currentDatabase) {
+                            case .readable:
+                                postboxLog("Database was replaced while opening, it opens with the current encryption key")
+                                database = currentDatabase
+                                openedWithPreviousKey = true
+                            case let .unavailable(code):
+                                let _ = SqliteValueBox.closeConnection(currentDatabase)
+                                return self.failForUnavailableDatabase(code: code)
+                            case .unreadable:
+                                let _ = SqliteValueBox.closeConnection(currentDatabase)
+                            }
+                        case let .failure(openError):
+                            postboxLog("Couldn't reopen DB for the current encryption key: sqlite \(openError.code), errno \(openError.systemErrno)")
+                            return self.failForUnavailableDatabase(code: openError.code)
+                        }
+                    }
+
+                    if !openedWithPreviousKey {
+                        // removeDatabaseOnError already folds in isReadOnly / isTemporary.
+                        if !self.removeDatabaseOnError {
+                            return nil
+                        }
+
+                        if !self.inMemory && SqliteValueBox.hasMoved(database) {
+                            postboxLog("Database was replaced while opening and opens with no known key, files left untouched")
+                            return self.failForUnavailableDatabase(code: SQLITE_BUSY)
+                        }
+
+                        database = self.recreateEncryptedDatabase(path: path, hexKey: hexKey)
+                    }
                 }
             } else {
                 postboxLog("Encryption key is required")
                 if !self.removeDatabaseOnError {
                     return nil
+                }
+                if !self.inMemory && SqliteValueBox.hasMoved(database) {
+                    postboxLog("Database was replaced while opening, files left untouched")
+                    return self.failForUnavailableDatabase(code: SQLITE_BUSY)
                 }
                 
                 assert(false)
@@ -543,7 +618,8 @@ public final class SqliteValueBox: ValueBox {
 
             let hexKey = hexString(encryptionParameters.key.data + encryptionParameters.salt.data)
             
-            if FileManager.default.fileExists(atPath: path) {
+            let isEmptyOwnedDatabase = self.removeDatabaseOnError && !self.inMemory && SqliteValueBox.isEmptyDatabaseFile(databasePath: path)
+            if FileManager.default.fileExists(atPath: path) && !isEmptyOwnedDatabase {
                 // Rewriting the file in place is the owner's job: a read-only or temporary
                 // connection runs in another process against the app's live database.
                 if !self.removeDatabaseOnError {
@@ -552,21 +628,27 @@ public final class SqliteValueBox: ValueBox {
                 }
                 
                 postboxLog("Reencrypting database")
-                database = self.reencryptInPlace(database: database, encryptionParameters: encryptionParameters)
-
-                let reencryptedProbe = self.probeEncryption(database)
-                if case let .unavailable(code) = reencryptedProbe {
-                    return self.failForUnavailableDatabase(code: code)
+                guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: nil, encryptionParameters: encryptionParameters) else {
+                    return nil
                 }
-                if case .unreadable = reencryptedProbe {
-                    postboxLog("Reencryption failed")
-                    database = self.recreateEncryptedDatabase(path: path, hexKey: hexKey)
-                }
+                database = reencryptedDatabase
             } else {
                 precondition(encryptionParameters.salt.data.count == 16)
                 precondition(encryptionParameters.key.data.count == 32)
-                resultCode = database.execute("PRAGMA key=\"x'\(hexKey)'\"")
-                assert(resultCode)
+                if self.inMemory {
+                    resultCode = database.execute("PRAGMA key=\"x'\(hexKey)'\"")
+                    assert(resultCode)
+                } else {
+                    postboxLog("Empty database, setting the encryption key")
+                    let _ = SqliteValueBox.closeConnection(database)
+                    switch SqliteValueBox.openCipherConnection(path: path, readOnly: isReadOnly, hexKey: hexKey) {
+                    case let .success(keyedDatabase):
+                        database = keyedDatabase
+                    case let .failure(openError):
+                        postboxLog("Couldn't reopen the empty DB with the encryption key: sqlite \(openError.code), errno \(openError.systemErrno)")
+                        return self.failForUnavailableDatabase(code: openError.code)
+                    }
+                }
 
                 let freshProbe = self.probeEncryption(database)
                 if case let .unavailable(code) = freshProbe {
@@ -598,7 +680,11 @@ public final class SqliteValueBox: ValueBox {
         resultCode = database.execute("PRAGMA temp_store=MEMORY")
         assert(resultCode)
         resultCode = database.execute("PRAGMA journal_mode=WAL")
-        assert(resultCode)
+        if !resultCode && self.isReadOnly {
+            postboxLog("Read-only connection could not switch the database to WAL, reading it in its current journal mode")
+        } else {
+            assert(resultCode)
+        }
         resultCode = database.execute("PRAGMA cipher_memory_security = OFF")
         assert(resultCode)
         
@@ -682,6 +768,22 @@ public final class SqliteValueBox: ValueBox {
         precondition(self.queue.isCurrent())
         let resultCode = self.database.execute("COMMIT")
         checkTransactionResult(resultCode, database: self.database, operation: "COMMIT")
+        if !resultCode {
+            self.reloadTables(database: self.database)
+        }
+    }
+
+    private func reloadTables(database: Database) {
+        var tables: [Int32: SqliteValueBoxTable] = [:]
+        for table in self.listTables(database) {
+            tables[table.table.id] = table
+        }
+        self.tables = tables
+        var fullTextTables: [Int32: ValueBoxFullTextTable] = [:]
+        for table in self.listFullTextTables(database) {
+            fullTextTables[table.id] = table
+        }
+        self.fullTextTables = fullTextTables
     }
     
     public func checkpoint() {
@@ -2498,36 +2600,56 @@ public final class SqliteValueBox: ValueBox {
         assert(resultCode)
     }
     
-    private func reencryptInPlace(database: Database, encryptionParameters: ValueBoxEncryptionParameters) -> Database {
-        if self.isReadOnly {
+    private func reencryptOwnedDatabase(_ database: Database, path: String, sourceHexKey: String?, encryptionParameters: ValueBoxEncryptionParameters) -> Database? {
+        if self.isReadOnly || !self.removeDatabaseOnError {
             postboxLogSync()
             preconditionFailure()
         }
-        
-        let targetPath = self.basePath + "/db_export"
-        let _ = try? FileManager.default.removeItem(atPath: targetPath)
-        
-        self.exportEncrypted(database: database, to: targetPath, encryptionParameters: encryptionParameters)
-        
-        SqliteValueBox.removeDatabaseFiles(databasePath: self.databasePath)
-        for name in databaseFileNames {
-            let _ = try? FileManager.default.moveItem(atPath: targetPath + "/\(name)", toPath: self.basePath + "/\(name)")
+        if self.inMemory {
+            return database
         }
-        let _ = try? FileManager.default.removeItem(atPath: targetPath)
-        
-        let updatedDatabase = Database(self.databasePath, readOnly: false)!
-        
-        var resultCode = updatedDatabase.execute("PRAGMA cipher_plaintext_header_size=32")
-        assert(resultCode)
-        resultCode = updatedDatabase.execute("PRAGMA cipher_default_plaintext_header_size=32")
-        assert(resultCode)
-        
-        let hexKey = hexString(encryptionParameters.key.data + encryptionParameters.salt.data)
-        
-        resultCode = updatedDatabase.execute("PRAGMA key=\"x'\(hexKey)'\"")
-        assert(resultCode)
-        
-        return updatedDatabase
+
+        let targetHexKey = SqliteValueBox.cipherHexKey(key: encryptionParameters.key, salt: encryptionParameters.salt)
+
+        if let shortfall = SqliteValueBox.reencryptionSpaceShortfall(databasePath: path) {
+            postboxLog("Reencryption skipped: it needs \(shortfall.required) bytes free, \(shortfall.available) available; keeping the database's current encryption")
+            return database
+        }
+
+        let reopenKeys: [String?]
+        if SqliteValueBox.closeConnection(database) {
+            switch SqliteValueBox.reencryptDatabaseFile(databasePath: path, sourceHexKey: sourceHexKey, target: encryptionParameters) {
+            case .reencrypted:
+                reopenKeys = [targetHexKey, sourceHexKey]
+            case let .failed(step, reason):
+                postboxLog("Reencryption did not complete (\(step?.rawValue ?? "open"): \(reason)), keeping the database's current encryption")
+                reopenKeys = [sourceHexKey, targetHexKey]
+            }
+        } else {
+            postboxLog("Reencryption skipped: the connection could not be closed")
+            return database
+        }
+
+        for hexKey in reopenKeys {
+            switch SqliteValueBox.openCipherConnection(path: path, readOnly: false, hexKey: hexKey) {
+            case let .success(reopened):
+                switch SqliteValueBox.probeSchema(reopened) {
+                case .readable:
+                    postboxLog("Reopened the database \(hexKey == targetHexKey ? "with the current key" : (hexKey == nil ? "unencrypted" : "with the previous key"))")
+                    return reopened
+                case let .unavailable(code):
+                    let _ = SqliteValueBox.closeConnection(reopened)
+                    return self.failForUnavailableDatabase(code: code)
+                case .unreadable:
+                    let _ = SqliteValueBox.closeConnection(reopened)
+                }
+            case let .failure(openError):
+                postboxLog("Couldn't reopen DB after reencryption: sqlite \(openError.code), errno \(openError.systemErrno)")
+                return self.failForUnavailableDatabase(code: openError.code)
+            }
+        }
+        postboxLog("The database opens with neither key after reencryption, files left untouched")
+        return self.failForUnavailableDatabase(code: SQLITE_NOTADB)
     }
     
     public func vacuum() {

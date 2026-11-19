@@ -72,7 +72,7 @@ final class ChatWalletTransferAnimation {
             } else {
                 matches = self.transactionHash != nil && message.media.contains(where: { media in
                     guard let action = media as? TelegramMediaAction,
-                          case let .gramTransfer(_, _, transactionId, _, _) = action.action else { return false }
+                          case let .gramTransfer(_, _, transactionId, _, _, _) = action.action else { return false }
                     return ChatWalletTransferAnimation.transactionHash(transactionId) == self.transactionHash
                 })
             }

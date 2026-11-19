@@ -5,34 +5,29 @@
 
 namespace wr {
 
-Value Crypto::getRandomValues(JSContext* ctx, Value array) {
-    const int type = JS_GetTypedArrayType(array.get());
-    if (type < 0) {
-        if (JS_IsDataView(array.get())) {
+Value Crypto::getRandomValues(Cx* ctx, Value array) {
+    const std::optional<TypedArrayView> view = ctx->typedArray(array);
+    if (!view) {
+        if (ctx->isDataView(array)) {
             throw DOMError{"TypeMismatchError", "getRandomValues takes an integer typed array."};
         }
         throw TypeError{"getRandomValues: the argument is not a typed array."};
     }
-    if (type == JS_TYPED_ARRAY_FLOAT16 || type == JS_TYPED_ARRAY_FLOAT32 || type == JS_TYPED_ARRAY_FLOAT64) {
+    if (view->kind == TypedArrayKind::Float16 || view->kind == TypedArrayKind::Float32 || view->kind == TypedArrayKind::Float64) {
         throw DOMError{"TypeMismatchError", "getRandomValues takes an integer typed array."};
     }
-    size_t offset = 0, length = 0, elementSize = 0;
-    Value buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(ctx, array.get(), &offset, &length, &elementSize));
-    if (JS_IsException(buffer.get())) {
-        throw Thrown{};
-    }
+    const size_t length = view->length * view->elementSize;
     if (length > kMaxRandomBytes) {
         throw DOMError{"QuotaExceededError", "getRandomValues fills at most 65536 bytes."};
     }
-    size_t size = 0;
-    uint8_t* bytes = JS_GetArrayBuffer(ctx, &size, buffer.get());
-    if (bytes && offset + length <= size) {
-        Runtime::from(ctx).host().randomBytes(bytes + offset, length);
+    const std::span<uint8_t> bytes = ctx->bufferSourceBytes(view->buffer).bytes;
+    if (!bytes.empty() && view->byteOffset + length <= bytes.size()) {
+        Runtime::from(ctx).host().randomBytes(bytes.data() + view->byteOffset, length);
     }
     return array;
 }
 
-String Crypto::randomUUID(JSContext* ctx) {
+String Crypto::randomUUID(Cx* ctx) {
     uint8_t bytes[16];
     Runtime::from(ctx).host().randomBytes(bytes, sizeof(bytes));
     bytes[6] = uint8_t((bytes[6] & 0x0f) | 0x40);

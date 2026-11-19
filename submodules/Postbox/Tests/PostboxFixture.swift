@@ -22,7 +22,8 @@ final class PostboxFixture {
     private var storage: Storage?
     private var disposables: [Disposable] = []
 
-    init(name: String) {
+    /// `isMainProcess` false opens it as an extension does.
+    init(name: String, isMainProcess: Bool = true) {
         let _ = FixtureMedia.register
         let _ = FixturePeer.register
         self.queue = Queue(name: name)
@@ -40,7 +41,7 @@ final class PostboxFixture {
             seedConfiguration: MessageHistoryTableFixture.makeSeedConfiguration(),
             valueBox: valueBox!,
             timestampForAbsoluteTimeBasedOperations: Int32(Date().timeIntervalSince1970),
-            isMainProcess: true,
+            isMainProcess: isMainProcess,
             isTemporary: true,
             tempDir: nil,
             useCaches: true

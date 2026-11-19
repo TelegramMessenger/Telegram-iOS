@@ -30,7 +30,12 @@ import ChatInputTextNode
 ///
 /// **Tier 1**: `insertText` / `deleteBackward` and the view's `undoManager` are the keyboard's and
 /// ⌘Z's entry points.
+///
+/// **Open, by decision:** left unfixed and pinned as an expected failure. `XCTExpectFailure` is strict, so the day
+/// undo restores the paragraph these cases go red: remove the expectation and update the findings row then.
 final class HarnessLegacyCrossBlockEditUndoTests: XCTestCase {
+    private static let openDefect = "OPEN (findings, 2026-09-23): on the legacy composer, undo after an edit across a paragraph into the block after it leaves the paragraph in the block. If this stops failing, remove the expectation."
+
     private func editThenUndo(_ start: ChatInputContent, select: NSRange, edit: (UITextView) -> Void) throws -> (edited: ChatInputContent, undone: ChatInputContent, startModel: ChatInputContent) {
         var arranged: HarnessLegacy.Arranged?
         defer { HarnessLegacy.restore(arranged) }
@@ -60,17 +65,23 @@ final class HarnessLegacyCrossBlockEditUndoTests: XCTestCase {
 
     func testUndoingTypingOverAParagraphIntoAQuoteRestoresTheParagraph() throws {
         let result = try self.editThenUndo(Self.quote, select: NSRange(location: 4, length: 11), edit: { $0.insertText("X") })
-        XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph quoted: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        XCTExpectFailure(Self.openDefect) {
+            XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph quoted: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        }
     }
 
     func testUndoingBackspaceOverAParagraphIntoAQuoteRestoresTheParagraph() throws {
         let result = try self.editThenUndo(Self.quote, select: NSRange(location: 4, length: 11), edit: { $0.deleteBackward() })
-        XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph quoted: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        XCTExpectFailure(Self.openDefect) {
+            XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph quoted: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        }
     }
 
     func testUndoingTypingOverAParagraphIntoACodeBlockRestoresTheParagraph() throws {
         let result = try self.editThenUndo(Self.code, select: NSRange(location: 4, length: 11), edit: { $0.insertText("X") })
-        XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph as code: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        XCTExpectFailure(Self.openDefect) {
+            XCTAssertEqual(result.undone, result.startModel, "undo left the paragraph as code: \(FuzzModel.describe(result.undone)) (edited: \(FuzzModel.describe(result.edited)))")
+        }
     }
 
     /// Control: the same edit inside one paragraph undoes exactly.

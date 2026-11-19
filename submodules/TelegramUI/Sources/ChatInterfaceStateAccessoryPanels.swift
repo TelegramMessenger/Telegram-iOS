@@ -92,6 +92,7 @@ func textInputAccessoryPanel(
             )),
             chatPeerId: chatPresentationInterfaceState.chatLocation.peerId,
             action: { _ in
+                interfaceInteraction?.navigateToMessage(editMessage.messageId, false, true, ChatLoadingMessageSubject.generic)
             },
             dismiss: { _ in
                 interfaceInteraction?.setupEditMessage(nil, { _ in })

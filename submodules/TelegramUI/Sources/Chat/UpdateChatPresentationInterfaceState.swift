@@ -24,7 +24,10 @@ extension ChatControllerImpl {
         var buttonsAnimated = transition.isAnimated
         let sideListKind = self.currentSideListKind(presentationInterfaceState: presentationInterfaceState)
         self.sideListButtonKind = sideListKind
-        if let button = rightNavigationButtonForChatInterfaceState(context: self.context, presentationInterfaceState: presentationInterfaceState, strings: presentationInterfaceState.strings, currentButton: self.rightNavigationButton, target: self, selector: #selector(self.rightNavigationButtonAction), chatInfoNavigationButton: self.chatInfoNavigationButton, moreInfoNavigationButton: self.moreInfoNavigationButton, sideListKind: sideListKind) {
+        // The buttons' icons are tinted when they are made: a theme change makes them again.
+        let themeUpdated = self.rightNavigationButtonsTheme !== presentationInterfaceState.theme
+        self.rightNavigationButtonsTheme = presentationInterfaceState.theme
+        if let button = rightNavigationButtonForChatInterfaceState(context: self.context, presentationInterfaceState: presentationInterfaceState, strings: presentationInterfaceState.strings, currentButton: themeUpdated ? nil : self.rightNavigationButton, target: self, selector: #selector(self.rightNavigationButtonAction), chatInfoNavigationButton: self.chatInfoNavigationButton, moreInfoNavigationButton: self.moreInfoNavigationButton, sideListKind: sideListKind) {
             if self.rightNavigationButton != button {
                 if let currentButton = self.rightNavigationButton?.action, currentButton == button.action {
                     buttonsAnimated = false
@@ -35,7 +38,7 @@ extension ChatControllerImpl {
             self.rightNavigationButton = nil
         }
 
-        if let button = secondaryRightNavigationButtonForChatInterfaceState(context: self.context, presentationInterfaceState: presentationInterfaceState, strings: presentationInterfaceState.strings, currentButton: self.secondaryRightNavigationButton, target: self, selector: #selector(self.secondaryRightNavigationButtonAction), chatInfoNavigationButton: self.chatInfoNavigationButton, moreInfoNavigationButton: self.moreInfoNavigationButton, sideListKind: sideListKind) {
+        if let button = secondaryRightNavigationButtonForChatInterfaceState(context: self.context, presentationInterfaceState: presentationInterfaceState, strings: presentationInterfaceState.strings, currentButton: themeUpdated ? nil : self.secondaryRightNavigationButton, target: self, selector: #selector(self.secondaryRightNavigationButtonAction), chatInfoNavigationButton: self.chatInfoNavigationButton, moreInfoNavigationButton: self.moreInfoNavigationButton, sideListKind: sideListKind) {
             if self.secondaryRightNavigationButton != button {
                 if let currentButton = self.secondaryRightNavigationButton?.action, currentButton == button.action {
                     buttonsAnimated = false

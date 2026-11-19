@@ -141,9 +141,15 @@ final class PushCharacterizationTests: StateSyncTestCase {
 
         XCTAssertTrue(pushedIntoGap.with { $0 })
         XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getDifference])
-        // Q5: the post is gone, and nothing asks the channel for it.
-        XCTAssertNil(self.fixture.message(self.messageId(channel, 11)))
-        XCTAssertEqual(self.fixture.channelState(channel)?.pts, 50)
+        if StateSyncFixture.useLeanSyncCore {
+            // M3: the post is the channel machine's, which no account gap wait holds: it is applied.
+            XCTAssertNotNil(self.fixture.message(self.messageId(channel, 11)))
+            XCTAssertEqual(self.fixture.channelState(channel)?.pts, 51)
+        } else {
+            // Q5: the post is gone, and nothing asks the channel for it.
+            XCTAssertNil(self.fixture.message(self.messageId(channel, 11)))
+            XCTAssertEqual(self.fixture.channelState(channel)?.pts, 50)
+        }
     }
 
     /// Flow 6, G2 (qts, fixed). An exact duplicate of the last applied qts update is already applied and is

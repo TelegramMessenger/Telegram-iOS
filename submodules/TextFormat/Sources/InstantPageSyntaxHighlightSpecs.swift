@@ -58,3 +58,34 @@ public func instantPageSyntaxHighlightSpecs(for blocks: [InstantPageBlock]) -> [
     collect(blocks: blocks)
     return specs
 }
+
+/// The highlight to lay a page's code out with: for each of `specs`, the entry the first of `caches` holds for
+/// it, or else the entry of the longest code in the same language that its text starts with. That is a streamed
+/// code block's earlier draft: its colours still describe the start of the longer text (their ranges lie within
+/// it), the reveal hides the rest, and the new text's own entry replaces it once computed. Nil when none of
+/// `specs` has an entry.
+public func instantPageSyntaxHighlight(for specs: [CachedMessageSyntaxHighlight.Spec], from caches: [CachedMessageSyntaxHighlight?]) -> CachedMessageSyntaxHighlight? {
+    var values: [CachedMessageSyntaxHighlight.Spec: MessageSyntaxHighlight] = [:]
+    for spec in specs {
+        if let exact = caches.lazy.compactMap({ $0?.values[spec] }).first {
+            values[spec] = exact
+            continue
+        }
+        var longestPrefix: (length: Int, value: MessageSyntaxHighlight)?
+        for cache in caches {
+            guard let cache else {
+                continue
+            }
+            for (known, value) in cache.values where known.language == spec.language && spec.text.hasPrefix(known.text) {
+                let length = (known.text as NSString).length
+                if longestPrefix.map({ length > $0.length }) ?? true {
+                    longestPrefix = (length, value)
+                }
+            }
+        }
+        if let longestPrefix {
+            values[spec] = longestPrefix.value
+        }
+    }
+    return values.isEmpty ? nil : CachedMessageSyntaxHighlight(values: values)
+}

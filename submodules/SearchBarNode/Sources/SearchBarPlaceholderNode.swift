@@ -74,6 +74,7 @@ public final class SearchBarPlaceholderContentView: UIView {
     var maximumPlaceholderWidth: CGFloat?
     
     private var params: Params?
+    private var appliedParams: Params?
     
     public var onCancel: (() -> Void)?
     /// VoiceOver label of the close button shown while the search is active.
@@ -192,7 +193,37 @@ public final class SearchBarPlaceholderContentView: UIView {
         let _ = self.updateLayout(params: params, transition: transition)
     }
     
+    // While a search bar holds these contents it lays them out by size only (`update(size:…)`), so a theme change
+    // reaches them here, from the placeholder that owns them.
+    func updateAppearance(placeholderString: NSAttributedString?, compactPlaceholderString: NSAttributedString?, iconColor: UIColor, foregroundColor: UIColor, backgroundColor: UIColor, controlColor: UIColor, preferClearGlass: Bool) {
+        guard var params = self.params, var appliedParams = self.appliedParams else {
+            return
+        }
+        if params.placeholderString == placeholderString && params.compactPlaceholderString == compactPlaceholderString && params.iconColor.isEqual(iconColor) && params.foregroundColor.isEqual(foregroundColor) && params.backgroundColor.isEqual(backgroundColor) && params.controlColor.isEqual(controlColor) && params.preferClearGlass == preferClearGlass {
+            return
+        }
+        params.placeholderString = placeholderString
+        params.compactPlaceholderString = compactPlaceholderString
+        params.iconColor = iconColor
+        params.foregroundColor = foregroundColor
+        params.backgroundColor = backgroundColor
+        params.controlColor = controlColor
+        params.preferClearGlass = preferClearGlass
+        self.params = params
+        
+        appliedParams.placeholderString = placeholderString
+        appliedParams.compactPlaceholderString = compactPlaceholderString
+        appliedParams.iconColor = iconColor
+        appliedParams.foregroundColor = foregroundColor
+        appliedParams.backgroundColor = backgroundColor
+        appliedParams.controlColor = controlColor
+        appliedParams.preferClearGlass = preferClearGlass
+        let _ = self.updateLayout(params: appliedParams, transition: .immediate)
+    }
+    
     private func updateLayout(params: Params, transition: ContainedViewLayoutTransition) -> CGFloat {
+        self.appliedParams = params
+        
         let labelLayout = TextNode.asyncLayout(self.labelNode)
         let plainLabelLayout = TextNode.asyncLayout(self.plainLabelNode)
         let currentForegroundColor = self.foregroundColor
@@ -450,6 +481,41 @@ public final class SearchBarPlaceholderContentView: UIView {
         self.iconNode.isHidden = !isVisible
         self.plainIconNode.isHidden = !isVisible
     }
+
+    /// Grows the close button's icon in from nothing (`isVisible`, as the bar appears) or shrinks it away from where it
+    /// stands now, an appearance included (as the bar goes): `SearchBarCloseIconSwap`. Only the icon's presentation is
+    /// animated: its frame stays the layout's.
+    func animateCloseIcon(isVisible: Bool) {
+        guard let icon = self.close?.icon else {
+            return
+        }
+        let layer = icon.layer
+        if isVisible {
+            layer.removeAnimation(forKey: "transform.scale")
+            layer.removeAnimation(forKey: "opacity")
+            layer.animateScale(from: SearchBarCloseIconSwap.hiddenScale, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
+            layer.animateAlpha(from: 0.0, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
+        } else {
+            let currentLayer = layer.presentation() ?? layer
+            let fromScale = (currentLayer.value(forKeyPath: "transform.scale") as? NSNumber).flatMap { CGFloat($0.doubleValue) } ?? 1.0
+            let fromAlpha = CGFloat(currentLayer.opacity)
+            layer.removeAnimation(forKey: "transform.scale")
+            layer.removeAnimation(forKey: "opacity")
+            layer.animateScale(from: fromScale, to: SearchBarCloseIconSwap.hiddenScale, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
+            layer.animateAlpha(from: fromAlpha, to: 0.0, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
+        }
+    }
+}
+
+/// A glass search bar's close (X) taking the place of a screen's own glass button (its search, at the same spot) as
+/// the bar fades in over it, and giving it back: the outgoing icon shrinks away before the incoming one grows, so the
+/// two are never drawn over each other (the app's glass icon swap, scale and alpha, made sequential).
+public enum SearchBarCloseIconSwap {
+    public static let hiddenScale: CGFloat = 0.01
+    public static let outDuration: Double = 0.12
+    /// The incoming icon waits for the outgoing one to go.
+    public static let inDelay: Double = 0.12
+    public static let inDuration: Double = 0.2
 }
 
 public class SearchBarPlaceholderNode: ASDisplayNode {
@@ -648,6 +714,7 @@ public class SearchBarPlaceholderNode: ASDisplayNode {
         }
         
         if self.isTakenOut {
+            self.contentView.updateAppearance(placeholderString: placeholderString, compactPlaceholderString: compactPlaceholderString, iconColor: iconColor, foregroundColor: foregroundColor, backgroundColor: backgroundColor, controlColor: controlColor, preferClearGlass: preferClearGlass)
             return self.currentLayoutHeight ?? 44.0
         } else {
             let height = self.update(params: params, transition: transition)

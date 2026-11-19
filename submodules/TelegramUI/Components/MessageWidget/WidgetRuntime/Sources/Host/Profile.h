@@ -8,6 +8,8 @@
 #include <span>
 #include <string_view>
 
+#include "twidget/sdk_policy.h"
+
 namespace wr::profile {
 
 /// TelegramWidget.profile and isProfileAtLeast: the profile these tables are (ProfileTablesTests pins it against the
@@ -92,5 +94,19 @@ std::optional<std::string_view> positionRewrite(std::string_view lowered);
 std::optional<std::string_view> overflowRewrite(std::string_view lowered);
 /// Profile 1's UA stylesheet (SDK v1 §2.4), as the master sheet takes it: unlayered, without :where().
 std::string_view uaStylesheet();
+
+/// The geometry of a place the widget is shown in (profile.json tables.surfaces, sdk-v1 §2.19): its height bounds,
+/// whether it has a viewport (`--tg-viewport-height`) and keeps a resize anchor, and the most each side of the device's
+/// safe area (top, right, bottom, left) and of the content's (those, then cornerLeft, cornerRight) may be; infinity
+/// where the JSON says null (no maximum).
+struct SurfaceGeometry {
+    double minHeight;
+    double maxHeight;
+    bool viewport;
+    bool resizeAnchor;
+    double safeArea[4];
+    double contentSafeArea[6];
+};
+const SurfaceGeometry& surfaceGeometry(twidget::WidgetSurface surface);
 
 } // namespace wr::profile

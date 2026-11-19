@@ -9,14 +9,14 @@ import NavigationExpansionTransition
 /// The chat side list header's side of the expansion into a profile, as `ChatExpansionSource` is the chat header's: its
 /// title pill grows into the profile, its avatar flies to the profile's avatar, its title and status cross into the
 /// profile's.
-final class ChatListSideListExpansionSource: NavigationExpansionSourceProviding {
+public final class ChatListSideListExpansionSource: NavigationExpansionSourceProviding {
     private weak var titleView: ChatTitleComponent.View?
     private weak var avatarButtonNode: ASDisplayNode?
     private weak var avatarView: UIView?
     private weak var barView: ChatListNavigationBar.View?
     private let isDark: Bool
 
-    init(titleView: ChatTitleComponent.View, barView: ChatListNavigationBar.View?, avatarButtonNode: ASDisplayNode?, avatarView: UIView?, isDark: Bool) {
+    public init(titleView: ChatTitleComponent.View, barView: ChatListNavigationBar.View?, avatarButtonNode: ASDisplayNode?, avatarView: UIView?, isDark: Bool) {
         self.titleView = titleView
         self.barView = barView
         self.avatarButtonNode = avatarButtonNode
@@ -24,11 +24,11 @@ final class ChatListSideListExpansionSource: NavigationExpansionSourceProviding 
         self.isDark = isDark
     }
 
-    var expansionBarExclusions: NavigationBarTransitionExclusions {
+    public var expansionBarExclusions: NavigationBarTransitionExclusions {
         return NavigationBarTransitionExclusions(titlePill: true, nodes: self.avatarButtonNode.flatMap { [$0] } ?? [])
     }
 
-    func lendExpansionSource(in screenView: UIView) -> NavigationExpansionSourceLoan? {
+    public func lendExpansionSource(in screenView: UIView) -> NavigationExpansionSourceLoan? {
         guard let titleView = self.titleView, let pillFrame = titleView.glassPillFrame, let labels = titleView.lendExpansionLabels() else {
             return nil
         }
@@ -51,7 +51,7 @@ final class ChatListSideListExpansionSource: NavigationExpansionSourceProviding 
         return NavigationExpansionSourceLoan(origin: origin, originTint: .init(kind: .panel), isDark: self.isDark, companion: companion, companionPhotoDiameter: 38.0, companionView: self.avatarView, labels: expansionLabels, press: .none)
     }
 
-    func returnExpansionSource() {
+    public func returnExpansionSource() {
         self.titleView?.reclaimExpansionLabels()
         self.barView?.updateExpansionContentStaysInScreen(false)
     }

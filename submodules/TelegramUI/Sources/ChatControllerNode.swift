@@ -1,4 +1,5 @@
 import Foundation
+import CoreList
 import UIKit
 import AsyncDisplayKit
 import Postbox
@@ -36,6 +37,7 @@ import TextSelectionNode
 import ReplyAccessoryPanelNode
 import SuggestPostAccessoryPanelNode
 import ChatMessageItemView
+import ChatMessageItemCommon
 import ChatMessageBubbleItemNode
 import ChatMessageSelectionNode
 import ManagedDiceAnimationNode
@@ -78,6 +80,8 @@ import InstantPageUI
 import ChatRichTextEditorComposer
 import ChatHistoryListViewBackend
 import MessageWidget
+import ChatCompanion
+import CompanionSettingsScreen
 import TabBarLayout
 
 final class VideoNavigationControllerDropContentItem: NavigationControllerDropContentItem {
@@ -112,6 +116,18 @@ private final class ChatControllerNodeView: UITracingLayerView, WindowInputAcces
             }
         }
         return result
+    }
+}
+
+/// A loading placeholder waiting for the loaded rows to be shown (`ChatControllerNode.handOffLoadingPlaceholder`).
+private final class PendingLoadingPlaceholderHandOff {
+    let node: ChatLoadingPlaceholderNode
+    let startTime: Double
+    var link: SharedDisplayLinkDriver.Link?
+    
+    init(node: ChatLoadingPlaceholderNode, startTime: Double) {
+        self.node = node
+        self.startTime = startTime
     }
 }
 
@@ -219,6 +235,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let contentContainerNode: ChatNodeContainer
     let contentDimNode: ASDisplayNode
     let backgroundNode: WallpaperBackgroundNode
+    /// False for a wallpaper its host owns (`ChatExternalWallpaper`, a profile's chat tabs): the chat only reads it
+    /// (bubble and service backgrounds, content stats) and never inserts, lays out, retints, fades or animates it.
+    private let ownsBackgroundNode: Bool
     var historyNode: ChatHistoryListNodeImpl
     var blurredHistoryNode: ASImageNode?
     let historyNodeContainer: HistoryNodeContainer
@@ -227,6 +246,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var isLoadingValue: Bool = false
     private var isLoadingEarlier: Bool = false
     private(set) var loadingPlaceholderNode: ChatLoadingPlaceholderNode?
+    private var pendingLoadingPlaceholderHandOff: PendingLoadingPlaceholderHandOff?
     
     var alwaysShowSearchResultsAsList: Bool = false
     var includeSavedPeersInSearchResults: Bool = false
@@ -239,6 +259,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inlineSearchResultsScrollingState: (domain: ChatSearchDomain, query: String, state: ChatInlineSearchResultsListComponent.ScrollingState)?
     
     var isScrollingLockedAtTop: Bool = false
+    /// The lock as applied to the history over time, with the chat's own hold (`ScrollChainLockState`).
+    private var historyLockState = ScrollChainLockState()
+
+    /// The chat holds its history's scrolling off by itself: a poll's add-option field is focused.
+    var historyScrollIsHeld: Bool {
+        return self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil
+    }
     
     private var emptyNode: ChatEmptyNode?
     private(set) var emptyType: ChatHistoryNodeLoadState.EmptyType?
@@ -308,6 +335,67 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inputMediaNodeStateContext = ChatEntityKeyboardInputNode.StateContext()
         
     let navigateButtons: ChatHistoryNavigationButtons
+    /// The chat companion, created on the first layout of an eligible chat (`isCompanionEligible`).
+    private(set) var companionView: ChatCompanionView?
+    /// The companion's look in this chat (`CompanionSettings`), as the bundle can show it.
+    private(set) var companionLook: CompanionLook?
+    private var companionSettingsDisposable: Disposable?
+    private var companionKey = ""
+    var companionIsVisible = false {
+        didSet {
+            self.companionView?.setIsVisible(self.companionIsVisible)
+        }
+    }
+
+    /// Off for now (2026-11-19): no chat shows the companion, its Debug Settings switch is hidden and
+    /// `CompanionResources.bundle` is not shipped (`submodules/CompanionRenderer/BUILD`). Turning it back on means
+    /// all three.
+    private static let isCompanionAvailable: Bool = false
+
+    /// The companion lives in private chats with people: no bots, Saved Messages or secret chats.
+    private var isCompanionEligible: Bool {
+        guard ChatControllerNode.isCompanionAvailable else { return false }
+        guard self.context.sharedContext.immediateExperimentalUISettings.chatCompanion else { return false }
+        guard case .standard(.default) = self.chatPresentationInterfaceState.mode else { return false }
+        guard case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != self.context.account.peerId else { return false }
+        guard let user = self.chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo == nil else { return false }
+        // Not with service accounts (notifications, replies, codes) or support.
+        guard !isServicePeer(user), !user.flags.contains(.isSupport) else { return false }
+        return true
+    }
+
+    func companionHandle(_ event: CompanionEvent) {
+        self.companionView?.handle(event)
+    }
+
+    /// Utyan's look screen, opened by a long press on him; he flies into it and back.
+    private func openCompanionSettings() {
+        guard let controller = self.controller, let companionView = self.companionView, let look = self.companionLook,
+              let screen = CompanionSettingsScreen(context: self.context, initialLook: look, lookKey: self.companionKey, source: companionView) else {
+            return
+        }
+        self.view.endEditing(true)
+        controller.push(screen)
+    }
+
+    /// Where the composer's caret is, in the companion's coordinates, while the composer is focused.
+    private func companionCaretTarget() -> CGPoint? {
+        guard let companionView = self.companionView, let textInputPanelNode = self.textInputPanelNode, textInputPanelNode.isFocused else { return nil }
+        return textInputPanelNode.currentCaretRect(in: companionView).map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
+
+    /// Points the companion's typing looks at the composer's caret and at the header's status line.
+    func updateCompanionTypingTargets() {
+        guard let companionView = self.companionView else { return }
+        companionView.setUserTypingTarget(self.companionCaretTarget())
+        // The status line is centred under the title, in the lower part of the title's pill.
+        if let titleView = self.controller?.chatTitleView, let pill = titleView.glassPillFrame {
+            let status = titleView.convert(pill, to: companionView)
+            companionView.setPeerTypingTarget(CGPoint(x: status.midX, y: status.minY + status.height * 0.7))
+        } else {
+            companionView.setPeerTypingTarget(nil)
+        }
+    }
     
     private var ignoreUpdateHeight = false
     private var overrideUpdateTextInputHeightTransition: ContainedViewLayoutTransition?
@@ -390,10 +478,24 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var pendingSwitchToChatLocation: PendingSwitchToChatLocation?
     
-    private func updateIsLoading(isLoading: Bool, earlier: Bool, animated: Bool) {
+    private func updateIsLoading(isLoading: Bool, earlier: Bool, animated: Bool, awaitsRows: Bool = false) {
         var useLoadingPlaceholder = self.chatLocation.peerId?.namespace != Namespaces.Peer.CloudUser && self.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat
         if case let .replyThread(message) = self.chatLocation, message.peerId == self.context.account.peerId {
             useLoadingPlaceholder = true
+        }
+        
+        // A placeholder still waiting for rows that will not come now (the chat turned out empty).
+        if !isLoading, !awaitsRows, let pendingHandOff = self.pendingLoadingPlaceholderHandOff {
+            if animated {
+                let _ = self.tryHandOffLoadingPlaceholder(pendingHandOff.node, awaitsRows: false, waitedSeconds: 0.0)
+            } else {
+                self.cancelLoadingPlaceholderHandOff()
+                if self.loadingPlaceholderNode === pendingHandOff.node {
+                    self.loadingPlaceholderNode = nil
+                    pendingHandOff.node.removeFromSupernode()
+                    self.backgroundNode.updateIsLooping(false)
+                }
+            }
         }
         
         let updated = isLoading != self.isLoadingValue || (isLoading && earlier && !self.isLoadingEarlier)
@@ -406,9 +508,27 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.isLoadingEarlier = earlier
             
             if isLoading {
+                self.cancelLoadingPlaceholderHandOff()
                 if useLoadingPlaceholder {
-                    let loadingPlaceholderNode: ChatLoadingPlaceholderNode
+                    let placeholderState: ChatLoadingPlaceholderState
                     if let current = self.loadingPlaceholderNode {
+                        placeholderState = current.isHandingOver ? .handingOver : .shown
+                    } else {
+                        placeholderState = .none
+                    }
+                    // A replacement is shown again from the opacity the replaced one had reached (a fade, not a
+                    // morph back: its bubbles start from their own layout), over the whole history, since the rows
+                    // still on screen are those of the history that is reloading.
+                    var replacedPlaceholderOpacity: CGFloat?
+                    let action = chatLoadingPlaceholderActionOnLoading(placeholderState)
+                    if case .replace = action, let current = self.loadingPlaceholderNode {
+                        replacedPlaceholderOpacity = CGFloat(current.layer.presentation()?.opacity ?? 0.0)
+                        self.loadingPlaceholderNode = nil
+                        current.removeFromSupernode()
+                    }
+                    
+                    let loadingPlaceholderNode: ChatLoadingPlaceholderNode
+                    if case .keep = action, let current = self.loadingPlaceholderNode {
                         loadingPlaceholderNode = current
                         
                         if updatedIsEarlier {
@@ -417,11 +537,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     } else {
                         loadingPlaceholderNode = ChatLoadingPlaceholderNode(context: self.context, theme: self.chatPresentationInterfaceState.theme, chatWallpaper: self.chatPresentationInterfaceState.chatWallpaper, bubbleCorners: self.chatPresentationInterfaceState.bubbleCorners, backgroundNode: self.backgroundNode)
                         loadingPlaceholderNode.updatePresentationInterfaceState(renderedPeer: self.chatPresentationInterfaceState.renderedPeer.flatMap(EngineRenderedPeer.init), chatLocation: self.chatLocation)
-                        self.backgroundNode.supernode?.insertSubnode(loadingPlaceholderNode, aboveSubnode: self.backgroundNode)
+                        if self.ownsBackgroundNode {
+                            self.backgroundNode.supernode?.insertSubnode(loadingPlaceholderNode, aboveSubnode: self.backgroundNode)
+                        } else {
+                            self.contentContainerNode.contentNode.insertSubnode(loadingPlaceholderNode, belowSubnode: self.historyNodeContainer)
+                        }
                         
                         self.loadingPlaceholderNode = loadingPlaceholderNode
                      
-                        loadingPlaceholderNode.setup(self.historyNode, updating: false)
+                        loadingPlaceholderNode.setup(self.historyNode, updating: false, stacksAboveVisibleRows: replacedPlaceholderOpacity == nil || earlier)
                         
                         let contentBounds = self.loadingNode.frame
                         loadingPlaceholderNode.frame = contentBounds
@@ -436,6 +560,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     }
                     loadingPlaceholderNode.alpha = 1.0
                     loadingPlaceholderNode.isHidden = false
+                    if let replacedPlaceholderOpacity {
+                        loadingPlaceholderNode.layer.animateAlpha(from: replacedPlaceholderOpacity, to: 1.0, duration: 0.15)
+                    }
                 } else {
                     self.historyNodeContainer.supernode?.insertSubnode(self.loadingNode, belowSubnode: self.historyNodeContainer)
                     self.loadingNode.isHidden = false
@@ -449,13 +576,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 if useLoadingPlaceholder {
                     if let loadingPlaceholderNode = self.loadingPlaceholderNode {
                         if animated {
-                            loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self] in
-                                if let strongSelf = self {
-                                    strongSelf.loadingPlaceholderNode?.removeFromSupernode()
-                                    strongSelf.loadingPlaceholderNode = nil
-                                }
-                            })
+                            self.handOffLoadingPlaceholder(loadingPlaceholderNode, awaitsRows: awaitsRows)
                         } else {
+                            self.cancelLoadingPlaceholderHandOff()
                             self.loadingPlaceholderNode = nil
                             loadingPlaceholderNode.removeFromSupernode()
                             self.backgroundNode.updateIsLooping(false)
@@ -481,6 +604,96 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    /// Hands the loading placeholder over to the history: it morphs into the rows on screen and fades out
+    /// (`ChatLoadingPlaceholderNode.animateOut`). Loaded messages can be reported before the list shows their rows; the
+    /// placeholder then stays until they are shown (`chatLoadingPlaceholderMayHandOff`), so it is never gone with
+    /// nothing in its place (issue #113). Meanwhile the history is held transparent: rows shown before the hand-off
+    /// starts would otherwise stand over the placeholder for a frame and then drop to the morph's start.
+    private func handOffLoadingPlaceholder(_ loadingPlaceholderNode: ChatLoadingPlaceholderNode, awaitsRows: Bool) {
+        self.cancelLoadingPlaceholderHandOff()
+        if self.tryHandOffLoadingPlaceholder(loadingPlaceholderNode, awaitsRows: awaitsRows, waitedSeconds: 0.0) {
+            return
+        }
+        let pendingHandOff = PendingLoadingPlaceholderHandOff(node: loadingPlaceholderNode, startTime: CACurrentMediaTime())
+        pendingHandOff.link = SharedDisplayLinkDriver.shared.add { [weak self] _ in
+            guard let self, let pendingHandOff = self.pendingLoadingPlaceholderHandOff else {
+                return
+            }
+            let _ = self.tryHandOffLoadingPlaceholder(pendingHandOff.node, awaitsRows: true, waitedSeconds: CACurrentMediaTime() - pendingHandOff.startTime)
+        }
+        self.pendingLoadingPlaceholderHandOff = pendingHandOff
+        self.historyNodeContainer.alpha = 0.0
+    }
+    
+    private func cancelLoadingPlaceholderHandOff() {
+        if let pendingHandOff = self.pendingLoadingPlaceholderHandOff {
+            self.pendingLoadingPlaceholderHandOff = nil
+            pendingHandOff.link?.invalidate()
+            pendingHandOff.link = nil
+            self.historyNodeContainer.alpha = 1.0
+        }
+    }
+    
+    /// Returns false while the placeholder has to wait for the rows.
+    private func tryHandOffLoadingPlaceholder(_ loadingPlaceholderNode: ChatLoadingPlaceholderNode, awaitsRows: Bool, waitedSeconds: Double) -> Bool {
+        guard self.loadingPlaceholderNode === loadingPlaceholderNode else {
+            self.cancelLoadingPlaceholderHandOff()
+            return true
+        }
+        if !chatLoadingPlaceholderMayHandOff(awaitsRows: awaitsRows, displayedRowFrames: self.displayedHistoryRowFrames(), historyBounds: self.historyNode.bounds, waitedSeconds: waitedSeconds) {
+            return false
+        }
+        // In the same pass as the morph, which starts the rows from transparent.
+        self.cancelLoadingPlaceholderHandOff()
+        // The rows draw their content asynchronously; drawn now, the placeholder fades into text rather than blank
+        // bubbles.
+        self.historyNode.forEachVisibleItemNode { itemNode in
+            itemNode.recursivelyEnsureDisplaySynchronously(true)
+        }
+        self.historyNode.forEachItemHeaderNode { headerNode in
+            headerNode.recursivelyEnsureDisplaySynchronously(true)
+        }
+        loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self, weak loadingPlaceholderNode] in
+            guard let self, let loadingPlaceholderNode else {
+                return
+            }
+            // Only this placeholder: loading again meanwhile replaced it with a new one.
+            loadingPlaceholderNode.removeFromSupernode()
+            if self.loadingPlaceholderNode === loadingPlaceholderNode {
+                self.loadingPlaceholderNode = nil
+            }
+        })
+        return true
+    }
+    
+    /// The frames, in the history's coordinates, of the history rows that are shown: none while the history or any
+    /// node between it and this one is hidden. The hand-off's own hold on the history's transparency does not count.
+    private func displayedHistoryRowFrames() -> [CGRect] {
+        let heldLayer: CALayer? = self.pendingLoadingPlaceholderHandOff != nil ? self.historyNodeContainer.layer : nil
+        func isShown(_ layer: CALayer) -> Bool {
+            var current: CALayer? = layer
+            while let currentLayer = current {
+                if currentLayer.isHidden || (currentLayer !== heldLayer && currentLayer.opacity <= 0.0) {
+                    return false
+                }
+                if currentLayer === self.layer {
+                    return true
+                }
+                current = currentLayer.superlayer
+            }
+            return false
+        }
+        
+        var frames: [CGRect] = []
+        let historyView = self.historyNode.view
+        self.historyNode.forEachVisibleItemNode { itemNode in
+            if isShown(itemNode.layer) {
+                frames.append(itemNode.view.convert(itemNode.bounds, to: historyView))
+            }
+        }
+        return frames
+    }
+    
     private var lastSendTimestamp = 0.0
     
     private var openStickersBeginWithEmoji: Bool = false
@@ -489,7 +702,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var onLayoutCompletions: [(ContainedViewLayoutTransition) -> Void] = []
 
-    init(context: AccountContext, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, subject: ChatControllerSubject?, controllerInteraction: ChatControllerInteraction, chatPresentationInterfaceState: ChatPresentationInterfaceState, automaticMediaDownloadSettings: MediaAutoDownloadSettings, navigationBar: NavigationBar?, statusBar: StatusBar?, backgroundNode: WallpaperBackgroundNode, controller: ChatControllerImpl?) {
+    init(context: AccountContext, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, subject: ChatControllerSubject?, controllerInteraction: ChatControllerInteraction, chatPresentationInterfaceState: ChatPresentationInterfaceState, automaticMediaDownloadSettings: MediaAutoDownloadSettings, navigationBar: NavigationBar?, statusBar: StatusBar?, backgroundNode: WallpaperBackgroundNode, ownsBackgroundNode: Bool = true, controller: ChatControllerImpl?) {
         self.context = context
         self.chatLocation = chatLocation
         self.chatLocationContextHolder = chatLocationContextHolder
@@ -501,6 +714,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.controller = controller
         
         self.backgroundNode = backgroundNode
+        self.ownsBackgroundNode = ownsBackgroundNode
         if case .standard(.embedded) = chatPresentationInterfaceState.mode {
             // A history embedded in a profile pane (Saved): the wallpaper is decoration there. The chat screen itself is
             // left as it is (its own pass).
@@ -791,6 +1005,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         switch chatPresentationInterfaceState.mode {
         case let .standard(standardMode):
             if case .embedded(true) = standardMode {
+                // A profile tab's embedded chat (Saved, Polls): top-down, on CoreList's backend so it joins the page's
+                // scroll chain (`historyForcesCoreListBackend`).
                 historyNodeRotated = false
             } else if case .previewing = standardMode {
                 isChatPreview = true
@@ -822,7 +1038,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
 
         var getMessageTransitionNode: (() -> ChatMessageTransitionNodeImpl?)?
-        self.historyNode = ChatHistoryListNodeImpl(context: context, updatedPresentationData: controller?.updatedPresentationData ?? (context.sharedContext.currentPresentationData.with({ $0 }), context.sharedContext.presentationData), chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, adMessagesContext: self.adMessagesContext, tag: tag.flatMap { .tag($0) }, source: source, subject: subject, controllerInteraction: controllerInteraction, selectedMessages: self.selectedMessagesPromise.get(), rotated: historyNodeRotated, isChatPreview: isChatPreview, messageTransitionNode: {
+        self.historyNode = ChatHistoryListNodeImpl(context: context, updatedPresentationData: controller?.updatedPresentationData ?? (context.sharedContext.currentPresentationData.with({ $0 }), context.sharedContext.presentationData), chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, adMessagesContext: self.adMessagesContext, tag: tag.flatMap { .tag($0) }, source: source, subject: subject, controllerInteraction: controllerInteraction, selectedMessages: self.selectedMessagesPromise.get(), rotated: historyNodeRotated, forcesCoreListBackend: ChatControllerNode.historyForcesCoreListBackend(chatPresentationInterfaceState.mode), isChatPreview: isChatPreview, messageTransitionNode: {
             return getMessageTransitionNode?()
         })
 
@@ -854,8 +1070,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         self.inputPanelBackgroundNode.isUserInteractionEnabled = false
         
-        self.navigateButtons = ChatHistoryNavigationButtons(theme: self.chatPresentationInterfaceState.theme, preferClearGlass: self.chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: self.chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode, isChatRotated: historyNodeRotated)
-        self.navigateButtons.accessibilityElementsHidden = true
+        self.navigateButtons = ChatHistoryNavigationButtons(theme: self.chatPresentationInterfaceState.theme, strings: self.chatPresentationInterfaceState.strings, preferClearGlass: self.chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: self.chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode, isChatRotated: historyNodeRotated)
         
         super.init()
 
@@ -864,7 +1079,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return CGRect()
             }
 
-            return strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
+            return strongSelf.sendTransitionContentAreaInScreenSpace()
         }
 
         onTransitionEventImpl = { [weak self] transition in
@@ -875,7 +1090,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             if strongSelf.context.sharedContext.energyUsageSettings.fullTranslucency {
-                strongSelf.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                if strongSelf.ownsBackgroundNode {
+                    strongSelf.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                }
             }
         }
 
@@ -929,7 +1146,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         // the top of the screen, so ASDK's frame-sorted collector reads the navigation bar after the history. Keep
         // UIKit's own order here until the chat screen gets its own VoiceOver pass.
         self.contentContainerNode.accessibilityUsesViewElements = true
-        self.contentContainerNode.contentNode.addSubnode(self.backgroundNode)
+        if self.ownsBackgroundNode {
+            self.contentContainerNode.contentNode.addSubnode(self.backgroundNode)
+        }
         self.contentContainerNode.contentNode.addSubnode(self.historyNodeContainer)
         
         self.contentContainerNode.contentNode.addSubnode(self.messageTransitionNode)
@@ -968,6 +1187,22 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.contentContainerNode.contentNode.addSubnode(self.contentDimNode)
         
         self.navigationBar?.additionalContentNode.addSubnode(self.titleAccessoryPanelContainer)
+
+        // The companion's look is stored per chat; a change reaches the chat's duck at once.
+        let companionKey = CompanionSettings.key(accountPeerId: context.account.peerId.id._internalGetInt64Value(), peerId: chatLocation.peerId?.id._internalGetInt64Value() ?? 0)
+        self.companionKey = companionKey
+        self.companionSettingsDisposable = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.companionSettings])
+            |> map { sharedData -> CompanionSettings in
+                return sharedData.entries[ApplicationSpecificSharedDataKeys.companionSettings]?.get(CompanionSettings.self) ?? .defaultSettings
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+                guard let self, let catalog = CompanionLookCatalog.bundled() else { return }
+                let stored = settings.look(for: companionKey)
+                let look = catalog.resolve(figure: stored.figure, hair: stored.hair)
+                self.companionLook = look
+                self.companionView?.setLook(look)
+            })
         
         self.textInputPanelNode = ChatTextInputPanelNode(context: context, presentationInterfaceState: chatPresentationInterfaceState, presentationContext: ChatPresentationContext(context: context, backgroundNode: backgroundNode), presentController: { [weak self] controller in
             self?.interfaceInteraction?.presentController(controller, nil)
@@ -1048,7 +1283,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self?.paste(data)
         }
         self.textInputPanelNode?.pastedMarkdownParser = { context, text in
-            return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: true)
+            return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
         }
         self.textInputPanelNode?.displayAttachmentMenu = { [weak self] in
             self?.displayAttachmentMenu()
@@ -1061,6 +1296,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             strongSelf.inputPanelContainerNode.toggleIfEnabled()
+        }
+        
+        self.textInputPanelNode?.dismissInput = { [weak self] in
+            self?.dismissInput()
         }
         
         self.textInputPanelNode?.switchToTextInputIfNeeded = { [weak self] in
@@ -1092,6 +1331,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     deinit {
+        self.companionSettingsDisposable?.dispose()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -1448,7 +1688,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 let containerNode = ASDisplayNode()
                 containerNode.clipsToBounds = true
                 containerNode.cornerRadius = 26.0
-                containerNode.addSubnode(self.backgroundNode)
+                if self.ownsBackgroundNode {
+                    containerNode.addSubnode(self.backgroundNode)
+                }
                 containerNode.addSubnode(self.historyNodeContainer)
                 self.contentContainerNode.isHidden = true
                 if let restrictedNode = self.restrictedNode {
@@ -1487,8 +1729,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if let containerNode = self.containerNode {
                 self.containerNode = nil
                 containerNode.removeFromSupernode()
-                self.contentContainerNode.contentNode.insertSubnode(self.backgroundNode, at: 0)
-                self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, aboveSubnode: self.backgroundNode)
+                if self.ownsBackgroundNode {
+                    self.contentContainerNode.contentNode.insertSubnode(self.backgroundNode, at: 0)
+                    self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, aboveSubnode: self.backgroundNode)
+                } else {
+                    self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, at: 0)
+                }
                 if let restrictedNode = self.restrictedNode {
                     self.contentContainerNode.contentNode.insertSubnode(restrictedNode, aboveSubnode: self.historyNodeContainer)
                 }
@@ -2155,7 +2401,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             let inputHeight = layout.standardInputHeight + self.inputPanelContainerNode.expansionFraction * (maximumInputNodeHeight - layout.standardInputHeight)
             
-            let heightAndOverflow = inputNode.updateLayout(width: layout.size.width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, bottomInset: cleanInsets.bottom, standardInputHeight: inputHeight, inputHeight: layout.inputHeight ?? 0.0, maximumHeight: maximumInputNodeHeight, inputPanelHeight: inputPanelNodeBaseHeight, transition: immediatelyLayoutInputNodeAndAnimateAppearance ? .immediate : transition, interfaceState: self.chatPresentationInterfaceState, layoutMetrics: layout.metrics, deviceMetrics: layout.deviceMetrics, isVisible: self.isInFocus, isExpanded: self.inputPanelContainerNode.stableIsExpanded)
+            // iPhone Duo: the keyboard takes the side insets of its own rows, as the input panel above it does (#175),
+            // its content still centred between them. Without corner blocks these are the safe insets.
+            let inputNodeSideInsets = expandableBottomPanelSideInsets(layout: layout, height: inputHeight, expandedHeight: maximumInputNodeHeight, isExpanding: self.inputPanelContainerNode.expansionFraction > 0.0, column: sideColumnExtent)
+            let heightAndOverflow = inputNode.updateLayout(width: layout.size.width, leftInset: inputNodeSideInsets.left, rightInset: inputNodeSideInsets.right, bottomInset: cleanInsets.bottom, standardInputHeight: inputHeight, inputHeight: layout.inputHeight ?? 0.0, maximumHeight: maximumInputNodeHeight, inputPanelHeight: inputPanelNodeBaseHeight, transition: immediatelyLayoutInputNodeAndAnimateAppearance ? .immediate : transition, interfaceState: self.chatPresentationInterfaceState, layoutMetrics: layout.metrics, deviceMetrics: layout.deviceMetrics, isVisible: self.isInFocus, isExpanded: self.inputPanelContainerNode.stableIsExpanded)
             
             let boundedHeight = inputNode.followsDefaultHeight ? min(heightAndOverflow.0, layout.standardInputHeight) : heightAndOverflow.0
             
@@ -2215,13 +2464,27 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         let wallpaperBounds = CGRect(x: 0.0, y: 0.0, width: layout.size.width - wrappingInsets.left - wrappingInsets.right, height: layout.size.height)
         
-        transition.updateFrame(node: self.backgroundNode, frame: wallpaperBounds)
-        
-        var displayMode: WallpaperDisplayMode = .aspectFill
-        if case .regular = layout.metrics.widthClass, let windowSize = layout.metrics.windowSize, windowSize.width > windowSize.height, layout.size.height == windowSize.height {
-            displayMode = .aspectFit
+        if self.ownsBackgroundNode {
+            transition.updateFrame(node: self.backgroundNode, frame: wallpaperBounds)
+
+            // Outside the chat screen (a profile pane, hashtag search, an overlay) the history covers only part of the
+            // window, and a context menu lifts a message preview out of it: past a portal source the size of the
+            // wallpaper, the bubble has no background. The sources reach over the whole screen around it instead.
+            let bubbleBackgroundSourceOutsets: UIEdgeInsets
+            if case .standard(.default) = self.chatPresentationInterfaceState.mode {
+                bubbleBackgroundSourceOutsets = UIEdgeInsets()
+            } else {
+                let screenExtent = max(mainWindowScreenBounds.width, mainWindowScreenBounds.height)
+                bubbleBackgroundSourceOutsets = UIEdgeInsets(top: screenExtent, left: screenExtent, bottom: screenExtent, right: screenExtent)
+            }
+            self.backgroundNode.updateBubbleBackgroundSourceOutsets(bubbleBackgroundSourceOutsets, transition: transition)
+
+            var displayMode: WallpaperDisplayMode = .aspectFill
+            if case .regular = layout.metrics.widthClass, let windowSize = layout.metrics.windowSize, windowSize.width > windowSize.height, layout.size.height == windowSize.height {
+                displayMode = .aspectFit
+            }
+            self.backgroundNode.updateLayout(size: wallpaperBounds.size, displayMode: displayMode, transition: transition)
         }
-        self.backgroundNode.updateLayout(size: wallpaperBounds.size, displayMode: displayMode, transition: transition)
 
         transition.updateBounds(node: self.historyNodeContainer, bounds: contentBounds)
         transition.updatePosition(node: self.historyNodeContainer, position: contentBounds.center)
@@ -2232,7 +2495,19 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let previousHistoryNode = self.historyNode
             // Switching in place (another forum topic) does not go through viewWillDisappear.
             previousHistoryNode.readVisibleMessagesBeforeLeaving()
+            // As in viewWillDisappear: the thread being left stops reading, though it may live on through an animated
+            // switch (and a held read, e.g. while a tapped notification opens, must not land in it once released).
+            previousHistoryNode.canReadHistory.set(.single(false))
             self.historyNode = pendingSwitchToChatLocation.historyNode
+            // The new thread reads only while the chat is on screen, whatever the chat's state when its node was made:
+            // it may have disappeared or appeared since, or a tapped notification's read hold may have found it covered.
+            if let controller = self.controller {
+                if controller.isOnScreen {
+                    self.historyNode.canReadHistory.set(controller.computedCanReadHistoryPromise.get())
+                } else {
+                    self.historyNode.canReadHistory.set(.single(false))
+                }
+            }
             
             self.historyNode.position = previousHistoryNode.position
             self.historyNode.bounds = previousHistoryNode.bounds
@@ -2254,7 +2529,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let self else {
                     return CGRect()
                 }
-                return self.view.convert(self.frameForVisibleArea(), to: nil)
+                return self.sendTransitionContentAreaInScreenSpace()
             }, onTransitionEvent: { [weak self] transition in
                 guard let self else {
                     return
@@ -2263,7 +2538,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     return
                 }
                 if self.context.sharedContext.energyUsageSettings.fullTranslucency {
-                    self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    if self.ownsBackgroundNode {
+                        self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    }
                 }
             })
             
@@ -2290,6 +2567,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             previousLoadingNode.supernode?.insertSubnode(self.loadingNode, aboveSubnode: previousLoadingNode)
             
             let previousLoadingPlaceholderNode = self.loadingPlaceholderNode
+            self.cancelLoadingPlaceholderHandOff()
             self.loadingPlaceholderNode = nil
             
             let previousEmptyNode = self.emptyNode
@@ -2677,6 +2955,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         listInsets.bottom += floatingTopicsPanelInsets.top
         
         childContentInsets.top = listInsets.bottom
+        if !self.ownsBackgroundNode && !self.historyNode.rotated {
+            // A profile's chat tab spans its pane, under the bar and the tab strip: the search results shown as a list
+            // start below them, as the history does (the final review's I5).
+            childContentInsets.top += insets.top
+        }
         
         var emptyNodeInsets = insets
         emptyNodeInsets.bottom += inputPanelsHeight
@@ -2804,20 +3087,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             )
         }
         
-        if self.isScrollingLockedAtTop {
-            switch self.historyNode.visibleContentOffset() {
-            case let .known(value) where value <= CGFloat.ulpOfOne:
-                break
-            case .none:
-                break
-            default:
-                self.historyNode.scrollToEndOfHistory()
-            }
-        }
-        self.historyNode.scrollEnabled = !(self.isScrollingLockedAtTop || self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
+        self.updateHistoryScrollLock()
         
         let navigateButtonsSize = self.navigateButtons.updateLayout(transition: transition)
-        let navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
+        var navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
+        if let inputPanelFrame, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode, let floatingControlFrame = textInputPanelNode.floatingControlFrame {
+            // Level with a control floating over the input panel (dictation's Enhance): the scroll button sits at the
+            // bottom of the buttons. Before the band below is read, which depends on where they are.
+            navigateButtonsMinY = inputPanelFrame.minY + floatingControlFrame.maxY - navigateButtonsSize.height
+        }
         // iPhone Duo: beside a free bottom corner the input panel runs into the strip; the buttons follow it
         // (and keep the strip beside the column). Without corner blocks this is the plain safe inset.
         let navigateButtonsRightInset = sideColumnBandInsets(layout: layout, bandMinY: navigateButtonsMinY, bandMaxY: navigateButtonsMinY + navigateButtonsSize.height, column: sideColumnExtent).right
@@ -2934,6 +3212,50 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         transition.updateFrame(node: self.navigateButtons, frame: apparentNavigateButtonsFrame)
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
+
+        if self.isCompanionEligible && self.historyNode.rotated {
+            let companionSize = CGSize(width: 119.0, height: 119.0)
+            // Top-right, below the navigation bar and the header panels (a pinned message); it follows them.
+            let companionMinY = sidePanelTopInset + 4.0
+            let companionRightInset = sideColumnBandInsets(layout: layout, bandMinY: companionMinY, bandMaxY: companionMinY + companionSize.height, column: sideColumnExtent).right
+            // The character stands left of its frame's centre with margins around it; the frame runs past the edge
+            // so the character itself keeps the header panels' right margin.
+            // A wider figure keeps its right edge where the regular duck's is: its frame moves left by the extra half
+            // width it draws (the regular duck draws about 0.8 of the frame).
+            let companionWiden = max(0.0, (self.companionView?.characterWidthScale ?? 1.0) - 1.0) * companionSize.width * 0.4
+            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width * 0.88 - companionWiden, y: companionMinY), size: companionSize)
+            let companionView: ChatCompanionView
+            if let current = self.companionView {
+                companionView = current
+                transition.updateFrame(view: companionView, frame: companionFrame)
+            } else {
+                companionView = ChatCompanionView(frame: companionFrame, mode: .chat, look: self.companionLook)
+                companionView.edge = .right
+                // Its swipe tucks it away: the back swipe keeps to the screen's edge when a touch starts on it (only the
+                // character takes touches, so the rest of its frame is not affected).
+                companionView.disablesInteractiveTransitionGestureRecognizer = true
+                companionView.userTypingTargetProvider = { [weak self] in
+                    return self?.companionCaretTarget()
+                }
+                companionView.scrollSwayProvider = { [weak self] time in
+                    return self?.historyNode.scrollSway?(time)
+                }
+                companionView.longPressed = { [weak self] in
+                    self?.openCompanionSettings()
+                }
+                companionView.characterWidthScaleUpdated = { [weak self] animated in
+                    self?.requestLayout(animated ? .animated(duration: 0.3, curve: .spring) : .immediate)
+                }
+                self.companionView = companionView
+                self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
+                companionView.setIsVisible(self.companionIsVisible)
+            }
+            self.updateCompanionTypingTargets()
+        } else if let companionView = self.companionView {
+            self.companionView = nil
+            companionView.setIsVisible(false)
+            companionView.removeFromSuperview()
+        }
         
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {
@@ -3679,10 +4001,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             if self.alwaysShowSearchResultsAsList {
                 transition.updateAlpha(node: self.historyNode, alpha: 0.0)
-                transition.updateAlpha(node: self.backgroundNode, alpha: 0.0)
+                if self.ownsBackgroundNode {
+                    transition.updateAlpha(node: self.backgroundNode, alpha: 0.0)
+                }
             } else {
                 transition.updateAlpha(node: self.historyNode, alpha: 1.0)
-                transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+                if self.ownsBackgroundNode {
+                    transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+                }
             }
         } else {
             if let inlineSearchResults = self.inlineSearchResults {
@@ -3707,7 +4033,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.inlineSearchResultsReady = false
             
             transition.updateAlpha(node: self.historyNode, alpha: 1.0)
-            transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+            if self.ownsBackgroundNode {
+                transition.updateAlpha(node: self.backgroundNode, alpha: 1.0)
+            }
         }
         
         transition.updateAlpha(node: self.navigateButtons, alpha: showNavigateButtons ? 1.0 : 0.0)
@@ -3736,7 +4064,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 // carries the >80pt jump. Tap-to-dismiss and keyboard-open still animate.
                 let isSwipeDismissal = self.historyNode.usesCoreListBackend && dismissedInputByDragging
                 if self.context.sharedContext.energyUsageSettings.fullTranslucency && !isSwipeDismissal {
-                    self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    if self.ownsBackgroundNode {
+                        self.backgroundNode.animateEvent(transition: transition, extendAnimation: false)
+                    }
                 }
             }
             //self.historyNode.didScrollWithOffset?(listBottomInset - previousListBottomInset, transition, nil)
@@ -3854,7 +4184,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             let themeUpdated = presentationReadyUpdated || (self.chatPresentationInterfaceState.theme !== chatPresentationInterfaceState.theme)
             
-            self.backgroundNode.update(wallpaper: chatPresentationInterfaceState.chatWallpaper, starGift: chatPresentationInterfaceState.theme.starGift, animated: true)
+            if self.ownsBackgroundNode {
+                self.backgroundNode.update(wallpaper: chatPresentationInterfaceState.chatWallpaper, starGift: chatPresentationInterfaceState.theme.starGift, animated: true)
+            }
             
             self.historyNode.verticalScrollIndicatorColor = UIColor(white: 0.5, alpha: 0.8)
             if self.pendingSwitchToChatLocation == nil {
@@ -3877,13 +4209,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.controllerInteraction.focusedTextInputIsMedia = focusedTextInputIsMedia
             self.controllerInteraction.focusedPollAddOptionMessageId = chatPresentationInterfaceState.focusedPollAddOptionMessageId
             
+            let historyScrollHoldUpdated = (self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil) != (chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
             let updateInputTextState = self.chatPresentationInterfaceState.interfaceState.effectiveInputState != chatPresentationInterfaceState.interfaceState.effectiveInputState
             self.chatPresentationInterfaceState = chatPresentationInterfaceState
+            if historyScrollHoldUpdated {
+                self.controller?.historyScrollIsHeldUpdated?()
+            }
             self.updateNavigationBarPassthroughTouches()
 
             self.updateRichMediaPreuploadNeeds()
             
-            self.navigateButtons.update(theme: chatPresentationInterfaceState.theme, preferClearGlass: chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode)
+            self.navigateButtons.update(theme: chatPresentationInterfaceState.theme, strings: chatPresentationInterfaceState.strings, preferClearGlass: chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode)
             
             if themeUpdated {
                 if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper) {
@@ -3895,7 +4231,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 
                 self.updatePlainInputSeparator(transition: .immediate)
 
-                self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
+                if self.ownsBackgroundNode {
+                    self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
+                }
+                self.loadingNode.updatePresentation(context: self.context, theme: chatPresentationInterfaceState.theme, chatWallpaper: chatPresentationInterfaceState.chatWallpaper)
             }
             
             let keepSendButtonEnabled = chatPresentationInterfaceState.interfaceState.forwardMessageIds != nil || chatPresentationInterfaceState.interfaceState.editMessage != nil
@@ -4312,6 +4651,21 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else {
             return rect
         }
+    }
+    
+    /// The area a message sent in this chat flies into, in window coordinates. The send transition clips the message
+    /// at its top edge, which is below the header panels floating under the navigation bar (pinned message,
+    /// translation, the topics strip, …) while there are any.
+    private func sendTransitionContentAreaInScreenSpace() -> CGRect {
+        var contentArea = self.view.convert(self.frameForVisibleArea(), to: nil)
+        if let headerPanelsComponentView = self.headerPanelsView?.view, headerPanelsComponentView.superview != nil {
+            let headerPanelsMaxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+            if headerPanelsMaxY > contentArea.minY {
+                contentArea.size.height = max(0.0, contentArea.maxY - headerPanelsMaxY)
+                contentArea.origin.y = headerPanelsMaxY
+            }
+        }
+        return contentArea
     }
     
     func frameForInputPanelAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {
@@ -4854,6 +5208,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             // files ride the `ChatInputContent` converters — the emoji files are required so a custom emoji
             // round-trips (the editor `Document` carries only fileIds; the file must be re-attached to render).
             let (seedDocument, seedMedia, seedEmojiFiles) = await documentMediaAndEmojiAsync(engine: self.context.engine, fromChatInputContent: textInputPanelNode.inputTextState.content)
+            let isSecretChat = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
             let editorScreen = RichTextAttachmentScreen(
                 context: self.context,
                 mode: .edit(initialDocument: seedDocument, media: seedMedia, emojiFiles: seedEmojiFiles),
@@ -4884,7 +5239,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                 },
-                sendContextActions: (self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
+                sendContextActions: (!isSecretChat && self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
                     return RichTextAttachmentScreenSendContextActions(
                         peerId: peerId,
                         send: { [weak self] document, media, emojiFiles, sendWithoutFormatting, mode, parameters in
@@ -4934,7 +5289,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     )
                 } : nil),
                 preuploadPeerId: self.chatLocation.peerId,
-                presentAttachmentMenu: { [weak self] request, completion in
+                presentAttachmentMenu: isSecretChat ? nil : { [weak self] request, completion in
                     guard let self else {
                         return
                     }
@@ -4947,9 +5302,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.controller?.presentFormulaEditor(initialValue: initialValue, completion: completion)
                 },
                 pastedMarkdownParser: { context, text in
-                    // The expanded composer keeps a pasted reply's blank lines as the inline one does: it sends the same
-                    // text + entities whenever the content allows.
-                    return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: true)
+                    return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
                 }
             )
             editorScreen.navigationPresentation = .modal
@@ -5193,29 +5546,31 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let effectiveInputText: NSAttributedString
             let composeContent = effectivePresentationInterfaceState.interfaceState.composeInputState.content
             let isNewMessage = effectivePresentationInterfaceState.interfaceState.editMessage == nil
-            let requiresPremiumRichContent = isNewMessage
-                && !self.context.isPremium
-                && !composeContent.isEmpty
-                && !composeContent.isEntityExpressible(options: [])
+            let isSecretChat = effectivePresentationInterfaceState.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+            let requiresRichContent = isNewMessage && !composeContent.isEmpty && !composeContent.isEntityExpressible(options: [])
             let peerSpecificEmojiPack = (self.controller?.contentData?.state.peerView?.cachedData as? CachedChannelData)?.emojiPack
 
-            if requiresPremiumRichContent && !sendWithoutFormatting {
+            if requiresRichContent && (isSecretChat || !self.context.isPremium) && !sendWithoutFormatting {
                 if let controller = self.controller {
                     let strings = controller.presentationData.strings
-                    controller.present(textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: strings.RichText_RemoveFormattingText, actions: [
-                        TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
+                    var actions: [TextAlertAction] = []
+                    if !isSecretChat {
+                        actions.append(TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
                             guard let self else {
                                 return
                             }
                             let premiumController = self.context.sharedContext.makePremiumIntroController(context: self.context, source: .richText, forceDark: false, dismissed: nil)
                             self.controller?.push(premiumController)
-                        }),
+                        }))
+                    }
+                    actions.append(contentsOf: [
                         TextAlertAction(type: .genericAction, title: strings.RichText_SendWithoutFormatting, action: { [weak self] in
                             self?.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: true, completion: completion)
                         }),
-                        TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {
-                        })
-                    ], actionLayout: .vertical), in: .window(.root))
+                        TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {})
+                    ])
+                    let explanation = isSecretChat ? "Secret Chats can send text and inline formatting from this message." : strings.RichText_RemoveFormattingText //TODOLANG
+                    controller.present(textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: explanation, actions: actions, actionLayout: .vertical), in: .window(.root))
                 }
                 return
             }
@@ -5247,11 +5602,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 effectiveInputText = expandedInputStateAttributedString(effectivePresentationInterfaceState.interfaceState.composeInputState.inputText)
             }
 
+            if isSecretChat && sendWithoutFormatting && trimChatInputText(effectiveInputText).length == 0 {
+                return
+            }
+
             // Rich-message routing: new messages only (editMessage == nil), structural content the entity
             // set can't express (heading/list/table/media), and non-empty. Entity-expressible content
             // (text/quote/code/collapsed-quote/mention/date/custom-emoji-in-body) keeps the text+entities path.
             // `chatComposerSendRoute` (TextFormat), shared with the composer harness's send-path oracle.
-            let sendAsRichMessage = chatComposerSendRoute(
+            let sendAsRichMessage = !isSecretChat && chatComposerSendRoute(
                 content: composeContent,
                 isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                 sendWithoutFormatting: sendWithoutFormatting) == .rich
@@ -5583,6 +5942,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             return state
                         })
                         self.ignoreUpdateHeight = false
+                        
+                        // An agent answers at length: the keyboard (or the emoji and sticker panel) goes once the message
+                        // is sent, so the answer has the screen.
+                        if chatIsAgentChat(appConfiguration: self.context.currentAppConfiguration.with { $0 }, peerId: self.chatPresentationInterfaceState.renderedPeer?.peerId) {
+                            self.dismissInput()
+                        }
                     }, usedCorrelationId)
                     completion()
                     
@@ -5923,6 +6288,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let wasLoading = strongSelf.isLoadingValue
             if case let .loading(earlier) = loadState {
                 strongSelf.updateIsLoading(isLoading: true, earlier: earlier, animated: animated)
+            } else if case .messages = loadState {
+                strongSelf.updateIsLoading(isLoading: false, earlier: false, animated: animated, awaitsRows: true)
             } else {
                 strongSelf.updateIsLoading(isLoading: false, earlier: false, animated: animated)
             }
@@ -6013,6 +6380,45 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         return leftIndex < rightIndex
     }
     
+    /// The host's lock (a profile tab with the page below the pin) by the scroll chain's rule (`ScrollChainLockState`):
+    /// unchained, the history goes back to its top and its scrolling is off; on the page's chain the chain keeps it at
+    /// its top below the pin, and the lock only returns a history left scrolled at rest as the lock begins or as the
+    /// history rejoins the chain, never blocking it (a blocked trailer would stall the page's drag). A focused add-option
+    /// field holds it: off, and never moved by the lock (the jump to the poll stays while the page pins).
+    private func updateHistoryScrollLock() {
+        let isLocked = self.isScrollingLockedAtTop
+        let engine = self.historyNode.scrollEngine
+        if let engine {
+            // Joining or leaving the page's chain re-applies the lock (set before the page linked the history).
+            engine.onChainMembershipChanged = { [weak self] in
+                self?.updateHistoryScrollLock()
+            }
+        }
+        let isAtTop: Bool
+        switch self.historyNode.visibleContentOffset() {
+        case let .known(value) where value <= CGFloat.ulpOfOne:
+            isAtTop = true
+        case .none:
+            isAtTop = true
+        default:
+            isAtTop = false
+        }
+        let decision = self.historyLockState.decide(isLocked: isLocked, isChained: engine?.isChainedTrailer ?? false, isHeld: self.historyScrollIsHeld, isMoving: engine?.isMoving ?? false, isAtTop: isAtTop)
+        if decision.returnsToTop {
+            self.historyNode.scrollToEndOfHistory()
+        }
+        self.historyNode.scrollEnabled = !decision.blocksScroll
+    }
+
+    /// A profile tab's embedded chat (`.embedded(true)`: the Saved and Polls tabs) is a top-down history on CoreList's
+    /// backend, so its engine can join the page's scroll chain; every other non-rotated history keeps `ListViewImpl`.
+    static func historyForcesCoreListBackend(_ mode: ChatControllerPresentationMode) -> Bool {
+        if case .standard(.embedded(true)) = mode {
+            return true
+        }
+        return false
+    }
+
     // `subject` is the history node's own initial subject (e.g. `.message` opens the history at that message
     // with the highlight, exactly as a freshly pushed `ChatControllerImpl` with that subject would). It is NOT
     // the controller's `subject`, which stays as it was so that a later in-place thread switch still matches.
@@ -6029,6 +6435,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             controllerInteraction: self.controllerInteraction,
             selectedMessages: self.selectedMessagesPromise.get(),
             rotated: self.controllerInteraction.chatIsRotated,
+            forcesCoreListBackend: ChatControllerNode.historyForcesCoreListBackend(self.chatPresentationInterfaceState.mode),
             isChatPreview: false,
             messageTransitionNode: {
                 return nil

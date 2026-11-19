@@ -137,7 +137,7 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
             case .phoneBanned:
                 text = presentationData.strings.Login_PhoneBannedError
                 actions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {}))
-                actions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Login_PhoneNumberHelp, action: { [weak controller] in
+                actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Login_PhoneNumberHelp, action: { [weak controller] in
                     let formattedNumber = formatPhoneNumber(context: context, number: phoneNumber)
                     let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
                     let systemVersion = UIDevice.current.systemVersion

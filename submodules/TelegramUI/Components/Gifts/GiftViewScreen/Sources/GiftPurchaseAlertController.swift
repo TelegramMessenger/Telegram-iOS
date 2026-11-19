@@ -29,6 +29,7 @@ public func giftPurchaseAlertController(
     showAttributes: Bool,
     peer: EnginePeer,
     animateBalanceOverlay: Bool = false,
+    tonBalance: Signal<Int64, NoError>? = nil,
     autoDismissOnCommit: Bool = true,
     navigationController: NavigationController?,
     commit: @escaping (CurrencyAmount.Currency) -> Void,
@@ -115,6 +116,8 @@ public func giftPurchaseAlertController(
             }
         case .ton:
             if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
+                // The listed price, as on the gift's Buy button. An on-chain fixed sale's royalty comes on top of it
+                // in the wallet's transaction (`onchainSalePayAmount`) and is not shown here.
                 priceString = "**\(formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams))**"
             }
         }
@@ -267,7 +270,8 @@ public func giftPurchaseAlertController(
         chatPeerId: context.account.peerId,
         showBalance: true,
         currencySignal: currencyPromise.get(),
-        animateBalanceOverlay: animateBalanceOverlay
+        animateBalanceOverlay: animateBalanceOverlay,
+        tonBalance: tonBalance
     )
     alertController.dismissed = { _ in
         dismissed()

@@ -24,7 +24,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <set>
@@ -165,11 +167,15 @@ std::string internFonts(const std::string& dump) {
 }
 
 /// The document's golden: what the run ended with, what the host was told, the DOM, the layout and the paint.
-std::string golden(const std::string& html) {
+/// `beforeBoot`, when given, runs before the document boots.
+std::string golden(const std::string& html, const std::function<void(wr_test::HostEnv&)>& beforeBoot = {}) {
     wr::RenderOptions options;
     options.width = kWidth;
-    wr_test::RenderEnv env(html, options, false, [](wr_test::HostEnv& e) {
+    wr_test::RenderEnv env(html, options, false, [&](wr_test::HostEnv& e) {
         e.host().intlAnswer = wr_test::echoIntl;
+        if (beforeBoot) {
+            beforeBoot(e);
+        }
     });
     wr_test::DriveEnd end = wr_test::driveVirtualTime(env.env(), 0, {}, 1000000);
     if (end != wr_test::DriveEnd::StepLimit && env.env().runtime().stopReason() == wr::StopReason::None) {
@@ -241,7 +247,8 @@ std::string lineDifference(const std::string& expected, const std::string& actua
 
 } // namespace
 
-WR_TEST(testTheCorpusMatchesItsGoldens) {
+// The goldens are QuickJS's: Intl there is the runtime's over the host's echo, JSC's is its own (spec D5).
+WR_QUICKJS_ONLY(testTheCorpusMatchesItsGoldens) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     setenv("TZ", "Asia/Tokyo", 1);
     tzset();
@@ -264,6 +271,7 @@ WR_TEST(testTheCorpusMatchesItsGoldens) {
     std::set<std::string> written;
     for (const std::string& file : files) {
         const std::string name = shortName(file);
+
         const std::string actual = golden(readFile(file));
         const std::string relative = name + ".txt";
         if (updating) {
@@ -309,4 +317,112 @@ WR_TEST(testTheCorpusMatchesItsGoldens) {
     }
     CHECK(missing.empty());
     CHECK(changed.empty());
+}
+
+namespace {
+
+// Intl and the locale-sensitive methods, the same on every engine: each answer is the call written out, a comparison is
+// by code unit, formatToParts one literal part. QuickJS's are the runtime's over Host::intl, JSC's its own (spec D5), so
+// without this every document that formats shows only that.
+const char* const kSameIntlEverywhere = R"JS((() => {
+  const show = v => { try { return typeof v === 'bigint' ? v + 'n' : v instanceof Date ? 'D' + v.getTime() : JSON.stringify(v); } catch (e) { return '?'; } };
+  const call = (what, args) => '<' + what + '(' + args.map(show).join(',') + ')>';
+  const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const define = (o, name, f) => Object.defineProperty(o, name, { value: f, writable: true, enumerable: false, configurable: true });
+  define(Number.prototype, 'toLocaleString', function toLocaleString(...args) { return call('Number', [Number(this), ...args]); });
+  define(BigInt.prototype, 'toLocaleString', function toLocaleString(...args) { return call('BigInt', [BigInt(this), ...args]); });
+  for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+    define(Date.prototype, name, function (...args) { return call(name, [this, ...args]); });
+  }
+  define(String.prototype, 'localeCompare', function localeCompare(that) { return order(String(this), String(that)); });
+  define(String.prototype, 'toLocaleUpperCase', function toLocaleUpperCase() { return String(this).toUpperCase(); });
+  define(String.prototype, 'toLocaleLowerCase', function toLocaleLowerCase() { return String(this).toLowerCase(); });
+  const resolved = { locale: 'en-US', timeZone: 'Asia/Tokyo', calendar: 'gregory', numberingSystem: 'latn' };
+  const intl = {};
+  for (const kind of ['Collator', 'DateTimeFormat', 'DisplayNames', 'DurationFormat', 'ListFormat', 'Locale', 'NumberFormat',
+                      'PluralRules', 'RelativeTimeFormat', 'Segmenter']) {
+    const C = function (...made) {
+      const methods = {
+        compare: (a, b) => order(String(a), String(b)),
+        formatToParts: (...args) => [{ type: 'literal', value: call(kind + '.formatToParts', [made, ...args]) }],
+        resolvedOptions: () => Object.assign({}, resolved),
+        toString: () => call(kind, made),
+      };
+      return new Proxy(Object.create(C.prototype), {
+        get: (target, name) => typeof name !== 'string' ? target[name]
+            : methods[name] || ((...args) => call(kind + '.' + name, [made, ...args])),
+      });
+    };
+    C.supportedLocalesOf = locales => [].concat(locales || []);
+    define(intl, kind, C);
+  }
+  define(intl, 'getCanonicalLocales', locales => [].concat(locales || []));
+  define(intl, 'supportedValuesOf', () => []);
+  define(globalThis, 'Intl', intl);
+})(); 'same Intl')JS";
+
+/// What the engines compute differently by design, made the same before the document boots: Intl (above), and
+/// Math.pow as libm's pow, which QuickJS calls and JSC does not for an integer exponent up to 1000 (it squares: Safari's
+/// numbers, its last digits apart; the corpus's mortgage calculators showed it).
+void sameEverywhere(wr_test::HostEnv& env) {
+    CHECK_EQ(env.eval(kSameIntlEverywhere), std::string("same Intl"));
+    wr::Cx* cx = env.ctx();
+    const wr::Local pow = cx->newFunction(
+        [](wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+            const double x = args.size() > 0 ? ctx->toNumber(args[0]) : NAN;
+            const double y = args.size() > 1 ? ctx->toNumber(args[1]) : NAN;
+            return ctx->number(std::pow(x, y));
+        },
+        "pow", 2);
+    cx->defineData(cx->get(cx->globalObject(), "Math"), "pow", pow, wr::PropertyFlags::Writable | wr::PropertyFlags::Configurable);
+}
+
+/// A golden less what the engines word differently, each by design (Tests/JSC/Expectations.md): an uncaught error's
+/// message and position, its name kept.
+std::string withoutErrorWording(const std::string& text) {
+    std::istringstream in(text);
+    std::string out;
+    for (std::string line; std::getline(in, line);) {
+        const size_t uncaught = line.rfind("diagnostic ", 0) == 0 ? line.find(" Uncaught ") : std::string::npos;
+        if (uncaught != std::string::npos) {
+            const size_t colon = line.find(':', uncaught);
+            line = line.substr(0, colon);
+        }
+        out += line + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
+/// Every corpus document runs alike on QuickJS and JSC: the same end, host calls, DOM, layout and paint, with Intl the
+/// same on both and Math.pow libm's (sameEverywhere), the clock and the seed pinned alike (HostEnv) and only an uncaught
+/// error's wording set aside. What JSC's realm adds or lacks shows here (WebAssembly did).
+WR_TEST(testTheCorpusRunsAlikeOnQuickJSAndJSC) {
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    setenv("TZ", "Asia/Tokyo", 1);
+    tzset();
+    {
+        wr_test::ScopedEngine jsc(wr::EngineKind::JSC);
+        wr_test::HostEnv probe;
+        CHECK(probe.ctx()->kind() == wr::EngineKind::JSC);
+    }
+    const std::vector<std::string> files = corpusFiles();
+    CHECK(files.size() >= 200);
+    std::vector<std::string> differing;
+    for (const std::string& file : files) {
+        const std::string html = readFile(file);
+        std::string runs[2];
+        for (const wr::EngineKind kind : {wr::EngineKind::QuickJS, wr::EngineKind::JSC}) {
+            wr_test::ScopedEngine engine(kind);
+            runs[kind == wr::EngineKind::JSC] = withoutErrorWording(golden(html, sameEverywhere));
+        }
+        if (runs[0] != runs[1]) {
+            const std::string name = shortName(file);
+            std::printf("  %s: JSC differs from QuickJS\n%s", name.c_str(), lineDifference(runs[0], runs[1]).c_str());
+            differing.push_back(name);
+        }
+    }
+    std::printf("\n%zu documents, %zu differ between the engines\n", files.size(), differing.size());
+    CHECK(differing.empty());
 }

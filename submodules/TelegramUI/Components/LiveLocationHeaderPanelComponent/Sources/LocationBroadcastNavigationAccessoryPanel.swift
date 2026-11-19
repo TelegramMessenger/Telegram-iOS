@@ -34,6 +34,7 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
     private let titleNode: TextNode
     private let subtitleNode: TextNode
     private let closeButton: HighlightableButtonNode
+    private let accessibilityArea: AccessibilityAreaNode
     
     private var validLayout: (CGSize, CGFloat, CGFloat)?
     private var peersAndMode: ([EnginePeer], LocationBroadcastNavigationAccessoryPanelMode, Bool)?
@@ -78,6 +79,12 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
         }), for: [])
         self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
         self.closeButton.displaysAsynchronously = false
+        self.closeButton.accessibilityLabel = strings.Map_StopLiveLocation
+        self.closeButton.accessibilityTraits = [.button]
+        
+        // The panel's tap is a gesture on the whole view: VoiceOver gets it as one element beside the close button.
+        self.accessibilityArea = AccessibilityAreaNode()
+        self.accessibilityArea.accessibilityTraits = [.button]
         
         super.init()
         
@@ -89,9 +96,18 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
         self.contentNode.addSubnode(self.wavesNode)
         self.contentNode.addSubnode(self.titleNode)
         self.contentNode.addSubnode(self.subtitleNode)
+        self.contentNode.addSubnode(self.accessibilityArea)
         self.contentNode.addSubnode(self.closeButton)
         
         self.closeButton.addTarget(self, action: #selector(self.closePressed), forControlEvents: .touchUpInside)
+        
+        self.accessibilityArea.activate = { [weak self] in
+            guard let self else {
+                return false
+            }
+            self.tapAction()
+            return true
+        }
     }
     
     override func didLoad() {
@@ -104,6 +120,7 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
     func updatePresentationData(_ presentationData: PresentationData) {
         self.theme = presentationData.theme
         self.strings = presentationData.strings
+        self.closeButton.accessibilityLabel = presentationData.strings.Map_StopLiveLocation
         
         self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat List/LiveLocationPanelIcon"), color: theme.chat.inputPanel.panelControlColor)
         
@@ -120,6 +137,10 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
             context.addLine(to: CGPoint(x: 1.0, y: size.height - 1.0))
             context.strokePath()
         }), for: [])
+        
+        if let (size, leftInset, rightInset) = self.validLayout {
+            self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
+        }
     }
     
     func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -190,7 +211,13 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
         transition.updateFrame(node: self.subtitleNode, frame: minimizedSubtitleFrame)
         
         let closeButtonSize = self.closeButton.measure(CGSize(width: 100.0, height: 100.0))
-        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: size.width - 18.0 - closeButtonSize.width - rightInset, y: floorToScreenPixels((size.height - closeButtonSize.height) / 2.0)), size: closeButtonSize))
+        let closeButtonFrame = CGRect(origin: CGPoint(x: size.width - 18.0 - closeButtonSize.width - rightInset, y: floorToScreenPixels((size.height - closeButtonSize.height) / 2.0)), size: closeButtonSize)
+        transition.updateFrame(node: self.closeButton, frame: closeButtonFrame)
+        
+        self.accessibilityArea.accessibilityLabel = titleString.string
+        self.accessibilityArea.accessibilityValue = subtitleString?.string
+        let accessibilityAreaWidth = self.closeButton.isHidden ? size.width : max(0.0, closeButtonFrame.minX - 8.0)
+        self.accessibilityArea.frame = CGRect(origin: CGPoint(), size: CGSize(width: accessibilityAreaWidth, height: size.height))
     }
     
     func update(peers: [EnginePeer], mode: LocationBroadcastNavigationAccessoryPanelMode, canClose: Bool) {

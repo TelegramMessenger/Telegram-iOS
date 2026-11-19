@@ -39,6 +39,9 @@ import ButtonComponent
 import BundleIconComponent
 import AnimatedTextComponent
 import TextFormat
+import AlertComponent
+import AlertHeaderComponent
+import LottieComponent
 
 private func isIncludedCommunityContainer(_ peer: EnginePeer?, filter: ChatListNodePeersFilter) -> Bool {
     if filter.contains(.includeCommunities), case .community = peer {
@@ -1471,21 +1474,34 @@ public struct ChatListSearchOptions {
     let peer: (EnginePeer.Id, Bool, String)?
     let date: (Int32?, Int32, String)?
     let folder: (Int32, String)?
+    /// A forum's topic icon (`ChatListTopicIconTagsComponent`): only the topics with it, with or without a query.
+    let topicIconFileId: Int64?
+
+    init(peer: (EnginePeer.Id, Bool, String)?, date: (Int32?, Int32, String)?, folder: (Int32, String)?, topicIconFileId: Int64? = nil) {
+        self.peer = peer
+        self.date = date
+        self.folder = folder
+        self.topicIconFileId = topicIconFileId
+    }
 
     var isEmpty: Bool {
-        return self.peer == nil && self.date == nil && self.folder == nil
+        return self.peer == nil && self.date == nil && self.folder == nil && self.topicIconFileId == nil
     }
 
     func withUpdatedPeer(_ peerIdIsGroupAndName: (EnginePeer.Id, Bool, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder)
+        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedDate(_ minDateMaxDateAndTitle: (Int32?, Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder)
+        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedFolder(_ folder: (Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder)
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder, topicIconFileId: self.topicIconFileId)
+    }
+
+    func withUpdatedTopicIconFileId(_ topicIconFileId: Int64?) -> ChatListSearchOptions {
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: self.folder, topicIconFileId: topicIconFileId)
     }
 }
 
@@ -2850,7 +2866,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if peersFilter.contains(.doNotSearchMessages) {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
-            } else if key == .apps {
+            } else if key == .apps || options?.topicIconFileId != nil {
+                // A topic icon filters the forum's topics, not its messages.
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if key == .globalPosts && (cleanFinalQuery.isEmpty || approvedGlobalPostQueryState?.query != finalQuery) {
                 if cleanFinalQuery.isEmpty {
@@ -2971,7 +2988,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             }
 
             let foundThreads: Signal<[EngineChatList.Item], NoError>
-            if case let .forum(peerId) = location, (key == .topics || key == .chats) {
+            if case let .forum(peerId) = location, (key == .topics || key == .chats), let topicIconFileId = options?.topicIconFileId {
+                // The server filters by icon (layer 234), with the query if there is one; the local list would only
+                // show the topics loaded so far. No empty first value: it would flash "no results" until the answer.
+                foundThreads = context.engine.messages.searchForumTopics(peerId: peerId, query: cleanFinalQuery.isEmpty ? nil : cleanFinalQuery, iconEmojiId: topicIconFileId)
+            } else if case let .forum(peerId) = location, (key == .topics || key == .chats) {
                 foundThreads = chatListViewForLocation(chatListLocation: location, location: .initial(count: 1000, filter: nil), account: context.account, shouldLoadCanMessagePeer: true)
                 |> map { view -> [EngineChatList.Item] in
                     var filteredItems: [EngineChatList.Item] = []
@@ -4018,36 +4039,42 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         return
                     }
 
-                    let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                    var items: [ActionSheetItem] = []
-
-                    items.append(ActionSheetAnimationAndTextItem(title: strongSelf.presentationData.strings.DownloadList_ClearAlertTitle, text: strongSelf.presentationData.strings.DownloadList_ClearAlertText))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_OptionManageDeviceStorage, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
-                    }))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_ClearDownloadList, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
-                    }))
-
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
+                    let context = strongSelf.context
+                    let strings = strongSelf.presentationData.strings
+                    let alertController = AlertScreen(
+                        context: context,
+                        configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                        content: [
+                            AnyComponentWithIdentity(id: "header", component: AnyComponent(AlertHeaderComponent(
+                                component: AnyComponentWithIdentity(id: "animation", component: AnyComponent(LottieComponent(
+                                    content: LottieComponent.AppBundleContent(name: "ClearDownloadList"),
+                                    startingPosition: .begin,
+                                    size: CGSize(width: 140.0, height: 140.0),
+                                    loop: true
+                                ))),
+                                size: CGSize(width: 140.0, height: 140.0)
+                            ))),
+                            AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.DownloadList_ClearAlertTitle))),
+                            AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(strings.DownloadList_ClearAlertText))))
+                        ],
+                        actions: [
+                            .init(title: strings.DownloadList_OptionManageDeviceStorage, type: .default, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
+                            }),
+                            .init(title: strings.DownloadList_ClearDownloadList, type: .destructive, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
+                            }),
+                            .init(title: strings.Common_Cancel)
+                        ]
+                    )
                     strongSelf.interaction.dismissInput()
-                    strongSelf.interaction.present(actionSheet, nil)
+                    strongSelf.interaction.present(alertController, nil)
                 }, toggleAllPaused: {
                     guard let strongSelf = self else {
                         return
@@ -4248,9 +4275,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localChannels,
-                remoteChannels
+                remoteChannels,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localChannels, remoteChannels -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localChannels, remoteChannels, presentationData -> Signal<RecentItems, NoError> in
                 var allChannelIds = localChannels.peerIds
                 let isChannelsTabExpanded = localChannels.isExpanded
 
@@ -4432,9 +4460,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localApps,
-                remoteApps
+                remoteApps,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localApps, remoteApps -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localApps, remoteApps, presentationData -> Signal<RecentItems, NoError> in
                 var allAppIds = localApps.peerIds
 
                 var recommendedAppOrder: [EnginePeer.Id] = []
@@ -4628,8 +4657,12 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                     keepStack: .always
                                 ))
                             case .info:
-                                if let peerInfoScreen = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                    navigationController.pushViewController(peerInfoScreen)
+                                let context = self.context
+                                let parentController = self.parentController
+                                Task { @MainActor [weak parentController, weak navigationController] in
+                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: parentController, push: { peerInfoScreen in
+                                        navigationController?.pushViewController(peerInfoScreen)
+                                    })
                                 }
                             case .openApp:
                                 if let parentController = self.parentController {
@@ -4767,6 +4800,17 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         itemHeaderNode.updateTheme(theme: presentationData.theme)
                     }
                 })
+                
+                if let emptyRecentTitleNode = strongSelf.emptyRecentTitleNode, let text = emptyRecentTitleNode.attributedText?.string {
+                    emptyRecentTitleNode.attributedText = NSAttributedString(string: text, font: Font.semibold(17.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                if let emptyRecentTextNode = strongSelf.emptyRecentTextNode, let text = emptyRecentTextNode.attributedText?.string {
+                    emptyRecentTextNode.attributedText = NSAttributedString(string: text, font: Font.regular(15.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                // The empty-state texts and the media player bar take the new colours in a layout pass.
+                if let (size, sideInsets, topInset, bottomInset, visibleHeight, _) = strongSelf.currentParams {
+                    strongSelf.update(size: size, sideInsets: sideInsets, topInset: topInset, bottomInset: bottomInset, visibleHeight: visibleHeight, presentationData: presentationData, synchronous: false, transition: .immediate)
+                }
             }
         }).strict()
 
@@ -4970,6 +5014,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             topPanelHeight = panelHeight
             let panelFrame = CGRect(origin: CGPoint(x: 0.0, y: topPanelHeight - panelHeight), size: CGSize(width: size.width, height: panelHeight))
             if let (mediaAccessoryPanel, mediaType) = self.mediaAccessoryPanel, mediaType == type {
+                mediaAccessoryPanel.containerNode.updatePresentationData(self.presentationData)
                 transition.updateFrame(layer: mediaAccessoryPanel.layer, frame: panelFrame)
                 mediaAccessoryPanel.updateLayout(size: panelFrame.size, leftInset: sideInsets.left, rightInset: sideInsets.right, isHidden: false, transition: transition)
                 switch order {

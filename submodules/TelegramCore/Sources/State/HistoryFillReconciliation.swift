@@ -147,22 +147,85 @@ func historyFillAnswerToStore(transaction: Transaction, storeMessages: [StoreMes
 /// it: storing one of its messages would bring a deleted message back. This covers a message never stored here
 /// too (an update deleting a message the fetch was bringing), which a fill's `answerVersions` cannot see. Every
 /// history fill applies it to its answer and to the reply targets its follow-up fetches, with or without a
-/// confirmation; the account reset and the chat-list hole fill apply it to the dialogs' top messages and their
-/// reply targets. A skip is logged under `logTag` as `logPrefix: not storing [...]`.
-func fetchedMessagesWithoutRecentDeletions(transaction: Transaction, messages: [StoreMessage], logTag: String, logPrefix: String) -> [StoreMessage] {
+/// confirmation; the account reset, the chat-list hole fill and a channel reset apply it to the dialogs' top messages
+/// and their reply targets. A skip is logged under `logTag` as `logPrefix: not storing [...]`.
+///
+/// Nor those of a deletion still queued (`OperationLogTags.CloudChatRemoveMessages`: a removal's ids, a whole-chat
+/// clear's ids up to its top; the owner's ruling on M6b's P3): the record of recent deletions is per process, so after
+/// a relaunch a deletion not yet on the server is only in its entry, and storing the message again would leave it
+/// behind once the deletion's answer moves the pts over it. A definite refusal drops the entry, and a later fetch
+/// stores the message then.
+///
+/// `keepingStored` (the history validation's; the owner's ruling on M6b's P5) keeps a message that is stored: the rule
+/// keeps a deleted message from coming back, and one already back must still take the validation's answer, or it stays
+/// below `invalidatedPts` and the view validates it for ever.
+func fetchedMessagesWithoutRecentDeletions(transaction: Transaction, messages: [StoreMessage], logTag: String, logPrefix: String, keepingStored: Bool = false) -> [StoreMessage] {
     var result: [StoreMessage] = []
     var skipped: [MessageId] = []
+    var queuedDeletions: [PeerId: QueuedCloudDeletions] = [:]
     for message in messages {
-        if case let .Id(id) = message.id, transaction.wasMessageDeletedRecently(id) {
+        guard case let .Id(id) = message.id else {
+            result.append(message)
+            continue
+        }
+        if keepingStored && transaction.getMessage(id) != nil {
+            result.append(message)
+            continue
+        }
+        if transaction.wasMessageDeletedRecently(id) {
+            skipped.append(id)
+            continue
+        }
+        let queued: QueuedCloudDeletions
+        if let current = queuedDeletions[id.peerId] {
+            queued = current
+        } else {
+            queued = QueuedCloudDeletions(transaction: transaction, peerId: id.peerId)
+            queuedDeletions[id.peerId] = queued
+        }
+        if queued.contains(id) {
             skipped.append(id)
         } else {
             result.append(message)
         }
     }
     if !skipped.isEmpty {
-        Logger.shared.log(logTag, "\(logPrefix): not storing \(skipped): deleted while the fetch was in flight")
+        Logger.shared.log(logTag, "\(logPrefix): not storing \(skipped): deleted while the fetch was in flight, or its deletion is queued")
     }
     return result
+}
+
+/// The messages of `peerId` a queued cloud deletion removes (`OperationLogTags.CloudChatRemoveMessages`): each
+/// removal's ids, and each whole-chat clear's ids up to its top (one with no thread and no date range).
+private struct QueuedCloudDeletions {
+    private var ids = Set<MessageId>()
+    private var clearedUpTo: [MessageId.Namespace: MessageId.Id] = [:]
+
+    init(transaction: Transaction, peerId: PeerId) {
+        var ids = Set<MessageId>()
+        var clearedUpTo: [MessageId.Namespace: MessageId.Id] = [:]
+        transaction.operationLogEnumerateEntries(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, { entry in
+            if let operation = entry.contents as? CloudChatRemoveMessagesOperation {
+                ids.formUnion(operation.messageIds)
+            } else if let operation = entry.contents as? CloudChatClearHistoryOperation, operation.threadId == nil, operation.minTimestamp == nil, operation.maxTimestamp == nil {
+                let namespace = operation.topMessageId.namespace
+                clearedUpTo[namespace] = max(clearedUpTo[namespace] ?? 0, operation.topMessageId.id)
+            }
+            return true
+        })
+        self.ids = ids
+        self.clearedUpTo = clearedUpTo
+    }
+
+    func contains(_ id: MessageId) -> Bool {
+        if self.ids.contains(id) {
+            return true
+        }
+        if let upTo = self.clearedUpTo[id.namespace], id.id <= upTo {
+            return true
+        }
+        return false
+    }
 }
 
 /// `messages`, each one edited since `since` replaced by its edit (`Transaction.recentMessageEdit`; owner decision
@@ -238,8 +301,20 @@ enum FetchedAnswerAge {
 /// out of scope or nothing stored is left out, the normal case: the fill then proceeds exactly as before,
 /// and the candidate read is its only added cost.
 func historyFillReconciliation(transaction: Transaction, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, direction: MessageHistoryViewRelativeHoleDirection, filledRange: ClosedRange<MessageId.Id>, storeMessages: [StoreMessage]) -> HistoryFillReconciliation? {
-    if !historyFillReconciles(peer: peer, peerInput: peerInput, namespace: namespace, space: space) {
+    let candidates = historyFillCandidates(transaction: transaction, peer: peer, peerInput: peerInput, namespace: namespace, space: space, direction: direction, filledRange: filledRange, storeMessages: storeMessages)
+    if candidates.isEmpty {
         return nil
+    }
+    let plan = historyFillConfirmationPlan(candidates: candidates, direction: direction, filledRange: filledRange, limit: historyFillConfirmationLimit)
+    return HistoryFillReconciliation(plan: plan, versions: historyFillVersions(transaction: transaction, ids: plan.batch), answerVersions: historyFillAnswerVersions(transaction: transaction, storeMessages: storeMessages))
+}
+
+/// The stored Cloud messages of the chat inside `filledRange` that the answer does not hold, nearest the edge first
+/// (`historyFillReconciliation`'s read): at most a round's worth, the answer's own and the nearest one left over on each
+/// side. Empty when the fill is out of scope (`historyFillReconciles`) or nothing stored is left out.
+func historyFillCandidates(transaction: Transaction, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, direction: MessageHistoryViewRelativeHoleDirection, filledRange: ClosedRange<MessageId.Id>, storeMessages: [StoreMessage]) -> [MessageId] {
+    if !historyFillReconciles(peer: peer, peerInput: peerInput, namespace: namespace, space: space) {
+        return []
     }
     var answerIds = Set<MessageId>()
     for message in storeMessages {
@@ -261,24 +336,29 @@ func historyFillReconciliation(transaction: Transaction, peer: Peer, peerInput: 
     case .customTag:
         storedIds = []
     }
-    let candidates = storedIds.filter { id in
+    return storedIds.filter { id in
         return id.peerId == peer.id && id.namespace == namespace && filledRange.contains(id.id) && !answerIds.contains(id)
     }
-    if candidates.isEmpty {
-        return nil
-    }
-    let plan = historyFillConfirmationPlan(candidates: candidates, direction: direction, filledRange: filledRange, limit: historyFillConfirmationLimit)
+}
+
+/// `stableVersion` of each of `ids` that is stored, read now.
+func historyFillVersions(transaction: Transaction, ids: [MessageId]) -> [MessageId: UInt32] {
     var versions: [MessageId: UInt32] = [:]
-    for id in plan.batch {
+    for id in ids {
         if let message = transaction.getMessage(id) {
             versions[id] = message.stableVersion
         }
     }
-    var answerVersions: [MessageId: UInt32] = [:]
-    for id in answerIds {
-        if let message = transaction.getMessage(id) {
-            answerVersions[id] = message.stableVersion
+    return versions
+}
+
+/// `stableVersion` of each answer message already stored, read now (`HistoryFillReconciliation.answerVersions`).
+func historyFillAnswerVersions(transaction: Transaction, storeMessages: [StoreMessage]) -> [MessageId: UInt32] {
+    var answerIds = Set<MessageId>()
+    for message in storeMessages {
+        if case let .Id(id) = message.id {
+            answerIds.insert(id)
         }
     }
-    return HistoryFillReconciliation(plan: plan, versions: versions, answerVersions: answerVersions)
+    return historyFillVersions(transaction: transaction, ids: Array(answerIds))
 }

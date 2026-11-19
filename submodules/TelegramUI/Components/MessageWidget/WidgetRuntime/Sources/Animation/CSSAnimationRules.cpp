@@ -98,7 +98,7 @@ std::vector<std::string> tokens(const std::string& item) {
     return out;
 }
 
-bool isEasing(JSContext* ctx, std::string_view text) { return parseEasing(ctx, text) != nullptr; }
+bool isEasing(Cx* ctx, std::string_view text) { return parseEasing(ctx, text) != nullptr; }
 
 } // namespace
 
@@ -180,9 +180,9 @@ std::optional<double> parseTimeMs(std::string_view raw) {
 namespace {
 
 /// One @keyframes rule: `body` is its block's text, the keyframe rules.
-void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::string_view body, CSSKeyframesRules& into) {
+void addKeyframesRule(Cx* ctx, MemoryAccount& memory, std::string name, std::string_view body, CSSKeyframesRules& into) {
     {
-        auto frames = std::allocate_shared<CSSKeyframesRule>(JSAllocator<CSSKeyframesRule>(rt), JSAllocator<CSSKeyframe>(rt));
+        auto frames = std::allocate_shared<CSSKeyframesRule>(Allocator<CSSKeyframesRule>(memory), Allocator<CSSKeyframe>(memory));
         size_t p = 0;
         for (;;) {
             const size_t frameOpen = body.find('{', p);
@@ -193,12 +193,12 @@ void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::stri
             if (frameClose == std::string_view::npos) {
                 break;
             }
-            CSSKeyframe frame(rt);
+            CSSKeyframe frame(memory);
             for (auto& [property, value] : declarations(body.substr(frameOpen + 1, frameClose - frameOpen - 1))) {
                 if (property == "animation-timing-function") {
                     frame.easing = parseEasing(ctx, value);
                 } else if (value.size() <= kMaxKeyframeValueLength && frame.values.size() < kMaxKeyframeProperties) {
-                    frame.values.emplace_back(makeSharedText(rt, property), makeSharedText(rt, value));
+                    frame.values.emplace_back(makeSharedText(memory, property), makeSharedText(memory, value));
                 }
             }
             for (const std::string& raw : splitTopLevel(body.substr(p, frameOpen - p), ',')) {
@@ -215,7 +215,7 @@ void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::stri
                 }
                 // A selector outside 0%…100% is invalid (CSS Animations 1 §3).
                 if (offset && *offset >= 0 && *offset <= 1 && frames->size() < kMaxKeyframes) {
-                    CSSKeyframe copy(rt);
+                    CSSKeyframe copy(memory);
                     copy.offset = *offset;
                     copy.easing = frame.easing;
                     copy.values = frame.values;
@@ -233,7 +233,7 @@ void addKeyframesRule(JSContext* ctx, JSRuntime* rt, std::string name, std::stri
 /// are the ones litehtml's container hooks give the same rules, so an animation can name only a rule the renderer kept.
 /// Keyframes inside a kept @media apply whether it matches now or not (plan OP5). Recursion is bounded by litehtml's
 /// component nesting (twidget edit 14).
-void collectKeyframes(JSContext* ctx, JSRuntime* rt, const litehtml::raw_rule::vector& rules, CSSKeyframesRules& into) {
+void collectKeyframes(Cx* ctx, MemoryAccount& memory, const litehtml::raw_rule::vector& rules, CSSKeyframesRules& into) {
     for (const litehtml::raw_rule::ptr& rule : rules) {
         if (rule->type != litehtml::raw_rule::at || rule->block.type != litehtml::CURLY_BLOCK) {
             continue;
@@ -247,14 +247,14 @@ void collectKeyframes(JSContext* ctx, JSRuntime* rt, const litehtml::raw_rule::v
             while (!name.empty() && (name.back() == '"' || name.back() == '\'')) {
                 name.pop_back();
             }
-            addKeyframesRule(ctx, rt, std::move(name), litehtml::get_repr(rule->block.value), into);
+            addKeyframesRule(ctx, memory, std::move(name), litehtml::get_repr(rule->block.value), into);
         } else if (at == "media") {
             if (css::policy::mediaQueryInProfile(rule->prelude)) {
-                collectKeyframes(ctx, rt, litehtml::css_parser::parse_stylesheet(rule->block.value, false), into);
+                collectKeyframes(ctx, memory, litehtml::css_parser::parse_stylesheet(rule->block.value, false), into);
             }
         } else if (at == "supports") {
             if (css::policy::supportsCondition(litehtml::normalize(rule->prelude, litehtml::f_componentize))) {
-                collectKeyframes(ctx, rt, litehtml::css_parser::parse_stylesheet(rule->block.value, false), into);
+                collectKeyframes(ctx, memory, litehtml::css_parser::parse_stylesheet(rule->block.value, false), into);
             }
         }
     }
@@ -262,16 +262,16 @@ void collectKeyframes(JSContext* ctx, JSRuntime* rt, const litehtml::raw_rule::v
 
 } // namespace
 
-void parseKeyframesRules(JSContext* ctx, std::string_view sheet, CSSKeyframesRules& into) {
-    collectKeyframes(ctx, JS_GetRuntime(ctx), litehtml::css_parser::parse_stylesheet(std::string(sheet), true), into);
+void parseKeyframesRules(Cx* ctx, std::string_view sheet, CSSKeyframesRules& into) {
+    collectKeyframes(ctx, memoryOf(ctx), litehtml::css_parser::parse_stylesheet(std::string(sheet), true), into);
 }
 
-Vector<Keyframe> keyframesFor(JSContext* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    Vector<Keyframe> frames{JSAllocator<Keyframe>(rt)};
+Vector<Keyframe> keyframesFor(Cx* ctx, const CSSKeyframesRule& rule, const std::shared_ptr<const Easing>& animationEasing) {
+    MemoryAccount& memory = memoryOf(ctx);
+    Vector<Keyframe> frames{Allocator<Keyframe>(memory)};
     frames.reserve(rule.size());
     for (const CSSKeyframe& source : rule) {
-        Keyframe frame(rt);
+        Keyframe frame(memory);
         frame.offset = source.offset;
         frame.computedOffset = source.offset;
         frame.easing = source.easing ? source.easing : animationEasing;
@@ -305,14 +305,14 @@ EffectTiming animationTiming(const CSSAnimationSpec& spec) {
     return timing;
 }
 
-std::shared_ptr<const Easing> specEasing(JSContext* ctx, std::string_view text) {
+std::shared_ptr<const Easing> specEasing(Cx* ctx, std::string_view text) {
     if (std::shared_ptr<const Easing> easing = parseEasing(ctx, text)) {
         return easing;
     }
     return parseEasing(ctx, "ease");
 }
 
-std::vector<CSSAnimationSpec> animationSpecs(JSContext* ctx, const DeclaredLookup& declared) {
+std::vector<CSSAnimationSpec> animationSpecs(Cx* ctx, const DeclaredLookup& declared) {
     std::vector<CSSAnimationSpec> specs;
     const std::string shorthand = declared("animation");
     for (const std::string& item : listItems(shorthand)) {
@@ -378,7 +378,7 @@ std::vector<CSSAnimationSpec> animationSpecs(JSContext* ctx, const DeclaredLooku
     return specs;
 }
 
-std::vector<CSSTransitionSpec> transitionSpecs(JSContext* ctx, const DeclaredLookup& declared) {
+std::vector<CSSTransitionSpec> transitionSpecs(Cx* ctx, const DeclaredLookup& declared) {
     std::vector<CSSTransitionSpec> specs;
     const std::string shorthand = declared("transition");
     for (const std::string& item : listItems(shorthand)) {

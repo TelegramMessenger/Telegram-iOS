@@ -94,6 +94,8 @@ public final class SettingsThemeWallpaperNode: ASDisplayNode {
         self.emojiContainerNode.addSubnode(self.emojiImageNode)
         
         self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
+        // VoiceOver: the host names the tile (`buttonNode.accessibilityLabel`); it reads as selected while checked.
+        self.buttonNode.accessibilityTraits = .button
         
         var firstTime = true
         self.emojiImageNode.imageUpdated = { [weak self] image in
@@ -122,6 +124,7 @@ public final class SettingsThemeWallpaperNode: ASDisplayNode {
     public func setSelected(_ selected: Bool, animated: Bool = false) {
         if self.isSelected != selected {
             self.isSelected = selected
+            self.buttonNode.accessibilityTraits = selected ? [.button, .selected] : .button
 
             self.updateStatus(animated: animated)
         }

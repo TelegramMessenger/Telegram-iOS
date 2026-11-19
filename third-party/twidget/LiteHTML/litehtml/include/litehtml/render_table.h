@@ -2,6 +2,7 @@
 #define LITEHTML_RENDER_TABLE_H
 
 #include "render_item.h"
+#include <unordered_set>
 
 namespace litehtml
 {
@@ -24,6 +25,7 @@ namespace litehtml
         rendered_width _render(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
                                formatting_context* fmt_ctx, bool second_pass) override;
         void           add_children_ink(uint32_t generation, paint_ink& ink) override;
+        void           read_border_spacing();
 
       public:
         explicit render_item_table(std::shared_ptr<element> src_el);
@@ -36,6 +38,16 @@ namespace litehtml
                               int zindex) override;
         pixel_t get_draw_vertical_offset() override;
         std::shared_ptr<render_item> init() override;
+        // Telegram (VENDOR.md edit 93): what init took of style, read again for a restyle that kept the table: the grid's
+        // cell borders and widths (table_grid::read_cells) and the border spacing. The cells the cap granted stay.
+        void read_grid();
+        // Telegram (VENDOR.md edit 93): each cell whose padding is a percentage reads its outlines again, as its constructor
+        // does, and is measured afresh: _render reads a cell's outlines before measuring it, so a layout of a kept table
+        // would read what the last one left where a first layout reads the constructor's.
+        void restart_percent_cells();
+        // Telegram (VENDOR.md edit 100): the grid made again from the rows as they are, init giving their items to the
+        // cells of `fresh_rows` alone (the rest were inited when made), the cells taken again; the layout marked dirty.
+        void regrid(const std::unordered_set<const render_item*>& fresh_rows);
         // Telegram (VENDOR.md edit 61): the border box of one of this table's rows or row groups, placed as its cells are
         // (get_placement): across the grid's columns, over the row's height (a group: from its first row's top to its last
         // row's bottom); false for anything else. The grid keeps the cells, and the rows are never init()ed, so a row or a

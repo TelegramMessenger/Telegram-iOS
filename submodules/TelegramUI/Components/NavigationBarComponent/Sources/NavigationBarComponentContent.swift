@@ -55,6 +55,14 @@ extension NavigationBarComponent {
         return primary
     }
 
+    /// How far the covered content's title drifts left as it fades in the slide between the two contents, as a push's
+    /// old title does (15% of the band: 58 pt on a 390 pt bar); the other title fades in at its place. Never the bar's
+    /// width, which carried the titles across the buttons. The chat list's story list, which draws Chats' title, drifts
+    /// with it.
+    public static func secondarySlideTitleDrift(width: CGFloat) -> CGFloat {
+        return floor(width * 0.15)
+    }
+
     /// iPhone Duo: how a button behaves in the side column. Its title also labels the button for
     /// VoiceOver (Apple: always provide titles for icon items).
     public struct OverflowInfo: Equatable {
@@ -138,7 +146,7 @@ extension NavigationBarComponent {
         /// button that takes turns with a text button in the same place (Done after Edit).
         public let staysInRow: Bool
         /// The corner radius of the button's glass when it has a pill of its own (a forum's square avatar); nil: a
-        /// circle. Navigation transitions still morph it as a circle.
+        /// circle. Navigation transitions morph it, and in-place changes keep it (`inPlaceGlassCornerRadius`).
         public let glassCornerRadius: CGFloat?
         public let action: (UIView) -> Void
         public let contextAction: ((UIView, ContextGesture?) -> Void)?

@@ -50,7 +50,7 @@ struct Geometry {
 /// A path a canvas keeps between calls (a Path2D, the current path, a clip; V5d final review, C2 and C3): in the JS
 /// heap, so the widget's memory limit bounds it.
 struct RetainedGeometry {
-    explicit RetainedGeometry(JSRuntime* rt) : verbs(JSAllocator<PathVerb>(rt)), points(JSAllocator<float>(rt)) {}
+    explicit RetainedGeometry(MemoryAccount& memory) : verbs(Allocator<PathVerb>(memory)), points(Allocator<float>(memory)) {}
     Vector<PathVerb> verbs;
     Vector<float> points;
     bool empty() const { return verbs.empty(); }

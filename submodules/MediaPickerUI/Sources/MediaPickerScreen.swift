@@ -560,6 +560,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             self.warpView = controller.warpContentsOnEdges ? WarpView(frame: CGRect()) : nil
             if controller.usesMediaGridV2, let interaction = controller.interaction {
                 let initialTheme = controller.presentationData.theme
+                let initialPresentationData = controller.presentationData
                 self.gridHost = MediaPickerMediaGridHost(
                     interaction: interaction,
                     mode: mediaPickerGridModeConfiguration(controller.gridModeKind),
@@ -568,6 +569,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     enableAnimations: controller.context.sharedContext.energyUsageSettings.fullTranslucency,
                     getTheme: { [weak controller] in
                         return controller?.presentationData.theme ?? initialTheme
+                    },
+                    getPresentationData: { [weak controller] in
+                        return controller?.presentationData ?? initialPresentationData
                     },
                     selectionPanBegan: { [weak controller] in
                         controller?.cancelPanGesture()
@@ -947,16 +951,23 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.cameraTapped))
                 cameraPreviewView.addGestureRecognizer(tapGestureRecognizer)
                 self.modernCameraTapGestureRecognizer = tapGestureRecognizer
-                
-                let _ = (cameraPreviewView.isPreviewing
-                |> filter { $0 }
-                |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
-                    self?.modernCameraView?.removePlaceholder(delay: 0.35)
-                })
-                
+
+                let enableAnimations = controller.context.sharedContext.energyUsageSettings.fullTranslucency
+                self.modernCameraHasLivePreview = enableAnimations
+
+                // Without a live preview the session is stopped right after its first frames (the camera starts
+                // itself when created), so the cell keeps its placeholder until the camera is opened.
+                if enableAnimations {
+                    let _ = (cameraPreviewView.isPreviewing
+                    |> filter { $0 }
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                        self?.modernCameraView?.removePlaceholder(delay: 0.35)
+                    })
+                }
+
                 self.cameraWrapperView.addSubview(cameraPreviewView)
-                
+
                 self.cameraActivateAreaNode.activate = { [weak self] in
                     self?.cameraTapped()
                     return true
@@ -980,8 +991,6 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     secondaryPreviewView: nil
                 )
                 self.modernCamera = camera
-                let enableAnimations = controller.context.sharedContext.energyUsageSettings.fullTranslucency
-                self.modernCameraHasLivePreview = enableAnimations
             case .editorCamera:
                 let cameraImpl = LegacyCameraImpl.shared
                 var cameraPosition: Camera.Position = .back
@@ -1136,7 +1145,15 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 }
                 self.dismissInput()
                 if !self.modernCameraHasLivePreview {
+                    // The cell's stop disabled the preview's connection; nothing else enables it for the camera screen.
+                    previewView.isEnabled = true
                     camera.startCapture()
+                    let _ = (previewView.isPreviewing
+                    |> filter { $0 }
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak previewView] _ in
+                        previewView?.removePlaceholder(delay: 0.0)
+                    })
                 }
                 self.isModernCameraHandedOff = true
                 self.chatCameraCaptureState = nil
@@ -1154,6 +1171,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         if isChatCamera {
                             self.isModernCameraHandedOff = false
                             self.chatCameraCaptureState = nil
+                            if !self.modernCameraHasLivePreview {
+                                previewView?.resetPlaceholder(front: false)
+                            }
                             if !self.isModernCameraInvalidated {
                                 let _ = camera.setCaptureMode(.photo).startStandalone()
                             }
@@ -4862,33 +4882,29 @@ public func avatarMediaPickerController(
             (context.sharedContext.mainWindow?.viewController as? NavigationController)?.topViewController?.present(picker, animated: true, completion: nil)
         }
         let presentationData = avatarPresentationData
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
-        
-        var items: [ActionSheetButtonItem] = [
-            ActionSheetButtonItem(title: presentationData.strings.Settings_SetNewProfilePhotoOrVideo, color: .accent, action: {
-                dismissAction()
+        var actions: [AlertScreen.Action] = [
+            AlertScreen.Action(title: presentationData.strings.Settings_SetNewProfilePhotoOrVideo, type: .default, action: {
                 openMediaPicker()
             })
         ]
         if allowsEmojiAvatar {
-            items.append(ActionSheetButtonItem(title: presentationData.strings.ProfilePhoto_SetEmoji, color: .accent, action: {
-                dismissAction()
+            actions.append(AlertScreen.Action(title: presentationData.strings.ProfilePhoto_SetEmoji, type: .default, action: {
                 completion(nil, nil, CGRect(), nil, false, { _ in return nil }, {})
             }))
         }
         if canDelete {
-            items.append(ActionSheetButtonItem(title: presentationData.strings.MediaPicker_RemovePhoto, color: .destructive, action: {
-                dismissAction()
+            actions.append(AlertScreen.Action(title: presentationData.strings.MediaPicker_RemovePhoto, type: .destructive, action: {
                 performDelete()
             }))
         }
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
+        actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+        let controller = AlertScreen(
+            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+            title: presentationData.strings.Privacy_ProfilePhoto,
+            text: "",
+            actions: actions,
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
         return (controller, holder)
     } else {
         let presentationData = avatarPresentationData

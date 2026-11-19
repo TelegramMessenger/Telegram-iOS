@@ -33,8 +33,34 @@ func readyAppLogEventsBatch(_ updates: Signal<[PeerMergedOperationLogEntry], NoE
     }
 }
 
-func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, a background slot
+/// with its 30 s delay, which the host ends early at 50 entries or a `.sync`; a send carries the batch from its entry on,
+/// as here (M6b). Otherwise the batches run here.
+func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     let tag = OperationLogTags.SynchronizeAppLogEvents
+    if let stateManager, stateManager.usesLeanSyncCore {
+        let loop = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .appLog, runner: SyncCoreOutboxRunner(pick: .batch(appLogEventsBatchLimit), run: { _, entries, carried, attempt in
+            let batch = appLogEventsBatch(postbox: postbox, entries: entries, send: { events in
+                return sendAppLogEvents(network: network, events: events, once: attempt)
+            })
+            carried.narrow(to: batch.entries.map(\.tagLocalIndex))
+            return batch.request
+        }), flush: { entries in
+            return entries.count >= appLogEventsBatchLimit || entries.contains { entry in
+                guard let operation = entry.contents as? SynchronizeAppLogEventsOperation else {
+                    return false
+                }
+                if case .sync = operation.content {
+                    return true
+                }
+                return false
+            }
+        })
+        if AppLogEventCollection.allowsLegacyEvents {
+            return loop
+        }
+        return purgeInvalidAppLogEvents(postbox: postbox) |> then(loop)
+    }
     let updates = postbox.mergedOperationLogView(tag: tag, limit: appLogEventsBatchLimit)
     |> map { $0.entries }
     let batch = readyAppLogEventsBatch(updates)
@@ -43,9 +69,7 @@ func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network
         |> take(1)
         |> mapToSignal { view -> Signal<Void, NoError> in
             return synchronizeAppLogEventsBatch(postbox: postbox, entries: view.entries, send: { events in
-                return network.request(Api.functions.help.saveAppLog(events: events))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in .complete() }
-                |> mapToSignal { _ -> Signal<Void, NoError> in .complete() }
+                return sendAppLogEvents(network: network, events: events)
             })
         }
     }
@@ -55,7 +79,31 @@ func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network
     return purgeInvalidAppLogEvents(postbox: postbox) |> then(batch |> restart)
 }
 
+/// `help.saveAppLog` for one batch: a transient error is asked again with the account's backoff, a definite answer is
+/// logged and drops the batch (M6's O-6: any error dropped it). The batch's own deadline still applies
+/// (`AppLogEventCollection.request`).
+func sendAppLogEvents(network: Network, events: [Api.InputAppEvent], once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    return requestRetryingTransientErrors(network.request(Api.functions.help.saveAppLog(events: events)), once: once, logTag: "SynchronizeAppLogEvents", describe: {
+        return "help.saveAppLog (\(events.count) events)"
+    })
+    |> `catch` { _ -> Signal<Api.Bool, NoError> in .complete() }
+    |> mapToSignal { _ -> Signal<Void, NoError> in .complete() }
+}
+
 func synchronizeAppLogEventsBatch(postbox: Postbox, entries allEntries: [PeerMergedOperationLogEntry], clock: @escaping () -> Double = { Date().timeIntervalSince1970 }, requestTimeout: Double = AppLogEventLimits.requestTimeout, send: @escaping ([Api.InputAppEvent]) -> Signal<Void, NoError>) -> Signal<Void, NoError> {
+    let batch = appLogEventsBatch(postbox: postbox, entries: allEntries, clock: clock, requestTimeout: requestTimeout, send: send)
+    let entries = batch.entries
+    return batch.request
+    |> then(postbox.transaction { transaction -> Void in
+        for entry in entries {
+            let _ = transaction.operationLogRemoveEntry(peerId: entry.peerId, tag: OperationLogTags.SynchronizeAppLogEvents, tagLocalIndex: entry.tagLocalIndex)
+        }
+    })
+}
+
+/// One batch of `allEntries`: the request that sends it (nothing when no event is valid), and the entries it takes
+/// care of, which go once it ends (the ones sent, and the invalid or unsendable ones it skips).
+func appLogEventsBatch(postbox: Postbox, entries allEntries: [PeerMergedOperationLogEntry], clock: @escaping () -> Double = { Date().timeIntervalSince1970 }, requestTimeout: Double = AppLogEventLimits.requestTimeout, send: @escaping ([Api.InputAppEvent]) -> Signal<Void, NoError>) -> (request: Signal<Void, NoError>, entries: [PeerMergedOperationLogEntry]) {
     var events: [Api.InputAppEvent] = []
     var entries: [PeerMergedOperationLogEntry] = []
     var collectionIds: [String?] = []
@@ -104,10 +152,5 @@ func synchronizeAppLogEventsBatch(postbox: Postbox, entries allEntries: [PeerMer
             send(events)
         }).start(next: { subscriber.putNext($0) }, completed: { subscriber.putCompletion() })
     }
-    return request
-    |> then(postbox.transaction { transaction -> Void in
-        for entry in entries {
-            let _ = transaction.operationLogRemoveEntry(peerId: entry.peerId, tag: OperationLogTags.SynchronizeAppLogEvents, tagLocalIndex: entry.tagLocalIndex)
-        }
-    })
+    return (request, entries)
 }

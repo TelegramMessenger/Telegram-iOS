@@ -11,6 +11,7 @@ table InstantPage {
     rtl:bool (id: 3);
     url:string (id: 4, required);
     views:int32 (id: 5);
+    noAnimatePaths:[int32] (id: 6);
 }
 
 root_type InstantPage;

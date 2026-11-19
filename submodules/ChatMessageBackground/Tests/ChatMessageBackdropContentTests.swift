@@ -75,6 +75,9 @@ final class ChatMessageBackdropContentTests: XCTestCase {
             return nil
         }
 
+        func updateBubbleBackgroundSourceOutsets(_ outsets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {
+        }
+
         func hasExtraBubbleBackground() -> Bool {
             return false
         }
@@ -157,5 +160,70 @@ final class ChatMessageBackdropContentTests: XCTestCase {
 
         XCTAssertTrue(backdrop.backgroundContent === content)
         XCTAssertEqual(wallpaperNode.madeBubbleBackgrounds, 1)
+    }
+
+    /// sdk-v1 §5.1 (widget-sandbox v0.6.2): a bubble with a gradient that holds a widget is one colour, so the backdrop
+    /// paints its `solidFill` and asks the wallpaper for nothing.
+    func testASolidFillReplacesTheWallpapersBubble() {
+        let wallpaperNode = FakeWallpaperNode()
+        wallpaperNode.drawsBubbles = true
+        let backdrop = ChatMessageBubbleBackdrop()
+
+        backdrop.solidFill = UIColor(rgb: 0x804080)
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: true)
+
+        XCTAssertTrue(backdrop.hasImage)
+        XCTAssertEqual(backdrop.backgroundContent?.backgroundColor, UIColor(rgb: 0x804080))
+        XCTAssertEqual(wallpaperNode.madeBubbleBackgrounds, 0)
+    }
+
+    /// Without the wallpaper's bubble (no wallpaper node, or one that draws none) the fill still paints.
+    func testASolidFillNeedsNoWallpaperNode() {
+        let backdrop = ChatMessageBubbleBackdrop()
+
+        backdrop.solidFill = UIColor(rgb: 0x804080)
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: nil, typeUpdated: true)
+
+        XCTAssertEqual(backdrop.backgroundContent?.backgroundColor, UIColor(rgb: 0x804080))
+    }
+
+    /// A pass that sets a fill, changes it or clears it rebuilds even when nothing else changed: the message's content
+    /// decides, and an edit can add or remove the widget.
+    func testAFillChangeRebuildsAndItsRemovalBringsTheWallpaperBack() {
+        let wallpaperNode = FakeWallpaperNode()
+        wallpaperNode.drawsBubbles = true
+        let backdrop = ChatMessageBubbleBackdrop()
+
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: true)
+        XCTAssertEqual(wallpaperNode.madeBubbleBackgrounds, 1)
+
+        backdrop.solidFill = UIColor(rgb: 0x804080)
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: false)
+        XCTAssertEqual(backdrop.backgroundContent?.backgroundColor, UIColor(rgb: 0x804080))
+
+        backdrop.solidFill = UIColor(rgb: 0x408040)
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: false)
+        XCTAssertEqual(backdrop.backgroundContent?.backgroundColor, UIColor(rgb: 0x408040))
+
+        // The same colour again, made anew by the next pass: kept.
+        let content = backdrop.backgroundContent
+        backdrop.solidFill = UIColor(rgb: 0x408040)
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: false)
+        XCTAssertTrue(backdrop.backgroundContent === content)
+
+        backdrop.solidFill = nil
+        backdrop.updateContent(type: .outgoing(.None), backgroundNode: wallpaperNode, typeUpdated: false)
+        XCTAssertTrue(backdrop.hasImage)
+        XCTAssertNil(backdrop.backgroundContent?.backgroundColor)
+        XCTAssertEqual(wallpaperNode.madeBubbleBackgrounds, 2)
+    }
+
+    func testABubbleWithoutABackgroundPaintsNoFill() {
+        let backdrop = ChatMessageBubbleBackdrop()
+
+        backdrop.solidFill = UIColor(rgb: 0x804080)
+        backdrop.updateContent(type: .none, backgroundNode: nil, typeUpdated: true)
+
+        XCTAssertFalse(backdrop.hasImage)
     }
 }

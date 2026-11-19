@@ -14,7 +14,9 @@ import TextFormat
 /// colour arbitrary spans of unrelated code. `TextFormat`'s `validatedCachedMessageSyntaxHighlight` does
 /// the same job for the message path but is private to that module, so this is its equivalent rather than
 /// a widened visibility.
-func applyInstantPageSyntaxHighlight(to string: NSMutableAttributedString, language: String?, cache: CachedMessageSyntaxHighlight?) {
+///
+/// `palette` recolours the stored light palette for the surface the block is drawn on; nil shows it as stored.
+func applyInstantPageSyntaxHighlight(to string: NSMutableAttributedString, language: String?, cache: CachedMessageSyntaxHighlight?, palette: MessageSyntaxHighlightPalette? = nil) {
     guard let cache, let language = normalizedCodeBlockLanguage(language) else {
         return
     }
@@ -30,7 +32,7 @@ func applyInstantPageSyntaxHighlight(to string: NSMutableAttributedString, langu
         }
     }
     for entity in entry.entities {
-        string.addAttribute(.foregroundColor, value: UIColor(rgb: UInt32(bitPattern: entity.color)),
+        string.addAttribute(.foregroundColor, value: palette?.color(forStoredColor: entity.color) ?? UIColor(rgb: UInt32(bitPattern: entity.color)),
                             range: NSRange(location: entity.range.lowerBound,
                                            length: entity.range.upperBound - entity.range.lowerBound))
     }

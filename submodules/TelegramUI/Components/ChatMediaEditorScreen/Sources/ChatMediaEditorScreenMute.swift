@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import ComponentFlow
 import SwiftSignalKit
 import LegacyComponents
 import MediaEditor
@@ -60,6 +61,11 @@ extension ChatMediaEditorScreen.Node {
             button.frame = self.muteButtonFrame(layout: layout, safeInsets: safeInsets)
         }
         button.setImage(self.isCurrentVideoMuted ? TGPhotoEditorInterfaceAssets.muteActiveIcon() : TGPhotoEditorInterfaceAssets.muteIcon(), for: .normal)
+        // VoiceOver: the video's sound as a toggle, as the story viewer's sound button reads.
+        let soundToggle = ComponentAccessibility.toggleDefaults(isOn: !self.isCurrentVideoMuted)
+        button.accessibilityLabel = self.context.sharedContext.currentPresentationData.with { $0 }.strings.VoiceOver_Stories_Sound
+        button.accessibilityValue = soundToggle.value
+        button.accessibilityTraits = soundToggle.traits
         transition.updateFrame(view: button, frame: self.muteButtonFrame(layout: layout, safeInsets: safeInsets))
         let isHidden = !self.isVideoScrubberShown || self.activeTool != nil || self.isInterfaceHiddenBySwipe || self.isEditingCaption || (layout.inputHeight ?? 0.0) > 0.0 || self.isSending
         transition.updateAlpha(layer: button.layer, alpha: isHidden ? 0.0 : 1.0)

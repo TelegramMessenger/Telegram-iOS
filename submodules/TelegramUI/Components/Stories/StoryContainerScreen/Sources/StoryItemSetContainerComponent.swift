@@ -45,6 +45,7 @@ import SliderContextItem
 import SaveProgressScreen
 import DirectMediaImageCache
 import PromptUI
+import AlertComponent
 
 public final class StoryAvailableReactions: Equatable {
     let reactionItems: [ReactionItem]
@@ -441,6 +442,36 @@ public final class StoryItemSetContainerComponent: Component {
     private static let shadowImage: UIImage? = {
         UIImage(named: "Stories/PanelGradient")
     }()
+    
+    // Whether the story shows the footer panel (views, share, repost, like) under the media.
+    private static func displaysFooterPanel(component: StoryItemSetContainerComponent) -> Bool {
+        let storyItem = component.slice.item.storyItem
+        if case .liveStream = storyItem.media {
+            return false
+        }
+        if case let .channel(channel) = component.slice.effectivePeer {
+            switch channel.info {
+            case .broadcast:
+                return true
+            case .group:
+                var canBypassRestrictions = false
+                if let appliedBoosts = component.slice.additionalPeerData.appliedBoosts, let boostsToUnrestrict = component.slice.additionalPeerData.boostsToUnrestrict {
+                    canBypassRestrictions = appliedBoosts >= boostsToUnrestrict
+                }
+                if let bannedSendText = channel.hasBannedPermission(.banSendText, ignoreDefault: canBypassRestrictions), bannedSendText.1 || component.slice.additionalPeerData.boostsToUnrestrict == nil {
+                    return true
+                }
+                return false
+            }
+        } else if component.slice.effectivePeer.id == component.context.account.peerId {
+            return true
+        } else if storyItem.isPending {
+            return true
+        } else if case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
+            return true
+        }
+        return false
+    }
     
     enum ViewListDisplayState {
         case hidden
@@ -1893,39 +1924,15 @@ public final class StoryItemSetContainerComponent: Component {
                         
                         var isChannel = false
                         var canShare = true
-                        var displayFooter = false
+                        let displayFooter = StoryItemSetContainerComponent.displaysFooterPanel(component: component)
                         var displayFooterViews = true
                         if case let .channel(channel) = component.slice.effectivePeer {
                             isChannel = true
                             if channel.addressName == nil {
                                 canShare = false
                             }
-                            switch channel.info {
-                            case .broadcast:
-                                displayFooter = true
-                            case .group:
-                                var canBypassRestrictions = false
-                                if let appliedBoosts = component.slice.additionalPeerData.appliedBoosts, let boostsToUnrestrict = component.slice.additionalPeerData.boostsToUnrestrict {
-                                    canBypassRestrictions = appliedBoosts >= boostsToUnrestrict
-                                }
-                                if let bannedSendText = channel.hasBannedPermission(.banSendText, ignoreDefault: canBypassRestrictions), bannedSendText.1 || component.slice.additionalPeerData.boostsToUnrestrict == nil {
-                                    displayFooter = true
-                                }
-                            }
-                        } else if component.slice.effectivePeer.id == component.context.account.peerId {
-                            if case .liveStream = component.slice.item.storyItem.media {
-                                displayFooter = false
-                            } else {
-                                displayFooter = true
-                            }
-                        } else if component.slice.item.storyItem.isPending {
-                            displayFooter = true
-                        } else if case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
-                            displayFooter = true
+                        } else if component.slice.effectivePeer.id != component.context.account.peerId, !component.slice.item.storyItem.isPending, case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
                             displayFooterViews = false
-                        }
-                        if case .liveStream = component.slice.item.storyItem.media {
-                            displayFooter = false
                         }
                         if component.slice.item.storyItem.isForwardingDisabled {
                             canShare = false
@@ -3548,6 +3555,9 @@ public final class StoryItemSetContainerComponent: Component {
             
             var viewListInset: CGFloat = 0.0
             
+            // The footer panel's area under the media: the view list's collapsed height, less the bottom safe inset.
+            let footerPanelAreaHeight: CGFloat = 60.0 + 1.0
+            
             var inputPanelBottomInset: CGFloat
             let inputPanelIsOverlay: Bool
             if inputHeight == 0.0 {
@@ -3556,6 +3566,13 @@ public final class StoryItemSetContainerComponent: Component {
                     bottomContentInset += 60.0
                 } else if let inputPanelSize {
                     bottomContentInset += inputPanelSize.height
+                } else if StoryItemSetContainerComponent.displaysFooterPanel(component: component) {
+                    // The footer panel is laid out under the media (10pt below it, 44pt tall), and nothing else makes
+                    // room for it when no view list does (a channel's story without stats access): with no bottom
+                    // safe inset (16:9 iPhones) the media took the full height and the footer fell below the screen.
+                    // Reserve the height the view list's collapsed state gives it (`defaultHeight` without a safe
+                    // inset); taller screens have that room below the 9:16 media already.
+                    bottomContentInset = max(bottomContentInset, footerPanelAreaHeight)
                 }
                 inputPanelIsOverlay = false
             } else {
@@ -3574,7 +3591,7 @@ public final class StoryItemSetContainerComponent: Component {
             var maximizedBottomContentHeight: CGFloat = 0.0
             
             let minimizedHeight = max(100.0, availableSize.height - (325.0 + 12.0))
-            let defaultHeight = 60.0 + component.safeInsets.bottom + 1.0
+            let defaultHeight = footerPanelAreaHeight + component.safeInsets.bottom
             
             var validViewListIds: [EngineStoryId] = []
             
@@ -3744,42 +3761,10 @@ public final class StoryItemSetContainerComponent: Component {
                             expandViewStats: {
                             },
                             deleteAction: { [weak self] in
-                                guard let self, let component = self.component else {
+                                guard let self else {
                                     return
                                 }
-                                
-                                let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                                let actionSheet = ActionSheetController(presentationData: presentationData)
-                                
-                                actionSheet.setItemGroups([
-                                    ActionSheetItemGroup(items: [
-                                        ActionSheetButtonItem(title: component.strings.Story_ContextDeleteStory, color: .destructive, action: { [weak self, weak actionSheet] in
-                                            actionSheet?.dismissAnimated()
-                                            
-                                            guard let self, let component = self.component else {
-                                                return
-                                            }
-                                            component.delete()
-                                        })
-                                    ]),
-                                    ActionSheetItemGroup(items: [
-                                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                            actionSheet?.dismissAnimated()
-                                        })
-                                    ])
-                                ])
-                                
-                                actionSheet.dismissed = { [weak self] _ in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.sendMessageContext.actionSheet = nil
-                                    self.updateIsProgressPaused()
-                                }
-                                self.sendMessageContext.actionSheet = actionSheet
-                                self.updateIsProgressPaused()
-                                
-                                component.presentController(actionSheet, nil)
+                                self.performDeleteAction()
                             },
                             moreAction: { [weak self] sourceView, gesture in
                                 guard let self else {
@@ -4752,11 +4737,11 @@ public final class StoryItemSetContainerComponent: Component {
                                 break
                             }
                         },
-                        longTapAction: { [weak self] action in
+                        longTapAction: { [weak self] action, sourceView, sourceLocation in
                             guard let self, let component = self.component else {
                                 return
                             }
-                            self.sendMessageContext.presentTextEntityActions(view: self, action: action, openUrl: { [weak self] url, concealed in
+                            self.sendMessageContext.presentTextEntityActions(view: self, action: action, sourceView: sourceView, sourceLocation: sourceLocation, openUrl: { [weak self] url, concealed in
                                 let _ = component.context.sharedContext.openUserGeneratedUrl(context: component.context, peerId: component.slice.effectivePeer.id, url: url, webpage: nil, concealed: concealed, forceConcealed: false, skipUrlAuth: false, skipConcealedAlert: false, forceDark: false, present: { [weak self] c in
                                     guard let self, let component = self.component, let controller = component.controller() else {
                                         return
@@ -5784,11 +5769,9 @@ public final class StoryItemSetContainerComponent: Component {
                     }
                     navigationController.setViewControllers(currentViewControllers, animated: true)
                 } else {
-                    guard let chatController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-                        return
-                    }
-                    
-                    navigationController.pushViewController(chatController)
+                    component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, source: controller, push: { chatController in
+                        navigationController.pushViewController(chatController)
+                    })
                 }
             }
         }
@@ -6197,44 +6180,40 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-            let actionSheet = ActionSheetController(presentationData: presentationData)
             
-            let deleteTitle: String
+            let alertTitle: String
             if case let .user(user) = component.slice.peer, user.botInfo != nil {
-                deleteTitle = component.strings.BotPreview_ViewContextDelete
+                alertTitle = presentationData.strings.BotPreview_DeleteConfirmation_Title
             } else {
-                deleteTitle = component.strings.Story_ContextDeleteStory
+                alertTitle = presentationData.strings.Story_DeleteConfirmation_Title
             }
             
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: deleteTitle, color: .destructive, action: { [weak self, weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        
+            let alertController = AlertScreen(
+                title: alertTitle,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                         guard let self, let component = self.component else {
                             return
                         }
                         component.delete()
                     })
-                ]),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])
-            ])
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
             
-            actionSheet.dismissed = { [weak self] _ in
+            alertController.dismissed = { [weak self] _ in
                 guard let self else {
                     return
                 }
                 self.sendMessageContext.actionSheet = nil
                 self.updateIsProgressPaused()
             }
-            self.sendMessageContext.actionSheet = actionSheet
+            self.sendMessageContext.actionSheet = alertController
             self.updateIsProgressPaused()
             
-            component.presentController(actionSheet, nil)
+            component.presentController(alertController, nil)
         }
         
         private func performReorderAction() {
@@ -7197,7 +7176,7 @@ public final class StoryItemSetContainerComponent: Component {
                     component.controller()?.present(tooltipScreen, in: .current)
                 })))
                 
-                if channel.hasPermission(.postStories) {
+                if storyContextMenuOffersLiveSettings(media: component.slice.item.storyItem.media, canPostStories: channel.hasPermission(.postStories)) {
                     items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextMenuLiveSettings, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Settings"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] _, a in
@@ -7217,42 +7196,10 @@ public final class StoryItemSetContainerComponent: Component {
                     }, action: { [weak self] _, a in
                         a(.default)
                         
-                        guard let self, let component = self.component else {
+                        guard let self else {
                             return
                         }
-                        
-                        let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        
-                        actionSheet.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: component.strings.Story_ContextDeleteStory, color: .destructive, action: { [weak self, weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                    
-                                    guard let self, let component = self.component else {
-                                        return
-                                    }
-                                    component.delete()
-                                })
-                            ]),
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                })
-                            ])
-                        ])
-                        
-                        actionSheet.dismissed = { [weak self] _ in
-                            guard let self else {
-                                return
-                            }
-                            self.sendMessageContext.actionSheet = nil
-                            self.updateIsProgressPaused()
-                        }
-                        self.sendMessageContext.actionSheet = actionSheet
-                        self.updateIsProgressPaused()
-                        
-                        component.presentController(actionSheet, nil)
+                        self.performDeleteAction()
                     })))
                 }
                 
@@ -7771,17 +7718,9 @@ public final class StoryItemSetContainerComponent: Component {
                                                 guard let navigationController = controller.navigationController as? NavigationController else {
                                                     return
                                                 }
-                                                if let controller = component.context.sharedContext.makePeerInfoController(
-                                                    context: component.context,
-                                                    updatedPresentationData: nil,
-                                                    peer: peer,
-                                                    mode: .myProfile,
-                                                    avatarInitiallyExpanded: false,
-                                                    fromChat: false,
-                                                    requestsContext: nil
-                                                ) {
-                                                    navigationController.pushViewController(controller)
-                                                }
+                                                component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, mode: .myProfile, source: controller, push: { profileController in
+                                                    navigationController.pushViewController(profileController)
+                                                })
                                             })
                                             return true
                                         }

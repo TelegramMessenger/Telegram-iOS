@@ -242,6 +242,27 @@ class MessageHistoryTagsSummaryTable: Table {
         self.set(key, summary: MessageHistoryTagNamespaceSummary(version: version, count: count, range: MessageHistoryTagNamespaceCountValidityRange(maxId: maxId)), updatedSummaries: &updatedSummaries)
     }
     
+    /// Every stored summary of `tag` (a chat's or a thread's; custom-tag ones are removed without being returned),
+    /// removed.
+    func removeAllSummaries(tag: MessageTags) -> [(key: MessageHistoryTagsSummaryKey, summary: MessageHistoryTagNamespaceSummary)] {
+        let lowerBound = ValueBoxKey(length: 4)
+        lowerBound.setUInt32(0, value: tag.rawValue)
+        let upperBound = lowerBound.successor
+        var result: [(key: MessageHistoryTagsSummaryKey, summary: MessageHistoryTagNamespaceSummary)] = []
+        self.valueBox.range(self.table, start: lowerBound, end: upperBound, values: { key, value in
+            if key.length == 4 + 8 + 4 || key.length == 4 + 8 + 4 + 8 {
+                let threadId: Int64? = key.length == 4 + 8 + 4 + 8 ? key.getInt64(4 + 8 + 4) : nil
+                let summaryKey = MessageHistoryTagsSummaryKey(tag: tag, peerId: PeerId(key.getInt64(4)), threadId: threadId, namespace: key.getInt32(4 + 8), customTag: nil)
+                result.append((summaryKey, readSummary(value)))
+            }
+            return true
+        }, limit: 0)
+        self.valueBox.removeRange(self.table, start: lowerBound, end: upperBound)
+        self.cachedSummaries = self.cachedSummaries.filter { $0.key.tag != tag }
+        self.updatedKeys = self.updatedKeys.filter { $0.tag != tag }
+        return result
+    }
+
     override func clearMemoryCache() {
         self.cachedSummaries.removeAll()
         assert(self.updatedKeys.isEmpty)

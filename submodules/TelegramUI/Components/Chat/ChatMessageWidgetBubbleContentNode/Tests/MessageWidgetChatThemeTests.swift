@@ -110,6 +110,37 @@ final class MessageWidgetChatThemeTests: XCTestCase {
         XCTAssertEqual(self.widgetTheme(self.gradientTheme, wallpaper, incoming: false).params["bg_color"], messageWidgetHex(messageWidgetComposite(self.average(fill), alpha: 1.0, over: .white)))
     }
 
+    /// sdk-v1 §5.1 (widget-sandbox v0.6.2): a bubble with a gradient that holds a widget is painted in one colour, the
+    /// `bg_color` passed, to the channel: a widget that paints its background in `bg_color` meets it with no edge.
+    func testAGradientBubbleIsPaintedItsBackground() throws {
+        let wallpaper = TelegramWallpaper.builtin(WallpaperSettings())
+        for theme in [self.gradientTheme, defaultDarkPresentationTheme] {
+            XCTAssertGreaterThan(Set(bubbleColorComponents(theme: theme, incoming: false, wallpaper: !wallpaper.isEmpty).fill.map(\.argb)).count, 1)
+            let fill = try XCTUnwrap(messageWidgetBubbleFill(theme: theme, wallpaper: wallpaper, incoming: false))
+            XCTAssertEqual(messageWidgetHex(fill), self.widgetTheme(theme, wallpaper, incoming: false).params["bg_color"])
+            var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0
+            fill.getRed(&r, green: &g, blue: &b, alpha: &a)
+            for channel in [r, g, b] {
+                XCTAssertEqual(channel * 255.0, (channel * 255.0).rounded(), accuracy: 1e-9)
+            }
+            XCTAssertEqual(a, 1.0)
+        }
+    }
+
+    /// A bubble of one colour keeps the theme's drawing, and so does a translucent one: its colour is the wallpaper
+    /// behind it as much as its fill.
+    func testOnlyAnOpaqueGradientIsPaintedOver() {
+        let wallpaper = TelegramWallpaper.builtin(WallpaperSettings())
+        XCTAssertNil(messageWidgetBubbleFill(theme: defaultPresentationTheme, wallpaper: wallpaper, incoming: false))
+        XCTAssertNil(messageWidgetBubbleFill(theme: defaultPresentationTheme, wallpaper: wallpaper, incoming: true))
+        XCTAssertNil(messageWidgetBubbleFill(theme: defaultDarkPresentationTheme, wallpaper: wallpaper, incoming: true))
+        XCTAssertTrue(messageWidgetPaintsBubble(fill: [UIColor(rgb: 0xff0000), UIColor(rgb: 0x0000ff)]))
+        XCTAssertFalse(messageWidgetPaintsBubble(fill: [UIColor(rgb: 0xff0000)]))
+        XCTAssertFalse(messageWidgetPaintsBubble(fill: [UIColor(rgb: 0xff0000), UIColor(rgb: 0xff0000)]))
+        XCTAssertFalse(messageWidgetPaintsBubble(fill: [UIColor(rgb: 0xff0000), UIColor(rgb: 0x0000ff, alpha: 0.9)]))
+        XCTAssertFalse(messageWidgetPaintsBubble(fill: []))
+    }
+
     /// The button is the bubble's own filled control on either side, so its label stays legible where the outgoing
     /// bubble's controls are white on the bubble's colour: at least 3:1, or as legible as the bubble's own text when the
     /// theme sets that lower (the night theme's outgoing gradient: white text at 2.7:1).

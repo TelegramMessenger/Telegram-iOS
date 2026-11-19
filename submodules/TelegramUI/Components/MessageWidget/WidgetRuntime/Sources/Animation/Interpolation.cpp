@@ -429,19 +429,19 @@ std::string scaled(std::string_view value, double factor) {
 
 } // namespace
 
-std::string interpolate(JSContext* ctx, std::string_view a, std::string_view b, double t) {
+std::string interpolate(Cx* ctx, std::string_view a, std::string_view b, double t) {
     return mix(a, b, t);
 }
 
-std::string compositeValue(JSContext* ctx, std::string_view property, std::string_view underlying, std::string_view value, bool accumulate) {
+std::string compositeValue(Cx* ctx, std::string_view property, std::string_view underlying, std::string_view value, bool accumulate) {
     return add(property, underlying, value, accumulate);
 }
 
-std::string scaledValue(JSContext* ctx, std::string_view value, double factor) {
+std::string scaledValue(Cx* ctx, std::string_view value, double factor) {
     return scaled(value, factor);
 }
 
-std::string effectValue(JSContext* ctx, std::span<const PropertyFrame> input, std::string_view property, double progress,
+std::string effectValue(Cx* ctx, std::span<const PropertyFrame> input, std::string_view property, double progress,
                         double iteration, Composite effectComposite, bool accumulateIterations, std::string_view underlying) {
     if (input.empty()) {
         return std::string(underlying);

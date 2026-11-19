@@ -13,6 +13,7 @@ import MultilineTextComponent
 import EmojiStatusComponent
 import Markdown
 import ContextUI
+import AlertComponent
 import AnimatedAvatarSetNode
 import AvatarNode
 import RadialStatusNode
@@ -1192,20 +1193,13 @@ final class DataUsageScreenComponent: Component {
             let context = component.context
             
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.NetworkUsageSettings_ResetStats, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+            let alertController = AlertScreen(context: context, title: presentationData.strings.DataUsage_ResetAlert_Title, text: presentationData.strings.NetworkUsageSettings_ResetStatsConfirmation, actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.DataUsage_ResetAlert_Action, type: .defaultDestructive, action: { [weak self] in
                     self?.commitClear()
                 })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            self.controller?()?.present(actionSheet, in: .window(.root))
+            ])
+            self.controller?()?.present(alertController, in: .window(.root))
         }
         
         private func commitClear() {

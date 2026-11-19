@@ -14,6 +14,7 @@ import TelegramStringFormatting
 import PeerNameColorItem
 import WalletContext
 import NewsFeedSupport
+import PeerInfoData
 
 enum SettingsSection: Int, CaseIterable {
     case edit

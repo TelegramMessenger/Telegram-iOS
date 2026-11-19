@@ -150,4 +150,40 @@ final class PeerInfoNavigationRowCountTests: XCTestCase {
         XCTAssertEqual(peerInfoNavigationRowButtonCount([.postStory, .edit], iconsInSideColumn: true), 1)
         XCTAssertEqual(peerInfoNavigationRowButtonCount([.search, .more], iconsInSideColumn: true), 0)
     }
+
+    private func titleRowCount(iconsInSideColumn: Bool = false, _ configure: (inout PeerInfoNavigationFlags) -> Void) -> Int {
+        var flags = PeerInfoNavigationFlags()
+        configure(&flags)
+        return peerInfoNavigationTitleRowButtonCount(peerInfoNavigationButtonSets(flags), iconsInSideColumn: iconsInSideColumn)
+    }
+
+    // Issue #190: an editable bot or contact shows Edit, and its pane's button only once the pane fills the screen;
+    // the title reserved room for both and was cut ("2048 — Puzzle G…") although only Edit was ever beside it.
+    func test_titleClearsOneSetNotBoth() {
+        XCTAssertEqual(self.titleRowCount({ $0.canEdit = true; $0.paneKey = .media }), 1)
+        XCTAssertEqual(self.titleRowCount({ $0.canEdit = true; $0.canEditBotPreviews = true; $0.paneKey = .botPreview }), 1)
+        XCTAssertEqual(self.titleRowCount({ $0.canEdit = true; $0.paneKey = .savedMessages }), 1)
+        XCTAssertEqual(self.titleRowCount({ $0.canEdit = true; $0.paneKey = .members }), 1)
+    }
+
+    func test_titleClearsTheWiderSet() {
+        XCTAssertEqual(self.titleRowCount({ $0.canEdit = true; $0.channelCanPostStories = true; $0.paneKey = .media }), 2)
+        XCTAssertEqual(self.titleRowCount({ $0.isSettings = true }), 2)
+        XCTAssertEqual(self.titleRowCount({ $0.paneKey = .savedMessagesChats }), 2)
+        XCTAssertEqual(self.titleRowCount({ $0.paneKey = .media }), 1)
+        XCTAssertEqual(self.titleRowCount({ _ in }), 0)
+    }
+
+    func test_titleCountsOnlyTheRowOnIPhoneDuo() {
+        XCTAssertEqual(self.titleRowCount(iconsInSideColumn: true, { $0.isSettings = true }), 1)
+        XCTAssertEqual(self.titleRowCount(iconsInSideColumn: true, { $0.canEdit = true; $0.paneKey = .savedMessagesChats }), 1)
+    }
+
+    /// The slot (one button for More, Search and Sort) shows a set's first right key that uses it: the profile gives it
+    /// that key and the bar's colour before the set is shown, so a slot coming back (a posts tab, which has none, to a
+    /// chat tab's Search) does not show the colour it left with first (the user, 2026-11-17).
+    func test_theSlotKeyIsTheFirstRightKeyThatUsesIt() {
+        XCTAssertEqual(PeerInfoNavigationButtonSet(left: [], right: [.edit, .search, .more]).slotKey, .search)
+        XCTAssertNil(PeerInfoNavigationButtonSet(left: [], right: [.edit]).slotKey)
+    }
 }

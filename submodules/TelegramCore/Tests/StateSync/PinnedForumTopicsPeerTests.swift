@@ -17,17 +17,6 @@ import TelegramApi
 /// `ReplayRejection.verify`) refuse the batch, and on the difference path a refused replay polled again at once, to
 /// the same refusal.
 final class PinnedForumTopicsPeerTests: StateSyncTestCase {
-    /// The `updates.getChannelDifference` `pollChannel` sends for broadcast channel `channelId` (access hash 1, as
-    /// `seedChannel` stores it) from `pts`. `pollChannel`'s limit is 2 in DEBUG builds, 100 otherwise.
-    private func channelDifferencePayload(channelId: Int64, pts: Int32) -> Data {
-        #if DEBUG
-        let limit: Int32 = 2
-        #else
-        let limit: Int32 = 100
-        #endif
-        return Api.functions.updates.getChannelDifference(flags: 0, channel: .inputChannel(.init(channelId: channelId, accessHash: 1)), filter: .channelMessagesFilterEmpty, pts: pts, limit: limit).1.makeData()
-    }
-
     /// A stored member channel at pts 50 is named by `updatePinnedForumTopics` in a container without `chats`: it
     /// is polled once, from 50.
     func testPinnedForumTopicsWithoutChatsPollsTheStoredChannel() {

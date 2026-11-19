@@ -91,7 +91,10 @@ final class WidgetHarnessUITests: XCTestCase {
 
     private func launchDrag() throws -> DragFixture {
         let app = self.launch(["-widget-set", "fixture"])
-        let ready = self.waitForReadout(app) { $0.contains("touch-drag.html") && $0.contains(" widget") }
+        // The drag fixture's own line, live and past the 160 pt placeholder: aim inside a widget only once it has booted.
+        let ready = self.waitForReadout(app) { value in
+            value.split(separator: "\n").contains(where: { $0.hasPrefix("bubble ") && $0.contains("touch-drag.html") && $0.contains(" widget") && !$0.contains("x160 ") })
+        }
         let widget = try XCTUnwrap(self.bubble("touch-drag.html", in: ready), ready)
         let size = widget.size.split(separator: "x").compactMap { Double($0) }
         let top = widget.centre.dy - (size.count == 2 ? size[1] : 300.0) / 2.0
@@ -180,6 +183,22 @@ final class WidgetHarnessUITests: XCTestCase {
         XCTAssertFalse(after.split(separator: "\n").contains("back"), after)
         XCTAssertFalse(after.contains("reply fixture/touch-drag.html"), after)
         XCTAssertFalse(after.contains("contextMenu"), after)
+    }
+
+    /// A claimed drag fast enough that its first move arrives past the list's pan threshold (about 10 pt) as well as the
+    /// widget's 4 pt, as on a fast swipe or a stalled main thread, is the widget's too: the list's pan, about to begin in
+    /// that event, asks the widget and stays off the touch. Before, the list took it and the widget's press ended with a
+    /// `pointercancel`.
+    func testAFastClaimedHorizontalDragIsTheWidgets() throws {
+        let fixture = try self.launchDrag()
+        fixture.claim.press(forDuration: 0.05, thenDragTo: fixture.claim.withOffset(CGVector(dx: 160.0, dy: 0.0)), withVelocity: XCUIGestureVelocity(6000.0), thenHoldForDuration: 0.0)
+        let after = self.waitForDragFixtureToGrow(fixture.app, from: fixture.ready)
+        self.attachScreenshot(fixture.app, "after a fast drag on #claim")
+        XCTAssertNotEqual(self.bubble("touch-drag.html", in: after)?.size, self.bubble("touch-drag.html", in: fixture.ready)?.size, after)
+        let lines = after.split(separator: "\n")
+        XCTAssertFalse(lines.contains("listDrag"), after)
+        XCTAssertFalse(lines.contains("back"), after)
+        XCTAssertFalse(after.contains("pointercancel:claim"), after)
     }
 
     /// A slow drag reaches the back swipe's 2 pt before the widget's own drag begins (4 pt), so the back swipe must already
@@ -584,19 +603,32 @@ final class WidgetHarnessUITests: XCTestCase {
 
     /// A widget's height change during a fling leaves the fling alone: the list's own placement keeps what is on the
     /// screen-bottom side of the bubble, where a scroll target keeping its anchored edge would end the momentum (the
-    /// rest of the fling jumped to its destination). The swipe starts on a 300 pt post: `toggle-top` changes height
+    /// rest of the fling jumped to its destination). The swipe starts on the post: `toggle-top` changes height
     /// every 50 ms from that pointerdown while on screen, `touch-drag` stays still; the momentum after the lift (the
     /// readout's `scrollEnded`) must be as long past the one as past the other.
+    ///
+    /// The swipe starts in the part of the post that is on screen, below the readout (the list's top edge), and the test
+    /// checks that it does: the post sits under the readout for most of its height (the posts below it grew by the band
+    /// the date takes over a captionless widget), and a swipe aimed 100 pt above its centre started above the screen,
+    /// so nothing scrolled and the test failed waiting for `scrollEnded`.
     func testAFlingPastAResizingWidgetKeepsItsMomentum() throws {
         func momentum(swipingOn post: String) throws -> Double {
             let posts = ["fixture/text.html", "fixture/tall-box.html", "fixture/multitouch.html", post, "fixture/storage-counter.html", "fixture/hold-none.html", "fixture/double-tap.html", "fixture/open-link.html"]
             let app = self.launch(["-widget-set", "fixture", "-widget-posts", posts.joined(separator: ","), "-widget-caption", "off"])
             let ready = self.waitForReadout(app) { $0.contains("open-link.html") && $0.contains(" widget") && $0.contains(post) }
             self.pumpReadout(app, for: 1.0)
-            let centre = try XCTUnwrap(self.centre(of: post, in: self.readout(app)), ready)
-            // 300 pt down at 2000 pt/s, from the post's top part: a fling to the chat's top.
+            let bubble = try XCTUnwrap(self.bubble(post, in: self.readout(app)), ready)
+            let height = CGFloat(bubble.size.split(separator: "x").compactMap { Double($0) }.last ?? 0.0)
+            let inset = CGFloat(app.staticTexts["harness.readout"].frame.maxY)
+            let postTop = bubble.centre.dy - height / 2.0
+            let postBottom = bubble.centre.dy + height / 2.0
+            let screenHeight = app.frame.height
+            // 300 pt down at 2000 pt/s, from the post's upper part on screen: a fling to the chat's top.
+            let start = max(postTop, inset) + 40.0
+            let fits = start < postBottom - 20.0 && start + 300.0 < screenHeight - 20.0
+            _ = try XCTUnwrap(fits ? start : nil, "the swipe would miss \(post): it starts at \(start), the post spans \(postTop)...\(postBottom) below a top inset of \(inset), the screen is \(screenHeight) tall")
             let origin = app.coordinate(withNormalizedOffset: .zero)
-            let from = origin.withOffset(CGVector(dx: centre.dx, dy: centre.dy - 100.0))
+            let from = origin.withOffset(CGVector(dx: bubble.centre.dx, dy: start))
             from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0.0, dy: 300.0)), withVelocity: XCUIGestureVelocity(rawValue: 2000.0), thenHoldForDuration: 0.0)
             let after = self.waitForReadout(app, timeout: 10.0) { $0.contains("scrollEnded ") }
             self.attachScreenshot(app, "after the fling from \(post)")

@@ -89,7 +89,7 @@ func walletTransferMessageMatches(_ message: StoreMessage, peerId: PeerId, trans
     }
     return message.media.contains(where: { media in
         guard let action = media as? TelegramMediaAction,
-              case let .gramTransfer(_, _, id, _, _) = action.action else {
+              case let .gramTransfer(_, _, id, _, _, _) = action.action else {
             return false
         }
         if id == transactionId {
@@ -188,7 +188,7 @@ func createPendingWalletTransferMessage(transaction: Transaction, accountPeerId:
         previousMessageId: transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id ?? 0
     )
     let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [attribute], media: [
-        TelegramMediaAction(action: .gramTransfer(amount: amount, peerAddress: address, transactionId: "", comment: comment, commentEncrypted: commentEncrypted))
+        TelegramMediaAction(action: .gramTransfer(amount: amount, peerAddress: address, transactionId: "", comment: comment, commentEncrypted: commentEncrypted, onrampProviderName: nil))
     ])
     guard let id = transaction.addMessages([message], location: .Random)[randomId] else {
         return nil
@@ -214,7 +214,7 @@ func _internal_updatePendingWalletTransferMessage(postbox: Postbox, reference: W
               message.attributes.contains(where: { ($0 as? PendingWalletTransferMessageAttribute)?.operationId == reference.operationId }) else { return }
         let renewed = pending.renewingPreparation(expiresAt: expiresAt)
         let attributes = message.attributes.filter { !($0 is PendingWalletTransferMessageAttribute) } + [renewed]
-        let media: [Media] = [TelegramMediaAction(action: .gramTransfer(amount: amount, peerAddress: address, transactionId: "", comment: comment, commentEncrypted: commentEncrypted))]
+        let media: [Media] = [TelegramMediaAction(action: .gramTransfer(amount: amount, peerAddress: address, transactionId: "", comment: comment, commentEncrypted: commentEncrypted, onrampProviderName: nil))]
         transaction.updateMessage(reference.messageId, update: { _ in
             return .update(walletStoreMessage(message).withUpdatedAttributes(attributes).withUpdatedMedia(media))
         })

@@ -194,6 +194,10 @@ WR_TEST(testCorpusRenders) {
     size_t maxStyleCharge = 0, totalStyleCharge = 0;
     std::string maxStyleFile;
     std::vector<std::string> styleBytesHit;
+    // Twidget edit 202: the most boxes one layout of a document laid out, against its budget.
+    uint64_t mostLayoutBoxes = 0;
+    double mostLayoutShare = 0;
+    std::string mostLayoutFile;
     // Profile 1's strict text and node limits (V4 plan, Task 7): no honest document reaches one.
     std::vector<std::string> textLimitsHit;
     for (const std::string& file : files) {
@@ -239,6 +243,16 @@ WR_TEST(testCorpusRenders) {
         const double flushCpuMs = std::max(0.0, afterBoot - start - plain.bootCpuMs);
         firstFlush.push_back(flushCpuMs);
 
+        // Edit 202: the layout budget (RenderTree::layOut: 100,000 + 50 per element). No corpus file comes near it.
+        {
+            const uint64_t boxes = env.render().mostLayoutBoxes();
+            const double share = double(boxes) / (100000.0 + 50.0 * double(env.render().renderedElements()));
+            if (share > mostLayoutShare) {
+                mostLayoutShare = share;
+                mostLayoutBoxes = boxes;
+                mostLayoutFile = name;
+            }
+        }
         // Edit 21: the style-byte budget. No corpus file may reach it.
         if (env.render().document()) {
             const size_t charge = env.render().document()->style_bytes_charged();
@@ -344,6 +358,9 @@ WR_TEST(testCorpusRenders) {
                 maxStyleCharge, maxStyleFile.c_str(), totalStyleCharge, files.size(), size_t(litehtml::document::max_style_bytes));
     list("documents that hit the style-byte budget", styleBytesHit);
     CHECK(styleBytesHit.empty());
+    std::printf("\nlayout: the most boxes one layout laid out is %llu (%s), %.2f%% of its budget\n",
+                (unsigned long long)mostLayoutBoxes, mostLayoutFile.c_str(), mostLayoutShare * 100.0);
+    CHECK(mostLayoutShare < 0.1);
     list("documents that hit profile 1's text or node limits", textLimitsHit);
     for (const std::string& hit : textLimitsHit) {
         CHECK(hit.starts_with("attacks/"));
@@ -388,7 +405,18 @@ WR_TEST(testTheCutWalkAgreesOverTheCorpus) {
         walked++;
         if (!diff.nodes.empty() || diff.limits != built.limits || diff.end.bytes != built.bytes ||
             diff.end.elements != built.elementCount || diff.end.nodes != built.nodeCount) {
-            differ.push_back(shortName(file) + " (" + std::to_string(diff.nodes.size()) + " nodes)");
+            std::string limits;
+            for (const std::string& limit : diff.limits) {
+                limits += (limits.empty() ? "" : ",") + limit;
+            }
+            limits += " vs ";
+            for (const std::string& limit : built.limits) {
+                limits += limit + ",";
+            }
+            differ.push_back(shortName(file) + " (" + std::to_string(diff.nodes.size()) + " nodes; limits " + limits +
+                             "; bytes " + std::to_string(diff.end.bytes) + " vs " + std::to_string(built.bytes) +
+                             "; elements " + std::to_string(diff.end.elements) + " vs " + std::to_string(built.elementCount) +
+                             "; nodes " + std::to_string(diff.end.nodes) + " vs " + std::to_string(built.nodeCount) + ")");
         }
     }
     std::printf("  the cut walk over %zu documents; %zu differ from their build\n", walked, differ.size());
@@ -478,12 +506,15 @@ WR_TEST(testDeclarationAmplificationIsMeasured) {
             // elements get no more author declarations, so growth over the baseline stays within twice the budget (the
             // charge counts the values copied onto elements; the base-style snapshot and the cut elements' rest are the
             // other half).
+            // Edit 203: the doubling chain is past 16,384 tokens at --a1 (--a0 is 10,923), so --a1 to --a10 and --z are
+            // invalid at computed-value time and nothing is spliced onto the elements: the budget is not reached.
             if (std::string(c.name).rfind("var:", 0) == 0) {
                 size_t posts = 0;
                 for (const std::string& limit : env.render().renderLimits()) {
                     posts += limit == "style-bytes" ? 1 : 0;
                 }
-                CHECK_EQ(posts, size_t(1));
+                const bool chain = std::string(c.name) == "var: 10-level doubling chain";
+                CHECK_EQ(posts, size_t(chain ? 0 : 1));
             }
             if (grown > baseline) {
                 CHECK(double(grown - baseline) < 2.0 * double(litehtml::document::max_style_bytes));
@@ -526,7 +557,7 @@ WR_TEST(testPlainDocumentStyleCharge) {
 WR_TEST(testAttackCorpusLoadsNothing) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     const std::vector<std::string> files = corpusFiles(true);
-    CHECK_EQ(files.size(), size_t(110));
+    CHECK_EQ(files.size(), size_t(133));
     std::set<std::string> seen;
     for (const std::string& file : files) {
         const std::string name = shortName(file);
@@ -561,6 +592,72 @@ WR_TEST(testAttackCorpusLoadsNothing) {
             CHECK(!planted);
             CHECK_EQ(refused, uint64_t(0));
         }
+        // widget-sandbox v0.6.1: QuickJS's RegExp deletion converted lastIndex after reading the compiled bytecode, so a
+        // recompile during the conversion left it running the old (or freed) pattern. Fixed, both rounds replace with /b/
+        // (the second evicts the old bytecode from the pattern cache); unfixed, the first round's replace uses /a/.
+        if (leaf == "regexp-delete-recompile.html") {
+            CHECK_EQ(env.env().eval("String(window.rceResult)"), std::string("aaa|b|0|aa aaa|b|0|aa"));
+        }
+        // widget-sandbox v0.6.2: QuickJS's parser ignored a failed push_scope(), so a later scope variable was written
+        // below fd->scopes. The page packs the constructs behind those call sites; it must compile and sum to 187.
+        if (leaf == "parser-scope-oob.html") {
+            CHECK_EQ(env.env().eval("String(window.rceResult)"), std::string("ok|187"));
+        }
+        // widget-sandbox v0.6.3: markup alone that exhausted a renderer. 40 or 30 nested flex, grid or table boxes take
+        // 2^depth layouts: one layout stops at its budget (twidget edit 202) and the widget with it.
+        const wr::Runtime& runtime = env.env().runtime();
+        if (leaf == "render-nested-flex.html" || leaf == "render-nested-grid.html" || leaf == "render-nested-table.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::Limit);
+            CHECK(runtime.stopDetail().rfind("Layout limit exceeded: ", 0) == 0);
+            bool posted = false;
+            for (const auto& [kind, detail] : env.env().host().diagnostics) {
+                posted = posted || kind == "layout-limit";
+            }
+            CHECK(posted);
+        }
+        // Repeating gradients of a zero or sub-pixel period are their average colour (twidget edit 200); markers outside
+        // their style's range are decimal (edit 201): drawn, not stopped.
+        if (leaf == "render-gradient-zero-period.html" || leaf == "render-marker-huge-start.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+        }
+        // An over-long variable is invalid at computed-value time (edit 203): #fallback takes its 120px, #unset has no
+        // fallback and is unset (margin-left 0, so it starts where #fallback does), and the style budget is not hit.
+        if (leaf == "render-var-expansion.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+            CHECK_EQ(env.env().eval("String(document.getElementById('fallback').getBoundingClientRect().width)"), std::string("120"));
+            CHECK_EQ(env.env().eval("String(document.getElementById('unset').getBoundingClientRect().left - "
+                                    "document.getElementById('fallback').getBoundingClientRect().left)"),
+                     std::string("0"));
+            for (const std::string& limit : env.render().renderLimits()) {
+                CHECK(limit != "style-bytes");
+            }
+        }
+        // widget-sandbox v0.6.4: SVG path data that goes on after a closepath without a command ends there (twidget
+        // edit 204; it looped forever), a <use> fan-out of 10^5 rectangles from 51 elements is drawn in part (edit 38's
+        // use budget), and font-weight: bolder on the root is 700 against the initial 400 (edit 205; it dereferenced the
+        // root's null parent). Drawn, not stopped.
+        if (leaf == "render-svg-path-closepath.html" || leaf == "render-svg-use-fanout.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+        }
+        if (leaf == "render-root-font-weight-bolder.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+            CHECK_EQ(env.env().eval("getComputedStyle(document.getElementById('p')).fontWeight + ' ' + "
+                                    "getComputedStyle(document.getElementById('n')).fontWeight"),
+                     std::string("700 400"));
+        }
+        // widget-sandbox v0.6.5: 1100 nested divs and a Text stop at the nesting depth (1024) once the boot script's
+        // batch is applied: <html>, <body>, #r, the chain and its Text are 1104 levels.
+        if (leaf == "deep-nesting.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::Limit);
+            CHECK_EQ(runtime.stopDetail(), std::string("Nesting depth limit exceeded: 1104 levels (max 1024)"));
+        }
+        // Filters nested 600 deep and 300 backdrop-filter boxes over 600 stripes pass the heavy-box limit (16), within
+        // the nesting depth: the paint limit stops both, its frozen frame drawn without effects.
+        if (leaf == "paint-filter-depth.html" || leaf == "paint-backdrop-replay.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::Limit);
+            CHECK(runtime.stopDetail().rfind("Paint limit exceeded: ", 0) == 0);
+            std::printf("  %s: %s\n", leaf.c_str(), runtime.stopDetail().c_str());
+        }
         if (leaf == "markup-svg-image.html") {
             // The brief expects the nested data: SVG to reach decodeImage as image/svg+xml. The fork's svg painter never
             // loads an <image> (el_svg.cpp skips "image" in its cache walks and paints no raster), so nothing reaches the
@@ -572,7 +669,12 @@ WR_TEST(testAttackCorpusLoadsNothing) {
                         name.c_str(), svg ? "reached" : "did NOT reach", types.size(), (unsigned long long)refused);
         }
     }
-    for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html"}) {
+    for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html",
+                             "regexp-delete-recompile.html", "parser-scope-oob.html", "render-nested-flex.html",
+                             "render-nested-grid.html", "render-nested-table.html", "render-gradient-zero-period.html",
+                             "render-marker-huge-start.html", "render-var-expansion.html", "render-svg-path-closepath.html",
+                             "render-svg-use-fanout.html", "render-root-font-weight-bolder.html", "deep-nesting.html",
+                             "paint-filter-depth.html", "paint-backdrop-replay.html"}) {
         bool found = false;
         for (const std::string& n : seen) {
             found = found || (n.size() >= std::string(leaf).size() &&

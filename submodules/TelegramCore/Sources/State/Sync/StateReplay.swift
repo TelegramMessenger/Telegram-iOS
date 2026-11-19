@@ -290,6 +290,14 @@ final class ReplayContext {
     var webBrowserSettingsUpdates: [(AccountWebBrowserSettings) -> AccountWebBrowserSettings] = []
     /// Consulted by later `.AddMessages` (a message cancels its draft); persisted by `finalize`.
     var liveTypingDraftUpdates: [PeerAndThreadId: [LiveTypingDraftUpdate]] = [:]
+    /// Drafts that ended in this batch before a message replaced their updates with `.cancel`: their author's message,
+    /// or a stop the cancel discarded, with the end's date (`Transaction.markTypingDraftFinished`). A message by anyone
+    /// else cancels a draft without ending it.
+    var liveTypingDraftIdsEndedByMessages: [PeerAndThreadId: [Int64: Int32]] = [:]
+    /// Stored drafts whose row a message of this replay has taken (`withUpdatedCustomStableId`). The draft stays stored
+    /// until finalize, and a replay's messages can come in several add operations (any other operation between two
+    /// splits them), so a later message would find the same draft again.
+    var liveTypingDraftStableIdsTakenByMessages = Set<UInt32>()
     /// Event: new reactions to the account's messages in private chats.
     var addedReactionEvents: [(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)] = []
     /// Persisted by `finalize`: the peer groups whose message stats are synchronized again.
@@ -415,10 +423,14 @@ final class ReplayContext {
                     self.applyUpdateMinAvailableMessage(id)
                 case let .UpdatePeerChatInclusion(peerId, groupId, changedGroup):
                     self.applyUpdatePeerChatInclusion(peerId, groupId, changedGroup)
+                case let .RaiseChatListMinTimestamp(peerId, timestamp):
+                    self.applyRaiseChatListMinTimestamp(peerId, timestamp)
+                case let .RestoreChatListMinTimestamp(peerId):
+                    self.applyRestoreChatListMinTimestamp(peerId)
                 case let .EditMessage(id, message):
                     self.applyEditMessage(id, message)
-                case let .UpdateMessagePoll(pollId, apiPoll, results):
-                    self.applyUpdateMessagePoll(pollId, apiPoll, results)
+                case let .UpdateMessagePoll(pollId, apiPoll, results, messageId, threadId):
+                    self.applyUpdateMessagePoll(pollId, apiPoll, results, messageId, threadId)
                 case let .UpdateMedia(id, media):
                     self.applyUpdateMedia(id, media)
                 case let .ReadInbox(messageId):
@@ -433,8 +445,15 @@ final class ReplayContext {
                     self.applyResetIncomingReadState(groupId, peerId, namespace, maxIncomingReadId, count, pts)
                 case let .UpdatePeerChatUnreadMark(peerId, threadId, namespace, value):
                     self.applyUpdatePeerChatUnreadMark(peerId, threadId, namespace, value)
-                case let .ResetMessageTagSummary(peerId, tag, namespace, count, range):
-                    self.applyResetMessageTagSummary(peerId, tag, namespace, count, range)
+                case let .ResetMessageCounters(peerId, threadId, topMessageId, counters, answerMessageIds):
+                    writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: topMessageId, counters: counters, kind: .reset, answerMessageIds: answerMessageIds)
+                case let .ForgetMessageCounters(ids):
+                    for id in ids {
+                        let threadId = transaction.getMessage(id)?.threadId
+                        for key in transaction.getMessageCounterKeys(peerId: id.peerId) where key.threadId == nil || key.threadId == threadId {
+                            forgetMessageCounter(transaction: transaction, key: key, reason: .batchOrder)
+                        }
+                    }
                 // Never reached: batchContentAndDeferStateOperations keeps the four state operations out of the content
                 // operations, and applyStateAdvance applies them. The cases keep the switch exhaustive.
                 case let .UpdateState(innerState):
@@ -477,6 +496,8 @@ final class ReplayContext {
                     self.applyUpdatePinnedItemIds(groupId, pinnedOperation)
                 case let .UpdatePinnedSavedItemIds(pinnedOperation):
                     self.applyUpdatePinnedSavedItemIds(pinnedOperation)
+                case let .RefreshStoredForumTopics(topics, messages, peerId):
+                    refreshStoredForumTopics(transaction: transaction, topics: topics, messages: messages, peerId: peerId)
                 case let .UpdatePinnedTopic(peerId, threadId, isPinned):
                     self.applyUpdatePinnedTopic(peerId, threadId, isPinned)
                 case let .UpdatePinnedTopicOrder(peerId, threadIds):
@@ -491,8 +512,10 @@ final class ReplayContext {
                     self.applyUpdateInstalledStickerPacks(operation)
                 case .UpdateRecentGifs:
                     self.applyUpdateRecentGifs()
-                case let .UpdateChatInputState(peerId, threadId, inputState):
-                    self.applyUpdateChatInputState(peerId, threadId, inputState)
+                case let .UpdateChatInputState(peerId, threadId, inputState, date):
+                    self.applyUpdateChatInputState(peerId, threadId, inputState, date: date)
+                case let .UpdateAiComposeChatStyle(peerId, style):
+                    _internal_storeAiComposeChatStyle(transaction: self.transaction, peerId: peerId, style: style)
                 case let .UpdateCall(call):
                     self.applyUpdateCall(call)
                 case let .AddCallSignalingData(callId, data):
@@ -521,8 +544,8 @@ final class ReplayContext {
                     self.applyUpdateChatListFilterOrder(order)
                 case let .UpdateChatListFilter(id, filter):
                     self.applyUpdateChatListFilter(id, filter)
-                case let .UpdateMessageReactions(messageId, _, reactions, _):
-                    self.applyUpdateMessageReactions(messageId, reactions)
+                case let .UpdateMessageReactions(messageId, threadId, reactions, _):
+                    self.applyUpdateMessageReactions(messageId, threadId, reactions)
                 case .UpdateAttachMenuBots:
                     // No replay effect: the operation exists as a batching barrier between AddMessages runs (see
                     // batchContentAndDeferStateOperations).
@@ -597,6 +620,11 @@ final class ReplayContext {
     /// `applyUpdateSecretChat` (a discarded chat whose history is removed) and, here, by `processAddedSecretMessages`
     /// (a decrypted deletion or history clear).
     func finalize() {
+        // A counter key cleared moments ago that this batch moved is forgotten (an update made before the clear cannot be
+        // told from a newer one; confirmed means exact).
+        forgetMessageCountersMovedAfterClears(transaction: transaction)
+        // Likewise one written by a channel's answer ahead of the store and changed before the store caught up.
+        forgetMessageCountersMovedBeforeCatchingUp(transaction: transaction)
         self.addHolesFromPreviousState()
         self.applyForumTopicListResets()
         self.applyMessageThreadStatsDifferences()

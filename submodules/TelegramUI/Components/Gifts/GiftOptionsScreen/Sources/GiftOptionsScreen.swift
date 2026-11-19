@@ -28,6 +28,7 @@ import GiftViewScreen
 import UndoUI
 import EdgeEffect
 import GlassBarButtonComponent
+import AlertComponent
 
 final class GiftOptionsScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -392,25 +393,22 @@ final class GiftOptionsScreenComponent: Component {
                             case .available:
                                 self.openGift(gift: starGift, skipDateCheck: true)
                             case let .unavailable(text, entities):
-                                let theme = AlertControllerTheme(presentationData: component.context.sharedContext.currentPresentationData.with { $0 })
-                                let font = Font.regular(floor(theme.baseFontSize * 13.0 / 17.0))
-                                let boldFont = Font.semibold(floor(theme.baseFontSize * 13.0 / 17.0))
-                                let attributedText = stringWithAppliedEntities(text, entities: entities, baseColor: theme.primaryColor, linkColor: theme.accentColor, baseFont: font, linkFont: font, boldFont: boldFont, italicFont: font, boldItalicFont: font, fixedFont: font, blockQuoteFont: font, message: nil, paragraphAlignment: .center)
-                                
-                                var dismissImpl: (() -> Void)?
-                                let alertController = textAlertController(theme: theme, title: NSAttributedString(string: strings.Gift_Options_GiftLocked_Title, font: Font.semibold(theme.baseFontSize), textColor: theme.primaryColor, paragraphAlignment: .center), text: attributedText, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {
-                                    dismissImpl?()
-                                })], actionLayout: .horizontal, dismissOnOutsideTap: true, linkAction: { [weak controller] attributes, _ in
-                                    if let value = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String {
-                                        dismissImpl?()
-                                        if let navigationController = controller?.navigationController as? NavigationController {
-                                            context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: value, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: navigationController, dismissInput: {})
-                                        }
-                                    }
-                                })
-                                dismissImpl = { [weak alertController] in
-                                    alertController?.dismissAnimated()
-                                }
+                                let alertController = AlertScreen(
+                                    context: context,
+                                    content: [
+                                        AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.Gift_Options_GiftLocked_Title))),
+                                        AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .textWithEntities(context, text, entities), action: { [weak controller] attributes in
+                                            if let value = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String {
+                                                if let navigationController = controller?.navigationController as? NavigationController {
+                                                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: value, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: navigationController, dismissInput: {})
+                                                }
+                                            }
+                                        })))
+                                    ],
+                                    actions: [
+                                        .init(title: strings.Common_OK, type: .default)
+                                    ]
+                                )
                                 controller.present(alertController, in: .window(.root))
                             case .failed:
                                 break
@@ -980,31 +978,46 @@ final class GiftOptionsScreenComponent: Component {
                             dismissAlertImpl?()
                             
                             if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                // The stack edit. When the channel's profile (its Gifts) is appended, it waits for the
+                                // profile: the stack is read again then (the edit filters it by type, as before), and nothing
+                                // happens if the gift screen is gone. The screen may sit in a container, so its being alive
+                                // is the test, not its place in the stack.
+                                func editStack(profileController: ViewController?) {
+                                    var controllers = navigationController.viewControllers
+                                    controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                    if let profileController {
+                                        controllers.append(profileController)
+                                    }
+                                    navigationController.setViewControllers(controllers, animated: true)
+                                    if let completion = component.completion {
+                                        completion()
+                                    }
+                                }
                                 var foundController = false
-                                for controller in controllers.reversed() {
+                                for controller in navigationController.viewControllers.reversed() {
                                     if let controller = controller as? PeerInfoScreen, controller.peerId == component.peerId {
                                         foundController = true
                                         break
                                     }
                                 }
-                                if !foundController {
-                                    if let controller = context.sharedContext.makePeerInfoController(
-                                        context: context,
-                                        updatedPresentationData: nil,
-                                        peer: peer,
-                                        mode: .gifts,
-                                        avatarInitiallyExpanded: false,
-                                        fromChat: false,
-                                        requestsContext: nil
-                                    ) {
-                                        controllers.append(controller)
+                                if foundController {
+                                    editStack(profileController: nil)
+                                } else {
+                                    Task { @MainActor in
+                                        let profileController = await context.sharedContext.makePeerInfoController(
+                                            context: context,
+                                            updatedPresentationData: nil,
+                                            peer: peer,
+                                            mode: .gifts,
+                                            avatarInitiallyExpanded: false,
+                                            fromChat: false,
+                                            requestsContext: nil
+                                        )
+                                        guard mainController != nil else {
+                                            return
+                                        }
+                                        editStack(profileController: profileController)
                                     }
-                                }
-                                navigationController.setViewControllers(controllers, animated: true)
-                                if let completion = component.completion {
-                                    completion()
                                 }
                             } else {
                                 let navigateToChat = {
@@ -1551,7 +1564,8 @@ final class GiftOptionsScreenComponent: Component {
                                     color: .purple
                                 )
                             },
-                            isLoading: false
+                            isLoading: false,
+                            showsLastAnimationFrame: true
                         )
                         
                         let _ = visibleItem.update(

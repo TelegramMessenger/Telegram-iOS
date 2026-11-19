@@ -13,12 +13,10 @@ let package = Package(
             targets: ["TelegramMediaPlayer"]),
     ],
     dependencies: [
-        .package(name: "TelegramCore", path: "../TelegramCore"),
-        .package(name: "Postbox", path: "../Postbox"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
         .package(name: "FFMpegBinding", path: "../FFMpegBinding"),
         .package(name: "YuvConversion", path: "../YuvConversion"),
         .package(name: "RingBuffer", path: "../RingBuffer"),
-        .package(name: "TGUIKit", path: "../../../../packages/TGUIKit"),
 
         // Dependencies declare other packages that this package depends on.
         // .package(url: /* package url */, from: "1.0.0"),
@@ -28,12 +26,10 @@ let package = Package(
         // Targets can depend on other targets in this package, and on products in packages this package depends on.
         .target(
             name: "TelegramMediaPlayer",
-            dependencies: [.product(name: "TelegramCore", package: "TelegramCore", condition: nil),
-                           .product(name: "Postbox", package: "Postbox", condition: nil),
+            dependencies: [.product(name: "SharedCore", package: "SharedCore"),
                            .product(name: "FFMpegBinding", package: "FFMpegBinding", condition: nil),
                            .product(name: "YuvConversion", package: "YuvConversion", condition: nil),
                            .product(name: "RingBuffer", package: "RingBuffer", condition: nil),
-                           .product(name: "TGUIKit", package: "TGUIKit", condition: nil),
             ],
             path: "Sources",
             exclude: ["MediaPlayer.swift",
@@ -44,7 +40,8 @@ let package = Package(
                       "MediaPlayerFramePreview.swift",
                       "VideoPlayerProxy.swift",
                       "ChunkMediaPlayerV2.swift",
-                      "ChunkMediaPlayerDirectFetchSourceImpl.swift"
+                      "ChunkMediaPlayerDirectFetchSourceImpl.swift",
+                      "MediaPlayerAudioFeatureTap.swift"
                      ]),
     ]
 )

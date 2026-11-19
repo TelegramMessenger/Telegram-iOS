@@ -65,7 +65,27 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
         } |> switchToLatest
 }
 
-func managedSynchronizeMarkFeaturedStickerPacksAsSeenOperations(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, the queued ids sent
+/// as one request (union, M6b); otherwise each runs here.
+func managedSynchronizeMarkFeaturedStickerPacksAsSeenOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    if let stateManager, stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .featuredSeen, runner: SyncCoreOutboxRunner(pick: .all, run: { transaction, entries, _, attempt in
+            var ids: [ItemCollectionId] = []
+            var seen = Set<ItemCollectionId>()
+            for entry in entries {
+                if let operation = entry.contents as? SynchronizeMarkFeaturedStickerPacksAsSeenOperation {
+                    for id in operation.ids where !seen.contains(id) {
+                        seen.insert(id)
+                        ids.append(id)
+                    }
+                }
+            }
+            if ids.isEmpty {
+                return .complete()
+            }
+            return synchronizeMarkFeaturedStickerPacksAsSeen(transaction: transaction, postbox: postbox, network: network, operation: SynchronizeMarkFeaturedStickerPacksAsSeenOperation(ids: ids), once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeMarkFeaturedStickerPacksAsSeen
         
@@ -111,8 +131,8 @@ func managedSynchronizeMarkFeaturedStickerPacksAsSeenOperations(postbox: Postbox
     }
 }
 
-private func synchronizeMarkFeaturedStickerPacksAsSeen(transaction: Transaction, postbox: Postbox, network: Network, operation: SynchronizeMarkFeaturedStickerPacksAsSeenOperation) -> Signal<Void, NoError> {
-    return network.request(Api.functions.messages.readFeaturedStickers(id: operation.ids.map { $0.id }))
+private func synchronizeMarkFeaturedStickerPacksAsSeen(transaction: Transaction, postbox: Postbox, network: Network, operation: SynchronizeMarkFeaturedStickerPacksAsSeenOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    return requestRetryingTransientErrors(network.request(Api.functions.messages.readFeaturedStickers(id: operation.ids.map { $0.id })), once: once, logTag: "SynchronizeMarkFeaturedStickerPacksAsSeen", describe: { "messages.readFeaturedStickers" })
         |> `catch` { _ -> Signal<Api.Bool, NoError> in
             return .single(.boolFalse)
         }

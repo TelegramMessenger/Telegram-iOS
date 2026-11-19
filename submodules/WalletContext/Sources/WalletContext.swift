@@ -94,6 +94,8 @@ public final class WalletContext {
     private let walletTransferUpdatesDisposable = MetaDisposable()
     private var walletTransferUpdatesTask: Task<Void, Never>?
     private let storedStateDisposable = MetaDisposable()
+    /// By gift slug; main queue only (`pollCollectibles(untilGiftSlug:)`).
+    private var collectiblesPollTimers: [String: SwiftSignalKit.Timer] = [:]
     private let operationTaskRegistry: WalletOperationTaskRegistry
     private let environmentRevision = Atomic<UInt64>(value: 0)
     private let walletConfigurationRevision = Atomic<UInt64>(value: 0)
@@ -145,6 +147,19 @@ public final class WalletContext {
         self.output.currentState()
     }
 
+    /// Starts `operation` once no wallet operation is running. The wallet runs one at a time and rejects another with
+    /// `operationInProgress`, and the one running may be none the user started: a screen's fee estimate (which keeps
+    /// the wallet busy until its request returns, also after the screen has closed) or a page of history.
+    public func whenIdle<T, E>(_ operation: @escaping () -> Signal<T, E>) -> Signal<T, E> {
+        return self.state
+        |> filter { $0.activeOperation == nil }
+        |> take(1)
+        |> castError(E.self)
+        |> mapToSignal { _ -> Signal<T, E> in
+            return operation()
+        }
+    }
+
     /// Preparation and submission work, excluding blockchain confirmation.
     public var hasTransferBackgroundTasks: Signal<Bool, NoError> {
         self.output.transferBackgroundTasks.hasTasks
@@ -172,6 +187,41 @@ public final class WalletContext {
         Task {
             await impl.requestGaslessInfoIfNeeded()
         }
+    }
+
+    /// Refetches the wallet's collectibles now (`wallet.getNfts` from its first page), for a change the wallet's own
+    /// transactions do not announce: a gift listed or taken off sale shows in that list only once the server has
+    /// indexed the confirmed transaction.
+    public func refreshCollectibles() {
+        Task { [impl = self.impl] in
+            await impl.requestSynchronization(scope: .nfts, force: true)
+        }
+    }
+
+    /// Refetches the collectibles every 3 seconds until the gift with `giftSlug` is among them: a gift moved from the
+    /// profile to this wallet arrives with a mint transaction nothing announces. Runs whether or not a wallet screen is
+    /// open, and gives up after 10 minutes. Main queue only.
+    public func pollCollectibles(untilGiftSlug giftSlug: String) {
+        assert(Queue.mainQueue().isCurrent())
+        self.collectiblesPollTimers[giftSlug]?.invalidate()
+        let deadline = CFAbsoluteTimeGetCurrent() + 10.0 * 60.0
+        // The stored list may still hold the gift from before it left the wallet: it counts only once a refetch
+        // requested here has been made.
+        self.refreshCollectibles()
+        let timer = SwiftSignalKit.Timer(timeout: 3.0, repeat: true, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            let collectibles = self.stateValue.collectibles
+            let arrived = !collectibles.isRefreshing && collectibles.items.contains(where: { $0.giftSlug == giftSlug })
+            if arrived || CFAbsoluteTimeGetCurrent() > deadline {
+                self.collectiblesPollTimers.removeValue(forKey: giftSlug)?.invalidate()
+                return
+            }
+            self.refreshCollectibles()
+        }, queue: Queue.mainQueue())
+        self.collectiblesPollTimers[giftSlug] = timer
+        timer.start()
     }
 
     public func refreshBalance() -> Disposable {
@@ -382,6 +432,9 @@ public final class WalletContext {
         self.tonConnectUpdatesDisposable.dispose()
         self.tonConnectUpdatesTask?.cancel()
         self.storedStateDisposable.dispose()
+        for (_, timer) in self.collectiblesPollTimers {
+            timer.invalidate()
+        }
         self.operationTaskRegistry.shutdown()
         self.output.transferBackgroundTasks.shutdown()
         let impl = self.impl

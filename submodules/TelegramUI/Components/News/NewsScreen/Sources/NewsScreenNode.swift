@@ -52,6 +52,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// and never overlaps it, so it is drawn over the edge effect rather than through it.
     private let addedOverlayView = NewsPageOverlayView()
     private let pill = ComponentView<Empty>()
+    /// For you's page layer, as Added's: its New posts pill counts the posts an open's refresh put above the screen.
+    private let forYouOverlayView = NewsPageOverlayView()
+    private let forYouPill = ComponentView<Empty>()
     private let edgeEffectView = EdgeEffectView()
 
     private let forYou: NewsForYouFeedBinding
@@ -69,6 +72,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var addedUserScrolledSinceReposition = false
     private var previousForYouCount = 0
     private var previousAddedCount = 0
+    /// For you's refresh was running at its last update: a load-more waits for it (`ForYouFeedContext`).
+    private var forYouWasRefreshing = false
 
     private var selectedSegment = 0
     /// The tab a tap selected while its shutter runs: the tabs show it at once, the pages swap under the shutter.
@@ -87,6 +92,19 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var skeletonRowLayoutCache: (width: CGFloat, theme: PresentationTheme, strings: PresentationStrings, layout: NewsSkeletonModelRow)?
     private var foregroundDisposable: Disposable?
     var isScreenVisible = false
+    private var isInForeground = true
+    /// Actions for `messages.reportFeedEvents`; the lists' reads are their own (`NewsFeedListView.readMetrics`).
+    private let feedEvents: NewsFeedEvents
+    /// An `open_media` timed by the media viewer: its token, and whether the viewer has shown the media yet.
+    private var mediaViewerEvent: (token: Int, sawViewer: Bool)?
+    private let mediaViewerDisposable = MetaDisposable()
+    /// The page News opens on has shown what it starts with: its stored posts, or the skeleton when nothing is stored
+    /// (`NewsScreen.ready`). Latched: later passes never take it back.
+    private let readyValue = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private var isReady = false
+    var ready: Signal<Bool, NoError> {
+        return self.readyValue.get()
+    }
 
     /// Compact rows or expanded posts: the "…" menu's choice, kept across launches (`NewsFeedSettings`).
     private(set) var displayMode: NewsFeedDisplayMode = .compact
@@ -144,6 +162,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         self.forYou = NewsForYouFeedBinding(context: context)
         self.added = NewsAddedFeedBinding(context: context)
+        self.feedEvents = NewsFeedEvents(engine: context.engine)
+        // Events a previous run left in the reporter's outbox go out now, not with the next action.
+        context.engine.feed.resumeEventReporting()
         // For you is the server's; without it the tab opens on Added, which is built on the device.
         if !isNewsFeedServerAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }) {
             self.selectedSegment = 1
@@ -159,8 +180,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouList.isHidden = self.selectedSegment != 0
         self.addedList.isHidden = self.selectedSegment != 1
         self.addedOverlayView.isHidden = self.addedList.isHidden
+        self.forYouOverlayView.isHidden = self.forYouList.isHidden
         self.view.addSubview(self.edgeEffectView)
         self.view.addSubview(self.headerView)
+        self.headerView.addPageOverlay(self.forYouOverlayView)
         self.headerView.addPageOverlay(self.addedOverlayView)
         self.headerView.activateSearch = { [weak self] in
             self?.requestActivateSearch?()
@@ -180,7 +203,25 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 self?.forYou.feed.loadMore()
             }
         }
+        self.forYouList.onWillBeginDragging = { [weak self] in
+            self?.userIsBack()
+        }
+        self.forYouList.readMetrics = self.makeReadMetrics(list: self.forYouList)
         self.bindScrolling(of: self.forYouList)
+        self.forYouList.onVisibleRowsChanged = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.trackForYouNewPosts()
+            self.updateForYouPill(transition: .immediate)
+        }
+        self.forYouList.onProgrammaticScroll = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.trackForYouNewPosts(settled: true)
+            self.updateForYouPill(transition: .immediate, settled: true)
+        }
         self.bindAddedList(self.addedList)
 
         self.refreshController.selectedPage = { [weak self] in
@@ -191,7 +232,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.refreshController.onBegin = { [weak self] page in
             if page == 0 {
+                // A pull begins at the top: nothing is left above for the pill.
                 self?.forYou.beginPullRefresh()
+                self?.updateForYouPill(transition: .immediate)
             } else {
                 self?.added.beginPullRefresh()
             }
@@ -215,8 +258,20 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self?.refreshController.fetchEnded(outcome)
         }
 
-        self.forYou.updated = { [weak self] in
-            self?.updateForYouList(transition: .immediate)
+        self.forYou.updated = { [weak self] insertsAbove in
+            guard let self else {
+                return
+            }
+            // An open's batch goes in above what is on screen, which stays put, as Added's newer posts do; the default
+            // anchor keeps a list resting at its top there, which would scroll the new posts in.
+            self.updateForYouList(transition: .immediate, anchorMode: insertsAbove ? .preserveVisibleContent : .automatic)
+            // The feed drops a load-more while it refreshes, and an open's refresh runs while the list is read: a bottom
+            // edge reached meanwhile is asked again once it ends (a held batch adds no rows, so nothing else would).
+            let isRefreshing = self.forYou.state?.isRefreshing ?? false
+            if self.forYouWasRefreshing && !isRefreshing {
+                self.recheckForYouBottomEdge()
+            }
+            self.forYouWasRefreshing = isRefreshing
         }
         self.added.updated = { [weak self] windowReplaced in
             guard let self else {
@@ -240,13 +295,28 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouFeedback.vote = { [weak self] vote, messageId in
             self?.castVote(vote, messageId: messageId)
         }
+        self.forYouFeedback.channelHidden = { [weak self] messageId in
+            guard let self else {
+                return
+            }
+            self.feedEvents.report(self.feedAction(.hideChannel, messageId: messageId, analytics: self.analytics(of: self.forYouList)))
+        }
 
         self.foregroundDisposable = (context.sharedContext.applicationBindings.applicationInForeground
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] inForeground in
-            // Only while News is on screen; didAppear revalidates when the user comes back to it.
-            if inForeground, let self, self.isScreenVisible {
-                self.added.feed.revalidate()
+            guard let self else {
+                return
+            }
+            self.isInForeground = inForeground
+            self.updateReadMetricsState()
+            if inForeground {
+                // Only while News is on screen; didAppear revalidates when the user comes back to it.
+                if self.isScreenVisible {
+                    self.added.feed.revalidate()
+                    self.forYou.refreshOnOpen()
+                    self.userIsBack()
+                }
             }
         })
 
@@ -279,6 +349,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.foregroundDisposable?.dispose()
         self.settingsDisposable?.dispose()
         self.accountPeerDisposable?.dispose()
+        self.mediaViewerDisposable.dispose()
     }
 
     // MARK: Display mode (the "…" menu's Compact / Expanded)
@@ -378,7 +449,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.updateAddedList(transition: list === self.addedList ? transition : .immediate)
     }
 
-    private func expandedContent(message: EngineMessage, identity: AnyHashable) -> NewsFeedPostExpandedContent {
+    private func expandedContent(message: EngineMessage, identity: AnyHashable, analytics: NewsListAnalytics) -> NewsFeedPostExpandedContent {
+        let postId = message.id
         return NewsFeedPostExpandedContent(
             presentationData: self.presentationData,
             accountPeer: self.accountPeer,
@@ -387,16 +459,37 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 self?.toggleTextExpanded(identity)
             },
             openUrl: { [weak self] url in
-                self?.openUrl(url)
+                guard let self else {
+                    return
+                }
+                self.openUrl(url, resolved: { [weak self] linkKind in
+                    guard let self else {
+                        return
+                    }
+                    self.feedEvents.beginTimed(self.feedAction(.openLink(linkKind), messageId: postId, analytics: analytics))
+                })
             },
             openMedia: { [weak self] message, _, transition in
-                return self?.openMedia(message: message, transition: transition) ?? false
+                guard let self else {
+                    return false
+                }
+                guard self.openMedia(message: message, transition: transition) else {
+                    return false
+                }
+                if let kind = newsOpenMediaKind(message) {
+                    self.trackMediaViewer(action: self.feedAction(.openMedia(kind), messageId: postId, analytics: analytics))
+                }
+                return true
             },
             openPeer: { [weak self] peer in
                 self?.openPeer(peer)
             },
             openInstantPage: { [weak self] message in
-                self?.openInstantPage(message: message)
+                guard let self else {
+                    return
+                }
+                self.feedEvents.beginTimed(self.feedAction(.openInstantView, messageId: postId, analytics: analytics))
+                self.openInstantPage(message: message)
             },
             openMessage: { [weak self] messageId in
                 self?.openPost(messageId: messageId)
@@ -411,11 +504,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             guard let self, let peer else {
                 return
             }
-            self.openPost(peer: peer, messageId: messageId)
+            self.openPost(peer: peer, messageId: messageId, visit: nil)
         })
     }
 
-    private func openUrl(_ url: String) {
+    /// `resolved` learns, before the link opens, whether it leaves Telegram (`external`) or opens inside it (`in_app`).
+    private func openUrl(_ url: String, resolved reportResolved: ((EngineFeedLinkKind) -> Void)? = nil) {
         guard let controller = self.controller else {
             return
         }
@@ -425,6 +519,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         |> deliverOnMainQueue).start(next: { [weak self, weak controller] resolved in
             guard let self, let controller else {
                 return
+            }
+            switch resolved {
+            case .externalUrl, .urlAuth:
+                reportResolved?(.external)
+            default:
+                reportResolved?(.inApp)
             }
             context.sharedContext.openResolvedUrl(resolved, context: context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { [weak self] peer, _ in
                 self?.openPeer(peer)
@@ -467,12 +567,17 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }))
     }
 
-    /// Forward: the share sheet with the post's messages, as the media viewer forwards.
-    private func forward(messages: [EngineMessage]) {
+    /// Forward: the share sheet with the post's messages, as the media viewer forwards. `shared` learns of a copied link
+    /// or a share outside Telegram (`messages.reportFeedEvents`'s `forward`); a forward to a chat the server sees itself.
+    private func forward(messages: [EngineMessage], shared: @escaping (EngineFeedForwardKind) -> Void) {
         guard let controller = self.controller else {
             return
         }
-        controller.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .messages(messages.map { $0._asMessage() }), showInChat: nil, externalShare: true, immediateExternalShare: false)), in: .window(.root))
+        controller.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .messages(messages.map { $0._asMessage() }), showInChat: nil, externalShare: true, onMediaTimestampLinkCopied: { _ in
+            shared(.copyLink)
+        }, externalShareStarted: {
+            shared(.external)
+        })), in: .window(.root))
     }
 
     private func openInstantPage(message: EngineMessage) {
@@ -687,11 +792,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.isScreenVisible = true
         self.refreshController.isScreenVisible = true
         self.added.feed.revalidate()
+        // For you fetches a new batch, put above the rows under its New posts pill.
+        self.forYou.refreshOnOpen()
+        self.updateReadMetricsState()
+        self.userIsBack()
     }
 
     func didDisappear() {
         self.isScreenVisible = false
         self.refreshController.isScreenVisible = false
+        self.updateReadMetricsState()
     }
 
     /// The tab bar's scroll to top, and a tap on the selected tab.
@@ -783,8 +893,13 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         // moves the header to its fold at once, leaving the animated layout nothing to animate.
         if index == 1 {
             self.added.feed.revalidate()
+        } else {
+            self.forYou.refreshOnOpen()
         }
         self.trackAddedReading()
+        self.trackForYouNewPosts()
+        self.updateForYouPill(transition: .immediate)
+        self.updateReadMetricsState()
     }
 
     /// The two lists side by side, the selected one on screen, moved by a swipe in progress. The other one is
@@ -794,7 +909,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return
         }
         let isPaging = self.isPagerDragging || self.pagerFraction != 0.0
-        let pages: [[UIView]] = [[self.forYouList], [self.addedList, self.addedOverlayView]]
+        let pages: [[UIView]] = [[self.forYouList, self.forYouOverlayView], [self.addedList, self.addedOverlayView]]
         for (index, views) in pages.enumerated() {
             let frame = CGRect(origin: CGPoint(x: (CGFloat(index - self.selectedSegment) + self.pagerFraction) * layout.size.width, y: 0.0), size: layout.size)
             for view in views {
@@ -819,14 +934,96 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     // MARK: Navigation
 
-    private func openPost(peer: EnginePeer, messageId: EngineMessage.Id) {
+    /// A post of a list opened in its channel (the row's tap, Show in Chat): `open_post`, and a recommended post's
+    /// channel opens as its visit, so the reads there carry the recommendation.
+    private func openPostFromList(peer: EnginePeer, messageId: EngineMessage.Id, analytics: NewsListAnalytics) {
+        let recommendation = analytics.recommendation(messageId)
+        self.feedEvents.report(self.feedAction(.openPost, messageId: messageId, analytics: analytics))
+        self.openPost(peer: peer, messageId: messageId, visit: recommendation.map { EngineFeedRecommendationVisit(peerId: peer.id, messageIds: [messageId], recommendation: $0) })
+    }
+
+    private func openPost(peer: EnginePeer, messageId: EngineMessage.Id, visit: EngineFeedRecommendationVisit?) {
         guard let navigationController = self.controller?.navigationController as? NavigationController else {
             return
         }
         // Back returns to a feed without an open swipe.
         self.closeSwipedRows(animated: false)
         // Back returns to the feed, so the back button shows no unread chats.
-        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), subject: .message(id: .id(messageId), highlight: nil, timecode: nil, setupReply: false, cachedAnchor: true), showsUnreadChatsBackBadge: false))
+        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), subject: .message(id: .id(messageId), highlight: nil, timecode: nil, setupReply: false, cachedAnchor: true), showsUnreadChatsBackBadge: false, feedRecommendationVisit: visit))
+    }
+
+    // MARK: Analytics (read metrics and `messages.reportFeedEvents`)
+
+    /// A list's surface and the recommendations of its posts: For you's and the search's come from their answers,
+    /// Added's posts have none. Both feeds are the `feed` surface; the search is `search`.
+    private func analytics(of list: NewsFeedListView) -> NewsListAnalytics {
+        if list === self.forYouList {
+            return NewsListAnalytics(surface: .feed, recommendation: { [weak self] messageId in
+                return self?.forYou.recommendation(for: messageId)
+            })
+        } else if list === self.addedList {
+            return NewsListAnalytics(surface: .feed, recommendation: { _ in
+                return nil
+            })
+        } else {
+            return NewsListAnalytics(surface: .search, recommendation: { [weak self] messageId in
+                return self?.searchContentNode?.recommendation(for: messageId)
+            })
+        }
+    }
+
+    private func makeReadMetrics(list: NewsFeedListView) -> NewsReadMetrics {
+        let analytics = self.analytics(of: list)
+        return NewsReadMetrics(engine: self.context.engine, surface: analytics.surface, recommendation: analytics.recommendation)
+    }
+
+    /// Reads count while News is on screen with the app in the foreground, in the list it shows: the search's while
+    /// it is open, otherwise the selected page's. The other lists' posts have left the viewport.
+    private func updateReadMetricsState() {
+        let isActive = self.isScreenVisible && self.isInForeground
+        self.forYouList.readMetrics?.setState(isActive: isActive, isShown: !self.isSearchActive && self.selectedSegment == 0)
+        self.addedList.readMetrics?.setState(isActive: isActive, isShown: !self.isSearchActive && self.selectedSegment == 1)
+        self.searchContentNode?.setReadMetricsActive(isActive && self.isSearchActive)
+    }
+
+    private func feedAction(_ action: EngineFeedAction, messageId: EngineMessage.Id, analytics: NewsListAnalytics) -> NewsFeedAction {
+        return NewsFeedAction(peerId: messageId.peerId, messageId: messageId.id, action: action, surface: analytics.surface, attribution: newsFeedAttribution(analytics.recommendation(messageId)), eventTime: Int32(Date().timeIntervalSince1970))
+    }
+
+    /// The user is back in News (it appeared again, the app came back while it shows, a list was dragged): the timed
+    /// action waiting for that ends. Not while the media viewer times its own.
+    private func userIsBack() {
+        if self.mediaViewerEvent == nil {
+            self.feedEvents.endTimed()
+        }
+    }
+
+    /// `open_media`, timed by the media viewer: from the open until the viewer gives the media back (the gallery's
+    /// hidden media goes empty). Media no viewer shows within 2 s (audio, a file) is sent without a duration.
+    private func trackMediaViewer(action: NewsFeedAction) {
+        let token = self.feedEvents.beginTimed(action)
+        self.mediaViewerEvent = (token, false)
+        self.mediaViewerDisposable.set((self.context.sharedContext.mediaManager.galleryHiddenMediaManager.hiddenIds()
+        |> deliverOnMainQueue).start(next: { [weak self] ids in
+            guard let self, let current = self.mediaViewerEvent, current.token == token else {
+                return
+            }
+            if !ids.isEmpty {
+                self.mediaViewerEvent = (token, true)
+            } else if current.sawViewer {
+                self.mediaViewerEvent = nil
+                self.mediaViewerDisposable.set(nil)
+                self.feedEvents.endTimed(token: token)
+            }
+        }))
+        Queue.mainQueue().after(2.0, { [weak self] in
+            guard let self, let current = self.mediaViewerEvent, current.token == token, !current.sawViewer else {
+                return
+            }
+            self.mediaViewerEvent = nil
+            self.mediaViewerDisposable.set(nil)
+            self.feedEvents.endTimed(token: token, measured: false)
+        })
     }
 
     // MARK: Lists
@@ -848,6 +1045,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         // For you's rows swipe both ways and have the "Post hidden" flow; Added's swipe for Expand only; search
         // results do neither.
         let segment: Int? = list === self.forYouList ? 0 : (list === self.addedList ? 1 : nil)
+        let analytics = self.analytics(of: list)
         let feedbackController: NewsPostFeedbackController? = segment == 0 ? self.forYouFeedback : nil
         var postSwipe: ((EnginePeer, EngineMessage.Id, AnyHashable) -> NewsPostSwipe)?
         var feedback: NewsFeedItemFeedback?
@@ -879,17 +1077,25 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }, notInterested: { [weak feedbackController] in
                 feedbackController?.notInterested(post: post, messageId: first.id)
             }, showInChat: { [weak self] in
-                self?.openPost(peer: peer, messageId: first.id)
+                self?.openPostFromList(peer: peer, messageId: first.id, analytics: analytics)
             }, forward: { [weak self] in
-                self?.forward(messages: messages)
+                guard let self else {
+                    return
+                }
+                self.forward(messages: messages, shared: { [weak self] kind in
+                    guard let self else {
+                        return
+                    }
+                    self.feedEvents.report(self.feedAction(.forward(kind), messageId: first.id, analytics: analytics))
+                })
             }))
         }
         return NewsFeedItemEnvironment(context: self.context, presentationData: self.presentationData, skeletonRowLayout: self.skeletonRowLayout(), rowLoading: list.rowLoading, openPost: { [weak self] peer, messageId in
-            self?.openPost(peer: peer, messageId: messageId)
+            self?.openPostFromList(peer: peer, messageId: messageId, analytics: analytics)
         }, postSwipe: postSwipe, feedback: feedback, postContextMenu: postContextMenu, floatingAvatarsChanged: { [weak self] in
             self?.updateHeaderHoles()
         }, displayMode: self.displayMode, rowModeOverrides: segment.flatMap { self.rowModeOverrides[$0] } ?? [], expandedContent: { [weak self] message, identity in
-            return self?.expandedContent(message: message, identity: identity)
+            return self?.expandedContent(message: message, identity: identity, analytics: analytics)
         })
     }
 
@@ -1020,7 +1226,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         list.onWillBeginDragging = { [weak self] in
             self?.addedUserScrolledSinceReposition = true
+            self?.userIsBack()
         }
+        list.readMetrics = self.makeReadMetrics(list: list)
+        self.updateReadMetricsState()
     }
 
     /// Closes an open swipe in either feed (spec §5).
@@ -1050,6 +1259,22 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouHasPosts = forYouRows.hasPosts
         self.forYouList.update(size: layout.size, insets: self.listInsets, items: forYouRows.items, scrollTo: nil, anchorMode: anchorMode, animatesInsertions: animatesInsertions, transition: transition)
         self.recheckForYouEdgeIfGrown(count: forYouRows.items.count)
+        self.trackForYouNewPosts()
+        self.updateForYouPill(transition: .immediate)
+        self.updateReady()
+    }
+
+    /// After a list pass: the rows the page starts with are in the list, not only known.
+    private func updateReady() {
+        guard !self.isReady else {
+            return
+        }
+        let isDecided = self.selectedSegment == 0 ? self.forYou.hasDecidedFirstContent : self.added.hasDecidedFirstContent
+        guard isDecided else {
+            return
+        }
+        self.isReady = true
+        self.readyValue.set(true)
     }
 
     private func updateAddedList(transition: CoreListTransition, anchorMode: CoreListAnchorMode = .preserveVisibleContent, animatesInsertions: Bool = true) {
@@ -1110,6 +1335,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.recheckAddedEdgesIfGrown(count: self.addedRows.items.count)
         self.updatePill(transition: .immediate)
         self.trackAddedReading()
+        self.updateReady()
     }
 
     /// The jump's slide, on the spring a scroll to top runs (CoreList and ComponentFlow emit the same one at 0.5 s), so
@@ -1162,6 +1388,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard grew else {
             return
         }
+        self.recheckForYouBottomEdge()
+    }
+
+    /// On the next turn: CoreList reports the edge at the end of a pass.
+    private func recheckForYouBottomEdge() {
         DispatchQueue.main.async { [weak self] in
             guard let self else {
                 return
@@ -1208,8 +1439,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
+    /// Added's New posts pill.
     private func updatePill(transition: ComponentTransition, settled: Bool = false) {
-        guard let (layout, _) = self.validLayout else {
+        guard self.validLayout != nil else {
             return
         }
         var title: String?
@@ -1226,32 +1458,67 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         unreadAbove += 1
                     }
                     if unreadAbove > 0 {
-                        title = "↑ " + self.presentationData.strings.News_NewPostsCount("\(unreadAbove)").string
+                        title = "↑ " + self.presentationData.strings.News_NewPostsCount(Int32(clamping: unreadAbove))
                     }
                 }
             }
         }
+        self.placePill(self.pill, in: self.addedOverlayView, title: title, action: { [weak self] in
+            self?.goToTopOfAdded()
+        }, transition: transition)
+    }
+
+    /// The New posts pill's posts on screen and below it are seen (`NewsForYouNewPosts`), as `trackAddedReading`
+    /// reads Added's: only while For you is on screen.
+    private func trackForYouNewPosts(settled: Bool = false) {
+        guard self.isScreenVisible, self.selectedSegment == 0, !self.isSearchActive, !self.forYou.newPosts.unseen.isEmpty else {
+            return
+        }
+        self.forYou.noteVisibleRows(identities: self.forYouList.items.map(\.identity), rows: self.forYouList.visibleRowFrames(settled: settled), viewport: self.forYouList.viewport)
+    }
+
+    /// For you's New posts pill: shown while posts an open's refresh put above the screen are not scrolled to. It reads
+    /// "↑ New posts", without Added's count. Its tap scrolls to the top.
+    private func updateForYouPill(transition: ComponentTransition, settled: Bool = false) {
+        guard self.validLayout != nil else {
+            return
+        }
+        var title: String?
+        if !self.isSearchActive, !self.forYou.newPosts.unseen.isEmpty {
+            let count = self.forYou.newPosts.countAbove(identities: self.forYouList.items.map(\.identity), rows: self.forYouList.visibleRowFrames(settled: settled), viewport: self.forYouList.viewport)
+            if count > 0 {
+                title = "↑ " + self.presentationData.strings.News_NewPostsPill
+            }
+        }
+        self.placePill(self.forYouPill, in: self.forYouOverlayView, title: title, action: { [weak self] in
+            self?.forYouList.scrollToTop()
+        }, transition: transition)
+    }
+
+    /// A page's pill, centred 8 pt under the header's edge, or hidden without a title.
+    private func placePill(_ pill: ComponentView<Empty>, in overlayView: UIView, title: String?, action: @escaping () -> Void, transition: ComponentTransition) {
+        guard let (layout, _) = self.validLayout else {
+            return
+        }
         guard let title else {
-            if let view = self.pill.view {
+            if let view = pill.view {
                 transition.setAlpha(view: view, alpha: 0.0)
                 view.isUserInteractionEnabled = false
             }
             return
         }
-        let size = self.pill.update(
+        let size = pill.update(
             transition: transition,
-            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, action: { [weak self] in
-                self?.pillTapped()
-            })),
+            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, action: action)),
             environment: {},
             containerSize: CGSize(width: layout.size.width - 32.0, height: 36.0)
         )
-        if let view = self.pill.view {
+        if let view = pill.view {
             if view.superview == nil {
                 // Moved like the header's tabs, with an additive position.
                 view.layer.anchorPoint = CGPoint()
                 // The page's origin is the screen's top, so the header-relative position holds.
-                self.addedOverlayView.addSubview(view)
+                overlayView.addSubview(view)
             }
             view.isUserInteractionEnabled = true
             transition.setAlpha(view: view, alpha: 1.0)
@@ -1266,18 +1533,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return self.headerView.currentBottom + 8.0
     }
 
-    /// Moves the pill with the header's tabs, on the same transition.
+    /// Moves the pills with the header's tabs, on the same transition.
     private func updatePillPosition(transition: ComponentTransition) {
-        guard let view = self.pill.view, view.superview != nil else {
-            return
+        for pill in [self.pill, self.forYouPill] {
+            guard let view = pill.view, view.superview != nil else {
+                continue
+            }
+            var frame = view.frame
+            frame.origin.y = self.pillOriginY()
+            transition.setFrameWithAdditivePosition(view: view, frame: frame)
         }
-        var frame = view.frame
-        frame.origin.y = self.pillOriginY()
-        transition.setFrameWithAdditivePosition(view: view, frame: frame)
-    }
-
-    private func pillTapped() {
-        self.goToTopOfAdded()
     }
 
     // MARK: Header
@@ -1438,7 +1703,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         let contentNode = NewsSearchContentNode(context: self.context, presentationData: self.presentationData, itemEnvironment: { [weak self] list in
             return self?.itemEnvironment(list: list)
         })
+        contentNode.willBeginDragging = { [weak self] in
+            self?.userIsBack()
+        }
         self.searchContentNode = contentNode
+        self.updateReadMetricsState()
 
         self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .navigation, contentNode: contentNode, cancel: { [weak self] in
             self?.requestDeactivateSearch?()
@@ -1455,15 +1724,25 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }, placeholder: placeholderNode)
         self.updatePill(transition: .immediate)
+        self.updateForYouPill(transition: .immediate)
     }
 
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode?, animated: Bool) {
         self.isSearchActive = false
+        self.searchContentNode?.endReadMetrics()
         if let searchDisplayController = self.searchDisplayController {
             searchDisplayController.deactivate(placeholder: placeholderNode, animated: animated)
             self.searchDisplayController = nil
         }
         self.searchContentNode = nil
         self.updatePill(transition: .immediate)
+        self.updateForYouPill(transition: .immediate)
+        self.updateReadMetricsState()
     }
+}
+
+/// Where a list's posts are shown, for News' analytics: the list's surface and its posts' recommendations.
+struct NewsListAnalytics {
+    let surface: EngineFeedSurface
+    let recommendation: (EngineMessage.Id) -> EngineFeedRecommendation?
 }

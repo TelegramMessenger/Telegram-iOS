@@ -52,6 +52,9 @@ final class NavigationBarInPlaceCapsule {
     var isRemoved = false
     var tintColor: GlassBackgroundView.TintColor
     var isDark: Bool
+    /// Its pill's own glass corner radius (`Button.glassCornerRadius`, a forum's square avatar), as the bar last laid the
+    /// pill out; nil: a circle or capsule. A pill that leaves keeps it (`inPlaceGlassCornerRadius`).
+    var cornerRadius: CGFloat?
 
     /// A matched removal or insertion (spec, animation): the shape follows curves on the in-place clock, collapsing
     /// into, or growing out of, its partner.
@@ -289,6 +292,19 @@ extension NavigationBarComponent.View {
         }
     }
 
+    /// The corner radius `capsule`'s glass takes where a capsule's would be `capsuleRadius`: its pill's own when it has one
+    /// (`Button.glassCornerRadius`), no larger than that, so a square avatar's glass stays square through an in-place
+    /// change and at rest.
+    func inPlaceGlassCornerRadius(_ capsule: NavigationBarInPlaceCapsule, capsule capsuleRadius: CGFloat) -> CGFloat {
+        if case let .right(index) = capsule.slot, index < self.rightPills.count, self.rightPills[index].background === capsule.container {
+            capsule.cornerRadius = self.rightPills[index].appliedCornerRadius
+        }
+        guard let cornerRadius = capsule.cornerRadius else {
+            return capsuleRadius
+        }
+        return min(cornerRadius, capsuleRadius)
+    }
+
     func inPlaceCapsule(for container: GlassContextExtractableContainer) -> NavigationBarInPlaceCapsule? {
         return self.inPlaceCapsules.first(where: { $0.container === container })
     }
@@ -423,7 +439,7 @@ extension NavigationBarComponent.View {
         capsule.tintColor = tintColor
         let glassTransition = tintByHand ? .immediate : NavigationBarGlassSettings.uikitTransition(for: isNew ? NavigationBarGlassSettings.materialize : NavigationBarGlassSettings.inPlaceTint)
         let currentFrame = capsule.frame(at: self.inPlaceTime)
-        container.update(size: currentFrame.size, cornerRadius: currentFrame.height * 0.5, isDark: isDark, tintColor: capsule.glassTint(at: self.inPlaceTime), isInteractive: true, isVisible: true, transition: glassTransition)
+        container.update(size: currentFrame.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: currentFrame.height * 0.5), isDark: isDark, tintColor: capsule.glassTint(at: self.inPlaceTime), isInteractive: true, isVisible: true, transition: glassTransition)
 
         self.applyInPlace(capsule)
         self.startInPlaceLinkIfNeeded()
@@ -463,8 +479,14 @@ extension NavigationBarComponent.View {
         }
         capsule.maxScale = self.inPlaceMotion.materializeScale(size: capsule.targetFrame.size)
         capsule.dematerialization.animate(to: 1.0, spring: NavigationBarGlassSettings.materialize)
+        if capsule.matched == nil, capsule.lentGlass == nil, self.glassMergesShapes() {
+            // A pill leaving alone fades in a glass container of its own: UIKit's animated change of a glass's visibility
+            // re-renders the other shapes of its container from light, which lit the bar's back button for the fade (Edit
+            // leaving as a coloured profile's tabs pin, K2 2026-11-17).
+            self.lendInPlaceGlass(capsule, alone: true)
+        }
         let currentFrame = capsule.frame(at: self.inPlaceTime)
-        container.update(size: currentFrame.size, cornerRadius: currentFrame.height * 0.5, isDark: capsule.isDark, tintColor: capsule.tintColor, isInteractive: true, isVisible: false, transition: NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
+        container.update(size: currentFrame.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: currentFrame.height * 0.5), isDark: capsule.isDark, tintColor: capsule.tintColor, isInteractive: true, isVisible: false, transition: NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
 
         self.applyInPlace(capsule)
         self.startInPlaceLinkIfNeeded()
@@ -495,7 +517,7 @@ extension NavigationBarComponent.View {
             capsule.tintColor = tintColor
             capsule.isDark = isDark
             let currentFrame = capsule.frame(at: self.inPlaceTime)
-            capsule.container.update(size: currentFrame.size, cornerRadius: currentFrame.height * 0.5, isDark: isDark, tintColor: capsule.glassTint(at: self.inPlaceTime), isInteractive: true, isVisible: !capsule.isRemoved, transition: (transition.animation.isImmediate || tintByHand) ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.inPlaceTint))
+            capsule.container.update(size: currentFrame.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: currentFrame.height * 0.5), isDark: isDark, tintColor: capsule.glassTint(at: self.inPlaceTime), isInteractive: true, isVisible: !capsule.isRemoved, transition: (transition.animation.isImmediate || tintByHand) ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.inPlaceTint))
         }
         self.applyInPlace(capsule)
     }
@@ -583,11 +605,11 @@ extension NavigationBarComponent.View {
                 capsule.tintFade = nil
             }
             capsule.tintColor = partnerTintColor
-            container.update(size: current.size, cornerRadius: current.height * 0.5, isDark: isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: merges, transition: merges ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
+            container.update(size: current.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: current.height * 0.5), isDark: isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: merges, transition: merges ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
         } else {
             if insertionSource == nil {
                 // A new pill starts as part of its partner: in the partner's tint, its glass already there when merging.
-                container.update(size: current.size, cornerRadius: current.height * 0.5, isDark: isDark, tintColor: partnerTintColor, isInteractive: true, isVisible: merges, transition: .immediate)
+                container.update(size: current.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: current.height * 0.5), isDark: isDark, tintColor: partnerTintColor, isInteractive: true, isVisible: merges, transition: .immediate)
             }
             if merges {
                 self.startInPlaceTintFade(capsule, to: tintColor)
@@ -595,7 +617,7 @@ extension NavigationBarComponent.View {
                 capsule.tintFade = nil
             }
             capsule.tintColor = tintColor
-            container.update(size: current.size, cornerRadius: current.height * 0.5, isDark: isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: true, transition: merges ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
+            container.update(size: current.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: current.height * 0.5), isDark: isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: true, transition: merges ? .immediate : NavigationBarGlassSettings.uikitTransition(for: NavigationBarGlassSettings.materialize))
         }
         self.applyInPlace(capsule)
         self.applyInPlace(partnerCapsule)
@@ -622,7 +644,7 @@ extension NavigationBarComponent.View {
 
     /// Lends `capsule`'s glass to the merging container, carrying on a press UIKit is drawing on it as a spring (on top of
     /// one the bar is already releasing, when the glass was lent before: a tap before the last change settled).
-    private func lendInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule) {
+    private func lendInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule, alone: Bool = false) {
         let press = self.inPlacePressAtChange[ObjectIdentifier(capsule.container)] ?? self.inPlacePressReader(capsule.container)
         if abs(press.scale - 1.0) > 0.0005 {
             let current = capsule.press?.value(at: self.inPlaceTime) ?? 1.0
@@ -634,12 +656,16 @@ extension NavigationBarComponent.View {
             return
         }
         let mergeContainer: GlassBackgroundContainerView
-        if let current = self.inPlaceMergeContainer {
+        if let current = alone ? self.inPlaceSoloContainer : self.inPlaceMergeContainer {
             mergeContainer = current
         } else {
-            mergeContainer = GlassBackgroundContainerView(spacing: NavigationBarGlassSettings.platterSmoothness)
+            mergeContainer = alone ? GlassBackgroundContainerView() : GlassBackgroundContainerView(spacing: NavigationBarGlassSettings.platterSmoothness)
             mergeContainer.isUserInteractionEnabled = false
-            self.inPlaceMergeContainer = mergeContainer
+            if alone {
+                self.inPlaceSoloContainer = mergeContainer
+            } else {
+                self.inPlaceMergeContainer = mergeContainer
+            }
             self.insertSubview(mergeContainer, aboveSubview: self.underButtonsView)
         }
         mergeContainer.frame = self.bounds
@@ -659,21 +685,25 @@ extension NavigationBarComponent.View {
             matched.retarget(to: partnerCapsule.targetFrame, at: self.inPlaceTime, spring: self.inPlaceMotion.transition)
             capsule.setFrame(partnerCapsule.targetFrame)
         }
-        if let mergeContainer = self.inPlaceMergeContainer {
-            mergeContainer.frame = CGRect(origin: CGPoint(), size: barSize)
-            mergeContainer.update(size: barSize, isDark: isDark, transition: .immediate)
+        for container in [self.inPlaceMergeContainer, self.inPlaceSoloContainer] {
+            if let container {
+                container.frame = CGRect(origin: CGPoint(), size: barSize)
+                container.update(size: barSize, isDark: isDark, transition: .immediate)
+            }
         }
     }
 
-    /// Gives `capsule`'s glass back; the merging container goes when nothing is lent to it.
+    /// Gives `capsule`'s glass back; the merging and solo containers go when nothing is lent to them.
     private func reclaimInPlaceGlass(_ capsule: NavigationBarInPlaceCapsule) {
         if capsule.lentGlass != nil {
             capsule.lentGlass = nil
             capsule.container.reclaimGlass()
         }
-        if let mergeContainer = self.inPlaceMergeContainer, !self.inPlaceCapsules.contains(where: { $0.lentGlass != nil }) {
-            mergeContainer.removeFromSuperview()
+        if !self.inPlaceCapsules.contains(where: { $0.lentGlass != nil }) {
+            self.inPlaceMergeContainer?.removeFromSuperview()
             self.inPlaceMergeContainer = nil
+            self.inPlaceSoloContainer?.removeFromSuperview()
+            self.inPlaceSoloContainer = nil
         }
     }
 
@@ -717,7 +747,7 @@ extension NavigationBarComponent.View {
         let frame = capsule.targetFrame
         capsule.container.transform = .identity
         capsule.container.frame = frame
-        capsule.container.update(size: frame.size, cornerRadius: frame.height * 0.5, isDark: capsule.isDark, tintColor: capsule.tintColor, isInteractive: true, isVisible: true, transition: .immediate)
+        capsule.container.update(size: frame.size, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: frame.height * 0.5), isDark: capsule.isDark, tintColor: capsule.tintColor, isInteractive: true, isVisible: true, transition: .immediate)
         if let items = capsule.items {
             Self.resetInPlaceItems(items.view, size: frame.size)
         }
@@ -769,7 +799,7 @@ extension NavigationBarComponent.View {
         }
         // A merging pill that goes keeps its glass (it shrinks into its partner's); one in its own container fades.
         let isVisible = !capsule.isRemoved || (capsule.matched != nil && capsule.lentGlass != nil)
-        container.update(size: shapeSize, cornerRadius: min(shapeSize.width, shapeSize.height) * 0.5, isDark: capsule.isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: isVisible, transition: .immediate)
+        container.update(size: shapeSize, cornerRadius: self.inPlaceGlassCornerRadius(capsule, capsule: min(shapeSize.width, shapeSize.height) * 0.5), isDark: capsule.isDark, tintColor: capsule.glassTint(at: time), isInteractive: true, isVisible: isVisible, transition: .immediate)
         var allItems = capsule.leaving
         if let items = capsule.items {
             allItems.append(items)
@@ -893,6 +923,18 @@ extension NavigationBarComponent.View {
     /// The views of the items leaving `slot`'s capsule.
     func inPlaceLeavingViewsForTesting(slot: NavigationBarCapsuleSlot) -> [UIView] {
         return self.inPlaceCapsules.first(where: { $0.slot == slot })?.leaving.map { $0.view } ?? []
+    }
+
+    /// The spacing of the glass container `slot`'s lent glass is drawn in (nil while it is not lent).
+    func inPlaceLentGlassSpacingForTesting(slot: NavigationBarCapsuleSlot) -> CGFloat? {
+        var view = self.inPlaceCapsules.first(where: { $0.slot == slot })?.lentGlass?.superview
+        while let current = view {
+            if let container = current as? GlassBackgroundContainerView {
+                return container.spacing
+            }
+            view = current.superview
+        }
+        return nil
     }
 
     func inPlaceStateForTesting(isLeft: Bool) -> InPlaceState? {

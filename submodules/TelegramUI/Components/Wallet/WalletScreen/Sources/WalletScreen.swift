@@ -38,7 +38,7 @@ import Markdown
 
 private let walletSectionOverscan: CGFloat = 100.0
 private let walletTransactionItemHeight: CGFloat = 79.0
-private let walletCollectibleTransactionItemHeight: CGFloat = 132.0
+private let walletCollectibleTransactionItemHeight: CGFloat = walletTransactionItemHeight + WalletTransactionItemComponent.collectibleRowExtraHeight
 
 private struct WalletItemsLayout {
     let itemOffsets: [CGFloat]
@@ -817,6 +817,24 @@ private final class WalletScreenComponent: Component {
         private var walletStateDisposable: Disposable?
         private var suppressedCollectibleAddresses = Set<String>()
         private var suppressedCollectiblesWalletAddress: String?
+        /// Refetches the collectibles while a sale change made here is not in the server's data yet: the server lists it
+        /// only once it has indexed the confirmed transaction, which nothing announces. Backs off from 3 to 30 seconds.
+        private var updatedGiftsRefreshTimer: SwiftSignalKit.Timer?
+        private var updatedGiftsRefreshAttempt: Int = 0
+        /// How long a sale change made here is shown without the server confirming it; after that the server's data
+        /// wins (the transaction failed, or the gift is gone).
+        private static let updatedGiftLifetime: Double = 10.0 * 60.0
+        /// Gifts listed, re-priced or unlisted from this wallet, by slug, as they are now: `wallet.getNfts` reports the
+        /// change only once the network confirms it, so Collectibles shows these until the server's data agrees.
+        private var updatedGifts: [String: UpdatedGift] = [:]
+        private struct UpdatedGift {
+            let gift: StarGift.UniqueGift
+            /// The tile as it was when the change was made, and where: shown while `wallet.getNfts` lists the NFT
+            /// nowhere (between the sale contract releasing it and the wallet's list picking it up again).
+            let collectible: WalletContext.Collectible?
+            let index: Int
+            let timestamp: Double
+        }
         private let loadMoreDisposable = MetaDisposable()
         private var nextLoadMoreRequestId: Int = 0
         private var loadMoreRequestId: Int?
@@ -997,6 +1015,7 @@ private final class WalletScreenComponent: Component {
             self.signingAccessDisposable.dispose()
             self.tonConnectAccessDisposable.dispose()
             self.peerAddressDisposable.dispose()
+            self.updatedGiftsRefreshTimer?.invalidate()
         }
 
         func refreshTwoStepAuth() {
@@ -2807,6 +2826,22 @@ private final class WalletScreenComponent: Component {
             ))
         }
 
+        /// The user's own gift on a standalone fixed sale: its NFT sits in the sale contract, and `wallet.getNfts` puts
+        /// such lots at the start of its first page with `my_sale` set on the gift and the current price.
+        private static func myListedGift(_ collectible: WalletContext.Collectible) -> StarGift.UniqueGift? {
+            guard let gift = collectible.nft?.gift, gift.flags.contains(.isMySale) else {
+                return nil
+            }
+            return gift
+        }
+
+        private static func listedPrice(_ gift: StarGift.UniqueGift) -> Int64? {
+            guard let price = gift.resellAmounts?.first(where: { $0.currency == .ton })?.amount.value, price > 0 else {
+                return nil
+            }
+            return price
+        }
+
         private func openCollectible(_ collectible: WalletContext.Collectible) {
             guard let component = self.component, let controller = self.environment?.controller() else {
                 return
@@ -2823,8 +2858,115 @@ private final class WalletScreenComponent: Component {
                     }
                     self.suppressCollectible(address: address)
                     self.showTransactions()
+                },
+                giftUpdated: { [weak self] gift in
+                    self?.giftSaleUpdated(gift)
                 }
             ))
+        }
+
+        private func giftSaleUpdated(_ gift: StarGift.UniqueGift) {
+            let wasListed: Bool
+            let items = self.walletState?.collectibles.items ?? []
+            let currentIndex = items.firstIndex(where: { $0.nft?.gift?.slug == gift.slug })
+            let previous = self.updatedGifts[gift.slug]
+            if let previousGift = previous?.gift ?? currentIndex.flatMap({ items[$0].nft?.gift }) {
+                wasListed = previousGift.flags.contains(.isMySale)
+            } else {
+                wasListed = false
+            }
+            let isListed = gift.flags.contains(.isMySale)
+            self.updatedGifts[gift.slug] = UpdatedGift(
+                gift: gift,
+                collectible: currentIndex.map { items[$0] } ?? previous?.collectible,
+                index: currentIndex ?? previous?.index ?? 0,
+                timestamp: CFAbsoluteTimeGetCurrent()
+            )
+            // Listing, re-pricing and unlisting are reported here, on the wallet.
+            let previousPrice = (previous?.gift ?? currentIndex.flatMap({ items[$0].nft?.gift })).flatMap(Self.listedPrice)
+            let isRepriced = wasListed && isListed && previousPrice != Self.listedPrice(gift)
+            if wasListed != isListed || isRepriced, let environment = self.environment, let controller = environment.controller() {
+                let presentationData = self.component?.context.sharedContext.currentPresentationData.with { $0 }
+                let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: environment.dateTimeFormat))"
+                let text: String
+                if isRepriced, let price = Self.listedPrice(gift) {
+                    text = environment.strings.Gift_Onchain_Reprice_Sent(giftTitle, formatTonAmountText(price, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2, formatString: environment.strings.Currency_Grams)).string
+                } else {
+                    text = isListed ? environment.strings.Gift_Onchain_List_Sent(giftTitle).string : environment.strings.Gift_Onchain_Unlist_Sent(giftTitle).string
+                }
+                if let presentationData {
+                    controller.present(UndoOverlayController(
+                        presentationData: presentationData,
+                        content: .universalImage(image: generateTintedImage(image: UIImage(bundleImageName: isListed ? "Premium/Collectible/Sell" : "Premium/Collectible/Unlist"), color: .white)!, size: nil, title: nil, text: text, customUndoText: nil, timeout: 4.0),
+                        elevatedLayout: false,
+                        animateInAsReplacement: false,
+                        action: { _ in return false }
+                    ), in: .current)
+                }
+            }
+            self.component?.walletContext.refreshCollectibles()
+            self.updatedGiftsRefreshAttempt = 0
+            self.scheduleUpdatedGiftsRefresh()
+            if !self.isUpdating {
+                self.componentState?.updated(transition: .easeInOut(duration: 0.25))
+            }
+        }
+
+        private func scheduleUpdatedGiftsRefresh() {
+            self.updatedGiftsRefreshTimer?.invalidate()
+            let delay = min(30.0, 3.0 * pow(2.0, Double(self.updatedGiftsRefreshAttempt)))
+            let timer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.updatedGiftsRefreshTimer = nil
+                let now = CFAbsoluteTimeGetCurrent()
+                let expired = self.updatedGifts.filter { now - $0.value.timestamp > Self.updatedGiftLifetime }
+                for (slug, _) in expired {
+                    self.updatedGifts.removeValue(forKey: slug)
+                }
+                if !expired.isEmpty, !self.isUpdating {
+                    self.componentState?.updated(transition: .easeInOut(duration: 0.25))
+                }
+                guard !self.updatedGifts.isEmpty else {
+                    return
+                }
+                self.component?.walletContext.refreshCollectibles()
+                self.updatedGiftsRefreshAttempt += 1
+                self.scheduleUpdatedGiftsRefresh()
+            }, queue: Queue.mainQueue())
+            self.updatedGiftsRefreshTimer = timer
+            timer.start()
+        }
+
+        /// `collectible` with a sale change made here and not yet in the server's data applied; drops the change once the
+        /// server reports the same sale state.
+        private func applyingUpdatedGift(_ collectible: WalletContext.Collectible) -> WalletContext.Collectible {
+            guard let nft = collectible.nft, let gift = nft.gift, let updated = self.updatedGifts[gift.slug] else {
+                return collectible
+            }
+            let updatedGift = updated.gift
+            if gift.flags.contains(.isMySale) == updatedGift.flags.contains(.isMySale) && Self.listedPrice(gift) == Self.listedPrice(updatedGift) {
+                self.updatedGifts.removeValue(forKey: gift.slug)
+                return collectible
+            }
+            if CFAbsoluteTimeGetCurrent() - updated.timestamp > Self.updatedGiftLifetime {
+                // The server never confirmed the change (the transaction failed): its data stands.
+                self.updatedGifts.removeValue(forKey: gift.slug)
+                return collectible
+            }
+            return WalletContext.Collectible(
+                address: collectible.address,
+                name: collectible.name,
+                subtitle: collectible.subtitle,
+                kind: collectible.kind,
+                description: collectible.description,
+                collectionName: collectible.collectionName,
+                collectionUrl: collectible.collectionUrl,
+                attributes: collectible.attributes,
+                giftSlug: collectible.giftSlug,
+                nft: WalletNftItem(collectionAddress: nft.collectionAddress, address: nft.address, ownerAddress: nft.ownerAddress, index: nft.index, name: nft.name, description: nft.description, image: nft.image, imageSmall: nft.imageSmall, contentUrl: nft.contentUrl, lottie: nft.lottie, attributes: nft.attributes, extra: nft.extra, gift: updatedGift)
+            )
         }
 
         private func suppressCollectible(address: String) {
@@ -2841,6 +2983,12 @@ private final class WalletScreenComponent: Component {
                     self.suppressedCollectibleAddresses.removeAll()
                 }
                 self.suppressedCollectiblesWalletAddress = info.address
+                // A confirmed transfer leaves the pending list before the server's collectibles drop the item: keep it hidden.
+                for pending in state.pendingTransfers where pending.status == .confirmed {
+                    if let address = pending.collectibleAddress {
+                        self.suppressedCollectibleAddresses.insert(address)
+                    }
+                }
                 let collectibles = state.collectibles
                 if let previous = self.walletState?.collectibles,
                    previous.generation == collectibles.generation,
@@ -3343,8 +3491,42 @@ private final class WalletScreenComponent: Component {
             let transactions = (self.walletState?.transactions.items ?? []).filter {
                 $0.isVisibleInWalletHistory && $0.kind != .deployContract
             }
-            let collectibles = (self.walletState?.collectibles.items ?? []).filter {
-                !self.suppressedCollectibleAddresses.contains($0.address)
+            var isWalletPhase = false
+            if case .wallet? = self.walletState?.phase {
+                isWalletPhase = true
+            }
+            var listedPrices: [String: Int64] = [:]
+            var serverCollectibles = self.walletState?.collectibles.items ?? []
+            // A gift whose sale state changed here can be missing from the server's list for a while (unlisting: the
+            // sale contract has released it but the wallet's list does not have it yet): keep its tile in place.
+            let serverSlugs = Set(serverCollectibles.compactMap { $0.nft?.gift?.slug })
+            let now = CFAbsoluteTimeGetCurrent()
+            for (slug, updated) in self.updatedGifts.sorted(by: { $0.value.index < $1.value.index }) {
+                guard !serverSlugs.contains(slug), let collectible = updated.collectible else {
+                    continue
+                }
+                if now - updated.timestamp > Self.updatedGiftLifetime {
+                    self.updatedGifts.removeValue(forKey: slug)
+                    continue
+                }
+                serverCollectibles.insert(collectible, at: min(updated.index, serverCollectibles.count))
+            }
+            // A collectible on its way out (sent, or moved to the profile's gifts) leaves the list as soon as its transfer is pending.
+            let outgoingCollectibleAddresses = Set((self.walletState?.pendingTransfers ?? []).compactMap(\.collectibleAddress))
+            let collectibles = serverCollectibles.filter {
+                !self.suppressedCollectibleAddresses.contains($0.address) && !outgoingCollectibleAddresses.contains($0.address)
+            }.map { collectible -> WalletContext.Collectible in
+                let collectible = self.applyingUpdatedGift(collectible)
+                // The user's own lots on sale come first in the first page; they show their price.
+                guard isWalletPhase, let gift = Self.myListedGift(collectible) else {
+                    return collectible
+                }
+                let price = Self.listedPrice(gift)
+                listedPrices[collectible.address] = price ?? 0
+                guard let price else {
+                    return collectible
+                }
+                return collectible.withSubtitle(environment.strings.Gift_View_OnSale(formatTonAmountText(price, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2, formatString: environment.strings.Currency_Grams)).string)
             }
             if self.pendingCollectiblesSection && !collectibles.isEmpty {
                 self.pendingCollectiblesSection = false
@@ -3632,6 +3814,7 @@ private final class WalletScreenComponent: Component {
                     context: component.context,
                     theme: environment.theme,
                     items: collectibles,
+                    listedPrices: listedPrices,
                     width: cardWidth,
                     visibleBounds: self.collectiblesVisibleBounds(for: collectiblesFrame, viewportSize: availableSize),
                     transition: .immediate,
@@ -3732,6 +3915,7 @@ private final class WalletScreenComponent: Component {
                     context: component.context,
                     theme: environment.theme,
                     items: collectibles,
+                    listedPrices: listedPrices,
                     width: cardWidth,
                     visibleBounds: self.collectiblesVisibleBounds(for: collectiblesFrame, viewportSize: availableSize),
                     transition: gridTransition,
@@ -4226,6 +4410,23 @@ private final class WalletContextReferenceContentSource: ContextReferenceContent
             contentAreaInScreenSpace: mainWindowScreenBounds,
             insets: UIEdgeInsets(top: 0, left: 0, bottom: self.bottomInset, right: 0),
             actionsPosition: .bottom
+        )
+    }
+}
+
+private extension WalletContext.Collectible {
+    func withSubtitle(_ subtitle: String) -> WalletContext.Collectible {
+        return WalletContext.Collectible(
+            address: self.address,
+            name: self.name,
+            subtitle: subtitle,
+            kind: self.kind,
+            description: self.description,
+            collectionName: self.collectionName,
+            collectionUrl: self.collectionUrl,
+            attributes: self.attributes,
+            giftSlug: self.giftSlug,
+            nft: self.nft
         )
     }
 }

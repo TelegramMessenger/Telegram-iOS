@@ -12,6 +12,8 @@ final class NavigationBarRightPill {
     var background: GlassContextExtractableContainer?
     /// The tint the last layout gave the glass.
     var appliedTint: NavigationBarComponent.Button.Tint = .generic
+    /// The glass's own corner radius the last layout gave it (`Button.glassCornerRadius`); nil: a circle or capsule.
+    var appliedCornerRadius: CGFloat?
 
     init() {
         self.itemsContainer = UIView()
@@ -159,6 +161,10 @@ public final class NavigationBarComponent: Component {
         /// Where two pills' glass merges during an in-place matched morph, at the bar's platter smoothness; made on first
         /// use, below the pills, spanning the bar.
         var inPlaceMergeContainer: GlassBackgroundContainerView?
+        /// Where a pill leaving alone fades, at the bar's own glass spacing (`GlassBackgroundContainerView()`): away from the
+        /// bar's container, whose other shapes UIKit re-renders from light while a glass in it changes its visibility. Made
+        /// on first use, beside the merging container.
+        var inPlaceSoloContainer: GlassBackgroundContainerView?
         /// The press UIKit was drawing on each capsule as the layout began (by container), read before this layout's own
         /// changes touch the glass, for a merge or a retint to carry on.
         var inPlacePressAtChange: [ObjectIdentifier: NavigationBarCapsulePress] = [:]
@@ -737,11 +743,11 @@ public final class NavigationBarComponent: Component {
 
                 if let primaryContentView = self.primaryContentView {
                     if let previousComponent, previousComponent.secondaryContent == nil {
-                        primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: 0.0, transition: .immediate, completion: {})
+                        primaryContentView.updateTransitionAsPrevious(fraction: 0.0, transition: .immediate, completion: {})
                         secondaryContentView.updateTransitionAsNext(fraction: 0.0, transition: .immediate, completion: {})
                     }
 
-                    primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: component.secondaryTransition, transition: transition, completion: {})
+                    primaryContentView.updateTransitionAsPrevious(fraction: component.secondaryTransition, transition: transition, completion: {})
                     secondaryContentView.updateTransitionAsNext(fraction: component.secondaryTransition, transition: transition, completion: {})
                 }
             } else if let secondaryContentView = self.secondaryContentView {
@@ -749,7 +755,7 @@ public final class NavigationBarComponent: Component {
                 removedSecondaryContentView = secondaryContentView
 
                 if let primaryContentView = self.primaryContentView {
-                    primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: 0.0, transition: transition, completion: {})
+                    primaryContentView.updateTransitionAsPrevious(fraction: 0.0, transition: transition, completion: {})
                     secondaryContentView.updateTransitionAsNext(fraction: 0.0, transition: transition, completion: { [weak secondaryContentView] in
                         secondaryContentView?.leftButtonsContainer.removeFromSuperview()
                         for container in secondaryContentView?.rightPillContainers ?? [] {
@@ -915,7 +921,8 @@ public final class NavigationBarComponent: Component {
                 // so Chats' keeps its accent glass while it narrows).
                 let tint = secondaryWeight > primaryWeight ? secondaryTint : primaryTint
                 pill.appliedTint = tint
-                let pillCornerRadius = (secondaryWeight > primaryWeight ? secondaryCornerRadius : primaryCornerRadius) ?? frame.height * 0.5
+                pill.appliedCornerRadius = secondaryWeight > primaryWeight ? secondaryCornerRadius : primaryCornerRadius
+                let pillCornerRadius = pill.appliedCornerRadius ?? frame.height * 0.5
                 let tintColor = navigationBarGlassTintColor(tint, theme: component.theme)
 
                 guard metrics.width != 0.0 else {
@@ -1018,15 +1025,18 @@ public final class NavigationBarComponent: Component {
             guard let background = pill.background else {
                 return
             }
-            pill.background = nil
             if inPlace, let partner {
                 self.startInPlaceMatched(container: background, slot: .right(slot), isRemoval: true, frame: background.frame, partner: partner.container, partnerFrame: partner.frame, partnerMove: (partner.source, partner.frame), partnerTintColor: partner.tintColor, tintColor: tintColor, isDark: isDark, leaving: leaving)
             } else if inPlace {
                 self.startInPlaceRemoval(container: background, slot: .right(slot), tintColor: tintColor, isDark: isDark, leaving: leaving)
-            } else {
+            }
+            // Cleared after the in-place capsule has taken the pill's corner radius (`inPlaceGlassCornerRadius`).
+            pill.background = nil
+            if !inPlace {
                 // Taken away by a layout that does not animate in place: a merge it is in ends here.
                 self.finishInPlace(of: background)
-                background.update(size: background.bounds.size, cornerRadius: background.bounds.height * 0.5, isDark: isDark, tintColor: tintColor, isInteractive: true, isVisible: false, transition: transition)
+                let capsuleRadius = background.bounds.height * 0.5
+                background.update(size: background.bounds.size, cornerRadius: pill.appliedCornerRadius.map { min($0, capsuleRadius) } ?? capsuleRadius, isDark: isDark, tintColor: tintColor, isInteractive: true, isVisible: false, transition: transition)
                 transition.attachAnimation(view: background, id: "remove", completion: { [weak background] _ in
                     background?.removeFromSuperview()
                 })

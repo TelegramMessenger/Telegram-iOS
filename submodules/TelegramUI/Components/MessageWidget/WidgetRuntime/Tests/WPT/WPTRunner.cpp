@@ -2,7 +2,9 @@
 // wpt-skip.txt does not list is booted with wr::boot on a virtual clock, with the harness's report replaced by
 // wpt-report.js. Each page runs until the harness completes, until its harness timeout (10 s, or 60 s for a long
 // test) plus a second of grace has passed in virtual time, or until it stops (each step runs in the harness's slice on
-// its fake clock, which stops a runaway). The results are compared with wpt-expectations.txt, which only ratchets up.
+// its fake clock, which stops a runaway). The results are compared with wpt-expectations.txt, which only ratchets up; on
+// JSC (WR_TEST_ENGINE=jsc, :WidgetRuntimeJSCWPTTests) with wpt-expectations-jsc.txt, which ratchets apart (JSC's
+// built-ins are its own, spec D5).
 //
 //   ./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeWPTTests
 //   ./build-input/bazel-9.2.0-darwin-arm64 run //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeWPTTests -- --update
@@ -42,6 +44,13 @@ constexpr uint64_t kMaxSteps = 1000000;
 constexpr size_t kMaxDiagnosticLines = 20;
 constexpr size_t kMaxDiagnosticBytes = 200;
 constexpr const char* kExpectationsInSource = "submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/wpt-expectations.txt";
+constexpr const char* kJSCExpectationsInSource = "submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/wpt-expectations-jsc.txt";
+
+/// The engine's expectations: JSC's file on JSC.
+const char* expectationsInSource() {
+    const char* engine = std::getenv("WR_TEST_ENGINE");
+    return engine && std::string(engine) == "jsc" ? kJSCExpectationsInSource : kExpectationsInSource;
+}
 
 const std::vector<std::string> kDirs = {
     "dom/nodes",
@@ -80,39 +89,29 @@ struct Report {
 };
 Report* g_report = nullptr;
 
-std::string stringArg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
-    if (i >= argc) {
-        return {};
-    }
-    const char* s = JS_ToCString(ctx, argv[i]);
-    std::string out = s ? s : "";
-    JS_FreeCString(ctx, s);
-    return out;
+std::string stringArg(wr::Cx* ctx, std::span<const wr::Local> args, size_t i) {
+    return i < args.size() ? ctx->toString(args[i]).utf8() : std::string();
 }
 
-int intArg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
-    int32_t v = -1;
-    if (i < argc) {
-        JS_ToInt32(ctx, &v, argv[i]);
-    }
-    return v;
+int intArg(wr::Cx* ctx, std::span<const wr::Local> args, size_t i) {
+    return i < args.size() ? int(int32_t(ctx->toInt64(args[i]))) : -1;
 }
 
-JSValue wptSubtest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+wr::Local wptSubtest(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
     if (g_report && !g_report->done) {
-        g_report->subtests.emplace_back(stringArg(ctx, argc, argv, 0), intArg(ctx, argc, argv, 1));
-        g_report->messages.push_back(stringArg(ctx, argc, argv, 2));
+        g_report->subtests.emplace_back(stringArg(ctx, args, 0), intArg(ctx, args, 1));
+        g_report->messages.push_back(stringArg(ctx, args, 2));
     }
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
-JSValue wptDone(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+wr::Local wptDone(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
     if (g_report && !g_report->done) {
-        g_report->harness = intArg(ctx, argc, argv, 0);
-        g_report->harnessMessage = stringArg(ctx, argc, argv, 1);
+        g_report->harness = intArg(ctx, args, 0);
+        g_report->harnessMessage = stringArg(ctx, args, 1);
         g_report->done = true;
     }
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 std::string dirnameOf(const std::string& path) {
@@ -184,10 +183,10 @@ PageResult runPage(const wr_wpt::Page& page, wr_wpt::WPTLoader& loader, const Op
     boot.url = page.url;
     const double start = wr_test::threadCpuMs();
     std::unique_ptr<wr_test::HostEnv> env = wr_test::HostEnv::booted(boot, 1, [&](wr_test::HostEnv& e) {
-        JSContext* ctx = e.ctx();
+        wr::Cx* ctx = e.ctx();
         e.host().loader = &loader;
-        e.runtime().setGlobal("__wptSubtest", JS_NewCFunction(ctx, wptSubtest, "__wptSubtest", 3));
-        e.runtime().setGlobal("__wptDone", JS_NewCFunction(ctx, wptDone, "__wptDone", 2));
+        ctx->setGlobal("__wptSubtest", ctx->newFunction(wptSubtest, "__wptSubtest", 3), false);
+        ctx->setGlobal("__wptDone", ctx->newFunction(wptDone, "__wptDone", 2), false);
     });
     double limit = (page.longTimeout ? kLongTimeoutMs : kNormalTimeoutMs) + kGraceMs;
     wr_test::DriveEnd end = wr_test::driveVirtualTime(*env, limit, [&] { return report.done; }, kMaxSteps);
@@ -257,7 +256,7 @@ int main(int argc, char** argv) {
     std::string root = findRoot();
     std::optional<std::string> shim = readInput(runfile("WR_WPT_REPORT_SHIM", "submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/Tests/WPT/wpt-report.js"));
     std::optional<std::string> skipText = readInput(runfile("WR_WPT_SKIP", "submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/wpt-skip.txt"));
-    std::optional<std::string> expectedText = readInput(runfile("WR_WPT_EXPECTATIONS", kExpectationsInSource));
+    std::optional<std::string> expectedText = readInput(runfile("WR_WPT_EXPECTATIONS", expectationsInSource()));
     if (root.empty() || !shim || !skipText || !expectedText) {
         std::fprintf(stderr, "missing input: root '%s', shim %d, skip list %d, expectations %d\n", root.c_str(), bool(shim), bool(skipText), bool(expectedText));
         return 2;
@@ -353,9 +352,9 @@ int main(int argc, char** argv) {
     merged.insert(merged.end(), actual.begin(), actual.end());
     std::string path;
     if (const char* workspace = std::getenv("BUILD_WORKSPACE_DIRECTORY")) {
-        path = std::string(workspace) + "/" + kExpectationsInSource;
+        path = std::string(workspace) + "/" + expectationsInSource();
     } else if (const char* outputs = std::getenv("TEST_UNDECLARED_OUTPUTS_DIR")) {
-        path = std::string(outputs) + "/wpt-expectations.txt";
+        path = std::string(outputs) + "/" + std::filesystem::path(expectationsInSource()).filename().string();
     } else {
         std::fprintf(stderr, "--update needs bazel run (BUILD_WORKSPACE_DIRECTORY) or bazel test outputs\n");
         return 2;

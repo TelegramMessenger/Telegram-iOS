@@ -420,6 +420,12 @@ public final class VideoChatMicButtonComponent: Component {
             }
             self.isEnabled = isEnabled
             
+            // VoiceOver reads the action the title names ("Unmute", "Mute", …) and its explanation; the compact
+            // variant hides the title but keeps the meaning.
+            self.accessibilityLabel = titleText
+            self.accessibilityValue = subtitleText
+            self.accessibilityTraits = isEnabled ? [.button] : [.button, .notEnabled]
+            
             if component.isCompact {
                 titleText = titleText.lowercased()
             }

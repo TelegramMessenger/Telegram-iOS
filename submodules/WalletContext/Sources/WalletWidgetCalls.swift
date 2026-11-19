@@ -139,7 +139,10 @@ public extension WalletContext {
     }
 
     /// Sends a confirmed transaction through the wallet's transfer path (`wallet.sendTransfer`; the wallet's passcode if
-    /// protection is on) and yields the server's message hash with the wallet's card.
+    /// protection is on) and yields the server's message hash with the device's wallet that sent it: its address and
+    /// balance, and its public key and StateInit (widget-sandbox v0.6.0, sdk-v1 §5.13: "its key and StateInit where the
+    /// client has them"), as a signature's carries them. A key the wallet cannot give leaves them out; the transfer is
+    /// reported all the same.
     func submitWidgetTransaction(_ prepared: WidgetPreparedTransaction) -> Signal<WidgetSentTransaction, WidgetWalletFailure> {
         return self.submitTransfer(prepared.transfer)
         |> mapError { WalletContext.widgetSubmitFailure($0) }
@@ -147,14 +150,22 @@ public extension WalletContext {
             guard let self, let msgHash = pending.sentTransfer?.msgHash, !msgHash.isEmpty else {
                 return .fail(.failed)
             }
-            return self.state
+            let signing: Signal<WidgetWalletKey?, WidgetWalletFailure> = self.signal(name: "widget_wallet_key") { impl, _ in
+                try await impl.widgetWalletKey()
+            }
+            |> map(Optional.init)
+            |> `catch` { _ -> Signal<WidgetWalletKey?, WidgetWalletFailure> in
+                return .single(nil)
+            }
+            return combineLatest(self.state |> take(1) |> castError(WidgetWalletFailure.self), signing)
             |> take(1)
-            |> castError(WidgetWalletFailure.self)
-            |> mapToSignal { state -> Signal<WidgetSentTransaction, WidgetWalletFailure> in
+            |> mapToSignal { state, key -> Signal<WidgetSentTransaction, WidgetWalletFailure> in
                 guard case let .wallet(info) = state.phase else {
                     return .fail(.failed)
                 }
-                return .single(WidgetSentTransaction(msgHash: msgHash, wallet: EngineUserWallet(address: info.address, balance: state.balance.currentValue ?? 0, signing: nil)))
+                return .single(WidgetSentTransaction(msgHash: msgHash, wallet: EngineUserWallet(address: info.address,
+                    balance: state.balance.currentValue ?? 0,
+                    signing: key.map { EngineUserWallet.Signing(publicKey: $0.publicKey, stateInit: $0.stateInit) })))
             }
         }
     }
@@ -180,6 +191,14 @@ public extension WalletContext {
                 signing: EngineUserWallet.Signing(publicKey: signed.publicKey, stateInit: signed.stateInit)))
         }
     }
+}
+
+/// The device wallet's public key and StateInit, which a sent transaction's report carries (Sendable, unlike TelegramCore's
+/// card).
+@available(macOS 10.15, *)
+struct WidgetWalletKey: Equatable, Sendable {
+    let publicKey: Data
+    let stateInit: Data
 }
 
 /// What `signWidgetData` gets from the wallet (Sendable, unlike TelegramCore's card).
@@ -250,6 +269,16 @@ extension WalletContextImpl {
             icon: nil, method: .signData, messages: [], feeNanograms: nil, validUntil: nil, relayerWillSubmit: false, needsWalletStateInit: false,
             warnings: [], actions: [], signData: signData)
         return WalletContext.WidgetPreparedSignData(request: request, payload: payload, payloadJson: json, requester: requester, identity: identity)
+    }
+
+    /// The device wallet's key and StateInit, as TON Connect's account gives them (what a signature's report carries).
+    func widgetWalletKey() async throws -> WidgetWalletKey {
+        let identity = try await self.runtime.tonConnectIdentity()
+        let account = try await self.runtime.tonConnectAccount(wallet: identity)
+        guard let stateInit = Data(base64Encoded: account.walletStateInit) else {
+            throw WalletError.engine("wallet-engine returned a StateInit that is not base64")
+        }
+        return WidgetWalletKey(publicKey: account.publicKey, stateInit: stateInit)
     }
 
     func signWidgetData(_ prepared: WalletContext.WidgetPreparedSignData, operationId: UUID) async throws -> WidgetSignedResult {
@@ -355,6 +384,7 @@ func widgetSignDataRequest(json: String, walletAddress: String) throws -> Wallet
 
 /// TON Connect's `signData` result (`SignDataResponse`): the signature in standard base64, the wallet's raw address, the
 /// timestamp, the domain and the payload as the widget sent it.
+@available(macOS 10.15, *)
 func widgetSignDataResponse(signature: Data, rawAddress: String, timestamp: UInt64, domain: String, payloadJson: String) -> String {
     let payload: Any = (try? JSONSerialization.jsonObject(with: Data(payloadJson.utf8))) ?? payloadJson
     let object: [String: Any] = [
@@ -386,6 +416,7 @@ private func widgetJSONObject(_ json: String) -> [String: Any]? {
 }
 
 /// Base64 or base64url, padded or not, as standard padded base64; `previewFailed` otherwise.
+@available(macOS 10.15, *)
 private func widgetBase64(_ value: String) throws -> String {
     var normalized = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
     while normalized.hasSuffix("=") {

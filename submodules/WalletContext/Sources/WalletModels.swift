@@ -547,6 +547,7 @@ public extension WalletContext {
         public let commentEncrypted: Bool
         public let currency: Currency
         public let collectible: CollectibleTransfer?
+        public let onchainGiftAction: WalletOnchainGiftAction?
         public let status: Status
 
         public init(
@@ -565,7 +566,8 @@ public extension WalletContext {
             currency: Currency = .ton,
             collectible: CollectibleTransfer? = nil,
             status: Status = .completed,
-            kind: Kind = .transfer
+            kind: Kind = .transfer,
+            onchainGiftAction: WalletOnchainGiftAction? = nil
         ) {
             self.id = id
             self.presentationId = presentationId ?? id
@@ -582,6 +584,7 @@ public extension WalletContext {
             self.commentEncrypted = commentEncrypted
             self.currency = currency
             self.collectible = collectible
+            self.onchainGiftAction = onchainGiftAction
             self.status = status
         }
 
@@ -593,7 +596,7 @@ public extension WalletContext {
         }
 
         public var isVisibleInWalletHistory: Bool {
-            if self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
+            if self.onchainGiftAction != nil || self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
                 return true
             }
             if self.collectible != nil {
@@ -731,12 +734,18 @@ public extension WalletContext {
         public struct StreamingData: Codable, Equatable, Sendable {
             public let normalBodyHash: String?
             public let gaslessBodyHash: String?
+            let gaslessRecipient: String?
             public var traceId: String?
             public var chainTraceId: String?
 
             public init(normalBodyHash: String?, gaslessBodyHash: String?, traceId: String? = nil, chainTraceId: String? = nil) {
+                self.init(normalBodyHash: normalBodyHash, gaslessBodyHash: gaslessBodyHash, gaslessRecipient: nil, traceId: traceId, chainTraceId: chainTraceId)
+            }
+
+            init(normalBodyHash: String?, gaslessBodyHash: String?, gaslessRecipient: String?, traceId: String? = nil, chainTraceId: String? = nil) {
                 self.normalBodyHash = normalBodyHash
                 self.gaslessBodyHash = gaslessBodyHash
+                self.gaslessRecipient = gaslessRecipient
                 self.traceId = traceId
                 self.chainTraceId = chainTraceId
             }
@@ -763,6 +772,10 @@ public extension WalletContext {
 
         public var gasless: Bool {
             return self.sentTransfer?.gasless ?? self.expectedGasless
+        }
+
+        var submittedRecipient: String {
+            self.sentTransfer?.gasless == true ? self.streamingData?.gaslessRecipient ?? self.recipient : self.recipient
         }
 
         public var streamingTraceId: String? {
@@ -1166,6 +1179,7 @@ public extension WalletContext {
         public let collectible: Collectible?
         public let fee: Int64
         public let expiresAt: Int32
+        public let gaslessAmount: Int64?
 
         public init(
             id: String,
@@ -1177,11 +1191,13 @@ public extension WalletContext {
             commentEncrypted: Bool = false,
             collectible: Collectible? = nil,
             fee: Int64,
-            expiresAt: Int32
+            expiresAt: Int32,
+            gaslessAmount: Int64? = nil
         ) {
             self.id = id
             self.recipient = recipient
             self.amount = amount
+            self.gaslessAmount = gaslessAmount
             self.requestedAmount = requestedAmount ?? amount
             self.isSendAll = isSendAll
             self.comment = comment
@@ -1206,6 +1222,32 @@ extension WalletContext.ActiveOperation {
         case .preparingBackupDisable,
              .preparingTransfer, .submittingTransfer, .tonConnect, .decryptingComment, .loadingMoreTransactions, .loadingMoreCollectibles:
             return false
+        }
+    }
+}
+
+@available(macOS 10.15, *)
+public extension WalletOnchainGiftAction {
+    /// Which way the gift itself moved; nil when it stayed put (an offer being placed or refunded).
+    /// A lot bought from this wallet's sale: the server reports the purchase (`buy`) to both sides, and the seller's
+    /// transaction is the incoming one (the Grams come in, the gift leaves).
+    func isSoldLot(direction: WalletContext.Transaction.Direction) -> Bool {
+        return self == .buy && direction == .incoming
+    }
+
+    var movedCollectibleDirection: WalletContext.Transaction.Direction? {
+        switch self {
+        case .buy, .delist:
+            return .incoming
+        case .list:
+            return .outgoing
+        case let .changePrice(oldPrice, _):
+            // A first listing hands the gift to the sale; a new price leaves it where it is.
+            return oldPrice == nil ? .outgoing : nil
+        case let .offerAccept(_, isBuyer, _, _):
+            return isBuyer ? .incoming : .outgoing
+        case .offerCreate, .offerCancel, .offerDecline, .offerExpire:
+            return nil
         }
     }
 }

@@ -278,6 +278,10 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var lastFooterHeight: CGFloat = 0.0
     
     private let transitionDisposable = MetaDisposable()
+    private let accessibilityReorderDisposable = MetaDisposable()
+    /// VoiceOver Move Up/Down in flight: the order it started from and the moved entry (`accessibilityMoveItem`).
+    private var pendingAccessibilityReorder: (id: Int, previousOrder: [AnyHashable], movedId: AnyHashable)?
+    private var nextAccessibilityReorderId: Int = 0
     
     private var enqueuedTransitions: [ItemListNodeTransition] = []
     private var validLayout: (ContainerViewLayout, CGFloat, UIEdgeInsets)?
@@ -472,8 +476,103 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }))
     }
     
+    /// VoiceOver Move Up / Move Down (`itemListReorderAccessibilityCustomActions`): moves the row at `index` by one
+    /// place the way a drag does, through the controller's `reorderEntry` (which decides what the move means and
+    /// refuses moves it does not allow), then ends it through `reorderCompleted` (which persists, or reverts, the order)
+    /// once the new order is in the list, as a drag's end comes after its last move. Returns false when the list does
+    /// not reorder.
+    func accessibilityMoveItem(at index: Int, direction: Int) -> Bool {
+        // One move at a time: a second one would start from the order the first is still replacing.
+        guard self.pendingAccessibilityReorder == nil, let reorderEntry = self.reorderEntry, !((self.listNode as? ListViewImpl)?.isReordering ?? false), let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries else {
+            return false
+        }
+        let toIndex = index + direction
+        guard index >= 0, index < mergedEntries.count, toIndex >= 0, toIndex < mergedEntries.count else {
+            return false
+        }
+        // Armed before asking, so that the new order is caught whenever its transaction lands.
+        let moveId = self.nextAccessibilityReorderId
+        self.nextAccessibilityReorderId += 1
+        let previousOrder = mergedEntries.map { $0.anyId }
+        self.pendingAccessibilityReorder = (id: moveId, previousOrder: previousOrder, movedId: mergedEntries[index].anyId)
+        self.accessibilityReorderDisposable.set((reorderEntry(index, toIndex, mergedEntries)
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] didReorder in
+            guard let self else {
+                return
+            }
+            if !didReorder {
+                // Refused, or nothing to move: no new order is coming.
+                self.endPendingAccessibilityReorderUnchanged()
+                return
+            }
+            // A handler can report a move that leaves the order as it was (a username moved onto the inactive
+            // ones goes back to its place): no new order comes then either, so the move is ended once the list
+            // has had time to show one (a handler's update lands within a few main queue turns).
+            Queue.mainQueue().after(1.0, { [weak self] in
+                guard let self, let pending = self.pendingAccessibilityReorder, pending.id == moveId else {
+                    return
+                }
+                if let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries, mergedEntries.map({ $0.anyId }) != previousOrder {
+                    return
+                }
+                self.endPendingAccessibilityReorderUnchanged()
+            })
+        }))
+        return true
+    }
+    
+    /// Ends a move that left the order as it was the way a drag dropped in place ends: through `reorderCompleted`,
+    /// which also clears whatever temporary order the controller's `reorderEntry` set.
+    private func endPendingAccessibilityReorderUnchanged() {
+        self.pendingAccessibilityReorder = nil
+        if let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries {
+            self.reorderCompleted?(mergedEntries)
+        }
+    }
+    
+    private func completePendingAccessibilityReorderIfNeeded() {
+        guard let pendingAccessibilityReorder = self.pendingAccessibilityReorder, let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries else {
+            return
+        }
+        if mergedEntries.map({ $0.anyId }) == pendingAccessibilityReorder.previousOrder {
+            return
+        }
+        self.pendingAccessibilityReorder = nil
+        self.reorderCompleted?(mergedEntries)
+        
+        // The moved row is laid out anew at its new place: keep VoiceOver on it.
+        guard let movedIndex = mergedEntries.firstIndex(where: { $0.anyId == pendingAccessibilityReorder.movedId }) else {
+            return
+        }
+        var movedItemNode: ListViewItemNode?
+        self.listNode.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ListViewItemNode, itemNode.index == movedIndex {
+                movedItemNode = itemNode
+            }
+        }
+        if let movedItemNode {
+            // The row's element can be a subview (rows with reveal options read through an area inside).
+            var element: UIView = movedItemNode.view
+            var queue: [UIView] = [movedItemNode.view]
+            while !queue.isEmpty {
+                let view = queue.removeFirst()
+                if view.isHidden || view.accessibilityElementsHidden {
+                    continue
+                }
+                if view.isAccessibilityElement {
+                    element = view
+                    break
+                }
+                queue.append(contentsOf: view.subviews)
+            }
+            UIAccessibility.post(notification: .layoutChanged, argument: element)
+        }
+    }
+    
     deinit {
         self.transitionDisposable.dispose()
+        self.accessibilityReorderDisposable.dispose()
     }
     
     override open func didLoad() {
@@ -1180,6 +1279,8 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             
             self.listNode.transaction(deleteIndices: transition.entries.deletions, insertIndicesAndItems: transition.entries.insertions, updateIndicesAndItems: transition.entries.updates, options: options, scrollToItem: scrollToItem, updateOpaqueState: ItemListNodeOpaqueState(mergedEntries: transition.mergedEntries), completion: { [weak self] _ in
                 if let strongSelf = self {
+                    strongSelf.completePendingAccessibilityReorderIfNeeded()
+                    
                     if !strongSelf.didSetReady {
                         strongSelf.didSetReady = true
                         strongSelf._ready.set(true)

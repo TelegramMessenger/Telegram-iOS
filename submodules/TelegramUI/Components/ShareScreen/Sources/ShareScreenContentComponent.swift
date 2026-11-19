@@ -234,7 +234,7 @@ final class ShareScreenContentComponent: Component {
             self.folderPager.contentInsetAdjustmentBehavior = .never
             let folderPan = InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.folderPanGesture(_:)), allowedDirections: { [weak self] point in
                 guard let self, let model = self.component?.model, model.isSearching, model.forumPeer == nil, model.communityPeer == nil else { return [] }
-                if model.filterId == 0 && model.query.isEmpty && point.y < 110.0 { return [] }
+                if model.filterId == 0 && model.peersQuery.isEmpty && point.y < 110.0 { return [] }
                 return [.left, .right]
             })
             folderPan.delegate = self
@@ -315,7 +315,7 @@ final class ShareScreenContentComponent: Component {
                 // A neighboring folder starts beneath the pinned header even
                 // when the current folder has been scrolled far down.
                 let pageOffset = id == model.filterId ? 0.0 : max(0.0, self.visibleBounds.minY)
-                page.update(component: component, environment: environment, availableWidth: width, visibleBounds: self.visibleBounds.offsetBy(dx: 0.0, dy: -self.topInset - pageOffset), peers: data.peers, filterId: id, isLoading: data.isLoading, transition: transition)
+                page.update(component: component, environment: environment, availableWidth: width, visibleBounds: self.visibleBounds.offsetBy(dx: 0.0, dy: -self.topInset - pageOffset), peers: data.peers, query: data.query, filterId: id, isLoading: data.isLoading, transition: transition)
                 page.frame.origin = CGPoint(x: CGFloat(index) * width, y: pageOffset)
             }
             for id in Array(self.folderPages.keys) where !valid.contains(id) { self.folderPages.removeValue(forKey: id)?.removeFromSuperview() }
@@ -434,7 +434,10 @@ final class ShareScreenContentComponent: Component {
             if model.isSearching {
                 self.updateFolderPages(transition: transition)
             } else {
-                self.gridItems.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: visible, peers: model.gridPeers, filterId: 0, isLoading: model.isLoading, transition: transition)
+                for page in self.folderPages.values {
+                    page.resetResults()
+                }
+                self.gridItems.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: visible, peers: model.gridPeers, query: model.query, filterId: 0, isLoading: model.isLoading, transition: transition)
                 self.gridItems.frame.origin = .zero
                 self.contentHeight = itemsTop + self.gridItems.contentHeight
             }
@@ -581,6 +584,7 @@ final class ShareScreenContentComponent: Component {
                 groupPeers: model.selection.peers.filter { if case let .user(user) = $0 { return user.botInfo == nil && user.id != model.context.account.peerId }; return false },
                 isVisible: true,
                 isSearching: model.isSearching,
+                showsProgress: model.isSearching && !model.query.isEmpty && model.isQueryInProgress,
                 tabs: tabs,
                 selectedTab: model.filterId,
                 activated: { [weak model] in

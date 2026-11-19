@@ -89,6 +89,22 @@ public:
         (void)height;
         return nullptr;
     }
+    /// The layer-tree codec (LayerTreeCodec.h): `image`'s pixels, 8-bit BGRA premultiplied, rows packed, and its size in
+    /// pixels. false when the host cannot read them (the tree is then not sent).
+    virtual bool copyPixels(const HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const {
+        (void)image;
+        (void)pixels;
+        (void)width;
+        (void)height;
+        return false;
+    }
+    /// An image of `pixels` (as copyPixels gives them), self-contained; nullptr when the host cannot make one.
+    virtual std::shared_ptr<const HostImage> makeImage(const uint8_t* pixels, int width, int height) {
+        (void)pixels;
+        (void)width;
+        (void)height;
+        return nullptr;
+    }
 };
 
 /// What a widget is laid out with. The viewport is (width, viewportHeight); its height is 0 by default, as today
@@ -105,6 +121,13 @@ struct RenderOptions {
     /// root takes after the theme's. installRender sets them from the HostState's content safe area (0px until the host
     /// says); HostState keeps them current. Apart from the theme's, so either changes alone.
     std::string contentSafeAreaDeclarations;
+    /// widget-sandbox bot-profile (SDK v1 §2.17, §2.19): the four --tg-safe-area-inset-* declarations (the device's edges,
+    /// 0px in a bubble), each !important, which the root takes after the content safe area's. installRender sets them
+    /// from the HostState; HostState keeps them current.
+    std::string safeAreaDeclarations;
+    /// widget-sandbox bot-profile (SDK v1 §2.19): a page's --tg-viewport-height declaration (empty in a bubble), which
+    /// the root takes last. Not the layout's viewport (viewportHeight above).
+    std::string viewportDeclarations;
     /// The spec renderer's root CSS (widget-sandbox v0.1.1, `packages/core/src/host/shadow-renderer.ts`), without its
     /// `:where()`: in the master sheet the author's rules win over it whatever their specificity. The body's margin is
     /// the UA layer's (the padding token), which ranks above this sheet (twidget edit 41).
@@ -126,15 +149,21 @@ struct RenderOptions {
     bool selectorStepCut = true;
 };
 
-/// What the root takes after its own style (twidget edit 26): the theme's declarations, then the content safe area's.
+/// What the root takes after its own style (twidget edit 26): the theme's declarations, then the content safe area's,
+/// then the device's edges', then a page's viewport.
 inline std::string rootDeclarationsOf(const RenderOptions& options) {
-    if (options.contentSafeAreaDeclarations.empty()) {
-        return options.rootDeclarations;
+    std::string out;
+    for (const std::string* part : {&options.rootDeclarations, &options.contentSafeAreaDeclarations, &options.safeAreaDeclarations,
+                                    &options.viewportDeclarations}) {
+        if (part->empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out += ";";
+        }
+        out += *part;
     }
-    if (options.rootDeclarations.empty()) {
-        return options.contentSafeAreaDeclarations;
-    }
-    return options.rootDeclarations + ";" + options.contentSafeAreaDeclarations;
+    return out;
 }
 
 } // namespace wr

@@ -1079,7 +1079,7 @@ private final class CommunityViewContentComponent: Component {
             var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
             let previewController: ViewController
             if case let .channel(channel) = peer, channel.isForum {
-                let chatListController = ChatListControllerImpl(context: component.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
+                let chatListController = component.context.sharedContext.makeChatListController(context: component.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
                 chatListController.navigationPresentation = .master
                 previewController = chatListController
             } else {

@@ -28,6 +28,9 @@ interface DOMRectList {
 partial interface Element {
   DOMRectList getClientRects();
   [NewObject] DOMRect getBoundingClientRect();
+  undefined scroll(optional any x, optional any y);
+  undefined scrollTo(optional any x, optional any y);
+  undefined scrollBy(optional any x, optional any y);
   attribute unrestricted double scrollTop;
   attribute unrestricted double scrollLeft;
   readonly attribute long scrollWidth;

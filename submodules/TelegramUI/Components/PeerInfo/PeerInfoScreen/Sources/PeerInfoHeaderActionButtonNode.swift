@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import ContextUI
 import TelegramPresentationData
 import Display
+import PeerInfoData
 
 final class PeerInfoHeaderActionButtonNode: HighlightableButtonNode {
     let key: PeerInfoHeaderButtonKey

@@ -10,6 +10,27 @@ final class ContentMotionHostView: UIView {
         return ContentMotionMirroringLayer.self
     }
 
+    /// Whether a touch landing now would catch moving content (`PhysicsScrollEngine.touchWouldCatchMovingContent`).
+    var absorbsTouches: (() -> Bool)?
+
+    /// A touch that will catch moving content is the scroll's alone, as on a decelerating `UIScrollView`: it reaches the
+    /// host (its pan, which catches, and the recognizers on it and on its ancestors) but no row, whose own recognizers
+    /// and controls would otherwise take the stopping tap (the engine's forced `.began` cannot exclude them while an
+    /// ancestor's pop recognizer holds the pan; CLAUDE.md, the limbo gotcha's mirror half). Only real touches: a hit test
+    /// without an event (a host's own lookup) or for a pointer's hover finds the row as always.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return self.hitTest(point, with: event, eventType: event?.type)
+    }
+
+    /// `hitTest(_:with:)` for an event of `eventType` (tests: a touch event cannot be made).
+    func hitTest(_ point: CGPoint, with event: UIEvent?, eventType: UIEvent.EventType?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if let hit, hit !== self, eventType == .touches, self.absorbsTouches?() == true {
+            return self
+        }
+        return hit
+    }
+
     var mirroringLayer: ContentMotionMirroringLayer? {
         return self.layer as? ContentMotionMirroringLayer
     }

@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Display
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
@@ -16,9 +17,7 @@ import MessageWidget
 /// layout's `text.bubbleInsets`) as the padding, so a widget with no CSS of its own sets its text as a message does.
 public func messageWidgetTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper, incoming: Bool, fontSize: PresentationFontSize, textInsets: UIEdgeInsets) -> MessageWidgetInstance.Theme {
     let message = incoming ? theme.chat.message.incoming : theme.chat.message.outgoing
-    let base: UIColor = theme.overallDarkAppearance ? .black : .white
-    let fill = messageWidgetAverage(bubbleColorComponents(theme: theme, incoming: incoming, wallpaper: !wallpaper.isEmpty).fill) ?? base
-    let background = messageWidgetComposite(fill, alpha: 1.0, over: base)
+    let background = messageWidgetBubbleBackground(theme: theme, wallpaper: wallpaper, incoming: incoming)
     let hex: (UIColor) -> String = { color in
         messageWidgetHex(messageWidgetComposite(color, alpha: 1.0, over: background))
     }
@@ -51,6 +50,37 @@ public func messageWidgetTheme(theme: PresentationTheme, wallpaper: TelegramWall
             padding: messageWidgetPx((textInsets.top + textInsets.bottom) / 2.0) + " " + messageWidgetPx(textInsets.left)
         )
     )
+}
+
+/// The bubble's colour as the widget is told it (`bg_color`): its fill, a gradient's average, composited over white
+/// (light) or black (dark).
+func messageWidgetBubbleBackground(theme: PresentationTheme, wallpaper: TelegramWallpaper, incoming: Bool) -> UIColor {
+    let base: UIColor = theme.overallDarkAppearance ? .black : .white
+    let fill = messageWidgetAverage(bubbleColorComponents(theme: theme, incoming: incoming, wallpaper: !wallpaper.isEmpty).fill) ?? base
+    return messageWidgetComposite(fill, alpha: 1.0, over: base)
+}
+
+/// sdk-v1 §5.1 (widget-sandbox v0.6.2): a bubble with a gradient that holds a widget is painted in one colour, the
+/// `bg_color` the widget is told (to the channel, as the hex rounds it), so a widget that paints its background in it
+/// meets the bubble with no edge wherever the bubble is on screen. Nil for a bubble the theme draws in one colour, or
+/// with a translucent fill, which keep the theme's drawing (`messageWidgetPaintsBubble`).
+public func messageWidgetBubbleFill(theme: PresentationTheme, wallpaper: TelegramWallpaper, incoming: Bool) -> UIColor? {
+    guard messageWidgetPaintsBubble(fill: bubbleColorComponents(theme: theme, incoming: incoming, wallpaper: !wallpaper.isEmpty).fill) else {
+        return nil
+    }
+    var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0
+    messageWidgetBubbleBackground(theme: theme, wallpaper: wallpaper, incoming: incoming).getRed(&r, green: &g, blue: &b, alpha: &a)
+    let channel: (CGFloat) -> CGFloat = { value in
+        return (max(0.0, min(1.0, value)) * 255.0).rounded() / 255.0
+    }
+    return UIColor(red: channel(r), green: channel(g), blue: channel(b), alpha: 1.0)
+}
+
+/// Whether a bubble with this fill is a gradient the theme draws (more than one colour, as
+/// `PrincipalThemeEssentialGraphics` decides) with no translucent stop (the wallpaper's own test,
+/// `WallpaperBackgroundNodeImpl.hasBubbleBackground`).
+func messageWidgetPaintsBubble(fill: [UIColor]) -> Bool {
+    return Set(fill.map(\.argb)).count > 1 && !fill.contains(where: { $0.alpha <= 0.99 })
 }
 
 /// A length in CSS px, to three decimals at most.

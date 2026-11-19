@@ -54,6 +54,7 @@ final class ChatMessageReportInputPanelNode: ChatInputPanelNode {
             self.theme = theme
             self.strings = strings
             
+            self.separatorNode.backgroundColor = theme.chat.inputPanel.panelSeparatorColor
             self.reportButton.setAttributedTitle(NSAttributedString(string: self.reportButton.attributedTitle(for: [])?.string ?? "", font: Font.regular(17.0), textColor: theme.chat.inputPanel.panelControlAccentColor), for: [])
             self.reportButton.setAttributedTitle(NSAttributedString(string: self.reportButton.attributedTitle(for: [])?.string ?? "", font: Font.regular(17.0), textColor: theme.chat.inputPanel.panelControlDisabledColor), for: .disabled)
         }

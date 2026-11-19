@@ -211,6 +211,13 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     /// this to convert e.g. markdown to rich content without the package depending on any markdown code.
     public var plainTextFragmentTransformer: ((String) -> Document?)? { didSet { canvas.plainTextFragmentTransformer = plainTextFragmentTransformer } }
 
+    /// Pasteboard types a host writes beside the RTF of its own copy of a text (Telegram: `private.telegramtext`). RTF
+    /// copied with one of them pastes paragraph for paragraph, its blank lines as the author typed them; RTF without is
+    /// read as a copied web page's: its paragraph spacing becomes blank lines, which are then tidied
+    /// (`RTFImport.ParagraphSpacing`). Only this editor reads RTF through `RTFImport`; the engine editor's RTF paste is
+    /// UIKit's own (`[super paste:]`), which runs none of that tidying, so `RichTextEditor` has no such member.
+    public var hostCopyPasteboardTypes: [String] = [] { didSet { canvas.hostCopyPasteboardTypes = hostCopyPasteboardTypes } }
+
     /// A HARDWARE-keyboard Return (plain or ⌘) is offered to the host before the editor inserts a newline, so
     /// a chat composer can implement send-on-Enter / send-on-⌘-Enter. Return `true` to have the editor insert
     /// a newline (the default when unset); `false` when the host consumed the Return (e.g. sent the message).
@@ -597,6 +604,7 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     public func makePullQuote() { canvas.makePullQuote() }
     public func wrapInBlockQuote() { canvas.wrapInBlockQuote() }
     public func unwrapBlockQuoteLevel() { canvas.unwrapBlockQuoteLevel() }
+    public func toggleBlockQuote() { canvas.toggleBlockQuote() }
 
     // TASK 39b — **these two deliberately do NOT wrap `synchronizingExternalChange`, and that is the
     // whole ruling, not an omission.** `effectiveUndoManager?.undo()` INVOKES `registerUndo`'s closure

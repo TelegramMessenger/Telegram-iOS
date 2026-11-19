@@ -68,6 +68,30 @@ public func ephemeralForwardParams(_ message: Message) -> EphemeralForwardParams
     )
 }
 
+/// The bot a reply to a stored `EphemeralLocal` message is sent to: such a reply is itself an ephemeral message, to
+/// that bot. An incoming message's bot is its author, an outgoing one's its receiver. nil for any other message, and
+/// for an incoming one whose author is not stored: a bot the account never opened sends its ephemeral messages
+/// without its user (`apiEphemeralMessagePeerIds` does not require it), and a reply to them can be neither offered
+/// nor sent.
+public func ephemeralReplyBotPeerId(_ message: Message, accountPeerId: PeerId) -> PeerId? {
+    guard message.id.namespace == Namespaces.Message.EphemeralLocal, message.id.id > 0 else {
+        return nil
+    }
+
+    if message.flags.contains(.Incoming) {
+        guard let authorId = message.author?.id, authorId != accountPeerId else {
+            return nil
+        }
+        return authorId
+    }
+
+    if let attribute = message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute, attribute.receiverId != 0 {
+        return PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(attribute.receiverId))
+    }
+
+    return nil
+}
+
 public extension Message {
     var activeEphemeralReplacementMessage: Message? {
         for attribute in self.attributes {
@@ -575,18 +599,7 @@ public extension Message {
             return nil
         }
         
-        for media in self.media {
-            switch media {
-            case _ as TelegramMediaImage:
-                return nil
-            case let file as TelegramMediaFile:
-                return file.duration
-            default:
-                break
-            }
-        }
-        
-        return nil
+        return mediaTimerDuration(media: self.media)
     }
 }
 
@@ -878,5 +891,18 @@ public extension Message {
             }
         }
         return nil
+    }
+}
+
+public extension Message {
+    /// Whether a notification of this message (the in-app notification banner, a push notification's attachment) shows
+    /// no image of its media, where the bubble's own spoiler and timer covers are absent: media under a spoiler,
+    /// self-destructing media, and paid media. Paid media is hidden even once purchased, when the bubble shows it: a
+    /// notification is for media just received, which is not purchased yet.
+    var hidesMediaInNotifications: Bool {
+        if self.containsSecretMedia || self.media.contains(where: { $0 is TelegramMediaPaidContent }) {
+            return true
+        }
+        return self.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
     }
 }

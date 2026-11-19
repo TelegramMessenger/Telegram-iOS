@@ -43,6 +43,7 @@ static const void *disableAutomaticKeyboardHandlingKey = &disableAutomaticKeyboa
 static const void *setNeedsStatusBarAppearanceUpdateKey = &setNeedsStatusBarAppearanceUpdateKey;
 static const void *inputAccessoryHeightProviderKey = &inputAccessoryHeightProviderKey;
 static const void *interactiveTransitionGestureRecognizerTestKey = &interactiveTransitionGestureRecognizerTestKey;
+static const void *takesHorizontalDragTestKey = &takesHorizontalDragTestKey;
 static const void *UIViewControllerHintWillBePresentedInPreviewingContextKey = &UIViewControllerHintWillBePresentedInPreviewingContextKey;
 static const void *disablesInteractiveModalDismissKey = &disablesInteractiveModalDismissKey;
 static const void *forceFullRefreshRateKey = &forceFullRefreshRateKey;
@@ -497,9 +498,22 @@ static void registerEffectViewOverrides(void) {
         }
     }
 
-    NSMutableArray<NSString *> *nameList = [[NSMutableArray alloc] init];
-    [nameList addObject:TGEncodeText(@"_TtC5UIKitP33_ACD4A08F4BE9D00246F2A9C24A80CA8817UISDFBackdropView", 0)];
-    Class backdropViewClass = NSClassFromString(nameList.firstObject);
+    // UIKit's SDF glass backdrop view is file-private on iOS 26 and module-level from iOS 27, where its old name
+    // resolves to nil (which left the luma limits uninstalled there before both names were tried). Only the name that
+    // exists on this OS is looked up: this runs in +load, before main, and a Swift class name that does not exist
+    // makes NSClassFromString fall back to the Swift runtime, which scans every loaded image's type metadata records.
+    // In TelegramUIFramework that took ~210 ms of every launch (release build, iPhone 17 Pro Max, iOS 27.0.1).
+    NSString *privateBackdropViewClassName = TGEncodeText(@"_TtC5UIKitP33_ACD4A08F4BE9D00246F2A9C24A80CA8817UISDFBackdropView", 0);
+    NSString *moduleBackdropViewClassName = TGEncodeText(@"_TtC5UIKit17UISDFBackdropView", 0);
+    Class privateBackdropViewClass = nil;
+    Class moduleBackdropViewClass = nil;
+    if (@available(iOS 27.0, *)) {
+        moduleBackdropViewClass = NSClassFromString(moduleBackdropViewClassName);
+    } else {
+        privateBackdropViewClass = NSClassFromString(privateBackdropViewClassName);
+    }
+
+    Class backdropViewClass = privateBackdropViewClass;
     if (backdropViewClass != nil) {
         Method moveMethod = class_getInstanceMethod(backdropViewClass, @selector(didMoveToWindow));
         if (moveMethod) {
@@ -509,27 +523,16 @@ static void registerEffectViewOverrides(void) {
     }
     NSString *selectorString = [@"backdropLayer" stringByAppendingString:@":didChangeLuma:"];
 
-    // UIKit's SDF glass backdrop view is file-private on iOS 26 and module-level from iOS 27, where its old name
-    // resolves to nil (which left the luma limits uninstalled there).
-    NSArray<NSString *> *lumaClassNames = @[
-        TGEncodeText(@"_TtC5UIKit17UISDFBackdropView", 0),
-        nameList.firstObject
-    ];
-    for (NSString *name in lumaClassNames) {
-        Class classValue = NSClassFromString(name);
-        if (classValue == nil) {
-            continue;
-        }
-
-        Method method = (Method)[RuntimeUtils getMethodOfClass:classValue selector:NSSelectorFromString(selectorString)];
+    Class lumaClass = moduleBackdropViewClass ?: privateBackdropViewClass;
+    if (lumaClass != nil) {
+        Method method = (Method)[RuntimeUtils getMethodOfClass:lumaClass selector:NSSelectorFromString(selectorString)];
         if (method) {
             const char *typeEncoding = method_getTypeEncoding(method);
             if (strcmp(typeEncoding, "v32@0:8@16d24") == 0) {
                 original_backdropLayerDidChangeLuma = (id (*)(id, SEL, CALayer *, double))method_getImplementation(method);
-                [RuntimeUtils replaceMethodImplementationOfClass:classValue selector:NSSelectorFromString(selectorString) replacement:(IMP)&replacement_backdropLayerDidChangeLuma];
+                [RuntimeUtils replaceMethodImplementationOfClass:lumaClass selector:NSSelectorFromString(selectorString) replacement:(IMP)&replacement_backdropLayerDidChangeLuma];
             }
         }
-        break;
     }
 }
 
@@ -937,6 +940,14 @@ static NSMutableDictionary<NSString *, TrustedWebRecord *> *trustedWebRecords() 
 
 - (void)setInteractiveTransitionGestureRecognizerTest:(BOOL (^)(CGPoint))block {
     [self setAssociatedObject:[block copy] forKey:interactiveTransitionGestureRecognizerTestKey];
+}
+
+- (BOOL (^)(CGPoint))takesHorizontalDragTest {
+    return [self associatedObjectForKey:takesHorizontalDragTestKey];
+}
+
+- (void)setTakesHorizontalDragTest:(BOOL (^)(CGPoint))block {
+    [self setAssociatedObject:[block copy] forKey:takesHorizontalDragTestKey];
 }
 
 - (UIResponderDisableAutomaticKeyboardHandling)disableAutomaticKeyboardHandling {

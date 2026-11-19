@@ -20,7 +20,7 @@ namespace {
 
 enum class ScriptType : uint8_t { Classic, Module, ImportMap, None };
 
-bool isHTMLScript(JSContext* ctx, const Node& node) {
+bool isHTMLScript(Cx* ctx, const Node& node) {
     return node.isElement() && static_cast<const Element&>(node).hasHTMLName(DOMState::of(ctx).name(Name::script));
 }
 
@@ -30,8 +30,8 @@ constexpr char kUnreadable = '\x01';
 /// `value` with leading and trailing ASCII whitespace stripped when `strip`, ASCII lowercased. A value longer than
 /// `maxLength` units, or with a non-ASCII character, is no name HTML knows: it comes back as kUnreadable without being
 /// converted.
-std::string lowercased(JSContext* ctx, const String& value, bool strip, uint32_t maxLength) {
-    JSStringView v = value.view();
+std::string lowercased(Cx* ctx, const String& value, bool strip, uint32_t maxLength) {
+    StringView v = value.view();
     auto unit = [&](uint32_t i) -> char16_t { return v.latin1 ? char16_t(v.latin1[i]) : v.utf16[i]; };
     uint32_t start = 0;
     uint32_t end = v.length;
@@ -69,7 +69,7 @@ bool isJavaScriptMIMETypeEssence(const std::string& type) {
 }
 
 /// HTML's step 8: the script block's type string, and what it is.
-ScriptType scriptTypeOf(JSContext* ctx, HTMLScriptElement& el, DOMState& state, std::string* typeString) {
+ScriptType scriptTypeOf(Cx* ctx, HTMLScriptElement& el, DOMState& state, std::string* typeString) {
     std::optional<String> type = el.attributeValue(ctx, state.name(Name::type));
     std::optional<String> language = el.attributeValue(ctx, state.name(Name::language));
     if ((type && type->empty()) || (!type && language && language->empty()) || (!type && !language)) {
@@ -92,7 +92,7 @@ ScriptType scriptTypeOf(JSContext* ctx, HTMLScriptElement& el, DOMState& state, 
 }
 
 /// HTML's step 16: a classic script with both an event and a for attribute runs only for window's onload.
-bool legacyEventForAllows(JSContext* ctx, HTMLScriptElement& el, DOMState& state) {
+bool legacyEventForAllows(Cx* ctx, HTMLScriptElement& el, DOMState& state) {
     std::optional<String> event = el.attributeValue(ctx, state.name(Name::event));
     std::optional<String> forValue = el.attributeValue(ctx, state.name(Name::for_));
     if (!event || !forValue) {
@@ -114,10 +114,10 @@ std::string clipped(const String& s) {
 
 /// HTML's "queue an element task on the DOM manipulation task source given el to fire an event named `type` at el".
 /// `type` is a literal: the task keeps the pointer, nothing allocated outside the widget's memory.
-void queueElementEvent(JSContext* ctx, HTMLScriptElement& el, const char* type) {
+void queueElementEvent(Cx* ctx, HTMLScriptElement& el, const char* type) {
     EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation,
-                                 makeTask(ctx, [script = Ref<HTMLScriptElement>::retain(ctx, &el), type](JSContext* ctx) mutable {
-                                     fireEvent(ctx, *script, Atom::fromUTF8(ctx, type).get());
+                                 makeTask(ctx, [script = Ref<HTMLScriptElement>::retain(ctx, &el), type](Cx* ctx) mutable {
+                                     fireEvent(ctx, *script, (Atom::fromUTF8(ctx, type)).id());
                                  }));
 }
 
@@ -125,8 +125,8 @@ void queueElementEvent(JSContext* ctx, HTMLScriptElement& el, const char* type) 
 /// a task (HTML's networking task source; ours Script, which names a boot's in a CPU stop), and the queue's order is
 /// the order. A parser-inserted one runs as the boot's, a link as the parse's other scripts are
 /// (EventLoop::markBootLinkStep, which demotion exempts); one the widget inserted is its own.
-void queueExecution(JSContext* ctx, HTMLScriptElement& el, bool parserInserted) {
-    EventLoop::of(ctx).queueTask(TaskSource::Script, makeTask(ctx, [script = Ref<HTMLScriptElement>::retain(ctx, &el), parserInserted](JSContext* ctx) mutable {
+void queueExecution(Cx* ctx, HTMLScriptElement& el, bool parserInserted) {
+    EventLoop::of(ctx).queueTask(TaskSource::Script, makeTask(ctx, [script = Ref<HTMLScriptElement>::retain(ctx, &el), parserInserted](Cx* ctx) mutable {
         if (parserInserted) {
             EventLoop::of(ctx).markBootLinkStep();
         }
@@ -136,9 +136,9 @@ void queueExecution(JSContext* ctx, HTMLScriptElement& el, bool parserInserted) 
 
 } // namespace
 
-ScriptElements::ScriptElements(JSContext* ctx, Document& document)
-    : m_ctx(ctx), m_document(Ref<Document>::retain(ctx, &document)), m_pending(JSAllocator<Pending>(JS_GetRuntime(ctx))),
-      m_afterParsing(JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(ctx))) {
+ScriptElements::ScriptElements(Cx* ctx, Document& document)
+    : m_ctx(ctx), m_document(Ref<Document>::retain(ctx, &document)), m_pending(Allocator<Pending>(ctx)),
+      m_afterParsing(Allocator<Ref<HTMLScriptElement>>(ctx)) {
     document.mutationListeners().push_back(this);
 }
 
@@ -176,7 +176,7 @@ void ScriptElements::childrenChanged(Node& parent) {
 // null", so not its removal) runs the post-connection steps. Only for the null namespace ("if namespace is not null,
 // return"), and only for a connected script: the parser sets attributes on elements it has not attached yet (a parsed
 // script must wait for the boot's task, not run as a script-inserted one), and those have no parent.
-void ScriptElements::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
+void ScriptElements::attributeChanged(Element& element, AtomId localName, Namespace ns) {
     try {
         DOMState& state = DOMState::of(m_ctx);
         if (ns != Namespace::None || !element.hasHTMLName(state.name(Name::script))) {
@@ -195,11 +195,11 @@ void ScriptElements::attributeChanged(Element& element, JSAtom localName, Namesp
     }
 }
 
-void ScriptElements::preparePending(JSContext* ctx) {
+void ScriptElements::preparePending(Cx* ctx) {
     while (!m_pending.empty()) {
         // Take this round's entries: a script run below that inserts another prepares that one in a nested call, at
         // once, before the rest of this round (HTML runs an inserted inline script during the script inserting it).
-        Vector<Pending> round{JSAllocator<Pending>(JS_GetRuntime(ctx))};
+        Vector<Pending> round{Allocator<Pending>(ctx)};
         std::swap(round, m_pending);
         for (Pending& p : round) {
             if (!p.subtree) {
@@ -216,7 +216,7 @@ void ScriptElements::preparePending(JSContext* ctx) {
                 continue;
             }
             // HTML's static node list: the scripts in the subtree as inserted, before any of them runs.
-            Vector<Ref<HTMLScriptElement>> scripts{JSAllocator<Ref<HTMLScriptElement>>(JS_GetRuntime(ctx))};
+            Vector<Ref<HTMLScriptElement>> scripts{Allocator<Ref<HTMLScriptElement>>(ctx)};
             for (Node* n = &root; n; n = n->nextInTreeOrder(&root)) {
                 if (isHTMLScript(ctx, *n)) {
                     scripts.push_back(Ref<HTMLScriptElement>::retain(ctx, static_cast<HTMLScriptElement*>(n)));
@@ -229,7 +229,7 @@ void ScriptElements::preparePending(JSContext* ctx) {
     }
 }
 
-void ScriptElements::prepare(JSContext* ctx, HTMLScriptElement& el, Caller caller) {
+void ScriptElements::prepare(Cx* ctx, HTMLScriptElement& el, Caller caller) {
     Ref<HTMLScriptElement> keep = Ref<HTMLScriptElement>::retain(ctx, &el);
     DOMState& state = DOMState::of(ctx);
     Host& host = Runtime::from(ctx).host();
@@ -321,7 +321,7 @@ void ScriptElements::prepare(JSContext* ctx, HTMLScriptElement& el, Caller calle
             el.setResult(ctx, String::fromUTF8(ctx, source->text), String::fromUTF8(ctx, source->url));
         } else {
             host.diagnostic("script-skipped", "external script not available: " + clipped(src));
-            el.setNullResult(JS_GetRuntime(ctx));
+            el.setNullResult();
         }
         if (parserInserted) {
             el.setReadyToBeParserExecuted(true);
@@ -351,7 +351,7 @@ void ScriptElements::prepare(JSContext* ctx, HTMLScriptElement& el, Caller calle
     this->execute(ctx, el);
 }
 
-void ScriptElements::execute(JSContext* ctx, HTMLScriptElement& el) {
+void ScriptElements::execute(Cx* ctx, HTMLScriptElement& el) {
     Ref<HTMLScriptElement> keep = Ref<HTMLScriptElement>::retain(ctx, &el);
     // Held across the script: it can adopt el into another document, releasing el's reference to this one.
     Ref<Document> document = Ref<Document>::retain(ctx, &el.nodeDocument());
@@ -361,7 +361,7 @@ void ScriptElements::execute(JSContext* ctx, HTMLScriptElement& el) {
     }
     // 4.
     if (el.result() == HTMLScriptElement::Result::Null) {
-        fireEvent(ctx, el, Atom::fromUTF8(ctx, "error").get());
+        fireEvent(ctx, el, (Atom::fromUTF8(ctx, "error")).id());
         return;
     }
     String source = el.resultSource(ctx);
@@ -385,7 +385,7 @@ void ScriptElements::execute(JSContext* ctx, HTMLScriptElement& el) {
     }
     // 8.
     if (el.fromExternalFile()) {
-        fireEvent(ctx, el, Atom::fromUTF8(ctx, "load").get());
+        fireEvent(ctx, el, (Atom::fromUTF8(ctx, "load")).id());
     }
 }
 

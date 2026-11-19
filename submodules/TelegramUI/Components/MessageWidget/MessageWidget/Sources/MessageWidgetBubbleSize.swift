@@ -119,13 +119,6 @@ public struct MessageWidgetRunState: Equatable {
     }
 }
 
-/// The edge of a widget's bubble that stays put on screen when its height changes (`TelegramWidget.setResizeAnchor`,
-/// sdk-v1 §5.6, widget-sandbox v0.1.3): `top`, the default, grows the bubble downward; `bottom` upward.
-public enum MessageWidgetResizeAnchor: Equatable {
-    case top
-    case bottom
-}
-
 /// The last auto height each message's widget reported, and its resize anchor, so a message that scrolls back in opens
 /// at that height and the list does not jump (integration.md: "cache it per message", "keep the anchor next to the
 /// cached height"). In memory for the process. Main thread only. Past `capacity` entries, the least recently set is

@@ -254,6 +254,15 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private var iconDisposable: Disposable?
         fileprivate var icon: UIImage?
         
+        private var mediaAccessDisposable: Disposable?
+        /// The camera / microphone statuses the mini app last knew: a difference is reported as `media_access_changed`.
+        private var mediaAccessStatuses: WebAppMediaAccessStatuses?
+        /// A `web_app_request_media_access` is waiting for the user: its own event reports the outcome, not
+        /// `media_access_changed`.
+        private var isRequestingMediaAccess = false
+        /// Our camera / microphone alert is on screen, for either a request event or a `getUserMedia` call.
+        private var isMediaAccessAlertPresented = false
+
         private var botVerificationIconDisposable: Disposable?
         /// The bot's third-party verification icon, shown left of its name in the header and the fullscreen controls.
         private var botVerificationIconFileId: Int64?
@@ -477,9 +486,19 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
                 }
             })
+
+            // The app becoming active again covers a change made in the system's settings or prompt.
+            self.mediaAccessDisposable = (combineLatest(
+                webAppPermissionsState(context: context, peerId: controller.botId),
+                context.sharedContext.applicationBindings.applicationIsActive
+            )
+            |> deliverOnMainQueue).start(next: { [weak self] state, _ in
+                self?.updateMediaAccessStatuses(currentWebAppMediaAccessStatuses(state: state), notify: true)
+            })
         }
-        
+
         deinit {
+            self.mediaAccessDisposable?.dispose()
             self.iconDisposable?.dispose()
             self.botVerificationIconDisposable?.dispose()
             self.placeholderDisposable.dispose()
@@ -1855,6 +1874,17 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 if let lastTouchTimestamp = self.webView?.lastTouchTimestamp, currentTimestamp < lastTouchTimestamp + 10.0 {
                     self.webView?.lastTouchTimestamp = nil
                     
+                    self.openLocationSettings()
+                }
+            case "web_app_check_media_access":
+                self.checkMediaAccess()
+            case "web_app_request_media_access":
+                self.requestMediaAccess(camera: json?["camera"] as? Bool ?? false, microphone: json?["microphone"] as? Bool ?? false)
+            case "web_app_open_media_access_settings":
+                // The same screen as location access: the bot's profile holds all of its permissions.
+                if let lastTouchTimestamp = self.webView?.lastTouchTimestamp, currentTimestamp < lastTouchTimestamp + 10.0 {
+                    self.webView?.lastTouchTimestamp = nil
+
                     self.openLocationSettings()
                 }
             case "web_app_send_prepared_message":
@@ -3519,23 +3549,25 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 guard let self, let controller = self.controller, let peer else {
                     return
                 }
-                if let infoController = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    controller.parentController()?.push(infoController)
+                // The node isn't on the main actor.
+                let context = self.context
+                Task { @MainActor [weak controller] in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { infoController in
+                        controller?.parentController()?.push(infoController)
+                    })
                 }
             })
         }
         
-        /// A mini app's camera / microphone access: asked per bot with our own alert (instead of WebKit's per-origin
-        /// prompt) until allowed, remembered in `WebAppPermissionsState` and switchable in the bot's profile. `completion`
-        /// is called once.
+        /// A mini app's camera / microphone access for a `getUserMedia` call: asked per bot with our own alert (instead
+        /// of WebKit's per-origin prompt) while undecided, remembered in `WebAppPermissionsState` and switchable in the
+        /// bot's profile. `completion` is called once.
         fileprivate func requestMediaCaptureAccess(kind: WebAppMediaPermissionKind, completion: @escaping (Bool) -> Void) {
             guard let controller = self.controller else {
                 completion(false)
                 return
             }
-            let context = self.context
-            let botId = controller.botId
-            let _ = (webAppPermissionsState(context: context, peerId: botId)
+            let _ = (webAppPermissionsState(context: self.context, peerId: controller.botId)
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] state in
                 guard let self else {
@@ -3543,8 +3575,19 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     return
                 }
                 
-                // Anything not allowed is asked again, a denial (in the alert or in the bot's profile) included: only
-                // an allowed access skips the alert.
+                // A denial (in the alert or in the bot's profile) is final: it is not asked again, the bot's profile
+                // is where it is switched back on.
+                let isDenied: (WebAppPermissionsState.MediaAccess?) -> Bool = { access in
+                    if let access, access.isRequested, !access.isAllowed {
+                        return true
+                    }
+                    return false
+                }
+                if (kind.includesCamera && isDenied(state?.camera)) || (kind.includesMicrophone && isDenied(state?.microphone)) {
+                    completion(false)
+                    return
+                }
+                
                 let requestCamera = kind.includesCamera && state?.camera?.isAllowed != true
                 let requestMicrophone = kind.includesMicrophone && state?.microphone?.isAllowed != true
                 
@@ -3561,41 +3604,173 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     return
                 }
                 
-                let _ = (context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: botId)
-                )
-                |> deliverOnMainQueue).start(next: { [weak self] accountPeer, botPeer in
-                    guard let self, let controller = self.controller, let accountPeer, let botPeer else {
+                self.presentMediaAccessAlert(kind: pendingKind, completion: { [weak self] result in
+                    guard let self, result == true else {
                         completion(false)
                         return
                     }
-                    let alertController = webAppMediaPermissionAlertController(
-                        context: context,
-                        accountPeer: accountPeer,
-                        botPeer: botPeer,
-                        kind: pendingKind,
-                        completion: { [weak self] result in
-                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
-                                var state = current ?? .empty
-                                if pendingKind.includesCamera {
-                                    state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
-                                }
-                                if pendingKind.includesMicrophone {
-                                    state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
-                                }
-                                return state
-                            }.startStandalone()
-                            
-                            guard let self, result else {
-                                completion(false)
-                                return
+                    self.authorizeSystemMediaAccess(kind: kind, completion: completion)
+                })
+            })
+        }
+        
+        /// Our alert asking to let the bot use the camera and / or the microphone. The answer is remembered before
+        /// `completion` is called (once): a dismissal is a denial, nil means the alert could not be shown (one is
+        /// already on screen) and nothing was decided.
+        private func presentMediaAccessAlert(kind: WebAppMediaPermissionKind, completion: @escaping (Bool?) -> Void) {
+            guard let controller = self.controller, !self.isMediaAccessAlertPresented else {
+                completion(nil)
+                return
+            }
+            self.isMediaAccessAlertPresented = true
+            
+            let context = self.context
+            let botId = controller.botId
+            let _ = (context.engine.data.get(
+                TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
+                TelegramEngine.EngineData.Item.Peer.Peer(id: botId)
+            )
+            |> deliverOnMainQueue).start(next: { [weak self] accountPeer, botPeer in
+                guard let self, let controller = self.controller, let accountPeer, let botPeer else {
+                    self?.isMediaAccessAlertPresented = false
+                    completion(nil)
+                    return
+                }
+                let alertController = webAppMediaPermissionAlertController(
+                    context: context,
+                    accountPeer: accountPeer,
+                    botPeer: botPeer,
+                    kind: kind,
+                    completion: { [weak self] result in
+                        self?.isMediaAccessAlertPresented = false
+                        
+                        let _ = (updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
+                            var state = current ?? .empty
+                            if kind.includesCamera {
+                                state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
                             }
-                            self.presentMediaAccessGrantedToast(kind: pendingKind, botPeer: botPeer)
-                            self.authorizeSystemMediaAccess(kind: kind, completion: completion)
+                            if kind.includesMicrophone {
+                                state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
+                            }
+                            return state
                         }
-                    )
-                    controller.present(alertController, in: .window(.root))
+                        |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
+                            if result {
+                                self?.presentMediaAccessGrantedToast(kind: kind, botPeer: botPeer)
+                            }
+                            completion(result)
+                        })
+                    }
+                )
+                controller.present(alertController, in: .window(.root))
+            })
+        }
+        
+        private func updateMediaAccessStatuses(_ statuses: WebAppMediaAccessStatuses, notify: Bool) {
+            let previous = self.mediaAccessStatuses
+            self.mediaAccessStatuses = statuses
+            guard let previous, previous != statuses else {
+                return
+            }
+            // Access taken away while the mini app captures: the capture stops at once.
+            if #available(iOS 15.0, *) {
+                if previous.camera == .granted && statuses.camera != .granted {
+                    self.webView?.setCameraCaptureState(.none, completionHandler: nil)
+                }
+                if previous.microphone == .granted && statuses.microphone != .granted {
+                    self.webView?.setMicrophoneCaptureState(.none, completionHandler: nil)
+                }
+            }
+            if notify && !self.isRequestingMediaAccess {
+                self.webView?.sendEvent(name: "media_access_changed", data: JSON(dictionary: statuses.eventData)?.string)
+            }
+        }
+        
+        fileprivate func checkMediaAccess() {
+            guard let controller = self.controller else {
+                return
+            }
+            let _ = (webAppPermissionsState(context: self.context, peerId: controller.botId)
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self] state in
+                guard let self else {
+                    return
+                }
+                var data = currentWebAppMediaAccessStatuses(state: state).eventData
+                data["supported"] = true
+                self.webView?.sendEvent(name: "media_access_checked", data: JSON(dictionary: data)?.string)
+            })
+        }
+        
+        /// `web_app_request_media_access`: answered with exactly one `media_access_requested`. Only requested devices
+        /// that were never decided are asked about; with none of those, or with an alert already on screen, the
+        /// current statuses are the answer.
+        fileprivate func requestMediaAccess(camera: Bool, microphone: Bool) {
+            guard let controller = self.controller else {
+                return
+            }
+            let context = self.context
+            let botId = controller.botId
+            
+            let sendCurrentStatuses: (Bool) -> Void = { [weak self] endRequest in
+                let _ = (webAppPermissionsState(context: context, peerId: botId)
+                |> take(1)
+                |> deliverOnMainQueue).start(next: { state in
+                    guard let self else {
+                        return
+                    }
+                    let statuses = currentWebAppMediaAccessStatuses(state: state)
+                    if endRequest {
+                        self.isRequestingMediaAccess = false
+                    }
+                    if !self.isRequestingMediaAccess {
+                        // The answer carries these statuses, so they are not reported as a change as well.
+                        self.updateMediaAccessStatuses(statuses, notify: false)
+                    }
+                    self.webView?.sendEvent(name: "media_access_requested", data: JSON(dictionary: statuses.eventData)?.string)
+                })
+            }
+            
+            let _ = (webAppPermissionsState(context: context, peerId: botId)
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self] state in
+                guard let self else {
+                    return
+                }
+                let statuses = currentWebAppMediaAccessStatuses(state: state)
+                let requestCamera = camera && statuses.camera == .notRequested
+                let requestMicrophone = microphone && statuses.microphone == .notRequested
+                
+                let pendingKind: WebAppMediaPermissionKind
+                switch (requestCamera, requestMicrophone) {
+                case (true, true):
+                    pendingKind = .cameraAndMicrophone
+                case (true, false):
+                    pendingKind = .camera
+                case (false, true):
+                    pendingKind = .microphone
+                case (false, false):
+                    sendCurrentStatuses(false)
+                    return
+                }
+                
+                guard !self.isRequestingMediaAccess && !self.isMediaAccessAlertPresented else {
+                    sendCurrentStatuses(false)
+                    return
+                }
+                self.isRequestingMediaAccess = true
+                let finish: () -> Void = {
+                    sendCurrentStatuses(true)
+                }
+                self.presentMediaAccessAlert(kind: pendingKind, completion: { [weak self] result in
+                    guard let self, result == true else {
+                        finish()
+                        return
+                    }
+                    // The system's own prompt comes before the answer, so that the answer carries the final statuses.
+                    self.authorizeSystemMediaAccess(kind: pendingKind, completion: { _ in
+                        finish()
+                    })
                 })
             })
         }

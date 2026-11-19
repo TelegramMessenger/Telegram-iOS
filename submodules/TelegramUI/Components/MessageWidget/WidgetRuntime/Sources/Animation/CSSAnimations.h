@@ -4,6 +4,11 @@
 // play state over from style.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
+#include "Sources/Support/PlatformObject.h"
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -21,23 +26,23 @@ class RenderTree;
 
 class CSSAnimation final : public Animation {
 public:
-    CSSAnimation(JSContext* ctx, uint64_t sequence) : Animation(ctx, sequence) {}
+    CSSAnimation(Cx* ctx, uint64_t sequence) : Animation(ctx, sequence) {}
     /// A new CSS animation of `rule` on `owner`, playing or paused as `spec` says.
-    static Ref<CSSAnimation> make(JSContext* ctx, Element& owner, const animation::CSSAnimationSpec& spec,
+    static Ref<CSSAnimation> make(Cx* ctx, Element& owner, const animation::CSSAnimationSpec& spec,
                                   std::shared_ptr<const animation::CSSKeyframesRule> rule);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
-    String animationName(JSContext* ctx) const { return String::fromUTF8(ctx, m_spec.name); }
-    void play(JSContext* ctx) override;
-    void pause(JSContext* ctx) override;
-    void cancel(JSContext* ctx) override;
-    void afterUpdate(JSContext* ctx) override;
+    String animationName(Cx* ctx) const { return String::fromUTF8(ctx, m_spec.name); }
+    void play(Cx* ctx) override;
+    void pause(Cx* ctx) override;
+    void cancel(Cx* ctx) override;
+    void afterUpdate(Cx* ctx) override;
     int compositeClass() const override { return 1; }
 
     /// The style gave `spec` and `rule` again: an equal pair changes nothing; else the effect's keyframes and timing
     /// follow, and the play state too unless script took it over.
-    void applyStyle(JSContext* ctx, const animation::CSSAnimationSpec& spec, std::shared_ptr<const animation::CSSKeyframesRule> rule);
+    void applyStyle(Cx* ctx, const animation::CSSAnimationSpec& spec, std::shared_ptr<const animation::CSSKeyframesRule> rule);
     const animation::CSSAnimationSpec& spec() const { return m_spec; }
     Element* owner() const;
 
@@ -55,18 +60,18 @@ private:
 
 class CSSTransition final : public Animation {
 public:
-    CSSTransition(JSContext* ctx, uint64_t sequence) : Animation(ctx, sequence) {}
+    CSSTransition(Cx* ctx, uint64_t sequence) : Animation(ctx, sequence) {}
     /// A new transition of `property` on `owner` from `from` to `to`, playing: two keyframes, the spec's easing on the
     /// effect, its duration and delay, `fill: backwards` (CSS Transitions 2 §3.1).
-    static Ref<CSSTransition> make(JSContext* ctx, Element& owner, std::string_view property, std::string_view from,
+    static Ref<CSSTransition> make(Cx* ctx, Element& owner, std::string_view property, std::string_view from,
                                    std::string_view to, const animation::CSSTransitionSpec& spec);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
-    String transitionProperty(JSContext* ctx) const { return String::fromUTF8(ctx, m_property ? std::string_view(*m_property) : ""); }
+    String transitionProperty(Cx* ctx) const { return String::fromUTF8(ctx, m_property ? std::string_view(*m_property) : ""); }
     int compositeClass() const override { return 0; }
-    void cancel(JSContext* ctx) override;
-    void afterUpdate(JSContext* ctx) override;
+    void cancel(Cx* ctx) override;
+    void afterUpdate(Cx* ctx) override;
     Element* owner() const;
     /// The value it ends at.
     std::string_view to() const { return m_to ? std::string_view(*m_to) : std::string_view(); }
@@ -88,7 +93,7 @@ public:
     CSSAnimationState() = default;
     /// The step: the rules again after a build; every element `change` names (or every rendered one) follows its
     /// declarations; an element no longer in the document loses its animations.
-    void stylesResolved(JSContext* ctx, RenderTree& render, const StyleChange& change);
+    void stylesResolved(Cx* ctx, RenderTree& render, const StyleChange& change);
 
 private:
     struct ElementAnimations {
@@ -103,12 +108,12 @@ private:
     };
     /// `element`'s animations and transitions follow its declarations now; `before` is its before-change style when
     /// nothing tracked it.
-    void update(JSContext* ctx, RenderTree& render, Element& element, const DeclaredValues* before);
+    void update(Cx* ctx, RenderTree& render, Element& element, const DeclaredValues* before);
     /// The transitions part of update().
-    void updateTransitions(JSContext* ctx, Element& element, ElementAnimations& entry, const DeclaredLookup& declared,
+    void updateTransitions(Cx* ctx, Element& element, ElementAnimations& entry, const DeclaredLookup& declared,
                            const DeclaredValues* before, bool declaresTransitions);
     /// Cancels every animation of an entry.
-    static void cancelAll(JSContext* ctx, ElementAnimations& entry);
+    static void cancelAll(Cx* ctx, ElementAnimations& entry);
 
     CSSKeyframesRules m_rules;
     /// The sheets m_rules was read from, as a hash of their text (FNV-1a).

@@ -44,8 +44,8 @@ extension UpdateInterpreter {
                         updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), threadId: threadId), id: typingDraftData.randomId, timestamp: date, peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), canStop: typingDraftData.canStop, keepOnStop: typingDraftData.keepOnStop, content: .plain(text: textWithEntitiesData.text, entities: messageTextEntitiesFromApiEntities(textWithEntitiesData.entities)))
                     }
                 case let .rich(richMessage):
-                    let parsedRichMessage = RichTextMessageAttribute(apiRichMessage: richMessage)
-                    updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), threadId: threadId), id: typingDraftData.randomId, timestamp: date, peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), canStop: typingDraftData.canStop, keepOnStop: typingDraftData.keepOnStop, content: .rich(parsedRichMessage))
+                    let (parsedRichMessage, groups) = RichTextMessageAttribute.parseStreamingDraft(richMessage)
+                    updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), threadId: threadId), id: typingDraftData.randomId, timestamp: date, peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), canStop: typingDraftData.canStop, keepOnStop: typingDraftData.keepOnStop, content: .rich(parsedRichMessage, groups))
                 }
             } else {
                 let activity = PeerInputActivity(apiType: type, peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)), timestamp: date)
@@ -90,8 +90,8 @@ extension UpdateInterpreter {
                     updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: channelPeerId, threadId: threadId), id: randomId, timestamp: date, peerId: userId.peerId, canStop: canStop, keepOnStop: keepOnStop, content: .plain(text: text, entities: messageTextEntitiesFromApiEntities(entities)))
                 }
             } else if case let .sendMessageRichMessageDraftAction(sendMessageRichMessageDraftActionData) = type {
-                let parsedRichMessage = RichTextMessageAttribute(apiRichMessage: sendMessageRichMessageDraftActionData.richMessage)
-                updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: channelPeerId, threadId: threadId), id: sendMessageRichMessageDraftActionData.randomId, timestamp: date, peerId: userId.peerId, canStop: (sendMessageRichMessageDraftActionData.flags & (1 << 0)) != 0, keepOnStop: (sendMessageRichMessageDraftActionData.flags & (1 << 1)) != 0, content: .rich(parsedRichMessage))
+                let (parsedRichMessage, groups) = RichTextMessageAttribute.parseStreamingDraft(sendMessageRichMessageDraftActionData.richMessage)
+                updatedState.addPeerLiveTypingDraftUpdate(peerAndThreadId: PeerAndThreadId(peerId: channelPeerId, threadId: threadId), id: sendMessageRichMessageDraftActionData.randomId, timestamp: date, peerId: userId.peerId, canStop: (sendMessageRichMessageDraftActionData.flags & (1 << 0)) != 0, keepOnStop: (sendMessageRichMessageDraftActionData.flags & (1 << 1)) != 0, content: .rich(parsedRichMessage, groups))
             } else {
                 let activity = PeerInputActivity(apiType: type, peerId: nil, timestamp: date)
                 var category: PeerActivitySpace.Category = .global

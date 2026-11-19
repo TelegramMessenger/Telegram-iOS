@@ -203,6 +203,10 @@ namespace litehtml
         thread_local int64_t     g_selector_limit    = kSelectorStepBudget;
 
         thread_local uint64_t    g_apply_pass        = 0;
+        // Telegram (VENDOR.md edit 120): the sheet whose matching pass is under way (0 master, 1 author, 2 user), set
+        // by a live style_charge_scope (a build's pass, a match in place, a memo's replay, a media refresh's per rule);
+        // -1 outside one (a candidate test of differing_matches, a query).
+        thread_local int         g_sheet_pass        = -1;
     } // namespace
 
     // Telegram (VENDOR.md edit 78).
@@ -308,6 +312,7 @@ namespace litehtml
             document* doc;
             bool      previous;
             int       previous_sheet;
+            int       previous_pass = g_sheet_pass; // edit 120
 #if 0
             style_charge_scope(document* d, bool on) : doc(d), previous(d->style_charging())
             {
@@ -322,12 +327,14 @@ namespace litehtml
             {
                 doc->set_style_charging(sheet != 0);
                 doc->set_style_sheet(sheet);
+                g_sheet_pass = sheet; // edit 120
             }
 #endif
             ~style_charge_scope()
             {
                 doc->set_style_charging(previous);
                 doc->set_style_sheet(previous_sheet);
+                g_sheet_pass = previous_pass; // edit 120
             }
         };
     } // namespace
@@ -594,6 +601,30 @@ namespace litehtml
             rules.emplace_back(used->m_selector.get(), used->m_used);
         std::sort(rules.begin(), rules.end());
         return rules;
+    }
+
+    // Telegram (VENDOR.md edit 99).
+    namespace
+    {
+        void var_names(const litehtml::css_token_vector& tokens, std::vector<std::string>& out)
+        {
+            for(const auto& token : tokens)
+            {
+                if(token.type == litehtml::CV_FUNCTION && litehtml::lowcase(token.name()) == "var" && !token.value.empty())
+                    out.push_back(token.value[0].name());
+                var_names(token.value, out);
+            }
+        }
+    } // namespace
+
+    void litehtml::html_tag::matched_var_uses(std::vector<std::pair<std::string, std::vector<std::string>>>& out) const
+    {
+        m_style.for_each_var_property([&out](string_id name, const css_token_vector& tokens) {
+            const std::string& text = _s(name);
+            std::vector<std::string> names;
+            var_names(tokens, names);
+            out.emplace_back(text.compare(0, 8, "-lh-raw-") == 0 ? text.substr(8) : text, std::move(names));
+        });
     }
 
     // Telegram (VENDOR.md edit 78).
@@ -983,7 +1014,8 @@ namespace litehtml
             m_style_base     = m_style;
             m_has_style_base = true;
         }
-        m_style.add(animated, "", get_document()->container());
+        // Telegram (VENDOR.md edit 129): a sample is a new text every frame, so it stays out of the declaration cache.
+        m_style.add(animated, "", get_document()->container(), false);
     }
 
     void html_tag::compute_background_style()
@@ -1682,9 +1714,11 @@ namespace litehtml
         return false;
     }
 
-    static shadow_paint shadow_paint_for(const box_shadow& shadow)
+    // Telegram (VENDOR.md edit 119): `generated`, the drawing element is a `::before` or an `::after`.
+    static shadow_paint shadow_paint_for(const box_shadow& shadow, bool generated)
     {
         shadow_paint paint;
+        paint.generated = generated;
         paint.x      = pixel_t(shadow.x.val());
         paint.y      = pixel_t(shadow.y.val());
         paint.blur   = pixel_t(std::max(0.f, shadow.blur.val()));
@@ -1699,6 +1733,7 @@ namespace litehtml
     {
         const auto& skipped_images = get_document()->skip_background_images;
         const bool  skip_images    = !skipped_images.empty() && skipped_images.count(this);
+        const bool  generated      = m_tag == __tag_before_ || m_tag == __tag_after_;
         const css_border& outline_style = m_css.get_outline();
         if(!get_background() && !m_css.get_borders().is_visible() && m_css.get_box_shadows().empty() &&
            !(outline_style.width.val() > 0 && outline_style.style != border_style_none))
@@ -1772,7 +1807,7 @@ namespace litehtml
                 {
                     if(!it->inset)
                     {
-                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it));
+                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it, generated));
                     }
                 }
                 if(bg)
@@ -1804,7 +1839,7 @@ namespace litehtml
                 {
                     if(it->inset)
                     {
-                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it));
+                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it, generated));
                     }
                 }
                 if(bdr.is_visible())
@@ -1861,7 +1896,7 @@ namespace litehtml
                     if(!it->inset && !bare)
                     {
                         doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius,
-                                                                     shadow_paint_for(*it));
+                                                                     shadow_paint_for(*it, generated));
                     }
                 }
 
@@ -1906,7 +1941,7 @@ namespace litehtml
                     {
                         if(it->inset)
                         {
-                            doc_ptr()->container()->draw_box_shadow(hdc, padding_box, inner, shadow_paint_for(*it));
+                            doc_ptr()->container()->draw_box_shadow(hdc, padding_box, inner, shadow_paint_for(*it, generated));
                         }
                     }
                 }
@@ -2106,6 +2141,27 @@ namespace litehtml
 
     std::string litehtml::html_tag::get_list_marker_text(int index)
     {
+        // Telegram (VENDOR.md edit 201): a counter style's range (css-counter-styles): roman numerals cover 1 to 3999,
+        // the alphabetic styles 1 and up; outside it the marker is decimal. Roman numerals repeated "m" per thousand, so
+        // start=2000000000 was a marker of two million letters, measured and drawn on every layout.
+        switch(m_css.get_list_style_type())
+        {
+        case litehtml::list_style_type_lower_roman:
+        case litehtml::list_style_type_upper_roman:
+            if(index < 1 || index > 3999)
+                return std::to_string(index);
+            break;
+        case litehtml::list_style_type_lower_latin:
+        case litehtml::list_style_type_lower_alpha:
+        case litehtml::list_style_type_lower_greek:
+        case litehtml::list_style_type_upper_alpha:
+        case litehtml::list_style_type_upper_latin:
+            if(index < 1)
+                return std::to_string(index);
+            break;
+        default:
+            break;
+        }
         switch(m_css.get_list_style_type())
         {
         case litehtml::list_style_type_decimal:
@@ -2149,78 +2205,68 @@ namespace litehtml
         }
     }
 
+    namespace
+    {
+        // Telegram (VENDOR.md edit 120): whether `child` counts for a positional pseudo-class in the sheet's pass under
+        // way (g_sheet_pass, which every pass over a sheet sets: a build's, a match in place, a match memo's replay). A
+        // ::before or an ::after counts from the pass of the sheet that made it on: a build passes over the whole tree
+        // sheet by sheet, so an author ::before did not exist yet when the master pass matched its owner's children
+        // (the UA layer's body>:first-child). Outside a sheet's pass every child counts.
+        bool counts_in_pass(const element& child)
+        {
+            if(g_sheet_pass < 0 || (child.tag() != __tag_before_ && child.tag() != __tag_after_))
+                return true;
+            const auto* generated = dynamic_cast<const el_before_after_base*>(&child);
+            return !generated || generated->made_in_sheet() <= g_sheet_pass;
+        }
+    } // namespace
+
     bool html_tag::is_nth_child(const element::ptr& el, int num, int off, bool of_type,
                                 const css_selector::vector& selector_list) const
     {
-        int idx = 1;
-        for(const auto& child : m_children)
-        {
-            if(child->css().get_display() != display_inline_text)
+        // Telegram (VENDOR.md edit 122): the children as matching reads them (visit_children_for_matching).
+        int  idx    = 1;
+        bool result = false;
+        visit_children_for_matching(false, [&](const element::ptr& child) {
+            if(child->css().get_display() == display_inline_text || !counts_in_pass(*child))
+                return true;
+            if((!of_type && selector_list.empty()) || (of_type && child->tag() == el->tag()) ||
+               child->select(selector_list))
             {
-                if((!of_type && selector_list.empty()) || (of_type && child->tag() == el->tag()) ||
-                   child->select(selector_list))
-                {
-                    if(el == child)
-                    {
-                        if(num != 0)
-                        {
-                            if((idx - off) * num >= 0 && (idx - off) % num == 0)
-                            {
-                                return true;
-                            }
-
-                        } else if(idx == off)
-                        {
-                            return true;
-                        }
-                        return false;
-                    }
-                    idx++;
-                }
                 if(el == child)
                 {
-                    break;
+                    result = num != 0 ? (idx - off) * num >= 0 && (idx - off) % num == 0 : idx == off;
+                    return false;
                 }
+                idx++;
             }
-        }
-        return false;
+            return el != child;
+        });
+        return result;
     }
 
     bool html_tag::is_nth_last_child(const element::ptr& el, int num, int off, bool of_type,
                                      const css_selector::vector& selector_list) const
     {
-        int idx = 1;
-        for(auto child = m_children.rbegin(); child != m_children.rend(); child++)
-        {
-            if((*child)->css().get_display() != display_inline_text)
+        // Telegram (VENDOR.md edit 122): the children as matching reads them, from the last.
+        int  idx    = 1;
+        bool result = false;
+        visit_children_for_matching(true, [&](const element::ptr& child) {
+            if(child->css().get_display() == display_inline_text || !counts_in_pass(*child))
+                return true;
+            if((!of_type && selector_list.empty()) || (of_type && child->tag() == el->tag()) ||
+               child->select(selector_list))
             {
-                if((!of_type && selector_list.empty()) || (of_type && (*child)->tag() == el->tag()) ||
-                   (*child)->select(selector_list))
+                if(el == child)
                 {
-                    if(el == (*child))
-                    {
-                        if(num != 0)
-                        {
-                            if((idx - off) * num >= 0 && (idx - off) % num == 0)
-                            {
-                                return true;
-                            }
-
-                        } else if(idx == off)
-                        {
-                            return true;
-                        }
-                        return false;
-                    }
-                    idx++;
+                    result = num != 0 ? (idx - off) * num >= 0 && (idx - off) % num == 0 : idx == off;
+                    return false;
                 }
-                if(el == (*child))
-                {
-                    break;
-                }
+                idx++;
             }
-        }
-        return false;
+            return el != child;
+        });
+        return result;
     }
 
     litehtml::element::ptr litehtml::html_tag::find_adjacent_sibling(const element::ptr& el,
@@ -2229,7 +2275,9 @@ namespace litehtml
                                                                      bool*               is_pseudo /*= 0*/)
     {
         static const bool indexed = getenv("LH_NO_SIBLING_INDEX") == nullptr;
-        if(indexed && g_apply_depth > 0 && m_children.size() > 16)
+        // Telegram (VENDOR.md edit 122): the index lists m_children alone, so not while children are set aside (an
+        // in-place match holds at most its generated elements in m_children, under the 16 anyway).
+        if(indexed && g_apply_depth > 0 && m_children.size() > 16 && !m_children_for_matching)
         {
             auto& entry = g_sibling_indexes[this];
             if(entry.pass != g_apply_pass || entry.count != m_children.size())
@@ -2258,97 +2306,76 @@ namespace litehtml
                 *is_pseudo = (res & select_match_pseudo_class) != 0;
             return prev;
         }
+        // Telegram (VENDOR.md edit 122): the children as matching reads them.
         element::ptr ret;
-        for(auto& e : m_children)
-        {
-            if(e->css().get_display() != display_inline_text)
+        element::ptr found;
+        visit_children_for_matching(false, [&](const element::ptr& e) {
+            if(e->css().get_display() == display_inline_text)
+                return true;
+            if(e != el)
             {
-                if(e == el)
-                {
-                    if(ret)
-                    {
-                        int res = ret->select(selector, apply_pseudo);
-                        if(res != select_no_match)
-                        {
-                            if(is_pseudo)
-                            {
-                                if(res & select_match_pseudo_class)
-                                {
-                                    *is_pseudo = true;
-                                } else
-                                {
-                                    *is_pseudo = false;
-                                }
-                            }
-                            return ret;
-                        }
-                    }
-                    return nullptr;
-                }
                 ret = e;
+                return true;
             }
-        }
-        return nullptr;
+            if(ret)
+            {
+                int res = ret->select(selector, apply_pseudo);
+                if(res != select_no_match)
+                {
+                    if(is_pseudo)
+                        *is_pseudo = (res & select_match_pseudo_class) != 0;
+                    found = ret;
+                }
+            }
+            return false;
+        });
+        return found;
     }
 
     litehtml::element::ptr litehtml::html_tag::find_sibling(const element::ptr& el, const css_selector& selector,
                                                             bool apply_pseudo /*= true*/, bool* is_pseudo /*= 0*/)
     {
-        element::ptr ret = nullptr;
-        for(auto& e : m_children)
-        {
-            if(e->css().get_display() != display_inline_text)
+        // Telegram (VENDOR.md edit 122): the children as matching reads them.
+        element::ptr ret    = nullptr;
+        element::ptr answer = nullptr;
+        visit_children_for_matching(false, [&](const element::ptr& e) {
+            if(e->css().get_display() == display_inline_text)
+                return true;
+            if(e == el)
             {
-                if(e == el)
+                answer = ret;
+                return false;
+            }
+            if(!ret)
+            {
+                int res = e->select(selector, apply_pseudo);
+                if(res == select_no_match && selector.m_left &&
+                   (selector.m_combinator == combinator_descendant || selector.m_combinator == combinator_child) &&
+                   prune_enabled() && e->select(selector.m_right, apply_pseudo) != select_no_match)
+                    return false; // answer stays null
+                if(res != select_no_match)
                 {
-                    return ret;
-                }
-                if(!ret)
-                {
-                    int res = e->select(selector, apply_pseudo);
-                    if(res == select_no_match && selector.m_left &&
-                       (selector.m_combinator == combinator_descendant || selector.m_combinator == combinator_child) &&
-                       prune_enabled() && e->select(selector.m_right, apply_pseudo) != select_no_match)
-                    {
-                        return nullptr;
-                    }
-                    if(res != select_no_match)
-                    {
-                        if(is_pseudo)
-                        {
-                            if(res & select_match_pseudo_class)
-                            {
-                                *is_pseudo = true;
-                            } else
-                            {
-                                *is_pseudo = false;
-                            }
-                        }
-                        ret = e;
-                    }
+                    if(is_pseudo)
+                        *is_pseudo = (res & select_match_pseudo_class) != 0;
+                    ret = e;
                 }
             }
-        }
-        return nullptr;
+            return true;
+        });
+        return answer;
     }
 
     bool litehtml::html_tag::is_only_child(const element::ptr& el, bool of_type) const
     {
+        // Telegram (VENDOR.md edit 122): the children as matching reads them.
         int child_count = 0;
-        for(const auto& child : m_children)
-        {
-            if(child->css().get_display() != display_inline_text)
-            {
-                if(!of_type || (of_type && el->tag() == child->tag()))
-                {
-                    child_count++;
-                }
-                if(child_count > 1)
-                {
-                    break;
-                }
-            }
-        }
+        visit_children_for_matching(false, [&](const element::ptr& child) {
+            if(child->css().get_display() == display_inline_text || !counts_in_pass(*child))
+                return true;
+            if(!of_type || el->tag() == child->tag())
+                child_count++;
+            return child_count <= 1;
+        });
         return child_count <= 1;
     }
 
@@ -2363,7 +2390,11 @@ namespace litehtml
         }
         if(create)
         {
-            return add_pseudo_before(style);
+            // Telegram (VENDOR.md edit 120): the sheet whose pass makes it.
+            element::ptr made = add_pseudo_before(style);
+            if(auto* generated = dynamic_cast<el_before_after_base*>(made.get()))
+                generated->set_made_in_sheet(g_sheet_pass > 0 ? g_sheet_pass : 0);
+            return made;
         }
         return nullptr;
     }
@@ -2379,7 +2410,11 @@ namespace litehtml
         }
         if(create)
         {
-            return add_pseudo_after(style);
+            // Telegram (VENDOR.md edit 120): the sheet whose pass makes it.
+            element::ptr made = add_pseudo_after(style);
+            if(auto* generated = dynamic_cast<el_before_after_base*>(made.get()))
+                generated->set_made_in_sheet(g_sheet_pass > 0 ? g_sheet_pass : 0);
+            return made;
         }
         return nullptr;
     }

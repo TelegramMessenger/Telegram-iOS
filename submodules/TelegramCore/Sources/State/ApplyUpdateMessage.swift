@@ -43,8 +43,8 @@ func applyMediaResourceChanges(from: Media, to: Media, postbox: Postbox, force: 
                 copyOrMoveResourceData(from: fromVideoThumbnail.resource, to: toVideoThumbnail.resource, mediaBox: postbox.mediaBox)
             }
         }
-        let videoFirstFrameFromPath = postbox.mediaBox.cachedRepresentationCompletePath(fromFile.resource.id, keepDuration: .general, representationId: "first-frame")
-        let videoFirstFrameToPath = postbox.mediaBox.cachedRepresentationCompletePath(toFile.resource.id, keepDuration: .general, representationId: "first-frame")
+        let videoFirstFrameFromPath = postbox.mediaBox.cachedRepresentationStoragePath(fromFile.resource.id, keepDuration: .general, representationId: "first-frame")
+        let videoFirstFrameToPath = postbox.mediaBox.cachedRepresentationStoragePath(toFile.resource.id, keepDuration: .general, representationId: "first-frame")
         if FileManager.default.fileExists(atPath: videoFirstFrameFromPath) {
             let _ = try? FileManager.default.copyItem(atPath: videoFirstFrameFromPath, toPath: videoFirstFrameToPath)
         }

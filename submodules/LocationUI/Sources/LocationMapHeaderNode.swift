@@ -154,6 +154,16 @@ public final class LocationMapHeaderNode: ASDisplayNode {
         self.placesButtonNode.setTitle(presentationData.strings.Map_PlacesInThisArea, with: Font.medium(17.0), with: self.glass ? presentationData.theme.rootController.navigationBar.primaryTextColor : buttonColor, for: .normal)
 
         self.weatherButton = HighlightTrackingButton()
+        
+        self.infoButtonNode.accessibilityLabel = presentationData.strings.VoiceOver_Map_MapType
+        self.infoButtonNode.accessibilityTraits = [.button]
+        self.locationButtonNode.accessibilityLabel = presentationData.strings.VoiceOver_Map_ShowMyLocation
+        self.locationButtonNode.accessibilityTraits = [.button]
+        self.notificationButtonNode.accessibilityLabel = presentationData.strings.Location_ProximityNotification_Title
+        self.notificationButtonNode.accessibilityTraits = [.button]
+        self.placesButtonNode.accessibilityLabel = presentationData.strings.Map_PlacesInThisArea
+        self.placesButtonNode.accessibilityTraits = [.button]
+        self.weatherButton.accessibilityTraits = [.button]
 
         if glass {
             self.optionsBackgroundView = GlassContextExtractableContainer()
@@ -231,6 +241,8 @@ public final class LocationMapHeaderNode: ASDisplayNode {
         self.trackingMode = trackingMode
         self.infoButtonNode.isSelected = displayingMapModeOptions
         self.notificationButtonNode.isSelected = proximityNotification ?? false
+        self.infoButtonNode.accessibilityValue = locationMapModeAccessibilityName(mapMode, strings: self.presentationData.strings)
+        self.notificationButtonNode.accessibilityValue = (proximityNotification ?? false) ? self.presentationData.strings.VoiceOver_Common_On : self.presentationData.strings.VoiceOver_Common_Off
         
         let buttonColor = self.glass ? presentationData.theme.rootController.navigationBar.primaryTextColor.withAlphaComponent(0.62) : presentationData.theme.rootController.navigationBar.buttonColor
         
@@ -248,6 +260,12 @@ public final class LocationMapHeaderNode: ASDisplayNode {
     
     public func updatePresentationData(_ presentationData: PresentationData) {
         self.presentationData = presentationData
+        
+        self.infoButtonNode.accessibilityLabel = presentationData.strings.VoiceOver_Map_MapType
+        self.infoButtonNode.accessibilityValue = locationMapModeAccessibilityName(self.mapNode.mapMode, strings: presentationData.strings)
+        self.locationButtonNode.accessibilityLabel = presentationData.strings.VoiceOver_Map_ShowMyLocation
+        self.notificationButtonNode.accessibilityLabel = presentationData.strings.Location_ProximityNotification_Title
+        self.placesButtonNode.accessibilityLabel = presentationData.strings.Map_PlacesInThisArea
         
         let buttonColor = self.glass ? presentationData.theme.rootController.navigationBar.primaryTextColor.withAlphaComponent(0.62) : presentationData.theme.rootController.navigationBar.buttonColor
         
@@ -354,6 +372,7 @@ public final class LocationMapHeaderNode: ASDisplayNode {
         transition.updateFrame(node: self.placesButtonNode, frame: CGRect(origin: CGPoint(), size: placesButtonFrame.size))
         transition.updateAlpha(node: self.placesBackgroundNode, alpha: self.displayingPlacesButton ? 1.0 : 0.0)
         transition.updateAlpha(node: self.placesButtonNode, alpha: self.displayingPlacesButton ? 1.0 : 0.0)
+        self.placesButtonNode.accessibilityElementsHidden = !self.displayingPlacesButton
         
         if let weatherBackgroundView = self.weatherBackgroundView {
             let panelHeight: CGFloat = 36.0
@@ -473,6 +492,12 @@ public final class LocationMapHeaderNode: ASDisplayNode {
                 weatherBackgroundView.contentView.addSubview(self.weatherButton)
             }
             self.weatherButton.frame = CGRect(origin: .zero, size: panelFrame.size)
+            // The button covers the panel and reads what it shows; the labels and the icon under it are not separate.
+            self.weatherButton.accessibilityLabel = self.weatherTemperature
+            self.weatherEmojiLabel.view?.accessibilityElementsHidden = true
+            self.weatherTemperatureLabel.view?.accessibilityElementsHidden = true
+            self.weatherIcon.view?.accessibilityElementsHidden = true
+            weatherBackgroundView.accessibilityElementsHidden = weatherAlpha.isZero
         }
 
         if let options = self.options {
@@ -600,6 +625,17 @@ public final class LocationMapHeaderNode: ASDisplayNode {
 }
 
 
+private func locationMapModeAccessibilityName(_ mapMode: LocationMapMode, strings: PresentationStrings) -> String {
+    switch mapMode {
+    case .map:
+        return strings.Map_Map
+    case .satellite:
+        return strings.Map_Satellite
+    case .hybrid:
+        return strings.Map_Hybrid
+    }
+}
+
 final class LocationOptionsComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
@@ -713,11 +749,23 @@ final class LocationOptionsComponent: Component {
             
             super.init(frame: frame)
             
+            // A UIButton is one VoiceOver element by default, which would hide the option buttons inside it.
+            self.isAccessibilityElement = false
+            
             self.addSubview(self.containerView)
             self.containerView.contentView.addSubview(self.backgroundView)
             self.backgroundView.contentView.addSubview(self.clippingView)
             self.clippingView.addSubview(self.collapsedContainerView)
             self.clippingView.addSubview(self.expandedContainerView)
+        }
+        
+        // Not being an element is not enough: VoiceOver does not look into a UIButton's subviews, so the option
+        // buttons are reached through the glass container that holds them.
+        override var accessibilityElements: [Any]? {
+            get {
+                return [self.containerView]
+            } set(value) {
+            }
         }
         
         public required init?(coder: NSCoder) {
@@ -740,7 +788,8 @@ final class LocationOptionsComponent: Component {
                             }
                             component.updateMapMode(.map)
                         },
-                        animateScale: false
+                        animateScale: false,
+                        accessibility: ComponentAccessibility(label: component.strings.Map_Map, traits: component.mapMode == .map ? .selected : [])
                     )
                 ),
                 environment: {},
@@ -760,7 +809,8 @@ final class LocationOptionsComponent: Component {
                             }
                             component.updateMapMode(.satellite)
                         },
-                        animateScale: false
+                        animateScale: false,
+                        accessibility: ComponentAccessibility(label: component.strings.Map_Satellite, traits: component.mapMode == .satellite ? .selected : [])
                     )
                 ),
                 environment: {},
@@ -780,7 +830,8 @@ final class LocationOptionsComponent: Component {
                             }
                             component.updateMapMode(.hybrid)
                         },
-                        animateScale: false
+                        animateScale: false,
+                        accessibility: ComponentAccessibility(label: component.strings.Map_Hybrid, traits: component.mapMode == .hybrid ? .selected : [])
                     )
                 ),
                 environment: {},
@@ -871,7 +922,8 @@ final class LocationOptionsComponent: Component {
                             component.requestedMapModes()
                         },
                         animateAlpha: true,
-                        animateScale: false
+                        animateScale: false,
+                        accessibility: ComponentAccessibility(label: component.strings.VoiceOver_Map_MapType, value: locationMapModeAccessibilityName(component.mapMode, strings: component.strings))
                     )
                 ),
                 environment: {},
@@ -909,7 +961,8 @@ final class LocationOptionsComponent: Component {
                             component.goToUserLocation()
                         },
                         animateAlpha: true,
-                        animateScale: false
+                        animateScale: false,
+                        accessibility: ComponentAccessibility(label: component.strings.VoiceOver_Map_ShowMyLocation)
                     )
                 ),
                 environment: {},
@@ -940,7 +993,8 @@ final class LocationOptionsComponent: Component {
                                 component.setupProximityNotification(proximityNotification)
                             },
                             animateAlpha: true,
-                            animateScale: false
+                            animateScale: false,
+                            accessibility: ComponentAccessibility(label: component.strings.Location_ProximityNotification_Title, value: proximityNotification ? component.strings.VoiceOver_Common_On : component.strings.VoiceOver_Common_Off)
                         )
                     ),
                     environment: {},
@@ -953,13 +1007,17 @@ final class LocationOptionsComponent: Component {
                     }
                     transition.setFrame(view: notificationButtonView, frame: notificationButtonFrame)
                     transition.setAlpha(view: notificationButtonView, alpha: 1.0)
+                    notificationButtonView.accessibilityElementsHidden = false
                 }
             } else if let notificationButtonView = self.notificationButton.view {
                 transition.setAlpha(view: notificationButtonView, alpha: 0.0)
+                notificationButtonView.accessibilityElementsHidden = true
             }
 
             transition.setAlpha(view: self.collapsedContainerView, alpha: component.showMapModes ? 0.0 : 1.0)
             transition.setAlpha(view: self.expandedContainerView, alpha: component.showMapModes ? 1.0 : 0.0)
+            self.collapsedContainerView.accessibilityElementsHidden = component.showMapModes
+            self.expandedContainerView.accessibilityElementsHidden = !component.showMapModes
             
             self.containerView.update(size: expandedSize, isDark: component.theme.overallDarkAppearance, transition: transition)
             transition.setFrame(view: self.containerView, frame: CGRect(origin: .zero, size: expandedSize))

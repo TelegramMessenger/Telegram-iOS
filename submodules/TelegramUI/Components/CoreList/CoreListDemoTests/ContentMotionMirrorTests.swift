@@ -178,6 +178,20 @@ final class ContentMotionMirrorTests: XCTestCase {
         XCTAssertEqual(list.contentFrame(of: after).height, contentFrame.height)
     }
 
+    /// The engine's own seam (a host without a list: SparseItemGrid's panes): the mirror repeats a flight, and once
+    /// removed it holds none.
+    func testAnEngineMirrorRepeatsAFlight() {
+        let (engine, _) = self.engine()
+        let mirror = self.mirror()
+        XCTAssertTrue(engine.addContentMotionMirror(mirror))
+        self.flick(engine)
+        XCTAssertNotNil(engine.contentHost.layer.animation(forKey: PhysicsScrollEngine.flightKey), "non-vacuity: a flight was launched")
+        self.assertSameAnimations(engine.contentHost.layer, mirror.layer)
+        engine.removeContentMotionMirror(mirror)
+        XCTAssertTrue((mirror.layer.animationKeys() ?? []).isEmpty, "a removed mirror keeps the flight")
+        engine.tearDown()
+    }
+
     /// The UIKit engine has no such host: nothing is registered.
     func testAnotherEngineRegistersNothing() {
         let fixture = VirtualListFixture(viewport: CGSize(width: 390, height: 400), items: [])

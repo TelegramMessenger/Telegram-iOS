@@ -1,7 +1,8 @@
 // widget-sandbox's CPU quota and main-thread window (twidget::CpuBudget; docs/decisions.md "CPU time, not wall-clock
 // time"; sandbox_engine.cpp `dispatch`) in the event loop (the CPU-clock limits plan, Task 3): every step has a kind,
 // and a deferrable one past either window waits apart from the FIFO until the retry time, in order, frames collapsed,
-// while an event still runs with the 50 ms floor; one throttle diagnostic a second; cpuKillAfterMs; a width change lays
+// while an event still runs with the whole slice (v0.6.0: every task gets it, and time past the quota is a debt that
+// holds the next tasks); one throttle diagnostic a second; cpuKillAfterMs; a width change lays
 // out at the call. The fake clock only moves when a test's natives move it (burn, render), so each step's time is exact.
 #include <string>
 
@@ -47,7 +48,7 @@ size_t throttleReports(HostEnv& env) {
 
 } // namespace
 
-WR_TEST(testTheQuotaDefersTimersNotEvents) {
+WR_QUICKJS_ONLY(testTheQuotaDefersTimersNotEvents) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     RenderEnv env(page("setTimeout(() => { burn(300); log.push('a') }, 0); setTimeout(() => log.push('b'), 0);"
@@ -59,13 +60,12 @@ WR_TEST(testTheQuotaDefersTimersNotEvents) {
     CHECK(!loop.hasRunnableTask(0));
     CHECK(loop.nextTimerDeadline() == std::optional<double>(1000));
     CHECK_EQ(loop.throttledSteps(), uint64_t(1));
-    // A press runs at once, ahead of the deferred timer, with the 50 ms floor.
+    // A press runs at once, ahead of the deferred timer, with the whole slice (v0.6.0; the 50 ms floor until then).
     wr::HostState::of(env.ctx()).pointer(env.ctx(), PointerPhase::Down, 50, 25, 1, true);
     clock->stepMs = 1.0;
     CHECK(env.env().step() == StepResult::Stopped);
     CHECK(env.env().runtime().stopReason() == wr::StopReason::Cpu);
-    CHECK_EQ(env.env().runtime().stopDetail(), std::string("CPU limit exceeded: more than 50 ms of continuous execution (event; CPU "
-                                                           "quota: 0 ms of 300 ms per 1000 ms left, so this event task got 50 ms)"));
+    CHECK_EQ(env.env().runtime().stopDetail(), std::string("CPU limit exceeded: more than 500 ms of continuous execution (event)"));
 }
 
 WR_TEST(testDeferredTasksKeepOrderAndRunAtRetry) {
@@ -220,37 +220,55 @@ WR_TEST(testTheQuotaRecordsATaskAtItsEnd) {
 }
 
 /// Upstream decides at dispatch on its clock (`dispatch`: `budget_.decide(kind, nowMs())`), not at the drain's start:
-/// a step of a drain begun at 950 that the host reaches at 1150 finds the bucket at 0 gone, and its slice is the 290 ms
-/// the window leaves, not the 50 ms floor it would get at 950. The step before it ends past 1100, so its record lands in
-/// the next bucket and leaves the one at 0 in place for a decision at 950 to see.
+/// a step of a drain begun at 950 that the host reaches at 1150 finds the bucket at 0 gone, and runs, where at 950 the
+/// window was full and it would have waited. The step before it ends past 1100, so its record lands in the next bucket
+/// and leaves the one at 0 in place for a decision at 950 to see.
 WR_TEST(testALaterStepOfADrainIsAdmittedAtTheHostsTime) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
-    RenderEnv env(page("setTimeout(() => burn(250), 0); setTimeout(() => { burn(10); elapse(200) }, 950);"
-                       "setTimeout(() => { for (;;) {} }, 950);"),
+    RenderEnv env(page("setTimeout(() => burn(290), 0); setTimeout(() => { burn(10); elapse(200) }, 950);"
+                       "setTimeout(() => log.push('c'), 950);"),
                   {}, true, installNatives);
     wr::EventLoop& loop = wr::EventLoop::of(env.ctx());
     env.env().host().now = 950;
     CHECK(loop.runNextTask(950) == StepResult::Ran);
     CHECK_EQ(env.env().host().now, 1150.0);
-    clock->stepMs = 1.0;
-    CHECK(loop.runNextTask(950) == StepResult::Stopped);
-    CHECK_EQ(env.env().runtime().stopDetail(), std::string("CPU limit exceeded: more than 290 ms of continuous execution (timer; CPU "
-                                                           "quota: 290 ms of 300 ms per 1000 ms left, so this timer task got 290 ms)"));
+    const uint64_t throttled = loop.throttledSteps();
+    CHECK(loop.runNextTask(950) == StepResult::Ran);
+    CHECK_EQ(logOf(env), std::string("c"));
+    CHECK_EQ(loop.throttledSteps(), throttled);
 }
 
-/// Upstream's message recomputes the quota left at the kill (`handleError`: `cpuQuotaMs - budget_.used(nowMs())`): a
-/// timer given 50 ms at 990 that the host reaches past 1000 says the window has its 300 ms again.
-WR_TEST(testTheCpuStopSaysTheQuotaLeftAtTheKill) {
+/// widget-sandbox v0.6.0 ("Throttle, not kill"): a task started with 50 ms of the quota left still gets the whole slice
+/// (until then it got the 50 ms and stopped), and its reason names no quota.
+WR_QUICKJS_ONLY(testATaskWithLittleQuotaLeftGetsTheWholeSlice) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
-    RenderEnv env(page("setTimeout(() => burn(250), 0); setTimeout(() => { elapse(20); for (;;) {} }, 990);"), {}, true,
-                  installNatives);
-    clock->stepMs = 1.0;
+    RenderEnv env(page("setTimeout(() => burn(250), 0); setTimeout(() => { burn(400); log.push('done') }, 990);"
+                       "setTimeout(() => { for (;;) {} }, 2500);"),
+                  {}, true, installNatives);
     env.env().advance(990);
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+    CHECK_EQ(logOf(env), std::string("done"));
+    clock->stepMs = 1.0;
+    env.env().advance(2000);
     CHECK(env.env().runtime().stopReason() == wr::StopReason::Cpu);
-    CHECK_EQ(env.env().runtime().stopDetail(), std::string("CPU limit exceeded: more than 50 ms of continuous execution (timer; CPU "
-                                                           "quota: 300 ms of 300 ms per 1000 ms left, so this timer task got 50 ms)"));
+    CHECK_EQ(env.env().runtime().stopDetail(), std::string("CPU limit exceeded: more than 500 ms of continuous execution (timer)"));
+}
+
+/// Time a task spends past the quota is a debt of at most one more quota, which holds the next deferrable tasks until
+/// the window has room for it: 450 ms at 0 leave the window full until 1000 and 150 ms in it then, so 200 ms more at
+/// 1000 fill it again and a timer at 1001 waits (without the debt the window would hold only those 200 ms).
+WR_TEST(testTimePastTheQuotaHoldsLaterTasks) {
+    ScopedCpuLimits limits(wr::CpuLimits{});
+    ScopedFakeClock clock(0.0);
+    RenderEnv env(page("setTimeout(() => burn(450), 0); setTimeout(() => burn(200), 1000);"
+                       "setTimeout(() => log.push('c'), 1001);"),
+                  {}, true, installNatives);
+    wr::EventLoop& loop = wr::EventLoop::of(env.ctx());
+    env.env().advance(1001);
+    CHECK_EQ(logOf(env), std::string(""));
+    CHECK(loop.nextTimerDeadline().has_value() && *loop.nextTimerDeadline() > 1001);
 }
 
 // MARK: A width or theme change's flush is a step of its own kind (the fix waves' M-2)
@@ -287,7 +305,8 @@ WR_TEST(testAHostChangeRecordsItsScriptAtItsTime) {
 
 /// The flush's operations are a batch of their own (limit.batch), as a task's are: 6,000 right after a step's 6,000 run
 /// (the step alone, as the core's drain ends at its last step; the harness's drain asks once more, which starts a batch).
-WR_TEST(testAHostChangesOperationsAreABatchOfTheirOwn) {
+WR_QUICKJS_ONLY(testAHostChangesOperationsAreABatchOfTheirOwn) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     RenderEnv env(widthChangePage("for (let i = 0; i < 3000; i++) box.appendChild(document.createElement('i'));",
@@ -317,7 +336,8 @@ WR_TEST(testAHostChangesFollowUpIsOfItsKind) {
 
 /// What the flush costs the host reaches the main-thread window, as a step's does (its queries' time and its operations'
 /// modelled cost: 5 ms and 4,002 × 0.025 ms), and the loop's totals: a timer waits for the window.
-WR_TEST(testAHostChangesCostIsCountedAsAStepsIs) {
+WR_QUICKJS_ONLY(testAHostChangesCostIsCountedAsAStepsIs) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     RenderEnv env(widthChangePage("for (let i = 0; i < 2001; i++) box.appendChild(document.createElement('i')); query(5); burn(200);",

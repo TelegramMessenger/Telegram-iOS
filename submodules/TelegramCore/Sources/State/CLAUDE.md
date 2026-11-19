@@ -15,8 +15,12 @@ None of these shows up as a build error:
 
 - **Never give up** (owner rule: "we never abandon syncing or message history loading"): retry with backoff, never a
   terminal give-up arm, logout aside; only a definite server answer ends a retry. The map's invariant 12 lists those
-  answers and today's open exceptions (the resolve stages, `resetChannels` (C6), the read-state validation). **The
+  answers and today's open exceptions (`resetChannels` (C6), the read-state validation; every resolve stage retries
+  since M7b's Part 0). **The
   notification extension never resets the account** (it reports `differenceTooLong` as done; the app resets).
+  A retry that may run for a long time starts each attempt through `retryingOnError` (`RetryingOnError.swift`), never
+  from a `catch` handler that calls its own function again: that nests every attempt inside the one before, and
+  disposing a few hundred overflows a dispatch thread's stack.
 - **`Queue.async` and `deliverOn` run inline when already on the target queue**, and ordering depends on it (a
   `differenceSlice` continuation runs before update groups pushed mid-poll). Never turn an inline call into a real
   dispatch, or a real dispatch into an inline call; an always-on-queue hop becomes a direct call only with
@@ -45,8 +49,50 @@ None of these shows up as a build error:
   listed with `top_message` 0: the server keeps its old top id as
   a `messageActionHistoryClear` service message, so the history fill's confirmation empties it.
 - `updates.getDifference` carries `pts_total_limit` from the app-config key `pts_total_limit` (default 10000; 0 or less
-  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in DEBUG builds.
-- **Behaviour is pinned by `Tests/StateSync`** in `//submodules/TelegramCore:TelegramCoreTests`: the real
+  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in every build.
+- The app configuration's `ios_lean_sync_core` (every build; absent or false: the old path) runs the
+  `AccountStateManager` of every account `accountWithId` builds, and the notification extension's
+  `standaloneStateManager`, on the Lean sync core's path (`useLeanSyncCore`; `docs/state-sync.md`, "The core path"),
+  from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in every build (Server key, On,
+  Off) for every account: the override is the app's (`LeanSyncCoreSettings`, account manager shared data, as the network
+  engine's switch), so Clear Database keeps it. A store without a configuration (after Clear Database; a login, whose
+  record keeps its id) opens on the key the account's last confirmed configuration had, which the main app keeps in the
+  account manager too (`LeanSyncCoreServerKeys`, false as well), else on the newest any account got. A login asks
+  `help.getAppConfig` once before authorization (the server answers it unauthenticated) and records its key for the
+  new account, so a new install's first launch follows the server too (`recordLoginLeanSyncCoreKey`). All of it is
+  resolved in one place, `storedUseLeanSyncCore` (`LeanSyncCoreSwitch.swift`).
+- **On the core path channels are the channel machine's** (M3; `docs/state-sync.md`, "Channels are the channel
+  machine's"): pushed channel updates, gap and view polls, channel resets and the extension's channel work go through
+  `Sources/State/Core/SyncCoreChannelExecutors.swift`, each write guarded by its own channel's state. Code on the shared
+  path that polls or resets a channel itself (`pollChannel`, `resetChannels`, `ChannelResetCoordinator`,
+  `keepPollingChannel`) runs on the old path only; their answers' interpretation is shared (`applyChannelDifference`,
+  `applyPeerDialogs`), so a change to it reaches both paths. Likewise the chat list (M4): `ManagedChatListHoles` hands
+  its views' holes to the chat-list machine (`SyncCoreChatListExecutors.swift`) instead of `fetchChatListHole`; the
+  page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
+- **Unread counters have an index of their own** (Postbox's `MessageCountersIndex`; `docs/state-sync.md`, "Unread
+  counters"), which the UI reads; no message tag stands for them. Every place that writes a server count writes it
+  through `writeServerMessageCounters`, which leaves alone a key with a local read the server has not acknowledged; an
+  update about a message that is not stored moves the keys by id (`updateUnstoredMessageCounters`). Their fills,
+  read-all acknowledgements and confirmations retry transient errors until a definite answer; keys coming on screen are
+  asked together once they settle, and a key on screen that becomes unconfirmed is asked again with a backoff
+  (`MessageCounterConfirmations`). Which chats and threads keep which kinds is `serverMessageCounterKinds` alone (the
+  seed's `messageCounterKeptKinds` for Postbox's conversion): the chat screen reads only those.
+- **A confirmed counter means exact** (the owner: in sync, or re-synced where the client lacks the information; never
+  "wrong by at most N"). A key whose count may take a change the client cannot place is forgotten
+  (`forgetMessageCounter`: one hole to the top, the count kept, unconfirmed, asked again on screen), never left
+  confirmed: an unattributed delete or read by global id, a new session (channel keys), a channel answer ahead of the
+  store whose key moves before the store catches up, a move within 30 s of a clear, one batch giving a message's counter
+  state both ways (`MessageCounterForgetReason`; the map's "Unread counters"). A new writer of a channel's count passes
+  the answer's pts (`aheadPts: messageCounterAheadPts(…)`), and a new path that drops or reorders updates without a pts
+  forgets the keys they could move.
+- **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,
+  `TelegramCore/SyncCore/`, `Tests/StateSync/` or `third-party/lean-runtime/`): both TelegramCore targets below, the Lean
+  core's proofs (`ModelProofsTest`; every app build checks them too) and `#guard`s, and the runtime's tests, in one
+  run. No CI job runs the suite.
+- **Behaviour is pinned by `Tests/StateSync`** in `//submodules/TelegramCore:TelegramCoreTests`, and on the core path in
+  `:TelegramCoreTestsLeanSyncCore` (the same tests with `LEAN_SYNC_CORE=1`; a change to either path runs both, the core
+  target by `docs/superpowers/plans/2026-10-27-lean-sync-core-m2a/run-core-tests.sh` and, for an ordering change, 20
+  runs of `run-core-loop.sh` beside it): the real
   `AccountStateManager` over a temp Postbox and a `ScriptedServer` fake `NetworkEngine` (via `Network.makeForTesting`),
   with characterization tests named by the audit's ids; no login needed, `STATE_SYNC_LOG=1` shows TelegramCore's log. A
   test whose Postbox is still retained 5 s after `close()` fails (answer what it holds, or set
@@ -55,8 +101,9 @@ None of these shows up as a build error:
   flips that test in its own commit; an ordering change passes 20 consecutive runs
   (`bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <outdir>`). The truth server
   (`Tests/StateSync/TruthServer`) runs random sessions against a model of the server and compares the app's Postbox
-  with it; a change to sync runs seeds 1–5000
-  (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`) and compares with the last run
+  with it; a change to sync runs seeds 1–250 on the path it changes (one chunk, about 15 minutes) and each failing seed
+  again alone (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`; no multi-hour run is a gate,
+  longer ranges are for investigations) and compares with the last run
   (`docs/state-sync.md`, "Changing state sync safely").
 
 ## Opening a channel at a post (history fill and the poll gate)
@@ -69,6 +116,10 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
   reply targets, custom emoji files and stories follow, and the follow-up rewrites the messages
   that waited for them from their current rows, so a view (which watches its own chat only) re-renders them. Forums and
   monoforums store first too when their topics are known (below).
+- **A community's history fill sends nothing.** A community (`TelegramCommunity`, in the channel namespace) has no
+  history of its own and the server answers any history request for one with 400 COMMUNITY_ID_INVALID, so
+  `historyFillRequest` answers its fill empty on both paths and the hole closes; the chat list's preload of a collapsed
+  community would otherwise ask again forever.
 - **The around fill learns the top from the server.** `offset_id_offset` is the 1-based position of the anchor from
   the newest message and the server does not fill downward, so the hole closes to the top exactly when the newer ids
   returned number one less than it (`aroundHoleFillRange`, `AroundHoleFillRangeTests`). `inexact` vetoes it; the bottom
@@ -77,11 +128,24 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
 - **Plain channels request no forum topics.** Every channel post is stored with `threadId = 1`; `resolveForumThreads`
   skips peers that are neither forum nor monoforum (`peerCanHaveForumThreads`).
 - **An unjoined channel's view does not wait for the poll.** `wrappedMessageHistorySignal` still resets the read state
-  and adds the full hole first, and `keepPollingChannel` still runs (1.0 s start delay), but the Postbox view is
+  and adds the full hole first, and the view's poll still runs (1.0 s start delay: `keepPollingChannel`, or on the core
+  path the channel machine's view timer), but the Postbox view is
   created at once. The profile warmup (`keepPeerInfoScreenDataHot`, eight tag views) starts after the first loaded
   history view. The full hole is added once per unpolled period (a flag on the channel's polling context), and a fill
   that closes the hole to the top advances the channel state's `synchronizedUntilMessageId`, so the chat's
   re-subscription after a fill does not wipe it and the poll does not seed a gap hole over it.
+- **A channel's too-long hole starts just above `synchronizedUntilMessageId`, at 1 without one, never above the newest
+  stored message** (F-1, `docs/state-sync.md` rule 31): a thread's fill, the pinned list or a reply target store
+  messages newer than ones the channel missed. Any new code that creates a `ChannelState` from a dialog sets the
+  anchor to the dialog's top; nothing else but in-order updates, too-long answers and fills to the top may move it.
+- **A hole added under an open chat never hides what it shows.** A channel opened from News has no anchor until a fill
+  reaches its top, so a too-long answer before that (the view's poll, a second after the open) puts its hole over the
+  open fill's messages. A loaded Postbox view does not take in a hole added after it was made; the change reaches the
+  chat as `.FillHole`, and `ChatHistoryListNode`'s `applyHole` makes a new view around what it shows, which reads the
+  hole and, with its anchor inside, was empty until the fill. Every navigation the history node makes hands its new
+  view the messages it showed (`ChatHistoryLocationInput.keptMessageIds`, Postbox's `keepingMessageIdsUnderHoles`): no
+  hole clips them, and the view still reports the hole for its fill, whose deletions and new messages then apply
+  (`ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests`).
 
 ## Forum topics, and references that arrive late (skeletons)
 
@@ -94,6 +158,12 @@ A cold topic shows its messages after one round trip (`getReplies`).
     topic info stored alone is dropped at commit, because `MessageThreadIndexTable.replay` keeps an info only while the
     topic has a stored message.
   - A message of a still-unknown topic resolves before storing, because topic headers read thread infos while drawing.
+- **Sync answers carry their topics too** (`topics` of a difference, a channel difference, `messages.dialogs` and
+  `peerDialogs`): `resolveForumThreads` takes a missing topic from there instead of `getForumTopicsByID`
+  (`answerForumTopics`, `FetchedChatList.answerThreadInfos`). Only a full topic stands in: a `short` one has no top
+  message, read marks or counters, so it is requested as before (`threadDataOfFullForumTopics`). Every carried topic
+  also refreshes a stored one's title, icon and flags, never its counters, and a deleted one drops its stored info
+  (`refreshStoredForumTopics`, `.RefreshStoredForumTopics`).
 - **Forum fills store the reply targets they fetch** (the topics branch of `withResolvedAssociatedMessages`).
 - **Messages waiting for references that arrive after the store are registered** in
   `AccountViewTracker.pendingMessageReferences`.

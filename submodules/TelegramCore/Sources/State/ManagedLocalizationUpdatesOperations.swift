@@ -65,7 +65,17 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
         } |> switchToLatest
 }
 
-func managedLocalizationUpdatesOperations(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, a background pull
+/// (M6b); otherwise each runs here.
+func managedLocalizationUpdatesOperations(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    if let stateManager, stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .localization, runner: SyncCoreOutboxRunner(pick: .oldest, run: { _, entries, _, attempt in
+            guard let _ = entries.first?.contents as? SynchronizeLocalizationUpdatesOperation else {
+                return .complete()
+            }
+            return synchronizeLocalizationUpdates(accountManager: accountManager, postbox: postbox, network: network, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeLocalizationUpdates
         
@@ -152,7 +162,7 @@ private func parseLangPackDifference(_ difference: Api.LangPackDifference) -> (c
     }
 }
 
-private func synchronizeLocalizationUpdates(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+private func synchronizeLocalizationUpdates(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     let currentLanguageAndVersion = accountManager.transaction { transaction -> (primary: (code: String, version: Int32), secondary: (code: String, version: Int32)?) in
         let (primary, secondary) = getLocalization(transaction)
         return ((primary.code, primary.version), secondary.flatMap({ ($0.code, $0.version) }))
@@ -162,13 +172,15 @@ private func synchronizeLocalizationUpdates(accountManager: AccountManager<Teleg
     |> castError(SynchronizeLocalizationUpdatesError.self)
     |> mapToSignal { (primary, secondary) -> Signal<Void, SynchronizeLocalizationUpdatesError> in
         var differences: [Signal<Api.LangPackDifference, MTRpcError>] = []
-        differences.append(network.request(Api.functions.langpack.getDifference(langPack: "", langCode: primary.code, fromVersion: primary.version)))
+        // A transient error is asked again with the backoff; a definite answer ends the operation, logged (M6's O-6:
+        // any error, a transient one too, went to `.reset`, which downloads the whole localization and polls again).
+        differences.append(requestRetryingTransientErrors(network.request(Api.functions.langpack.getDifference(langPack: "", langCode: primary.code, fromVersion: primary.version)), once: once, logTag: "SynchronizeLocalizationUpdates", describe: { "langpack.getDifference \(primary.code)" }))
         if let secondary = secondary {
-            differences.append(network.request(Api.functions.langpack.getDifference(langPack: "", langCode: secondary.code, fromVersion: secondary.version)))
+            differences.append(requestRetryingTransientErrors(network.request(Api.functions.langpack.getDifference(langPack: "", langCode: secondary.code, fromVersion: secondary.version)), once: once, logTag: "SynchronizeLocalizationUpdates", describe: { "langpack.getDifference \(secondary.code)" }))
         }
         
         return combineLatest(differences)
-        |> mapError { _ -> SynchronizeLocalizationUpdatesError in return .reset }
+        |> mapError { _ -> SynchronizeLocalizationUpdatesError in return .done }
         |> mapToSignal { differences -> Signal<Void, SynchronizeLocalizationUpdatesError> in
             let parsedDifferences = differences.map(parseLangPackDifference)
             return accountManager.transaction { transaction -> Signal<Void, SynchronizeLocalizationUpdatesError> in

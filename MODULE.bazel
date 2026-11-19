@@ -19,6 +19,28 @@ http_archive(
     build_file_content = _WASI_SDK_BUILD,
 )
 
+# The Lean 4 release that compiles the sync core (submodules/TelegramCore/SyncCore) and its standard library to C.
+# Its version must match the vendored runtime's (third-party/lean-runtime/VENDOR.md).
+http_archive(
+    name = "lean_toolchain",
+    urls = ["https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-darwin_aarch64.tar.zst"],
+    sha256 = "65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866",
+    strip_prefix = "lean-4.34.1-darwin_aarch64",
+    build_file = "//build-system/lean:lean_toolchain.BUILD",
+)
+
+# The import closure of the sync core's standard-library roots (build-system/lean/lean_stdlib.bzl).
+lean_stdlib_modules = use_repo_rule("//build-system/lean:lean_stdlib.bzl", "lean_stdlib_modules")
+
+lean_stdlib_modules(
+    name = "lean_stdlib_modules",
+    roots = [
+        "Init",
+        "Std.Data.HashMap",
+        "Std.Data.HashSet",
+    ],
+)
+
 http_archive(
     name = "wasi_sdk_linux",
     urls = ["https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-arm64-linux.tar.gz"],
@@ -213,11 +235,16 @@ local_path_override(
 # rules_apple's ios_test_runner drives xcodebuild through xctestrunner, which passes
 # `-collect-test-diagnostics=never`. xcodebuild ignores that spelling (it needs the value as a separate
 # argument), so every FAILING test run then waits in `simctl diagnose` for up to 600 s (longer if the Mac
-# sleeps). The patch passes the two arguments. Bumping xctestrunner means re-checking the patch.
+# sleeps). The patch passes the two arguments. The second lets a test with expected failures (XCTExpectFailure) pass:
+# the runner's attachment export raised on its result. Bumping xctestrunner means re-checking both
+# (build-system/bazel-patches/CLAUDE.md).
 single_version_override(
     module_name = "xctestrunner",
     patch_strip = 1,
-    patches = ["//build-system/bazel-patches:xctestrunner-collect-test-diagnostics.patch"],
+    patches = [
+        "//build-system/bazel-patches:xctestrunner-collect-test-diagnostics.patch",
+        "//build-system/bazel-patches:xctestrunner-expected-failures.patch",
+    ],
 )
 
 bazel_dep(name = "rules_swift", repo_name = "build_bazel_rules_swift")

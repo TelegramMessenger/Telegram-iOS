@@ -19,6 +19,7 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = [
+        "//submodules/TelegramUI/Components/AgentConnectScreen",
         "//submodules/Display",
         "//submodules/AsyncDisplayKit",
         "//submodules/SSignalKit/SwiftSignalKit",
@@ -41,6 +42,7 @@ swift_library(
         "//submodules/ManagedAnimationNode",
         "//submodules/TelegramUI/Components/EditableChatTextNode",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
+        "//submodules/TelegramUI/Components/AnimationCache",
         "//submodules/Components/LottieAnimationComponent",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/EmojiSuggestionsComponent",
@@ -77,6 +79,8 @@ swift_library(
         "//submodules/TelegramUI/Components/RasterizedCompositionComponent",
         "//submodules/TelegramUI/Components/StarsParticleEffect",
         "//submodules/TelegramUI/Components/Calls/VideoChatMicButtonComponent",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/AppBundle",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorUIKit",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorCore",
     ],
@@ -100,6 +104,7 @@ swift_library(
         "//submodules/TelegramPresentationData",
         "//submodules/Display",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode",
+        "//submodules/LegacyComponents",
     ],
 )
 

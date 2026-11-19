@@ -53,6 +53,11 @@ public struct PeerInfoNavigationButtonSet: Equatable {
         self.left = left
         self.right = right
     }
+
+    /// The key the slot (one button for More, Search and Sort) shows: the first right key that uses it.
+    public var slotKey: PeerInfoHeaderNavigationButtonKey? {
+        return self.right.first(where: peerInfoNavigationKeyUsesSlot)
+    }
 }
 
 /// What the button sets depend on.
@@ -171,10 +176,21 @@ public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: Nav
         buttonColor = .white
         glassTintColor = color
     }
+    return peerInfoNavigationBarTheme(glassTintColor: glassTintColor, buttonColor: buttonColor, base: base)
+}
+
+/// The profile bar's theme with its glass tint and glyph colour given: a step between two glasses.
+public func peerInfoNavigationBarTheme(glassTintColor: UIColor?, buttonColor: UIColor, base: NavigationBarTheme) -> NavigationBarTheme {
     return NavigationBarTheme(overallDarkAppearance: base.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: base.disabledButtonColor, primaryTextColor: base.primaryTextColor, badgeBackgroundColor: base.badgeBackgroundColor, badgeTextColor: base.badgeTextColor, edgeEffectColor: .clear, accentButtonColor: base.accentButtonColor, accentDisabledButtonColor: base.accentDisabledButtonColor, accentForegroundColor: base.accentForegroundColor, glassStyle: base.glassStyle, glassTintColor: glassTintColor)
 }
 
 /// How many of `keys` the row holds: on iPhone Duo the side column takes the icons.
 public func peerInfoNavigationRowButtonCount(_ keys: [PeerInfoHeaderNavigationButtonKey], iconsInSideColumn: Bool) -> Int {
     return keys.filter({ !iconsInSideColumn || !peerInfoNavigationButtonIsIcon($0) }).count
+}
+
+/// How many right buttons the header's title clears: the bar shows one set at a time, so the wider row of the two,
+/// never both together (an editable bot's Edit and its pane's more are never beside each other).
+public func peerInfoNavigationTitleRowButtonCount(_ sets: (normal: PeerInfoNavigationButtonSet, expanded: PeerInfoNavigationButtonSet), iconsInSideColumn: Bool) -> Int {
+    return max(peerInfoNavigationRowButtonCount(sets.normal.right, iconsInSideColumn: iconsInSideColumn), peerInfoNavigationRowButtonCount(sets.expanded.right, iconsInSideColumn: iconsInSideColumn))
 }

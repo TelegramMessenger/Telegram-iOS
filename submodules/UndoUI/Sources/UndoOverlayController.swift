@@ -8,6 +8,10 @@ import ComponentFlow
 import AnimatedTextComponent
 
 public enum UndoOverlayContent {
+    /// In the text of `actionSucceeded`: the character the Gram icon is drawn in place of (a private-use one, so no
+    /// text carries it by chance).
+    public static let gramIconPlaceholder: String = "\u{E0F8}"
+
     case removedChat(context: AccountContext, title: NSAttributedString, text: String?)
     case archivedChat(peerId: Int64, title: String, text: String, undo: Bool)
     case hidArchive(title: String, text: String, undo: Bool)

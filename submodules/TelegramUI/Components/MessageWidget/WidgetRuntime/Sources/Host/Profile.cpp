@@ -1,6 +1,7 @@
 #include "Sources/Host/Profile.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 namespace wr::profile {
@@ -160,6 +161,10 @@ std::optional<std::string_view> overflowRewrite(std::string_view lowered) {
 
 std::string_view uaStylesheet() {
     return kUAStylesheet;
+}
+
+const SurfaceGeometry& surfaceGeometry(twidget::WidgetSurface surface) {
+    return kSurfaceGeometries[surface == twidget::WidgetSurface::Profile ? 1 : 0];
 }
 
 } // namespace wr::profile

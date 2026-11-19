@@ -311,9 +311,13 @@ final class MutableMessageHistoryView: MutablePostboxView {
     let namespaces: MessageIdNamespaces
     private let orderStatistics: MessageHistoryViewOrderStatistics
     private let clipHoles: Bool
+    private let rendersEntries: Bool
     private let trackHoles: Bool
     private let anchor: HistoryViewInputAnchor
     private let includeAnchorWhileLoading: Bool
+    /// Messages a hole never clips from this view (`keepingMessageIdsUnderHoles`): the ones the chat showed when it made
+    /// the view anew because holes changed.
+    private let keptMessageIds: Set<MessageId>
     fileprivate var mapReadStatesFromThreads: Bool = false
     
     fileprivate var combinedReadStates: MessageHistoryViewReadState?
@@ -352,10 +356,14 @@ final class MutableMessageHistoryView: MutablePostboxView {
         count: Int,
         topTaggedMessages: [MessageId.Namespace: MessageHistoryTopTaggedMessage?],
         additionalDatas: [AdditionalMessageHistoryViewDataEntry],
-        includeAnchorWhileLoading: Bool = false
+        includeAnchorWhileLoading: Bool = false,
+        keepingMessageIdsUnderHoles: Set<MessageId> = Set(),
+        rendersEntries: Bool = true
     ) {
+        self.rendersEntries = rendersEntries
         self.anchor = inputAnchor
         self.includeAnchorWhileLoading = includeAnchorWhileLoading
+        self.keptMessageIds = keepingMessageIdsUnderHoles
         
         self.orderStatistics = orderStatistics
         self.clipHoles = clipHoles
@@ -403,13 +411,13 @@ final class MutableMessageHistoryView: MutablePostboxView {
             switch sampledState {
             case let .ready(anchor, holes):
                 self.state = .loaded(HistoryViewLoadedState(anchor: anchor, tag: tag, appendMessagesFromTheSameGroup: self.appendMessagesFromTheSameGroup, namespaces: namespaces, statistics: self.orderStatistics, ignoreMessagesInTimestampRange: self.ignoreMessagesInTimestampRange, ignoreMessageIds: self.ignoreMessageIds, halfLimit: count + 1, locations: peerIds, postbox: postbox, holes: holes))
-                self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+                self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
             case .loadHole:
                 break
             }
         }
         
-        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         
         self.render(postbox: postbox)
         let _ = self.updateStoryStats(postbox: postbox)
@@ -439,7 +447,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
                 break
             }
         }
-        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         
         let _ = self.updateStoryStats(postbox: postbox)
         
@@ -814,7 +822,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
                     break
                 }
             }
-            self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+            self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         }
         
         for operationSet in operations {

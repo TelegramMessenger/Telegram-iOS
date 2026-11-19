@@ -112,7 +112,7 @@ extension ChatControllerImpl {
         if let current = self.sideListPanel {
             panel = current
         } else {
-            let listController = ChatListControllerImpl(context: self.context, location: kind.listLocation, controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: false, enableDebugActions: false, isSideList: true)
+            let listController = self.context.sharedContext.makeChatListController(context: self.context, location: kind.listLocation, controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: false, enableDebugActions: false, isSideList: true)
             self.addChild(listController)
             var showsNewTopicButton = kind.showsNewTopicButton
             switch kind {
@@ -153,6 +153,26 @@ extension ChatControllerImpl {
             listController.interceptPeerSelection = { [weak self] peerId, threadId, messageId in
                 return self?.handleSideListSelection(peerId: peerId, threadId: threadId, messageId: messageId) ?? false
             }
+            // The open thread a confirmed removal left, to return to if it is undone.
+            var threadLeftForRemoval: Int64?
+            listController.subChatRemovalConfirmed = { [weak self] parentPeerId, threadId in
+                guard let self else {
+                    return
+                }
+                threadLeftForRemoval = nil
+                // As the chat's own delete of a channel's direct messages (`openDeleteMonoforumPeer`).
+                if chatSideListLeavesThreadOnRemoval(kind: kind, currentThreadId: self.chatLocation.threadId, removedParentPeerId: parentPeerId, removedThreadId: threadId) {
+                    threadLeftForRemoval = threadId
+                    self.updateChatLocationThread(threadId: nil)
+                }
+            }
+            listController.subChatRemovalUndone = { [weak self] parentPeerId, threadId in
+                guard let self, chatSideListReturnsToThreadOnUndo(kind: kind, currentThreadId: self.chatLocation.threadId, leftThreadId: threadLeftForRemoval, undoneParentPeerId: parentPeerId, undoneThreadId: threadId) else {
+                    return
+                }
+                threadLeftForRemoval = nil
+                self.updateChatLocationThread(threadId: threadId)
+            }
             panel.newTopic = { [weak self] in
                 guard let self else {
                     return
@@ -170,10 +190,30 @@ extension ChatControllerImpl {
             self.chatDisplayNode.insertSubnode(panel.backgroundNode, at: 0)
             self.chatDisplayNode.addSubnode(panel)
             listController.didMove(toParent: self)
-            // Lay it out closed first, so the opening animates in from the right edge.
+            // Lay it out closed first, so the opening animates in from the right edge; the layout starts its list.
             self.setSideListOpenFraction(0.0, transition: .immediate)
+            panel.setContentsReady(listController.listContentsReady)
         }
         return panel
+    }
+
+    /// Makes the side list's panel ahead of the first open, once the chat is on screen, so its list has loaded its
+    /// threads by the time it slides in (made at the tap, it slid in empty and filled in on the way).
+    func prewarmSideListPanel() {
+        guard self.sideListPanel == nil, self.didAppear, !self.sideListPrewarmScheduled, self.currentSideListKind(presentationInterfaceState: self.presentationInterfaceState) != nil else {
+            return
+        }
+        self.sideListPrewarmScheduled = true
+        // Not from inside the layout pass this may be called from, and after the chat's own appearance work.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.sideListPrewarmScheduled = false
+            if self.sideListPanel == nil, self.didAppear {
+                self.ensureSideListPanel()
+            }
+        }
     }
 
     /// Opens the list, from wherever it is (closed, or part of the way out under a finger). `velocity` is a released
@@ -182,6 +222,22 @@ extension ChatControllerImpl {
         guard let panel = self.ensureSideListPanel() else {
             return
         }
+        self.sideListRequestId += 1
+        if !panel.isContentsReady, self.sideListOpenFraction == 0.0 {
+            // A list made just now: slide it in once it has rows, not empty. Under a finger it is already out.
+            let requestId = self.sideListRequestId
+            panel.whenContentsReady(timeout: 0.5, { [weak self, weak panel] in
+                guard let self, let panel, self.sideListPanel === panel, self.sideListRequestId == requestId else {
+                    return
+                }
+                self.performOpenSideList(panel: panel, velocity: velocity)
+            })
+            return
+        }
+        self.performOpenSideList(panel: panel, velocity: velocity)
+    }
+
+    private func performOpenSideList(panel: ChatSideListPanelNode, velocity: CGFloat) {
         // Beside the list, the chat stays in use.
         if !self.sideListNarrowsChat {
             self.chatDisplayNode.dismissInput()
@@ -191,12 +247,8 @@ extension ChatControllerImpl {
         if !wasOpen {
             self.sideListAppeared = true
             panel.listController.viewWillAppear(true)
-            // A list opened again goes back to its top, its search shown rather than scrolled under the header. A new
-            // one is laid out there already: scrolling it would slide its search in from under the header.
-            if panel.hasBeenOpened {
-                panel.listController.scrollToTop?()
-            }
-            panel.hasBeenOpened = true
+            // A list opened again stays where it was scrolled to, at the row just opened from it, so the next one is a
+            // tap away (going back to its top lost the place in a long list of topics).
         }
         self.setSideListOpenFraction(1.0, transition: ChatControllerImpl.sideListTransition(initialVelocity: self.sideListInitialVelocity(velocity, targetFraction: 1.0)), completion: { [weak panel] in
             if !wasOpen {
@@ -206,6 +258,7 @@ extension ChatControllerImpl {
     }
 
     func closeSideList(animated: Bool, velocity: CGFloat = 0.0) {
+        self.sideListRequestId += 1
         guard let panel = self.sideListPanel, self.sideListOpenFraction > 0.0 else {
             return
         }
@@ -279,7 +332,7 @@ extension ChatControllerImpl {
         switch recognizer.state {
         case .began:
             self.chatDisplayNode.dismissInput()
-            self.ensureSideListPanel()
+            self.ensureSideListPanel()?.isMovedByOwnerDrag = true
         case .changed:
             guard self.sideListPanel != nil else {
                 return
@@ -287,8 +340,12 @@ extension ChatControllerImpl {
             let translation = -recognizer.translation(in: self.chatDisplayNode.view).x
             self.setSideListOpenFraction(ChatSideListPanelNode.rubberBandedFraction(translation / self.sideListTravel), transition: .immediate)
         case .ended, .cancelled:
-            guard self.sideListPanel != nil else {
+            guard let panel = self.sideListPanel else {
                 return
+            }
+            // After the move below has started, so a list sliding back to closed leaves the window once it is off screen.
+            defer {
+                panel.isMovedByOwnerDrag = false
             }
             let velocity = recognizer.velocity(in: self.chatDisplayNode.view).x
             let isOpen = recognizer.state == .ended && ChatSideListPanelNode.remainsOpen(fraction: self.sideListOpenFraction, velocity: velocity)
@@ -421,7 +478,7 @@ extension ChatControllerImpl {
         guard let navigationController = self.effectiveNavigationController else {
             return
         }
-        let listController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+        let listController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
         navigationController.replaceController(self, with: listController, animated: false)
     }
 
@@ -540,6 +597,7 @@ extension ChatControllerImpl {
 
     func updateSideListLayout(transition: ContainedViewLayoutTransition, completion: (() -> Void)? = nil) {
         self.attachSideListEdgePan()
+        self.prewarmSideListPanel()
         guard let panel = self.sideListPanel, let layout = self.sideListLayout else {
             completion?()
             return

@@ -12,8 +12,18 @@ struct CrossingDisplacementSample: Equatable {
     let newIndex: Int
     let oldY: CGFloat
     let newY: CGFloat
+    /// The sample's own height before and after the pass. A sample that grew or shrank moves the rows after it by
+    /// its bottom edge, not its top (`delta(forEndpointAt:on:)`).
+    var oldHeight: CGFloat = 0
+    var newHeight: CGFloat = 0
 
     var delta: CGFloat { newY - oldY }
+
+    /// How far a row at `index` on `side` moves with this sample: a row before it rides its top edge, a row after it
+    /// its bottom edge.
+    func delta(forEndpointAt index: Int, on side: CrossingEndpointSide) -> CGFloat {
+        index > self.index(on: side) ? delta + (newHeight - oldHeight) : delta
+    }
     var ordinalDelta: Int { newIndex - oldIndex }
 
     func index(on side: CrossingEndpointSide) -> Int {
@@ -125,15 +135,16 @@ enum CrossingSurvivorPlanner {
         guard !endpoint.isMoveParticipant,
               let sample = nearestSample(to: endpoint, samples: samples, band: band)
         else { return nil }
+        let delta = sample.delta(forEndpointAt: endpoint.index(on: endpoint.side), on: endpoint.side)
         switch endpoint.side {
         case .old:
             return CrossingEndpointPlan(identity: endpoint.identity,
                                         oldY: endpoint.y,
-                                        newY: endpoint.y + sample.delta,
+                                        newY: endpoint.y + delta,
                                         source: .shared(sample.identity))
         case .new:
             return CrossingEndpointPlan(identity: endpoint.identity,
-                                        oldY: endpoint.y - sample.delta,
+                                        oldY: endpoint.y - delta,
                                         newY: endpoint.y,
                                         source: .shared(sample.identity))
         }

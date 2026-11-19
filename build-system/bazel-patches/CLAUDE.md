@@ -14,3 +14,11 @@ no longer matches the patch fails the build rather than quietly bringing the sta
 **If a failing run still stalls after its `Test Suite … failed` line:** `pgrep -fl "simctl diagnose"`. A hit means the
 patch is not in effect; killing that process is safe (it only collects logs) and the run returns at once with its real
 result. Scripts that call xcodebuild themselves pass `-collect-test-diagnostics never`, as two arguments.
+
+## `xctestrunner-expected-failures.patch`
+
+After the tests, xctestrunner copies the attachments of every test with a failure out of the result bundle
+(`xcresult_util._ExposeAttachments`). A test whose failures were all expected (`XCTExpectFailure`) is among them, and its
+`activitySummaries` can have no `_values`: the runner raised `KeyError: '_values'` and the target FAILED although every
+test passed ("Executed N tests, with 0 failures"). The patch reads an absent list as empty. Without it, no Bazel-run
+iOS test can use `XCTExpectFailure` (the composer harness's `HarnessLegacyCrossBlockEditUndoTests` do).

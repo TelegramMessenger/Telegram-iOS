@@ -27,8 +27,11 @@ public struct NavigationExpansionLabel {
     /// in their own superviews (a mask's shapes too) and keep their own alpha, and move and scale as if they were part
     /// of the label.
     public let followers: [UIView]
+    /// Followers that also cross-fade with the label, as its text does (the profile's name marks and level): the other
+    /// screen's label shows marks of its own, or none, which these would otherwise stand over until the loan returns.
+    public let fadingFollowers: [UIView]
 
-    public init(view: UIView, textCenter: CGPoint, textSize: CGSize, screenCenter: CGPoint, coloring: Coloring, accessories: [(view: UIView, frame: CGRect)] = [], followers: [UIView] = []) {
+    public init(view: UIView, textCenter: CGPoint, textSize: CGSize, screenCenter: CGPoint, coloring: Coloring, accessories: [(view: UIView, frame: CGRect)] = [], followers: [UIView] = [], fadingFollowers: [UIView] = []) {
         self.view = view
         self.textCenter = textCenter
         self.textSize = textSize
@@ -36,6 +39,7 @@ public struct NavigationExpansionLabel {
         self.coloring = coloring
         self.accessories = accessories
         self.followers = followers
+        self.fadingFollowers = fadingFollowers
     }
 }
 
@@ -97,6 +101,10 @@ public final class NavigationExpansionDestinationLoan {
     /// Content that lies on the photo (the profile's header content on the photo path): lifted above the photo at its
     /// place on screen and cut by the card, as the upper screen is.
     public let overlayViews: [UIView]
+    /// Content in front of the avatar (the profile's gifts on the near side of their orbits): lifted above the photo and
+    /// the labels at its place on screen and cut by the card; it keeps whatever else it is lent as (a landing or pattern
+    /// view). Left in the page it lies under the flying photo, and pops in front of it when the page is returned.
+    public let frontViews: [UIView]
     /// Fade with `background`, `list`, `pattern`.
     public let backgroundViews: [UIView]
     public let listViews: [UIView]
@@ -127,8 +135,21 @@ public final class NavigationExpansionDestinationLoan {
     /// The avatar's corner radius over its side: 0.5 is round, a forum's rounded square is 0.25. The photo keeps it while
     /// it flies.
     public let avatarCornerFraction: CGFloat
+    /// The photo path's tail on the flying photo (`ExpansionFrame.photoTail`; the profile's fade and blur band, which lie
+    /// in the expanded photo's own coordinates and fly with it): these layers take the tail as their opacity, and
+    /// `photoShapeLayers` (the sharp mask the fade replaces) its complement, both scaling what they have.
+    public let photoTailLayers: [CALayer]
+    public let photoShapeLayers: [CALayer]
+    /// How far the tail reaches below the photo at rest (the profile's reflection), in its points: the photo's mask grows
+    /// by this times the tail, as the prototype's photo shape does (ProfileMorph.swift:811).
+    public let photoTailExtent: CGFloat
+    /// Its header is the lower screen's, at the same place (a bot's profile page under the chat's island): the labels
+    /// hold still through the flight, with no knock, and land with the pill as the regular profile's do
+    /// (`ExpansionGeometry.holdsHeader`).
+    public let holdsHeader: Bool
 
-    public init(avatar: CGRect?, photo: CGRect?, avatarView: UIView?, avatarRestFrame: CGRect, labels: [NavigationExpansionLabel], labelColors: [UIColor], carriedEdge: CGFloat, appearingViews: [UIView], appearingCompanions: [[UIView]] = [], overlayViews: [UIView] = [], backgroundViews: [UIView], listViews: [UIView], pageViews: [UIView] = [], pageEdgeViews: [UIView] = [], landingViews: [UIView] = [], patternViews: [UIView], glassTint: UIColor?, screenCornerRadii: CornerRadii, backButtonFrame: CGRect?, backgroundOpening: ClosedRange<CGFloat>? = nil, backgroundClosing: ClosedRange<CGFloat>? = nil, flyingViews: [UIView] = [], avatarCornerFraction: CGFloat = 0.5) {
+    public init(avatar: CGRect?, photo: CGRect?, avatarView: UIView?, avatarRestFrame: CGRect, labels: [NavigationExpansionLabel], labelColors: [UIColor], carriedEdge: CGFloat, appearingViews: [UIView], appearingCompanions: [[UIView]] = [], overlayViews: [UIView] = [], frontViews: [UIView] = [], backgroundViews: [UIView], listViews: [UIView], pageViews: [UIView] = [], pageEdgeViews: [UIView] = [], landingViews: [UIView] = [], patternViews: [UIView], glassTint: UIColor?, screenCornerRadii: CornerRadii, backButtonFrame: CGRect?, backgroundOpening: ClosedRange<CGFloat>? = nil, backgroundClosing: ClosedRange<CGFloat>? = nil, flyingViews: [UIView] = [], avatarCornerFraction: CGFloat = 0.5, photoTailLayers: [CALayer] = [], photoShapeLayers: [CALayer] = [], photoTailExtent: CGFloat = 0.0, holdsHeader: Bool = false) {
+        self.holdsHeader = holdsHeader
         self.avatar = avatar
         self.photo = photo
         self.avatarView = avatarView
@@ -139,6 +160,7 @@ public final class NavigationExpansionDestinationLoan {
         self.appearingViews = appearingViews
         self.appearingCompanions = appearingCompanions
         self.overlayViews = overlayViews
+        self.frontViews = frontViews
         self.backgroundViews = backgroundViews
         self.listViews = listViews
         self.pageViews = pageViews
@@ -152,6 +174,9 @@ public final class NavigationExpansionDestinationLoan {
         self.backgroundClosing = backgroundClosing
         self.flyingViews = flyingViews
         self.avatarCornerFraction = avatarCornerFraction
+        self.photoTailLayers = photoTailLayers
+        self.photoShapeLayers = photoShapeLayers
+        self.photoTailExtent = photoTailExtent
     }
 }
 
@@ -163,6 +188,10 @@ public protocol NavigationExpansionDestinationProviding: NavigationExpansionDest
     var expansionOpenSpring: NavigationTransitionSpring? { get }
     var expansionCloseSpring: NavigationTransitionSpring? { get }
     func expansionDidLand()
+    /// Its bar has a button of its own where the lower screen has its companion (a bot's profile page: ⋯ where the
+    /// chat has its avatar), and no avatar of its own to fly it to: the companion stays in the bar, whose own morph turns
+    /// its capsule into that button's, and the expansion flies no circle (known before anything is lent).
+    var keepsCompanionInBar: Bool { get }
 }
 
 public extension NavigationExpansionDestinationProviding {
@@ -175,5 +204,9 @@ public extension NavigationExpansionDestinationProviding {
     }
 
     func expansionDidLand() {
+    }
+
+    var keepsCompanionInBar: Bool {
+        return false
     }
 }

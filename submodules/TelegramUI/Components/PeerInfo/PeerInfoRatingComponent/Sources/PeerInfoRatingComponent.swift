@@ -27,111 +27,313 @@ private func ratingImageLeftInset(_ image: UIImage?) -> CGFloat? {
     }
 }
 
-private func generateNumberOffsets() -> [CGPoint] {
-    return [
-        CGPoint(x: 0.25, y: -0.33),
-        CGPoint(x: 0.24749999999999983, y: -0.495),
-        CGPoint(x: 0.0, y: -1.4025),
-        CGPoint(x: 0.33, y: -0.495),
-        CGPoint(x: 0.33, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.49500000000000005, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.165, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.495, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.49500000000000005, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.41250000000000003, y: 0.0),
-        CGPoint(x: 0.49500000000000005, y: 0.0),
-        CGPoint(x: 0.2475, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 1.2375, y: 0.0),
-        CGPoint(x: 1.0725, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 1.32, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 1.5675000000000001, y: 0.0),
-        CGPoint(x: 0.9075000000000001, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.41250000000000003),
-        CGPoint(x: 0.66, y: 1.32),
-        CGPoint(x: 0.33, y: 1.32),
-        CGPoint(x: 0.41250000000000003, y: 0.41250000000000003),
-        CGPoint(x: 0.49500000000000005, y: 0.2475),
-        CGPoint(x: 0.41250000000000003, y: 0.33),
-        CGPoint(x: 0.5775, y: 0.49500000000000005),
-        CGPoint(x: 0.7425, y: 0.9075000000000001),
-        CGPoint(x: 0.41250000000000003, y: 0.49500000000000005),
-        CGPoint(x: 0.5775, y: 0.5775),
-        CGPoint(x: 1.32, y: -0.9075),
-        CGPoint(x: 0.49500000000000005, y: -0.41250000000000003),
-        CGPoint(x: 0.2475, y: -0.9075),
-        CGPoint(x: 0.7425, y: -0.66),
-        CGPoint(x: 0.9075000000000001, y: -0.49500000000000005),
-        CGPoint(x: 0.66, y: -0.165),
-        CGPoint(x: 1.155, y: -0.16499999999999998),
-        CGPoint(x: 0.9075000000000001, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: -0.0825),
-        CGPoint(x: 0.8250000000000001, y: 0.08249999999999998),
-        CGPoint(x: 0.41250000000000003, y: 0.0),
-        CGPoint(x: 0.41250000000000003, y: 0.0),
-        CGPoint(x: 1.2375, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 1.0725, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.9075000000000001, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.99, y: 0.0),
-        CGPoint(x: 0.41250000000000003, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 0.66, y: 0.0),
-        CGPoint(x: 0.5775, y: 0.0),
-        CGPoint(x: 0.7425, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 1.32, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 0.9900000000000001, y: 0.0),
-        CGPoint(x: 1.0725, y: 0.0),
-        CGPoint(x: 1.2375, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.0),
-        CGPoint(x: 1.0725, y: 0.0),
-        CGPoint(x: 0.9075000000000001, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 0.8250000000000001, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 1.0725, y: 0.0),
-        CGPoint(x: 1.2375, y: 0.0),
-        CGPoint(x: 1.155, y: 0.0),
-        CGPoint(x: 1.32, y: 0.0),
-    ]
+// How far each level's number (1 to 99) is moved down from the badge's middle: the badge shapes differ, and some carry
+// their visual centre a little higher or lower. Horizontally the number is centred by its glyphs.
+private let numberOffsetsY: [CGFloat] = [
+    -0.33,
+    -0.495,
+    -1.4025,
+    -0.495,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.41250000000000003,
+    1.32,
+    1.32,
+    0.41250000000000003,
+    0.2475,
+    0.33,
+    0.49500000000000005,
+    0.9075000000000001,
+    0.49500000000000005,
+    0.5775,
+    -0.9075,
+    -0.41250000000000003,
+    -0.9075,
+    -0.66,
+    -0.49500000000000005,
+    -0.165,
+    -0.16499999999999998,
+    0.0,
+    0.0,
+    -0.0825,
+    0.08249999999999998,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+]
+
+private func ratingLevelIndex(_ level: Int) -> Int {
+    if level < 0 {
+        return 1
+    } else if level <= 10 {
+        return max(1, level)
+    } else if level <= 90 {
+        return (level / 10) * 10
+    } else {
+        return 90
+    }
 }
 
-let numberOffsets: [CGPoint] = generateNumberOffsets()
+private let ratingBackgroundOffsetsY: [Int: CGFloat] = [
+    3: -0.8250000000000001,
+    7: 0.33,
+    40: 1.0,
+    60: 0.2475,
+    70: 0.33,
+    80: 0.2475,
+]
+
+private struct RatingTextLayout {
+    var size: CGSize
+    var opticalBounds: CGRect
+}
+
+/// The badge's inner image: the level's shape in `backgroundColor`, with the level number in `foregroundColor`, drawn at
+/// `scale` (the screen's when nil). The shape's SVG comes from `bundle`; `drawsNumber` false draws the shape alone.
+func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, foregroundColor: UIColor, scale: CGFloat? = nil, bundle: Bundle = .main, drawsNumber: Bool = true) -> UIImage? {
+    let levelIndex = ratingLevelIndex(level)
+    
+    let weight: CGFloat = UIFont.Weight.semibold.rawValue
+    let width: CGFloat = -0.1
+    
+    let descriptor: UIFontDescriptor
+    if #available(iOS 14.0, *) {
+        descriptor = UIFont.systemFont(ofSize: 10.0).fontDescriptor
+    } else {
+        descriptor = UIFont.systemFont(ofSize: 10.0, weight: UIFont.Weight.semibold).fontDescriptor
+    }
+
+    let symbolicTraits = descriptor.symbolicTraits
+    var updatedDescriptor: UIFontDescriptor? = descriptor.withSymbolicTraits(symbolicTraits)
+    updatedDescriptor = updatedDescriptor?.withDesign(.default)
+    if #available(iOS 14.0, *) {
+        updatedDescriptor = updatedDescriptor?.addingAttributes([
+            UIFontDescriptor.AttributeName.traits: [UIFontDescriptor.TraitKey.weight: weight]
+        ])
+    }
+    if #available(iOS 16.0, *) {
+        updatedDescriptor = updatedDescriptor?.addingAttributes([
+            UIFontDescriptor.AttributeName.traits: [UIFontDescriptor.TraitKey.width: width]
+        ])
+    }
+    
+    let font: UIFont
+    if let updatedDescriptor {
+        font = UIFont(descriptor: updatedDescriptor, size: 10.0)
+    } else {
+        font = UIFont(descriptor: descriptor, size: 10.0)
+    }
+    
+    let attributedText = NSAttributedString(string: "\(level)", attributes: [
+        NSAttributedString.Key.font: font,
+        NSAttributedString.Key.foregroundColor: foregroundColor
+    ])
+    
+    var boundingRect = attributedText.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
+    boundingRect.size.width = ceil(boundingRect.size.width)
+    boundingRect.size.height = ceil(boundingRect.size.height)
+    
+    // The number's ink, drawn opaque whatever its colour: a clear number (cut out of the shape) has the same place as a
+    // visible one, which the tinted layers (`ratingTintableImages`) rely on.
+    let measuredText = NSAttributedString(string: "\(level)", attributes: [
+        NSAttributedString.Key.font: font,
+        NSAttributedString.Key.foregroundColor: UIColor.black
+    ])
+    var textLayout: RatingTextLayout?
+    if let context = DrawingContext(size: boundingRect.size, scale: scale ?? 0.0, opaque: false, clear: true) {
+        context.withContext { c in
+            UIGraphicsPushContext(c)
+            defer {
+                UIGraphicsPopContext()
+            }
+            
+            measuredText.draw(at: CGPoint())
+        }
+        var minFilledLineY = Int(context.scaledSize.height) - 1
+        var maxFilledLineY = 0
+        var minFilledLineX = Int(context.scaledSize.width) - 1
+        var maxFilledLineX = 0
+        for y in 0 ..< Int(context.scaledSize.height) {
+            let linePtr = context.bytes.advanced(by: max(0, y) * context.bytesPerRow).assumingMemoryBound(to: UInt32.self)
+            
+            for x in 0 ..< Int(context.scaledSize.width) {
+                let pixelPtr = linePtr.advanced(by: x)
+                if pixelPtr.pointee != 0 {
+                    minFilledLineY = min(y, minFilledLineY)
+                    maxFilledLineY = max(y, maxFilledLineY)
+                    minFilledLineX = min(x, minFilledLineX)
+                    maxFilledLineX = max(x, maxFilledLineX)
+                }
+            }
+        }
+        
+        var opticalBounds = CGRect()
+        if minFilledLineX <= maxFilledLineX && minFilledLineY <= maxFilledLineY {
+            opticalBounds.origin.x = CGFloat(minFilledLineX) / context.scale
+            opticalBounds.origin.y = CGFloat(minFilledLineY) / context.scale
+            opticalBounds.size.width = CGFloat(maxFilledLineX - minFilledLineX + 1) / context.scale
+            opticalBounds.size.height = CGFloat(maxFilledLineY - minFilledLineY + 1) / context.scale
+        }
+        
+        textLayout = RatingTextLayout(size: boundingRect.size, opticalBounds: opticalBounds)
+    }
+    
+    return generateImage(size, scale: scale, rotatedContext: { size, context in
+        UIGraphicsPushContext(context)
+        defer {
+            UIGraphicsPopContext()
+        }
+        
+        context.clear(CGRect(origin: CGPoint(), size: size))
+        
+        if level < 0 {
+            if let image = generateTintedImage(image: UIImage(bundleImageName: "Peer Info/InlineRatingWarning"), color: backgroundColor) {
+                image.draw(in: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - image.size.width) * 0.5), y: floorToScreenPixels((size.height - image.size.height) * 0.5)), size: image.size))
+            }
+            return
+        }
+        
+        if let url = bundle.url(forResource: "profile_level\(levelIndex)_inner", withExtension: "svg"), let data = try? Data(contentsOf: url) {
+            if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: backgroundColor) {
+                image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: ratingBackgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
+            }
+        }
+        
+        if foregroundColor.alpha < 1.0 {
+            context.setBlendMode(.copy)
+        } else {
+            context.setBlendMode(.normal)
+        }
+        
+        if let textLayout, drawsNumber {
+            let titleScale: CGFloat
+            if level < 0 {
+                if abs(level) < 10 {
+                    titleScale = 0.8
+                } else if abs(level) < 100 {
+                    titleScale = 0.6
+                } else {
+                    titleScale = 0.4
+                }
+            } else if level < 10 {
+                titleScale = 1.0
+            } else if level < 100 {
+                titleScale = 0.8
+            } else {
+                titleScale = 0.6
+            }
+            
+            let textFrame = CGRect(origin: CGPoint(x: (size.width - textLayout.size.width) * 0.5, y: (size.height - textLayout.size.height) * 0.5), size: textLayout.size)
+            
+            context.saveGState()
+            context.translateBy(x: textFrame.midX, y: textFrame.midY)
+            context.scaleBy(x: titleScale, y: titleScale)
+            context.translateBy(x: -textFrame.midX, y: -textFrame.midY)
+            
+            var drawPoint: CGPoint
+            drawPoint = textFrame.origin
+            
+            // Centred by what the glyphs draw, not by their advances: digits have side bearings and the system font's
+            // are proportional, so an advance-centred "88" or "100" sits off the middle.
+            if !textLayout.opticalBounds.isEmpty {
+                drawPoint.x += textFrame.width * 0.5 - textLayout.opticalBounds.midX
+            }
+            if level >= 1 && level <= 99 {
+                drawPoint.y += numberOffsetsY[level - 1]
+            }
+            
+            attributedText.draw(at: drawPoint)
+            
+            context.restoreGState()
+        }
+    })
+}
+
+/// The badge as white layers to tint (`PeerInfoRatingComponent.tintsColors`): the shape, tinted with the background colour,
+/// and the number, tinted with the foreground colour above it. Under a clear number the shape is `cutShape`, the number cut
+/// out of it; under a visible one `shape`, solid, since a number laid over its own hole leaves a seam of what is behind at
+/// its antialiased edges (up to a quarter of it). Nil for no level.
+func ratingTintableImages(level: Int, size: CGSize, scale: CGFloat? = nil, bundle: Bundle = .main) -> (shape: UIImage, cutShape: UIImage, number: UIImage?)? {
+    guard let shape = ratingBackgroundImage(level: level, size: size, backgroundColor: .white, foregroundColor: .white, scale: scale, bundle: bundle, drawsNumber: false) else {
+        return nil
+    }
+    // A clear number is cut out of the shape (`ratingBackgroundImage` draws it with the copy blend); a clear shape leaves
+    // the number alone.
+    guard let cutShape = ratingBackgroundImage(level: level, size: size, backgroundColor: .white, foregroundColor: .clear, scale: scale, bundle: bundle) else {
+        return nil
+    }
+    let number = level < 0 ? nil : ratingBackgroundImage(level: level, size: size, backgroundColor: .clear, foregroundColor: .white, scale: scale, bundle: bundle)
+    return (shape, cutShape, number)
+}
 
 public final class PeerInfoRatingComponent: Component {
     let backgroundColor: UIColor
@@ -141,7 +343,11 @@ public final class PeerInfoRatingComponent: Component {
     let action: () -> Void
     let debugLevel: Bool
     let accessibilityLabel: String?
-    
+    /// The colours animate as layer properties through the update's transition (`ratingTintableImages`: white layers,
+    /// tinted), with no cross-fade of redrawn images; for a theme update that must not cross-fade (Profile v2's look
+    /// switch).
+    let tintsColors: Bool
+
     public init(
         backgroundColor: UIColor,
         borderColor: UIColor,
@@ -149,7 +355,8 @@ public final class PeerInfoRatingComponent: Component {
         level: Int,
         action: @escaping () -> Void,
         debugLevel: Bool = false,
-        accessibilityLabel: String? = nil
+        accessibilityLabel: String? = nil,
+        tintsColors: Bool = false
     ) {
         self.backgroundColor = backgroundColor
         self.borderColor = borderColor
@@ -158,6 +365,7 @@ public final class PeerInfoRatingComponent: Component {
         self.action = action
         self.debugLevel = debugLevel
         self.accessibilityLabel = accessibilityLabel
+        self.tintsColors = tintsColors
     }
     
     public static func ==(lhs: PeerInfoRatingComponent, rhs: PeerInfoRatingComponent) -> Bool {
@@ -179,24 +387,26 @@ public final class PeerInfoRatingComponent: Component {
         if lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
-        return true
-    }
-    
-    private struct TextLayout {
-        var size: CGSize
-        var opticalBounds: CGRect
-        
-        init(size: CGSize, opticalBounds: CGRect) {
-            self.size = size
-            self.opticalBounds = opticalBounds
+        if lhs.tintsColors != rhs.tintsColors {
+            return false
         }
+        return true
     }
     
     public final class View: UIView {
         public private(set) var visibleLeftInset: CGFloat = 0.0
         private let borderLayer: SimpleLayer
         private let backgroundLayer: SimpleLayer
-        
+        /// The number, above the shape, when the colours are tinted (`tintsColors`).
+        private let numberLayer: SimpleLayer
+        /// The tinted layers' images, for the level they were drawn for.
+        private var tintableImages: (level: Int, shape: UIImage, cutShape: UIImage, number: UIImage?, border: UIImage?)?
+        /// The shape shown is the cut one (`tintsColors`).
+        private var showsCutShape = false
+        /// The tinted layers hold colours set here (`tintsColors`). Not read from a layer: a multiply colour is opaque
+        /// white until set (never nil), and white is a real tint.
+        private var hasTints = false
+
         private var debugLevel: Int = 1
         
         private var component: PeerInfoRatingComponent?
@@ -205,11 +415,13 @@ public final class PeerInfoRatingComponent: Component {
         override public init(frame: CGRect) {
             self.borderLayer = SimpleLayer()
             self.backgroundLayer = SimpleLayer()
-            
+            self.numberLayer = SimpleLayer()
+
             super.init(frame: frame)
-            
+
             self.layer.addSublayer(self.borderLayer)
             self.layer.addSublayer(self.backgroundLayer)
+            self.layer.addSublayer(self.numberLayer)
             
             self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.onTapGesture(_:))))
         }
@@ -272,106 +484,23 @@ public final class PeerInfoRatingComponent: Component {
             let iconSize = CGSize(width: 26.0, height: 26.0)
             
             let alwaysRedraw: Bool = component.debugLevel
-            
-            if previousComponent?.level != level || previousComponent?.borderColor != component.borderColor || previousComponent?.foregroundColor != component.foregroundColor || previousComponent?.backgroundColor != component.backgroundColor || alwaysRedraw {
-                let weight: CGFloat = UIFont.Weight.semibold.rawValue
-                let width: CGFloat = -0.1
-                
-                let descriptor: UIFontDescriptor
-                if #available(iOS 14.0, *) {
-                    descriptor = UIFont.systemFont(ofSize: 10.0).fontDescriptor
-                } else {
-                    descriptor = UIFont.systemFont(ofSize: 10.0, weight: UIFont.Weight.semibold).fontDescriptor
-                }
 
-                let symbolicTraits = descriptor.symbolicTraits
-                var updatedDescriptor: UIFontDescriptor? = descriptor.withSymbolicTraits(symbolicTraits)
-                updatedDescriptor = updatedDescriptor?.withDesign(.default)
-                if #available(iOS 14.0, *) {
-                    updatedDescriptor = updatedDescriptor?.addingAttributes([
-                        UIFontDescriptor.AttributeName.traits: [UIFontDescriptor.TraitKey.weight: weight]
-                    ])
-                }
-                if #available(iOS 16.0, *) {
-                    updatedDescriptor = updatedDescriptor?.addingAttributes([
-                        UIFontDescriptor.AttributeName.traits: [UIFontDescriptor.TraitKey.width: width]
-                    ])
-                }
-                
-                let font: UIFont
-                if let updatedDescriptor {
-                    font = UIFont(descriptor: updatedDescriptor, size: 10.0)
-                } else {
-                    font = UIFont(descriptor: descriptor, size: 10.0)
-                }
-                
-                let attributedText = NSAttributedString(string: "\(level)", attributes: [
-                    NSAttributedString.Key.font: font,
-                    NSAttributedString.Key.foregroundColor: component.foregroundColor
-                ])
-                
-                var boundingRect = attributedText.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
-                boundingRect.size.width = ceil(boundingRect.size.width)
-                boundingRect.size.height = ceil(boundingRect.size.height)
-                
-                var textLayout: TextLayout?
-                if let context = DrawingContext(size: boundingRect.size, scale: 0.0, opaque: false, clear: true) {
-                    context.withContext { c in
-                        UIGraphicsPushContext(c)
-                        defer {
-                            UIGraphicsPopContext()
-                        }
-                        
-                        attributedText.draw(at: CGPoint())
+            if component.tintsColors {
+                self.updateTinted(component: component, level: level, iconSize: iconSize, size: size, transition: transition)
+            } else if previousComponent?.level != level || previousComponent?.borderColor != component.borderColor || previousComponent?.foregroundColor != component.foregroundColor || previousComponent?.backgroundColor != component.backgroundColor || previousComponent?.tintsColors == true || alwaysRedraw {
+                if previousComponent?.tintsColors == true {
+                    // Back from the tinted layers: their images and tints go, and the drawn images replace them at once.
+                    self.tintableImages = nil
+                    self.showsCutShape = false
+                    self.hasTints = false
+                    self.numberLayer.contents = nil
+                    for layer in [self.backgroundLayer, self.numberLayer, self.borderLayer] {
+                        layer.removeAnimation(forKey: "contentsMultiplyColor")
+                        layer.layerTintColor = nil
+                        layer.contents = nil
                     }
-                    var minFilledLineY = Int(context.scaledSize.height) - 1
-                    var maxFilledLineY = 0
-                    var minFilledLineX = Int(context.scaledSize.width) - 1
-                    var maxFilledLineX = 0
-                    for y in 0 ..< Int(context.scaledSize.height) {
-                        let linePtr = context.bytes.advanced(by: max(0, y) * context.bytesPerRow).assumingMemoryBound(to: UInt32.self)
-                        
-                        for x in 0 ..< Int(context.scaledSize.width) {
-                            let pixelPtr = linePtr.advanced(by: x)
-                            if pixelPtr.pointee != 0 {
-                                minFilledLineY = min(y, minFilledLineY)
-                                maxFilledLineY = max(y, maxFilledLineY)
-                                minFilledLineX = min(x, minFilledLineX)
-                                maxFilledLineX = max(x, maxFilledLineX)
-                            }
-                        }
-                    }
-                    
-                    var opticalBounds = CGRect()
-                    if minFilledLineX <= maxFilledLineX && minFilledLineY <= maxFilledLineY {
-                        opticalBounds.origin.x = CGFloat(minFilledLineX) / context.scale
-                        opticalBounds.origin.y = CGFloat(minFilledLineY) / context.scale
-                        opticalBounds.size.width = CGFloat(maxFilledLineX - minFilledLineX) / context.scale
-                        opticalBounds.size.height = CGFloat(maxFilledLineY - minFilledLineY) / context.scale
-                    }
-                    
-                    textLayout = TextLayout(size: boundingRect.size, opticalBounds: opticalBounds)
                 }
-                
-                let levelIndex: Int
-                if level < 0 {
-                    levelIndex = 1
-                } else if level <= 10 {
-                    levelIndex = max(1, level)
-                } else if level <= 90 {
-                    levelIndex = (level / 10) * 10
-                } else {
-                    levelIndex = 90
-                }
-                
-                let backgroundOffsetsY: [Int: CGFloat] = [
-                    3: -0.8250000000000001,
-                    7: 0.33,
-                    40: 1.0,
-                    60: 0.2475,
-                    70: 0.33,
-                    80: 0.2475,
-                ]
+                let levelIndex = ratingLevelIndex(level)
                 
                 let borderImage = generateImage(iconSize, rotatedContext: { size, context in
                     UIGraphicsPushContext(context)
@@ -387,7 +516,7 @@ public final class PeerInfoRatingComponent: Component {
                     
                     if let url = Bundle.main.url(forResource: "profile_level\(levelIndex)_outer", withExtension: "svg"), let data = try? Data(contentsOf: url) {
                         if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: component.borderColor) {
-                            image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: backgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
+                            image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: ratingBackgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
                         }
                     }
                 })
@@ -399,74 +528,7 @@ public final class PeerInfoRatingComponent: Component {
                     self.borderLayer.contents = borderImage!.cgImage
                 }
                 
-                let backgroundImage = generateImage(iconSize, rotatedContext: { size, context in
-                    UIGraphicsPushContext(context)
-                    defer {
-                        UIGraphicsPopContext()
-                    }
-                    
-                    context.clear(CGRect(origin: CGPoint(), size: size))
-                    
-                    if level < 0 {
-                        if let image = generateTintedImage(image: UIImage(bundleImageName: "Peer Info/InlineRatingWarning"), color: component.backgroundColor) {
-                            image.draw(in: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - image.size.width) * 0.5), y: floorToScreenPixels((size.height - image.size.height) * 0.5)), size: image.size))
-                        }
-                        return
-                    }
-                    
-                    if let url = Bundle.main.url(forResource: "profile_level\(levelIndex)_inner", withExtension: "svg"), let data = try? Data(contentsOf: url) {
-                        if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: component.backgroundColor) {
-                            image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: backgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
-                        }
-                    }
-                    
-                    if component.foregroundColor.alpha < 1.0 {
-                        context.setBlendMode(.copy)
-                    } else {
-                        context.setBlendMode(.normal)
-                    }
-                    
-                    if let textLayout {
-                        let titleScale: CGFloat
-                        if level < 0 {
-                            if abs(level) < 10 {
-                                titleScale = 0.8
-                            } else if abs(level) < 100 {
-                                titleScale = 0.6
-                            } else {
-                                titleScale = 0.4
-                            }
-                        } else if level < 10 {
-                            titleScale = 1.0
-                        } else if level < 100 {
-                            titleScale = 0.8
-                        } else {
-                            titleScale = 0.6
-                        }
-                        
-                        let textFrame = CGRect(origin: CGPoint(x: (size.width - textLayout.size.width) * 0.5, y: (size.height - textLayout.size.height) * 0.5), size: textLayout.size)
-                        
-                        context.saveGState()
-                        context.translateBy(x: textFrame.midX, y: textFrame.midY)
-                        context.scaleBy(x: titleScale, y: titleScale)
-                        context.translateBy(x: -textFrame.midX, y: -textFrame.midY)
-                        
-                        var drawPoint: CGPoint
-                        drawPoint = textFrame.origin
-                        
-                        if level >= 1 && level <= 99 {
-                            let numberOffset = numberOffsets[level - 1]
-                            drawPoint.x += numberOffset.x
-                            drawPoint.y += numberOffset.y
-                        } else {
-                            drawPoint.x += -UIScreenPixel + -textLayout.opticalBounds.minX + (textFrame.width - textLayout.opticalBounds.width) * 0.5
-                        }
-                        
-                        attributedText.draw(at: drawPoint)
-                        
-                        context.restoreGState()
-                    }
-                })
+                let backgroundImage = ratingBackgroundImage(level: level, size: iconSize, backgroundColor: component.backgroundColor, foregroundColor: component.foregroundColor)
                 let imageLeftInset = [ratingImageLeftInset(backgroundImage), ratingImageLeftInset(borderImage)].compactMap { $0 }.min() ?? 0.0
                 self.visibleLeftInset = floorToScreenPixels((size.width - iconSize.width) * 0.5) + imageLeftInset
 
@@ -481,8 +543,64 @@ public final class PeerInfoRatingComponent: Component {
             let backgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - iconSize.width) * 0.5), y: floorToScreenPixels((size.height - iconSize.height) * 0.5)), size: iconSize)
             transition.setFrame(layer: self.backgroundLayer, frame: backgroundFrame)
             transition.setFrame(layer: self.borderLayer, frame: backgroundFrame)
-            
+            transition.setFrame(layer: self.numberLayer, frame: backgroundFrame)
+
             return size
+        }
+
+        /// `tintsColors`: white images drawn once per level, their colours the layers' multiply colours through
+        /// `transition`. Under a clear number the shape is the cut one, under a visible one the solid one
+        /// (`ratingTintableImages`). To a clear number the shape is cut at once and the number fades out over the hole; to a
+        /// visible one the number fades in over the hole, which is filled once it has (filled at once, the number vanished
+        /// and faded back: the photo's collapse).
+        private func updateTinted(component: PeerInfoRatingComponent, level: Int, iconSize: CGSize, size: CGSize, transition: ComponentTransition) {
+            // Shown for the first time: its colours apply at once, not fading in from white.
+            let transition: ComponentTransition = self.hasTints ? transition : .immediate
+            self.hasTints = true
+            if self.tintableImages?.level != level {
+                self.tintableImages = nil
+                if let images = ratingTintableImages(level: level, size: iconSize) {
+                    let levelIndex = ratingLevelIndex(level)
+                    let border: UIImage? = level < 0 ? nil : generateImage(iconSize, rotatedContext: { size, context in
+                        UIGraphicsPushContext(context)
+                        defer {
+                            UIGraphicsPopContext()
+                        }
+                        context.clear(CGRect(origin: CGPoint(), size: size))
+                        if let url = Bundle.main.url(forResource: "profile_level\(levelIndex)_outer", withExtension: "svg"), let data = try? Data(contentsOf: url) {
+                            if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: .white) {
+                                image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: ratingBackgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
+                            }
+                        }
+                    })
+                    self.tintableImages = (level, images.shape, images.cutShape, images.number, border)
+                }
+                self.borderLayer.contents = self.tintableImages?.border?.cgImage
+                self.numberLayer.contents = self.tintableImages?.number?.cgImage
+                let imageLeftInset = [ratingImageLeftInset(self.tintableImages?.shape), ratingImageLeftInset(self.tintableImages?.border)].compactMap { $0 }.min() ?? 0.0
+                self.visibleLeftInset = floorToScreenPixels((size.width - iconSize.width) * 0.5) + imageLeftInset
+            }
+            let showsCut = component.foregroundColor.alpha < 1.0
+            // A number still fading in over the hole keeps it, whatever this update's transition.
+            let isNumberFading = self.numberLayer.animation(forKey: "contentsMultiplyColor") != nil
+            let fillsLater = !showsCut && self.showsCutShape && (!transition.animation.isImmediate || isNumberFading)
+            if fillsLater {
+                self.backgroundLayer.contents = self.tintableImages?.cutShape.cgImage
+            } else {
+                self.showsCutShape = showsCut
+                self.backgroundLayer.contents = (showsCut ? self.tintableImages?.cutShape : self.tintableImages?.shape)?.cgImage
+            }
+            transition.setTintColor(layer: self.backgroundLayer, color: component.backgroundColor)
+            transition.setTintColor(layer: self.numberLayer, color: component.foregroundColor, completion: fillsLater ? { [weak self] _ in
+                // Filled only once no fade of the number runs (a newer one, or this one still going when the tint was
+                // already the target).
+                guard let self, let component = self.component, component.tintsColors, component.foregroundColor.alpha >= 1.0, self.numberLayer.animation(forKey: "contentsMultiplyColor") == nil else {
+                    return
+                }
+                self.showsCutShape = false
+                self.backgroundLayer.contents = self.tintableImages?.shape.cgImage
+            } : nil)
+            transition.setTintColor(layer: self.borderLayer, color: component.borderColor)
         }
     }
     

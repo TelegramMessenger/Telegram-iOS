@@ -255,6 +255,15 @@ open class NavigationController: UINavigationController, ContainableController, 
         return self._viewControllers.last
     }
     
+    /// The root controllers are laid out side by side: `.master` ones in the master column, the others in the details
+    /// column beside it (a regular-width layout in `.automaticMasterDetail` mode).
+    public var isMasterDetailSplit: Bool {
+        if let rootContainer = self.rootContainer, case .split = rootContainer {
+            return true
+        }
+        return false
+    }
+    
     var topOverlayController: ViewController? {
         if let overlayContainer = self.overlayContainers.last {
             return overlayContainer.controller
@@ -599,7 +608,7 @@ open class NavigationController: UINavigationController, ContainableController, 
             }
             inCallStatusBar.callStatusBarNode?.update(size: inCallStatusBarFrame.size)
             inCallStatusBar.callStatusBarNode?.frame = inCallStatusBarFrame
-            layout.statusBarHeight = inCallStatusBarFrame.height
+            layout = layout.belowInCallStatusBar(height: inCallStatusBarFrame.height)
             inCallStatusBar.frame = inCallStatusBarFrame
             
             if let forceInCallStatusBar = self.updateInCallStatusBarState {

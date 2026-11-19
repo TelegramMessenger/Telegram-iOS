@@ -357,8 +357,8 @@ func _internal_cacheTwoStepPasswordToken(postbox: Postbox, token: TemporaryTwoSt
     }
 }
 
-func _internal_requestTemporaryTwoStepPasswordToken(account: Account, password: String, period: Int32, requiresBiometrics: Bool) -> Signal<TemporaryTwoStepPasswordToken, AuthorizationPasswordVerificationError> {
-    return _internal_twoStepAuthData(account.network)
+func _internal_requestTemporaryTwoStepPasswordTokenWithRpcError(account: Account, password: String, period: Int32, requiresBiometrics: Bool, automaticFloodWait: Bool) -> Signal<TemporaryTwoStepPasswordToken, MTRpcError> {
+    return _internal_twoStepAuthData(account.network, automaticFloodWait: automaticFloodWait)
     |> mapToSignal { authData -> Signal<TemporaryTwoStepPasswordToken, MTRpcError> in
         guard let currentPasswordDerivation = authData.currentPasswordDerivation, let srpSessionData = authData.srpSessionData else {
             return .fail(MTRpcError(errorCode: 400, errorDescription: "NO_PASSWORD"))
@@ -378,6 +378,10 @@ func _internal_requestTemporaryTwoStepPasswordToken(account: Account, password: 
             }
         }
     }
+}
+
+func _internal_requestTemporaryTwoStepPasswordToken(account: Account, password: String, period: Int32, requiresBiometrics: Bool) -> Signal<TemporaryTwoStepPasswordToken, AuthorizationPasswordVerificationError> {
+    return _internal_requestTemporaryTwoStepPasswordTokenWithRpcError(account: account, password: password, period: period, requiresBiometrics: requiresBiometrics, automaticFloodWait: true)
     |> `catch` { error -> Signal<TemporaryTwoStepPasswordToken, AuthorizationPasswordVerificationError> in
         if error.errorDescription.hasPrefix("FLOOD_WAIT") {
             return .fail(.limitExceeded)

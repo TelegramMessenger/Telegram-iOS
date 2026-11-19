@@ -161,8 +161,8 @@ namespace litehtml
         // bezel around its children and never reads them.
         bool text_read_by_element(const element& el)
         {
-            // An <svg> paints its subtree itself (its render item an image): a change under it replaces the svg's render
-            // subtree (edit 74's boundary), so it is not listed.
+            // An <svg> paints its subtree itself (its render item an image): a change under it changes no render item, the
+            // svg told to draw again (edit 94), so it is not listed.
             static const char* const names[] = {"select", "option",   "optgroup", "datalist",
                                                 "textarea", "input", "progress", "meter"};
             const char* tag = el.get_tagName();
@@ -219,27 +219,8 @@ namespace litehtml
         int growth = 0;
         if(!can_replace_text(parent, first, count, text, 0, &growth))
             return false;
-        if(!m_patch_pending)
-        {
-            // Telegram (VENDOR.md edit 18): the patch session's selector-step budget, unless the caller opened one.
-            if(!m_step_session_open)
-            {
-                begin_selector_steps();
-                m_step_session_auto = true;
-            }
-            m_patch_pending   = true;
-            m_patch_keep_tree = true;
-            m_patch_rebuild_reason.clear();
-            begin_generated_watch(); // Telegram (VENDOR.md edit 84)
-            m_patch_text_base = document_text_pieces();
-            m_patch_growth    = 0;
-            m_patch_new_text.clear();
-            m_patch_seeds.clear(); // Telegram (VENDOR.md edit 74)
-            m_patch_custom_tops.clear(); // Telegram (VENDOR.md edit 17)
-            m_patch_attribute_changes.clear(); // Telegram (VENDOR.md edit 77)
-            m_patch_boxes.clear();
-            m_patch_sheets = false; // Telegram (VENDOR.md edit 81)
-        }
+        // Telegram (VENDOR.md edit 114): the session as any patch opens it (the generated window among what that sets).
+        begin_patch_session();
         record_boxes(parent); // Telegram (VENDOR.md edit 74)
         elements_list created;
         m_container->split_text(
@@ -265,7 +246,22 @@ namespace litehtml
         }
         parent->m_children.erase(from, to);
         // Telegram (VENDOR.md edit 74): placed in place whatever else the session replaces; else the parent is a seed.
-        if(!replace_text_renderers(old, created))
+        // Text inside an <svg> has no render item: the svg is told to draw again (edit 94). Text under a display:none
+        // element (as the last commit styled it: styles are computed at the commit), with no SVG-named element bearing
+        // an id holding it (edit 117), is drawn by nothing, by reference or not: nothing to place, nothing seeded (edit
+        // 97). One whose hidden ancestor the session shows is made with its subtree, and an element the session
+        // inserted is not styled yet, so it is not taken.
+        std::unordered_map<const element*, bool> drawn; // edit 117
+        element::ptr svg = parent;
+        while(svg && !dynamic_cast<const el_svg*>(svg.get()))
+            svg = svg->parent();
+        if(svg)
+        {
+            if(std::find(m_patch_svgs.begin(), m_patch_svgs.end(), svg) == m_patch_svgs.end())
+                m_patch_svgs.push_back(svg);
+        } else if(under_display_none(*parent) && !drawn_by_id_in_chain(*parent, drawn))
+        {
+        } else if(!replace_text_renderers(old, created))
             note_replacement(parent, "text: pieces not placeable"); // edit 73
         m_patch_growth += growth;
         // Telegram (VENDOR.md edit 17): the replaced pieces stay alive and uncounted until commit_patch.
@@ -297,14 +293,16 @@ namespace litehtml
             return;
         if(m_patch_sheets)
             apply_sheets();      // Telegram (VENDOR.md edit 81): first, so every later match reads the new sheets
-        match_attribute_reach(); // Telegram (VENDOR.md edit 77)
+        match_attribute_reach(true); // Telegram (VENDOR.md edit 77)
         m_patch_pending = false;
         m_patch_growth  = 0;
         std::vector<element::ptr> new_text;
         new_text.swap(m_patch_new_text);
         // Telegram (VENDOR.md edit 18): the subtrees the session linked, styled as a fresh subtree is styled,
         // now that every structure change is made (a positional match reads the final children). One removed again in
-        // the session is not in the document and is left alone.
+        // the session is not in the document and is left alone. One whose place a ::before or ::after the commit's own
+        // matches make come or go moves is matched again after them (edit 123, match_moved_fresh). No reach before it
+        // matches them (edit 127).
         std::vector<element::ptr> fresh;
         // Telegram (VENDOR.md edit 89): the subtrees the session inserted and left in the document, text pieces included.
         std::unordered_set<const element*> fresh_roots;
@@ -323,6 +321,7 @@ namespace litehtml
                 fresh_roots.insert(el.get());
                 new_text.push_back(el);
             }
+
             for(const auto& el : fresh)
                 el->apply_stylesheet(m_master_css);
             for(const auto& el : fresh)
@@ -334,72 +333,34 @@ namespace litehtml
             // Telegram (VENDOR.md edit 78): a counted element inserted counts in tree order with the others.
             for(const auto& el : fresh)
                 note_counted_subtree(el);
-            // Telegram (VENDOR.md edit 42): the other element children of a parent a subject positional rule reaches,
-            // matched again now that their places are final.
+            // Telegram (VENDOR.md edit 123): from here a ::before or ::after that comes or goes moves its owner's
+            // children, below which fresh subtrees were matched above with the old places; match_moved_fresh matches
+            // them again once the commit's matches are done.
+            m_moved_watch = true;
             // Telegram (VENDOR.md edit 90): the elements the commit's own re-matches take (edit 42's, edit 88's), which the
             // structure reach does not match again; one matched earlier in the session is.
             std::unordered_set<const element*> matchedHere;
-            std::vector<element::ptr> parents;
-            parents.swap(m_patch_position_parents);
-            for(const auto& parent : parents)
-            {
-                element::ptr top = parent;
-                while(top && top != m_root)
-                    top = top->parent();
-                if(top != m_root)
-                    continue;
-                // Telegram (VENDOR.md edit 89): with the parent's render tree kept (linked), a child whose box or more than
-                // its paint the match changes is a replacement seed, its box recorded before any match.
-                const auto matched = [&](const element::ptr& child) {
-                    return std::dynamic_pointer_cast<html_tag>(child) && !child->is_text() && !generated_content(*child) &&
-                           std::find(fresh.begin(), fresh.end(), child) == fresh.end();
-                };
-                for(const auto& child : parent->children())
-                {
-                    if(matched(child))
-                        record_boxes(child);
-                }
-                for(const auto& child : parent->children())
-                {
-                    if(!matched(child))
-                        continue;
-                    auto tag = std::static_pointer_cast<html_tag>(child);
-                    // Released before the match, so that what it makes counts within the caps; what goes back is taken
-                    // back (edit 91).
-                    for(const auto& inner : child->children())
-                    {
-                        if(inner->tag() == __tag_before_ || inner->tag() == __tag_after_)
-                            release_pieces(inner);
-                    }
-                    const string_map attrs   = tag->attributes();
-                    const bool       neutral = apply_retag(child, attrs, true);
-                    matchedHere.insert(child.get());
-                    if(!neutral)
-                        note_replacement(child, m_retag_reason);
-                    tag->forget_flips();
-                    if(std::find(m_patch_restyle.begin(), m_patch_restyle.end(), child) == m_patch_restyle.end())
-                    {
-                        m_patch_restyle.push_back(child);
-                        if(neutral && !m_rematch_changed)
-                            m_patch_quiet.insert(child.get()); // edit 90
-                    }
-                }
-            }
+            std::unordered_set<const element*> freshSet;
+            for(const auto& el : fresh)
+                freshSet.insert(el.get());
+            // Telegram (VENDOR.md edits 42, 120): the other element children of each position parent, matched again now
+            // that their places are final.
+            match_position_children(freshSet, matchedHere, true);
             // Telegram (VENDOR.md edit 88): a parent whose emptiness the session flipped is matched again (its :empty,
             // :not(:empty) rules and their content), checked as its render tree may be kept (edit 89: a seed where more
             // than paint changed, its box recorded by the structure change), and with
             // sibling combinators in the sheets so is every element of its later siblings' subtrees, whose boxes and
             // content such a rule can change: each is matched as an attribute's reach is, its box recorded first and a
             // replacement seed where more than paint changed. Each parent's children are walked once, from its first
-            // flipped child, and each subtree once. Its descendants never read it (an empty element has none). The
-            // var() readers below follow (edit 17, below).
+            // flipped child, and each subtree once; a later ::before or ::after takes its owner, the walk's parent, when
+            // a rule reads its place (edit 124). Its descendants never read it (an empty element has none). The var()
+            // readers below follow (edit 17, below).
             std::vector<std::pair<element::ptr, bool>> emptyParents;
             emptyParents.swap(m_patch_empty_parents);
             m_patch_empty_noted.clear();
             std::vector<element::ptr> flipped, parentsOfFlipped, reach;
-            std::unordered_set<const element*> flippedSet, parentSet, walked, freshSet, restyled;
-            for(const auto& el : fresh)
-                freshSet.insert(el.get());
+            // `walked`: an element whose subtree a walk took (edit 90's reach skips it); `reached`: one in `reach`.
+            std::unordered_set<const element*> flippedSet, parentSet, walked, reached, restyled;
             for(const auto& el : m_patch_restyle)
                 restyled.insert(el.get());
             const bool siblings = sibling_combinators();
@@ -426,16 +387,25 @@ namespace litehtml
                         after = flippedSet.count(sibling.get()) != 0;
                         continue;
                     }
+                    // Edit 124: a later ::before or ::after is matched by its owner's match, which remakes it. The owner's
+                    // subtree is not walked here, so edit 90's reach still walks it when its parent's children changed.
+                    if(sibling->tag() == __tag_before_ || sibling->tag() == __tag_after_)
+                    {
+                        if(!flippedSet.count(outer.get()) && generated_places_reach(outer) && reached.insert(outer.get()).second)
+                            reach.push_back(outer);
+                        continue;
+                    }
                     std::vector<element::ptr> stack{sibling};
                     while(!stack.empty())
                     {
                         element::ptr el = stack.back();
                         stack.pop_back();
-                        // A subtree inserted in the session is styled afresh above.
+                        // A subtree inserted in the session is styled afresh above (and again by match_moved_fresh when
+                        // a ::before or ::after its parent gains or loses here moves it, edit 123).
                         if(el->is_text() || generated_content(*el) || !std::dynamic_pointer_cast<html_tag>(el) ||
                            freshSet.count(el.get()) || !walked.insert(el.get()).second)
                             continue;
-                        if(!flippedSet.count(el.get()))
+                        if(!flippedSet.count(el.get()) && reached.insert(el.get()).second)
                             reach.push_back(el);
                         const elements_list& kids = el->children();
                         for(auto it = kids.rbegin(); it != kids.rend(); ++it)
@@ -480,12 +450,17 @@ namespace litehtml
                 match_again(el, true);
             for(const auto& el : reach)
                 match_again(el, true);
+            // Telegram (VENDOR.md edit 120): a ::before or ::after edit 88's matches made come or go moves its owner's
+            // children's places too.
+            match_position_children(freshSet, matchedHere, false);
             // Telegram (VENDOR.md edit 90): with sibling combinators or positional pseudo-classes in the sheets, the element
             // children of each parent whose children the session changed, from the first it changed (every one when a rule
             // reads following siblings outside its subject: those rules read only preceding siblings otherwise), and their
             // subtrees, matched again as an attribute's reach is: every box recorded before any match, a seed where more
             // than paint changed. Each element is walked once (with edit 88's reach) and matched once; a subtree the
-            // session inserted is styled afresh, and a parent inside one is left to it.
+            // session inserted is styled afresh, and a parent inside one is left to it (a fresh subtree a ::before or
+            // ::after matched here moves is matched again by match_moved_fresh, edit 123). The parent itself is matched
+            // by edit 124's step below, when a rule reads its ::before's or ::after's place.
             if(structure_reaches_siblings())
             {
                 const bool all = backward_positions();
@@ -526,6 +501,37 @@ namespace litehtml
                         match_again(el, true);
                 }
             }
+            // Telegram (VENDOR.md edit 124): a ::before's or an ::after's own match (div > :first-child, p + *) is made
+            // only by its owner's match, which remakes it, and the reach above matches a changed parent's children, never
+            // the parent. So each parent whose children the session changed is matched again, checked as edit 90's reach
+            // matches, when a rule reads its generated content's place (generated_places_reach): in the document, outside
+            // the fresh subtrees (styled afresh), and not matched in this commit yet. One the commit's attribute reach
+            // matched (rematch_reach, which notes no matchedHere) can be matched again here, as by edit 90's reach. A step
+            // per structure entry.
+            {
+                std::unordered_map<const element*, bool> insideFresh;
+                std::vector<element::ptr>                owners;
+                std::unordered_set<const element*>       taken;
+                for(const auto& change : m_patch_structure)
+                {
+                    m_replacement_steps++;
+                    element::ptr top = change.parent;
+                    while(top && top != m_root)
+                        top = top->parent();
+                    if(top != m_root || matchedHere.count(change.parent.get()) ||
+                       inside_any(change.parent.get(), freshSet, insideFresh) || !taken.insert(change.parent.get()).second ||
+                       !generated_places_reach(change.parent))
+                        continue;
+                    owners.push_back(change.parent);
+                }
+                for(const auto& el : owners)
+                    record_boxes(el); // edit 74: before any match, which can make elements
+                for(const auto& el : owners)
+                    match_again(el, true);
+            }
+            // Telegram (VENDOR.md edit 120): and once more after edit 90's reach and edit 124's owners, whose matches can
+            // make a ::before or ::after come or go on an element whose children the drains above had matched already.
+            match_position_children(freshSet, matchedHere, false);
         }
         // Telegram (VENDOR.md edit 17): a restyle substitutes no var() again (subst_vars replaces them in the style), so the
         // elements below an element that declared custom properties before or after it was matched again, whose styles
@@ -545,11 +551,17 @@ namespace litehtml
             rematch_reach(readers);
             m_patch_custom_tops.clear();
         }
+        check_var_readers(); // Telegram (VENDOR.md edit 99)
+        // Telegram (VENDOR.md edit 123): the last of the commit's matches that can make a ::before or ::after come or go
+        // are done; the fresh subtrees they moved are matched again, before the counter run counts in a build's order.
+        m_moved_watch = false;
+        match_moved_fresh(fresh_roots);
         // Telegram (VENDOR.md edit 78): last of the commit's matches, so each counted element counts in a build's order
         // whatever matched it before.
         if(m_patch_counters)
             rerun_counters();
         m_patch_counters = false;
+        m_patch_print_deferred.clear(); // edit 118: the run took them (none wait without it)
         // Telegram (VENDOR.md edit 84): near a cap the session's generated content may be cut where a fresh build would not
         // cut it: the style pass again, from zero in a build's order.
         const bool restyling     = !m_patch_restyle.empty() || !fresh.empty() || !new_text.empty();
@@ -560,6 +572,35 @@ namespace litehtml
         m_last_replay_weight = 0;
         m_last_replay_visits = 0;
         m_last_replay_cut      = false;
+        // Telegram (VENDOR.md edit 114): the commit's matches done, the ::before and ::after the session and the commit
+        // made again are fresh children of their owners' plans (the match styled them), the window closed. The replay
+        // makes every ::before and ::after again in a build's order, so then they are its no longer: their owners are
+        // seeds, as before, and plan nothing.
+        m_generated_window = false;
+        std::unordered_set<const element*> replayed_owners;
+        if(replay)
+        {
+            for(const auto& owner : m_patch_generated_owners)
+            {
+                if(replayed_owners.insert(owner.get()).second)
+                    note_replacement(owner, "pseudo-element children");
+            }
+        } else
+        {
+            for(const auto& el : m_patch_generated)
+            {
+                element::ptr top = el;
+                while(top && top != m_root)
+                {
+                    m_replacement_steps++;
+                    top = top->parent();
+                }
+                if(top == m_root)
+                    fresh_roots.insert(el.get());
+            }
+        }
+        m_patch_generated.clear();
+        m_patch_generated_owners.clear();
         if(replay)
         {
             replay_generated_content();
@@ -571,7 +612,7 @@ namespace litehtml
         // commit's own matches (the var() readers above) have noted theirs.
         bool keep_tree    = m_patch_keep_tree && m_root_render;
         m_patch_keep_tree = true;
-        std::vector<element::ptr> seeds;
+        std::vector<patch_seed> seeds;
         seeds.swap(m_patch_seeds);
         std::unordered_map<const element*, outer_box> boxes;
         boxes.swap(m_patch_boxes);
@@ -584,6 +625,13 @@ namespace litehtml
 #else
         std::vector<element::ptr> restyle;
         restyle.swap(m_patch_restyle);
+        // Telegram (VENDOR.md edit 121): an element the session matched and then removed, itself or with an ancestor,
+        // gave its style charges back when it left (release_style_charges); restyled, it would charge its var()
+        // splices again for good. Only what is in the document is restyled.
+        std::unordered_map<const element*, bool> present;
+        restyle.erase(std::remove_if(restyle.begin(), restyle.end(),
+                                     [&](const element::ptr& el) { return !in_document(*el, present); }),
+                      restyle.end());
         // Edit 77: the restyled elements, and the subtrees styled fresh (a caller may have built a kept element again).
         m_last_restyled.assign(restyle.begin(), restyle.end());
         m_last_restyled.insert(m_last_restyled.end(), fresh.begin(), fresh.end());
@@ -603,25 +651,153 @@ namespace litehtml
             m_patch_boxes.clear();
             std::vector<element::ptr> again;
             again.swap(m_patch_restyle);
+            again.erase(std::remove_if(again.begin(), again.end(),
+                                       [&](const element::ptr& el) { return !in_document(*el, present); }),
+                        again.end()); // edit 121
             m_last_restyled.insert(m_last_restyled.end(), again.begin(), again.end());
             restyle_after_patch(again, {}, keep_tree);
             if(!keep_tree && m_rebuild_reason.empty())
                 m_rebuild_reason = m_patch_rebuild_reason.empty() ? std::string("the style budget") : m_patch_rebuild_reason;
             m_patch_rebuild_reason.clear();
         }
+        // Telegram (VENDOR.md edit 116): from here to the links the styles and the tree are settled: holds_block_box keeps
+        // each element's answer, so the plans of nested link parents step through each element once.
+        m_block_box_memo_on = true;
+        // Telegram (VENDOR.md edit 108): an element whose restyle refused only its outer box's properties keeps its tree
+        // when the box came out as it was (the restyle above computed it); one whose box changed is the seed it would
+        // have been, offered to the relink below.
+        {
+            std::vector<patch_seed> checks;
+            checks.swap(m_patch_box_checks);
+            // Each element's answer is kept (inside_any), so the checks walk each ancestor once.
+            const std::unordered_set<const element*>  root{m_root.get()};
+            std::unordered_map<const element*, bool> in_document;
+            for(const auto& check : checks)
+            {
+                m_replacement_steps++;
+                auto was = boxes.find(check.el.get());
+                if(!inside_any(check.el.get(), root, in_document) ||
+                   (was != boxes.end() && was->second == outer_box_of(*check.el)))
+                    continue;
+                seeds.push_back(check);
+                if(keep_tree)
+                {
+                    keep_tree             = false;
+                    m_layout_before_valid = false;
+                }
+                if(m_rebuild_reason.empty())
+                    m_rebuild_reason = check.why;
+            }
+        }
+        // Telegram (VENDOR.md edit 117): a seed under a display:none ancestor (as this commit styled it) changed what
+        // rendered nothing and renders nothing (an ancestor the session hid is a seed of its own, which holds it), and
+        // an <svg> reaches it only through an id: an SVG-named element bearing one at, above or below it (what a <use>
+        // draws of it inherits its style: its `visibility`, a <text>'s font), or an id the session changed on it (which
+        // element an id resolves to). Any other seed there is dropped, its element still told restyled; in a document
+        // that never had an <svg> the boundary walk drops it. The commit's reason is then its first remaining seed's.
+        if(m_root_render && m_has_svg && !seeds.empty())
+        {
+            std::unordered_map<const element*, bool> hidden, drawn, holds;
+            const size_t                             had = seeds.size();
+            seeds.erase(std::remove_if(seeds.begin(), seeds.end(),
+                                       [&](const patch_seed& seed) {
+                                           m_replacement_steps++;
+                                           return hidden_above(*seed.el, hidden) &&
+                                                  !m_patch_ids_changed.count(seed.el.get()) &&
+                                                  !drawn_by_id_in_chain(*seed.el, drawn) && !holds_drawn_id(*seed.el, holds);
+                                       }),
+                        seeds.end());
+            if(seeds.size() != had)
+            {
+                m_rebuild_reason.clear();
+                for(const auto& seed : seeds)
+                {
+                    if(!seed.why.empty())
+                    {
+                        m_rebuild_reason = seed.why;
+                        break;
+                    }
+                }
+            }
+        }
+        // Telegram (VENDOR.md edit 92): a seed whose outer box the session changed, under a parent other than the root
+        // (which paints the body's background), is offered to its parent's link as a relinked child (plan_link): made as a
+        // fresh child is, its item unlinked as a removed child's. A parent whose plan holds links it (below). The relinked
+        // children then leave the seeds with every seed inside them, and the links inside them go (a nested relinked
+        // child's, a structure parent's): their new subtrees are made from the document as it is. A parent whose plan does
+        // not hold leaves its seeds to the boundary walk. The commit's reason is then its first remaining seed's.
+        struct link_parent
+        {
+            element::ptr                       el;
+            const char*                        op;
+            std::unordered_set<const element*> relinked;
+            bool                               table = false; // edit 100: a row group, linked by link_table_rows
+        };
+        std::vector<link_parent>           linkable;
+        std::unordered_set<const element*> relinked;
+        if(m_root_render && !seeds.empty())
+        {
+            // Each element's answers are kept (inside_any), so the seeds walk each ancestor once.
+            const std::unordered_set<const element*>   root{m_root.get()};
+            std::unordered_map<const element*, size_t> group;
+            std::unordered_map<const element*, bool>   in_document, inside;
+            for(const auto& seed : seeds)
+            {
+                const element::ptr& el  = seed.el;
+                auto                was = boxes.find(el.get());
+                if(el == m_root || was == boxes.end() || was->second == outer_box_of(*el))
+                    continue;
+                const element::ptr parent = el->parent();
+                if(!parent || parent == m_root || !inside_any(parent.get(), root, in_document) ||
+                   inside_any(el.get(), fresh_roots, inside))
+                    continue;
+                auto [at, added] = group.emplace(parent.get(), linkable.size());
+                if(added)
+                    linkable.push_back({parent, "restyle", {}});
+                linkable[at->second].relinked.insert(el.get());
+            }
+            linkable.erase(std::remove_if(linkable.begin(), linkable.end(),
+                                          [&](const link_parent& p) {
+                                              return !plan_link(p.el, fresh_roots, p.relinked).refusal.empty();
+                                          }),
+                           linkable.end());
+            for(const auto& p : linkable)
+                relinked.insert(p.relinked.begin(), p.relinked.end());
+            if(!relinked.empty())
+            {
+                std::unordered_map<const element*, bool> in_relinked;
+                const auto taken = [&](const element* el) { return inside_any(el, relinked, in_relinked); };
+                linkable.erase(std::remove_if(linkable.begin(), linkable.end(), [&](const link_parent& p) { return taken(p.el.get()); }),
+                               linkable.end());
+                seeds.erase(std::remove_if(seeds.begin(), seeds.end(), [&](const patch_seed& seed) { return taken(seed.el.get()); }),
+                            seeds.end());
+                m_rebuild_reason.clear();
+                for(const auto& seed : seeds)
+                {
+                    if(!seed.why.empty())
+                    {
+                        m_rebuild_reason = seed.why;
+                        break;
+                    }
+                }
+            }
+        }
         // Telegram (VENDOR.md edit 89): each parent whose children the session changed links its render children (below),
         // or is refused: a replacement seed under a reason naming the case, "structure: <op>: <why>" (plan_link). One out
-        // of the document or inside a subtree the session inserted is left to what holds it. A parent whose :empty answer
-        // flipped (edit 88) and whose box or more than its paint changed with it is a seed already (an empty parent
-        // holding a block-level ::before is a block formatting context), and a seed's boundary holds its links. The
-        // refusals' seeds join the session's, as the replay's do.
-        std::vector<std::pair<element::ptr, const char*>> linkable;
+        // of the document or inside a subtree the session inserted or relinked (edit 92) is left to what holds it, and one
+        // whose relinked children's plan held keeps that plan. A parent whose :empty answer flipped (edit 88) and whose box
+        // or more than its paint changed with it is a seed already (an empty parent holding a block-level ::before is a
+        // block formatting context), and a seed's boundary holds its links. The refusals' seeds join the session's, as the
+        // replay's do.
         {
             std::vector<structure_change> parents;
             parents.swap(m_patch_structure);
             m_patch_structure_noted.clear();
-            std::unordered_map<const element*, bool> inside;
-            for(const auto& [parent, op, first] : parents)
+            std::unordered_map<const element*, size_t> planned;
+            for(size_t i = 0; i < linkable.size(); i++)
+                planned.emplace(linkable[i].el.get(), i);
+            std::unordered_map<const element*, bool> inside, in_relinked, drawn;
+            for(const auto& [parent, op, first, id_content] : parents)
             {
                 element::ptr top = parent;
                 while(top && top != m_root)
@@ -629,11 +805,46 @@ namespace litehtml
                     m_replacement_steps++;
                     top = top->parent();
                 }
-                if(top != m_root || inside_any(parent.get(), fresh_roots, inside))
+                if(top != m_root || inside_any(parent.get(), fresh_roots, inside) ||
+                   (!relinked.empty() && inside_any(parent.get(), relinked, in_relinked)) ||
+                   replayed_owners.count(parent.get())) // edit 114
                     continue;
+                // Telegram (VENDOR.md edit 94): inside an <svg> no element has a render item: the svg is told to draw again.
+                element::ptr svg = parent;
+                while(svg && !dynamic_cast<const el_svg*>(svg.get()))
+                    svg = svg->parent();
+                if(svg)
+                {
+                    if(std::find(m_patch_svgs.begin(), m_patch_svgs.end(), svg) == m_patch_svgs.end())
+                        m_patch_svgs.push_back(svg);
+                    continue;
+                }
+                if(auto known = planned.find(parent.get()); known != planned.end())
+                {
+                    linkable[known->second].op = op;
+                    continue;
+                }
                 const std::string why = plan_link(parent, fresh_roots).refusal;
                 if(why.empty())
-                    linkable.emplace_back(parent, op);
+                    linkable.push_back({parent, op, {}});
+                // Edit 97: under a display:none element (as this commit styled it) nothing renders what changed, and with
+                // no SVG-named element bearing an id holding it, nor an element bearing an id in the change
+                // (holds_id_bearer), nothing draws it by reference or resolves another id to it either (edit 117).
+                else if(why == "renders nothing" && !id_content && under_display_none(*parent) &&
+                        !drawn_by_id_in_chain(*parent, drawn))
+                    continue;
+                // Edit 100: a row group (no element's registered item) links its rows through the table's grid; a table its
+                // row groups and captions (edit 113).
+                else if(const table_link table = why == "renders nothing" || why == "in a table"
+                                                     ? plan_table_link(parent, fresh_roots)
+                                                     : table_link{};
+                        table.applies)
+                {
+                    if(table.refusal.empty())
+                        linkable.push_back({parent, op, {}, true});
+                    else
+                        note_replacement(parent, std::string("structure: ") + op + ": " + table.refusal);
+                }
                 else
                     note_replacement(parent, std::string("structure: ") + op + ": " + why);
             }
@@ -648,14 +859,39 @@ namespace litehtml
             m_patch_rebuild_reason.clear();
         }
         // Telegram (VENDOR.md edit 74): each seed's nearest boundary has its render subtree replaced; nothing else is made
-        // again. Then (edit 89) each linkable parent outside every boundary links: the replacements swap a child's item
-        // where it was, so its plan holds (one that does not, which no known change makes, replaces the root). A
+        // again. Then (edits 89, 92) each linkable parent outside every boundary links: the replacements swap a child's
+        // item where it was, so its plan holds (one that does not, which no known change makes, replaces the root). A
         // replacement or a link that moves the table-cell cap's cut replaces the root, which counts in tree order as a build.
         std::vector<element::ptr> replaced;
         bool root_replaced = false;
         const bool limited = m_table_limited;
         if(!keep_tree)
         {
+            // Telegram (VENDOR.md edit 121): a seed the session removed, itself or with an ancestor, seeds nothing. Its old
+            // render item stays under its old ancestors' until the commit, so its boundary would be made again under a
+            // parent another boundary's replacement releases, and the new item's layout marks would walk the released
+            // items back into the layout's lists; what it rendered goes with its removal's parent's link or boundary. The
+            // commit's reason is then its first remaining seed's. With no render tree the root is made whatever the seeds.
+            if(m_root_render && !seeds.empty())
+            {
+                std::unordered_map<const element*, bool> attached;
+                const size_t                             had = seeds.size();
+                seeds.erase(std::remove_if(seeds.begin(), seeds.end(),
+                                           [&](const patch_seed& seed) { return !in_document(*seed.el, attached); }),
+                            seeds.end());
+                if(seeds.size() != had)
+                {
+                    m_rebuild_reason.clear();
+                    for(const auto& seed : seeds)
+                    {
+                        if(!seed.why.empty())
+                        {
+                            m_rebuild_reason = seed.why;
+                            break;
+                        }
+                    }
+                }
+            }
             replaced = m_root_render ? replacement_boundaries(seeds, boxes) : std::vector<element::ptr>{m_root};
             if(replaced.empty())
                 m_rebuild_reason.clear();
@@ -669,31 +905,55 @@ namespace litehtml
             for(const auto& b : replaced)
                 boundaries.insert(b.get());
             std::unordered_map<const element*, bool> inside;
-            for(const auto& [parent, op] : linkable)
+            for(const auto& link : linkable)
             {
-                if(inside_any(parent.get(), boundaries, inside))
+                if(inside_any(link.el.get(), boundaries, inside))
                     continue;
-                const link_plan plan = plan_link(parent, fresh_roots);
+                if(link.table)
+                {
+                    const table_link table = plan_table_link(link.el, fresh_roots);
+                    if(table.refusal.empty())
+                    {
+                        link_table_rows(table, linked);
+                        continue;
+                    }
+                    if(m_rebuild_reason.empty())
+                        m_rebuild_reason = std::string("structure: ") + link.op + ": " + table.refusal;
+                    root_replaced = true;
+                    continue;
+                }
+                const link_plan plan = plan_link(link.el, fresh_roots, link.relinked);
                 if(plan.refusal.empty())
                 {
-                    link_render_children(parent, plan, fresh_roots, renumbered, linked);
+                    if(plan.flip)
+                        flip_render_item(link.el, plan, fresh_roots, link.relinked, renumbered, linked); // edit 106
+                    else
+                        link_render_children(link.el, plan, fresh_roots, link.relinked, renumbered, linked);
                     continue;
                 }
                 if(m_rebuild_reason.empty())
-                    m_rebuild_reason = std::string("structure: ") + op + ": " + plan.refusal;
+                    m_rebuild_reason = std::string("structure: ") + link.op + ": " + plan.refusal;
                 root_replaced = true;
             }
+            regrid_flipped_tables(root_replaced); // edit 106
             if(root_replaced)
                 replace_render_subtrees({m_root});
         }
         if(!root_replaced && !limited && m_table_limited)
             root_replaced = replace_render_subtrees({m_root});
         report_replacements(); // Telegram (VENDOR.md edits 74, 89)
+        m_block_box_memo_on = false; // edit 116
+        m_block_box_memo.clear();
+        m_patch_moved.clear(); // edit 110
+        m_patch_ids_changed.clear(); // edit 117
         // Telegram (VENDOR.md edit 20): the elements restyled with their render items kept (outside every replaced subtree
-        // and, edit 89, every linked one), and whether paint order changed; then the list items numbered again.
+        // and, edits 89, 92, every linked or relinked one), and whether paint order changed; then the list items numbered
+        // again, and (edit 94) the <svg>s whose content structure changed.
+        std::vector<element::ptr> svgs;
+        svgs.swap(m_patch_svgs);
         if(m_render_observer && !root_replaced)
         {
-            std::unordered_set<const element*> boundaries;
+            std::unordered_set<const element*> boundaries(relinked);
             for(const auto& b : replaced)
                 boundaries.insert(b.get());
             for(const auto& b : linked)
@@ -712,6 +972,11 @@ namespace litehtml
             for(const auto& el : renumbered)
             {
                 if(!told.count(el.get()) && !inside_any(el.get(), boundaries, inside))
+                    m_render_observer->element_restyled(el.get(), false);
+            }
+            for(const auto& el : svgs)
+            {
+                if(told.insert(el.get()).second && !inside_any(el.get(), boundaries, inside))
                     m_render_observer->element_restyled(el.get(), false);
             }
         }
@@ -734,20 +999,23 @@ namespace litehtml
     // Telegram (VENDOR.md edit 17): attributes and inline style patched in place.
     namespace
     {
-        // 1: the types apply_retag re-reads completely and may keep the render tree for (document.cpp's
-        // restylable_in_place); 2: the four whose parse_attributes or pseudo-classes were checked against a fresh build
-        // (tests/external_test.cpp), which never keep it; 0: the rest.
+        // 1: the types apply_retag re-reads completely (apply_matching runs parse_attributes again) and may keep the render
+        // tree for (rematch_settle); 2: the three whose parse_attributes or pseudo-classes were checked against a fresh
+        // build (tests/external_test.cpp), which never keep it; 0: the rest.
         int attribute_patch_kind(const element& el)
         {
             const std::type_info& type = typeid(el);
             // A <button> reads its disabled attribute again in compute_styles, which the restyle runs. A <br> reads none
-            // of its own (Telegram, VENDOR.md edit 17).
+            // of its own (Telegram, VENDOR.md edit 17). An <svg> maps its width and height to its style in
+            // parse_attributes; layout, its painter and matching read the rest (edit 94). A <table> maps width, height,
+            // cellspacing, border and bgcolor into its own style, which no cell reads; its render item's init takes of
+            // that style only the border spacing, which a restyle reads again (read_grid), and its captions' display, a
+            // caption's own box (edit 111).
             if(type == typeid(html_tag) || type == typeid(el_div) || type == typeid(el_para) || type == typeid(el_td) ||
-               type == typeid(el_tr) || type == typeid(el_body) || type == typeid(el_button) || type == typeid(el_break))
+               type == typeid(el_tr) || type == typeid(el_body) || type == typeid(el_button) || type == typeid(el_break) ||
+               type == typeid(el_svg) || type == typeid(el_table))
                 return 1;
-            // A <table>'s parse_attributes maps width, height, cellspacing, border and bgcolor to styles.
-            if(type == typeid(el_image) || type == typeid(el_anchor) || type == typeid(el_input) || type == typeid(el_svg) ||
-               type == typeid(el_table))
+            if(type == typeid(el_image) || type == typeid(el_anchor) || type == typeid(el_input))
                 return 2;
             return 0;
         }
@@ -786,6 +1054,13 @@ namespace litehtml
                 return true;
             const char* tag = el.get_tagName();
             return tag && !std::strncmp(tag, "lh-", 3);
+        }
+
+        // Telegram (VENDOR.md edit 124): `el` has a ::before (its first child) or an ::after (its last).
+        bool has_generated_ends(const element& el)
+        {
+            const elements_list& kids = el.children();
+            return !kids.empty() && (kids.front()->tag() == __tag_before_ || kids.back()->tag() == __tag_after_);
         }
 
         // Telegram (VENDOR.md edit 84): the generated content's pieces under `root`, and its pseudo-elements and their
@@ -849,15 +1124,44 @@ namespace litehtml
         m_patch_restyle.clear();
         m_patch_position_parents.clear(); // Telegram (VENDOR.md edit 42)
         m_patch_position_unreached.clear();
+        m_patch_moved_owners.clear(); // Telegram (VENDOR.md edit 123)
+        m_moved_watch = false;
         m_patch_empty_parents.clear(); // Telegram (VENDOR.md edit 88)
         m_patch_empty_noted.clear();
         m_patch_seeds.clear();            // Telegram (VENDOR.md edit 74)
+        m_patch_box_checks.clear();       // Telegram (VENDOR.md edit 108)
         m_patch_structure.clear();        // Telegram (VENDOR.md edit 89)
         m_patch_structure_noted.clear();
+        m_patch_generated.clear(); // Telegram (VENDOR.md edit 114)
+        m_patch_generated_owners.clear();
+        m_generated_window = true;
+        m_patch_print_deferred.clear(); // Telegram (VENDOR.md edit 118)
+        m_patch_svgs.clear();             // Telegram (VENDOR.md edit 94)
+        m_patch_var_matched.clear();      // Telegram (VENDOR.md edit 99)
+        m_patch_changed_customs.clear();
         m_patch_custom_tops.clear();      // Telegram (VENDOR.md edit 17)
         m_patch_attribute_changes.clear(); // Telegram (VENDOR.md edit 77)
+        m_patch_set_matched.clear();       // Telegram (VENDOR.md edit 126)
+        m_patch_reaching_changes = 0;
+        m_patch_ids_changed.clear();       // Telegram (VENDOR.md edit 117)
         m_patch_boxes.clear();
         m_patch_sheets = false; // Telegram (VENDOR.md edit 81)
+    }
+
+    void document::drop_input_parts(const element::ptr& el)
+    {
+        std::vector<element::ptr> generated;
+        for(const auto& child : el->children())
+        {
+            const char* child_tag = child->get_tagName();
+            if(child_tag && !std::strncmp(child_tag, "lh-", 3))
+                generated.push_back(child);
+        }
+        for(const auto& child : generated)
+        {
+            release_pieces(child);
+            remove_child(child);
+        }
     }
 
     // Keeps `root` alive until commit_patch and stops text_element_allowed from counting its pieces, and (edit 84)
@@ -1212,31 +1516,30 @@ namespace litehtml
         const int kind = attribute_patch_kind(*el);
         m_match_epoch++;
         begin_patch_session();
-        // Telegram (VENDOR.md edit 77): a change whose names a rule reads beyond the element is matched over its reach.
+        // Telegram (VENDOR.md edit 117): an id set, changed or removed changes which element it resolves to.
+        {
+            const auto was = tag->attributes().find("id");
+            const auto is  = attrs.find("id");
+            if((was == tag->attributes().end()) != (is == attrs.end()) ||
+               (was != tag->attributes().end() && was->second != is->second))
+                m_patch_ids_changed.insert(el.get());
+        }
+        // Telegram (VENDOR.md edit 77): a change whose names a rule reads beyond the element is matched over its reach,
+        // the element recorded once with its attributes before the session. Edit 126: every such change is counted, since
+        // an element this call matches below sees the others' attributes of this moment only.
         if(const name_change names = changed_names(tag->attributes(), attrs);
-           (((selector_scope() & 1) != 0 && names_named(names)) || names_reach_others(names)) &&
-           std::none_of(m_patch_attribute_changes.begin(), m_patch_attribute_changes.end(),
-                        [&el](const auto& change) { return change.first == el; }))
-            m_patch_attribute_changes.emplace_back(el, tag->attributes());
+           ((selector_scope() & 1) != 0 && names_named(names)) || names_reach_others(names))
+        {
+            m_patch_reaching_changes++;
+            if(std::none_of(m_patch_attribute_changes.begin(), m_patch_attribute_changes.end(),
+                            [&el](const auto& change) { return change.first == el; }))
+                m_patch_attribute_changes.emplace_back(el, tag->attributes());
+        }
         record_boxes(el); // Telegram (VENDOR.md edit 74): before apply_retag, which can make elements
         m_layout_before_valid = false;
         if(typeid(*el) == typeid(el_input))
-        {
-            // parse_attributes generates the control's parts again, and with the children swapped out it would not see
-            // the old ones to remove.
-            std::vector<element::ptr> generated;
-            for(const auto& child : el->children())
-            {
-                const char* child_tag = child->get_tagName();
-                if(child_tag && !std::strncmp(child_tag, "lh-", 3))
-                    generated.push_back(child);
-            }
-            for(const auto& child : generated)
-            {
-                release_pieces(child);
-                remove_child(child);
-            }
-        } else if(typeid(*el) == typeid(el_anchor))
+            drop_input_parts(el);
+        else if(typeid(*el) == typeid(el_anchor))
         {
             // el_anchor::apply_stylesheet adds :link once per sheet while it has an href.
             while(tag->set_pseudo_class(_link_, false))
@@ -1251,6 +1554,7 @@ namespace litehtml
                 release_pieces(child);
         }
         const bool neutral = apply_retag(el, attrs, kind == 1);
+        m_patch_set_matched.emplace_back(el, m_patch_reaching_changes); // edit 126
         m_attribute_rematches++;
         if(!neutral)
             note_replacement(el, m_retag_reason); // edits 73, 74
@@ -1428,7 +1732,8 @@ namespace litehtml
         m_patch_inserted.erase(std::remove(m_patch_inserted.begin(), m_patch_inserted.end(), subtree), m_patch_inserted.end());
     }
 
-    // Telegram (VENDOR.md edits 75, 77): a reach, each element once.
+    // Telegram (VENDOR.md edits 75, 77): a reach, each element once. Generated content is never a candidate: its owner
+    // is, and differing_matches compares a ::before and an ::after with their owner (edit 125).
     void document::take_reach(const element::ptr& top, bool subtree, std::vector<element::ptr>& reach,
                               std::unordered_set<const element*>& taken, std::unordered_set<const element*>& whole)
     {
@@ -1467,7 +1772,8 @@ namespace litehtml
                        std::any_of(states.begin(), states.end(),
                                    [this](const auto& state) { return m_left_pseudo.count(state.first) != 0; }),
                        reach, taken, whole);
-            // A sibling combinator reaches the later siblings, an nth-last-child(… of S) the earlier ones.
+            // A sibling combinator reaches the later siblings, an nth-last-child(… of S) the earlier ones; a ::before
+            // or an ::after among them through its owner, the parent (edit 125).
             if(siblings && el->parent())
             {
                 for(const auto& sibling : el->parent()->children())
@@ -1475,6 +1781,8 @@ namespace litehtml
                     if(sibling != el)
                         take_reach(sibling, true, reach, taken, whole);
                 }
+                if(has_generated_ends(*el->parent()))
+                    take_reach(el->parent(), false, reach, taken, whole);
             }
         }
         return reach;
@@ -1508,6 +1816,9 @@ namespace litehtml
                     if(sibling != el)
                         take_reach(sibling, true, reach, taken, whole);
                 }
+                // A ::before or an ::after among them, through its owner (edit 125).
+                if(has_generated_ends(*el->parent()))
+                    take_reach(el->parent(), false, reach, taken, whole);
             }
         }
         return reach;
@@ -1536,7 +1847,8 @@ namespace litehtml
                 auto tag = std::dynamic_pointer_cast<html_tag>(next);
                 if(!tag)
                     continue;
-                // A ::before or ::after that reads var() is made again by matching its owner again.
+                // A ::before or ::after that reads var() is matched again with its owner (edit 98: put back or made
+                // again).
                 if(generated_content(*next))
                 {
                     const element::ptr owner = next->parent();
@@ -1601,7 +1913,7 @@ namespace litehtml
         };
         m_match_epoch++;
         begin_patch_session();
-        match_attribute_reach(); // edit 77: before the flips, so each filter compares one step of the change
+        match_attribute_reach(false); // edit 77: before the flips, so each filter compares one step of the change
         apply(true);
         // Only an element whose match by a rule naming a changed class differs with the changes and without them is
         // matched again: the others keep their styles, their pseudo-element content and their render items.
@@ -1633,12 +1945,22 @@ namespace litehtml
         // Telegram (VENDOR.md edit 81): its tests in a counted pass, so a selector that walks every sibling or ancestor
         // stops at the session's limit (the caller's limit check abandons the patch) instead of running unbounded.
         const counted_selection pass(this);
+        // Telegram (VENDOR.md edit 125): and its ::before's and ::after's, which are matched only with it (rematch
+        // remakes them): a rule that matches them as elements (.w.on > div > *, p:hover + *) can change for them alone.
         auto matches = [&rules](const element::ptr& e) {
             std::vector<int> out;
             out.reserve(rules.size());
-            const auto tag = std::static_pointer_cast<html_tag>(e);
-            for(const css_selector* rule : rules)
-                out.push_back(tag->select(*rule, true));
+            const auto select = [&rules, &out](const element::ptr& el) {
+                const auto tag = std::static_pointer_cast<html_tag>(el);
+                for(const css_selector* rule : rules)
+                    out.push_back(tag->select(*rule, true));
+            };
+            select(e);
+            const elements_list& kids = e->children();
+            if(!kids.empty() && kids.front()->tag() == __tag_before_)
+                select(kids.front());
+            if(!kids.empty() && kids.back()->tag() == __tag_after_)
+                select(kids.back());
             return out;
         };
         // Compared a run of the candidates at a time: the change is undone and made again once per run.
@@ -1663,8 +1985,31 @@ namespace litehtml
     }
 
     // Telegram (VENDOR.md edits 17, 75, 77): a reach matched again in the session.
-    void document::rematch_reach(const std::vector<element::ptr>& reach)
+    void document::rematch_reach(const std::vector<element::ptr>& taken)
     {
+        // Telegram (VENDOR.md edit 127): a subtree the session built and inserted is styled by the commit after the
+        // attribute reach and after any pseudo-class flip (edit 18), with the final state. Matched before it, it would read
+        // no ::before or ::after its styling makes (a rule positional in its subject answering for the wrong child), and
+        // the styling would record its rules again. So an element of it that was never matched (no used rule) is left
+        // out. One that was (a subtree removed and inserted again, which the fork's API allows and WidgetRuntime never
+        // does) is matched as before. After the styling m_patch_inserted is empty. A step per element tested, none when
+        // the session inserted nothing.
+        std::vector<element::ptr> reach;
+        if(m_patch_inserted.empty())
+            reach = taken;
+        else
+        {
+            std::unordered_set<const element*> freshSet;
+            for(const auto& el : m_patch_inserted)
+                freshSet.insert(el.get());
+            std::unordered_map<const element*, bool> insideFresh;
+            for(const auto& e : taken)
+            {
+                m_predicate_steps++;
+                if(!e->m_used_styles.empty() || !inside_any(e.get(), freshSet, insideFresh))
+                    reach.push_back(e);
+            }
+        }
         // Matched afresh: a match memo of this epoch (an element matched earlier in the session) replays its rules without
         // el_anchor::apply_stylesheet, which gives back the :link stripped below.
         m_match_epoch++;
@@ -1691,7 +2036,12 @@ namespace litehtml
                 {
                 }
             }
-            if(!rematch(e, true, tag->attributes()))
+            // An <input>'s parts are made again by its match (edits 126, 127, the review): the old ones go first, and it is
+            // matched unchecked, as set_element_attributes matches it.
+            const bool input = typeid(*e) == typeid(el_input);
+            if(input)
+                drop_input_parts(e);
+            if(!rematch(e, !input, tag->attributes()))
                 note_replacement(e, m_retag_reason); // edits 73, 74
             tag->forget_flips();
         }
@@ -1807,7 +2157,10 @@ namespace litehtml
             swap(m_styles, parsed_author());
         // The root declarations too (edit 80): the root's style combined their environment in, so the root is a user.
         if(m_has_root_declarations && (m_root_declarations.environment() & changed))
+        {
+            note_changed_customs("", m_root_declarations_text); // edit 99: what they hold may have parsed otherwise
             set_root_declarations(m_root_declarations_text);
+        }
         // The parses registered their own media lists: keep those a selector uses.
         std::unordered_set<const media_query_list_list*> used;
         for(const css* sheet : {&m_master_css, &m_styles, &m_user_css})
@@ -1904,6 +2257,7 @@ namespace litehtml
         if(!m_finalized || !m_root || declarations == m_root_declarations_text)
             return false;
         begin_patch_session();
+        note_changed_customs(m_root_declarations_text, declarations); // edit 99
         set_root_declarations(declarations);
         // Matched again, not restyled: the root's style combined the old declarations in, and only a match starts it
         // afresh. The match notes the root as a custom-property top, before or after (edit 17).
@@ -2160,6 +2514,7 @@ namespace litehtml
         m_subject_positions.clear();
         m_backward_positions = false; // Telegram (VENDOR.md edit 90)
         m_backward_of_lists  = false;
+        m_generated_siblings = false; // Telegram (VENDOR.md edit 124)
         m_pseudo_content     = -1;
         m_style_rule_bytes   = -1;
         m_share_cache.clear();
@@ -2211,10 +2566,17 @@ namespace litehtml
     // changes the values on an element, a previous sibling or an ancestor (element::find_counter), and each ::before or
     // ::after reads them as it is made. So every counted element is matched again in a build's order: all values
     // cleared, then the master pass, the attributes and the author pass, and the user pass, each over the counted
-    // elements in tree order.
+    // elements in tree order. Edit 118: an earlier match of a counted element put its ::before and ::after back whatever
+    // they printed (its count was not a build's), so this match's settle compares their prints.
     void document::rerun_counters()
     {
         m_patch_counters = false;
+        // Telegram (VENDOR.md edit 118): the elements whose prints waited for the run, each matched by it, counted or not
+        // (the put-back can change what counted() reads); one the session removed is not reached.
+        std::unordered_set<const element*> waiting;
+        for(const auto& el : m_patch_print_deferred)
+            waiting.insert(el.get());
+        m_patch_print_deferred.clear();
         if(!m_root || (selector_scope() & 4) == 0)
             return;
         // counted_elements' walk, which clears every element's values once it has read them.
@@ -2227,7 +2589,7 @@ namespace litehtml
                 pending.pop_back();
                 m_predicate_steps++;
                 auto tag = std::dynamic_pointer_cast<html_tag>(el);
-                if(tag && !el->is_text() && !generated_content(*el) && tag->counted())
+                if(tag && !el->is_text() && !generated_content(*el) && (tag->counted() || waiting.count(el.get())))
                     counted.push_back(el);
                 el->m_counter_values.clear();
                 const elements_list& children = el->children();
@@ -2244,6 +2606,7 @@ namespace litehtml
         for(const auto& e : counted)
             record_boxes(e); // edit 74: before the match, which can make elements
         m_layout_before_valid = false;
+        m_counters_running    = true; // edit 118: the run's matches compare their prints
         std::vector<rematch_state> states;
         states.reserve(counted.size());
         for(const auto& e : counted)
@@ -2303,6 +2666,7 @@ namespace litehtml
                 note_replacement(state.el, m_retag_reason); // edits 73, 74
             std::static_pointer_cast<html_tag>(state.el)->forget_flips();
         }
+        m_counters_running = false;
         std::unordered_set<const element*> restyled;
         for(const auto& e : m_patch_restyle)
             restyled.insert(e.get());
@@ -2319,14 +2683,16 @@ namespace litehtml
     // Telegram (VENDOR.md edit 84).
     namespace
     {
-        void print_generated(const element& el, std::string& out)
+        // Telegram (VENDOR.md edit 118): without `texts`, the shape alone: each text's characters left out.
+        void print_generated(const element& el, std::string& out, bool texts = true)
         {
             const char* tag = el.get_tagName();
             out += tag ? tag : "#";
             if(el.is_text())
             {
                 out += '"';
-                el.get_text(out);
+                if(texts)
+                    el.get_text(out);
                 out += '"';
             } else if(const char* src = el.get_attr("src"))
             {
@@ -2335,7 +2701,7 @@ namespace litehtml
             }
             out += '{';
             for(const auto& child : el.children())
-                print_generated(*child, out);
+                print_generated(*child, out, texts);
             out += '}';
         }
 
@@ -2362,12 +2728,11 @@ namespace litehtml
         return out;
     }
 
-    // Telegram (VENDOR.md edit 91): as edit 84's put-back in replay_generated_content.
+    // Telegram (VENDOR.md edits 91, 98): as edit 84's put-back in replay_generated_content. A style that read var() goes
+    // back too: the old ones take the new ones' styles, whose var()s the restyle substitutes afresh (edit 17's
+    // subst_vars); what they now resolve to is check_var_readers' (edit 99).
     bool document::take_back_generated(const rematch_state& state)
     {
-        // A style that read var() held what the custom properties were (edit 17's subst_vars).
-        if(state.generated_reads_var)
-            return false;
         elements_list& children = state.el->m_children;
         std::vector<std::pair<elements_list::iterator, element::ptr>> swaps;
         std::vector<std::pair<element::ptr, element::ptr>>            pairs;
@@ -2413,6 +2778,74 @@ namespace litehtml
             *it = old;
         }
         return true;
+    }
+
+    size_t document::take_back_each_generated(const rematch_state& state, bool forced_before, bool forced_after,
+                                              std::vector<element::ptr>& remade, bool print_waits)
+    {
+        size_t         put_back = 0;
+        bool           waiting  = false; // edit 118: one went back printing otherwise
+        elements_list& children = state.el->m_children;
+        for(auto it = children.begin(); it != children.end(); ++it)
+        {
+            if((*it)->tag() != __tag_before_ && (*it)->tag() != __tag_after_)
+                continue;
+            const bool forced = (*it)->tag() == __tag_before_ ? forced_before : forced_after;
+            const auto old    = std::find_if(state.generated_aside.begin(), state.generated_aside.end(),
+                                             [&it](const element::ptr& aside) { return aside->tag() == (*it)->tag(); });
+            std::vector<std::pair<element::ptr, element::ptr>> pairs;
+            bool same = !forced && old != state.generated_aside.end();
+            bool other_print = false; // edit 118
+            if(same)
+            {
+                std::string was, is;
+                print_generated(**old, was);
+                print_generated(**it, is);
+                // Telegram (VENDOR.md edit 118): before the counter run a counted element's print is not a build's; the
+                // same shape goes back, and the run's match compares the print.
+                other_print = was != is;
+                if(other_print && print_waits)
+                {
+                    std::string was_shape, is_shape;
+                    print_generated(**old, was_shape, false);
+                    print_generated(**it, is_shape, false);
+                    same = was_shape == is_shape;
+                } else
+                    same = !other_print;
+            }
+            if(same)
+            {
+                pair_subtrees(*old, *it, pairs);
+                for(const auto& [o, n] : pairs)
+                {
+                    auto ot = std::dynamic_pointer_cast<html_tag>(o);
+                    auto nt = std::dynamic_pointer_cast<html_tag>(n);
+                    if(!ot != !nt || (ot && ot->used_rules() != nt->used_rules()))
+                        same = false;
+                }
+            }
+            if(!same)
+            {
+                remade.push_back(*it);
+                continue;
+            }
+            for(const auto& [o, n] : pairs)
+            {
+                if(auto ot = std::dynamic_pointer_cast<html_tag>(o))
+                    ot->adopt_matched(*std::static_pointer_cast<html_tag>(n));
+            }
+            const element::ptr made = *it;
+            made->parent(nullptr);
+            release_pieces(made);
+            unrelease_pieces(*old);
+            (*old)->parent(state.el);
+            *it = *old;
+            put_back++;
+            waiting = waiting || other_print;
+        }
+        if(waiting)
+            m_patch_print_deferred.push_back(state.el); // edit 118
+        return put_back;
     }
 
     void document::begin_generated_watch()
@@ -2785,12 +3218,60 @@ namespace litehtml
     }
 
     // Telegram (VENDOR.md edit 77): the session's attribute changes matched over their reach.
-    void document::match_attribute_reach()
+    void document::match_attribute_reach(bool at_commit)
     {
+        // Telegram (VENDOR.md edit 126): set_element_attributes matched each element it set with the others' attributes
+        // of that moment, and the reach below compares two states only (every recorded element's attributes before the
+        // session and after it): a later change that nets to nothing has no reach, and a rule reading two changed
+        // elements can answer otherwise in between. So at the commit an element set before a later reaching change is
+        // matched again with the final attributes, once, when it is still in the document and not in a subtree the
+        // session inserted (styled afresh). A step per record read; none read when no change reached beyond its element.
+        std::vector<element::ptr> stale;
+        if(at_commit && m_patch_reaching_changes == 0)
+            m_patch_set_matched.clear();
+        if(at_commit && m_patch_reaching_changes != 0)
+        {
+            std::unordered_map<const element*, uint64_t> last;
+            for(const auto& [el, stamp] : m_patch_set_matched)
+            {
+                m_predicate_steps++;
+                last[el.get()] = stamp;
+            }
+            std::unordered_map<const element*, bool> present, insideFresh;
+            std::unordered_set<const element*> freshSet, taken;
+            for(const auto& el : m_patch_inserted)
+                freshSet.insert(el.get());
+            for(const auto& [el, stamp] : m_patch_set_matched)
+            {
+                if(last[el.get()] < m_patch_reaching_changes && taken.insert(el.get()).second && in_document(*el, present) &&
+                   !inside_any(el.get(), freshSet, insideFresh))
+                    stale.push_back(el);
+            }
+            m_patch_set_matched.clear();
+        }
         if(m_patch_attribute_changes.empty())
+        {
+            if(!stale.empty())
+                rematch_reach(stale);
             return;
+        }
         std::vector<std::pair<element::ptr, string_map>> changes;
         changes.swap(m_patch_attribute_changes);
+        // Telegram (VENDOR.md edit 121): a change on an element the session then removed, itself or with an ancestor,
+        // reaches only what was removed with it (its later siblings and its descendants), which gave its style charges
+        // back when it left; matched again it would charge them again for good. The commit's call drops it; a
+        // pseudo-class flip's leaves it, with its attributes before the session, to the commit's, since the session can
+        // put the element back.
+        std::unordered_map<const element*, bool> present;
+        const auto out = std::stable_partition(changes.begin(), changes.end(),
+                                               [&](const std::pair<element::ptr, string_map>& change) {
+                                                   return in_document(*change.first, present);
+                                               });
+        if(!at_commit)
+            m_patch_attribute_changes.assign(std::make_move_iterator(out), std::make_move_iterator(changes.end()));
+        changes.erase(out, changes.end());
+        if(changes.empty())
+            return;
         std::vector<std::pair<element::ptr, const string_map*>> before;
         std::vector<string_map> now;
         std::unordered_set<const element*> recorded;
@@ -2844,6 +3325,18 @@ namespace litehtml
         const std::vector<element::ptr> differing =
             names.attrs.count(_id("href")) ? others : differing_matches(others, rules, apply);
         reach.insert(reach.end(), differing.begin(), differing.end());
+        // Edit 126's stale elements, those the reach has not taken.
+        if(!stale.empty())
+        {
+            std::unordered_set<const element*> taken;
+            for(const auto& e : reach)
+                taken.insert(e.get());
+            for(const auto& e : stale)
+            {
+                if(taken.insert(e.get()).second)
+                    reach.push_back(e);
+            }
+        }
         rematch_reach(reach);
     }
 
@@ -2958,8 +3451,160 @@ namespace litehtml
         return structure_reaches_siblings() || positions_reach(parent);
     }
 
-    // Each parent asked once in a session, however many of its children the session changes: one noted stays noted, and
-    // one no rule reaches stays unreached while its children only go.
+    // Telegram (VENDOR.md edits 42, 120): the other element children of each position parent (note_position_parent),
+    // matched again in place now that their places are final: every box recorded before any match, their ::before and
+    // ::after released first (what goes back is taken back, edit 91), a seed where more than paint changed (edit 89).
+    // The noted parents are taken round by round until none is pending: a match that makes a child's ::before or ::after
+    // come or go notes that child, whose own children then move. A parent noted in the session (the first call's first
+    // round) leaves its fresh children to the styling that followed the session's changes; one noted in the commit
+    // matches them too, styled before its generated content changed, to restyle them only: a fresh subtree is linked
+    // whole, so none is box-recorded, a seed or a restyled element. Their subtrees, which rules positional outside their
+    // subject read through them, are matched again at the end of the commit's matches (edit 123, match_moved_fresh).
+    void document::match_position_children(const std::unordered_set<const element*>& fresh,
+                                           std::unordered_set<const element*>& matched_here, bool session_notes)
+    {
+        bool skip_fresh = session_notes;
+        while(!m_patch_position_parents.empty())
+        {
+            std::vector<element::ptr> parents;
+            parents.swap(m_patch_position_parents);
+            for(const auto& parent : parents)
+            {
+                element::ptr top = parent;
+                while(top && top != m_root)
+                    top = top->parent();
+                if(top != m_root)
+                    continue;
+                const auto own = [](const element::ptr& child) {
+                    return std::dynamic_pointer_cast<html_tag>(child) && !child->is_text() && !generated_content(*child);
+                };
+                for(const auto& child : parent->children())
+                {
+                    m_replacement_steps++;
+                    if(own(child) && !fresh.count(child.get()))
+                        record_boxes(child);
+                }
+                for(const auto& child : parent->children())
+                {
+                    const bool is_fresh = fresh.count(child.get()) != 0;
+                    if(!own(child) || (is_fresh && skip_fresh))
+                        continue;
+                    m_replacement_steps++;
+                    auto tag = std::static_pointer_cast<html_tag>(child);
+                    // Released before the match, so that what it makes counts within the caps; what goes back is taken
+                    // back (edit 91).
+                    for(const auto& inner : child->children())
+                    {
+                        if(inner->tag() == __tag_before_ || inner->tag() == __tag_after_)
+                            release_pieces(inner);
+                    }
+                    const string_map attrs = tag->attributes();
+                    if(is_fresh)
+                    {
+                        // Unchecked (rematch_settle leaves its generated content to the fresh subtree): one whose own
+                        // ::before or ::after came or went is noted here.
+                        const auto sides = [&child]() {
+                            const elements_list& kids = child->children();
+                            return kids.empty() ? 0u
+                                                : (kids.front()->tag() == __tag_before_ ? 1u : 0u) |
+                                                      (kids.back()->tag() == __tag_after_ ? 2u : 0u);
+                        };
+                        const unsigned was = sides();
+                        apply_retag(child, attrs, false);
+                        tag->forget_flips();
+                        if(sides() != was)
+                            note_position_parent(child);
+                        continue;
+                    }
+                    const bool neutral = apply_retag(child, attrs, true);
+                    matched_here.insert(child.get());
+                    if(!neutral)
+                        note_replacement(child, m_retag_reason);
+                    tag->forget_flips();
+                    if(std::find(m_patch_restyle.begin(), m_patch_restyle.end(), child) == m_patch_restyle.end())
+                    {
+                        m_patch_restyle.push_back(child);
+                        if(neutral && !m_rematch_changed)
+                            m_patch_quiet.insert(child.get()); // edit 90
+                    }
+                }
+            }
+            skip_fresh = false;
+        }
+    }
+
+    // Telegram (VENDOR.md edit 123): commit_patch styles the subtrees the session inserted before its own matches; a
+    // ::before or ::after one of those makes come or go (edit 88's, edit 90's reach, the drains') moves its owner's
+    // children, and a rule positional outside its subject reads their places from anywhere below them: a fresh subtree
+    // under such an owner, at any depth (a kept child between them included), was matched with the old places. Each
+    // fresh subtree (one not inside another) is walked in tree order, and every element in it below an owner still in
+    // the document that a positional or sibling rule reaches (structure_reaches_siblings) is matched again, so that
+    // what a match makes come or go on a fresh element is in place before its children are matched: unchecked, as the
+    // drain matches a fresh child (a fresh subtree is linked whole, so none is box-recorded, a seed or a restyled
+    // element), its ::before and ::after released first (edit 91). Each element visited is a step. Kept elements are
+    // edit 90's reach's and the drain's.
+    void document::match_moved_fresh(const std::unordered_set<const element*>& fresh_roots)
+    {
+        std::vector<element::ptr> owners;
+        owners.swap(m_patch_moved_owners);
+        if(owners.empty() || fresh_roots.empty())
+            return;
+        std::unordered_map<const element*, bool> present;
+        std::unordered_set<const element*>       reaching;
+        for(const auto& owner : owners)
+        {
+            if(in_document(*owner, present) && structure_reaches_siblings(owner))
+                reaching.insert(owner.get());
+        }
+        if(reaching.empty())
+            return;
+        std::unordered_map<const element*, bool> inside_fresh, below_owner;
+        for(const element* root : fresh_roots)
+        {
+            const element::ptr top = std::const_pointer_cast<element>(root->shared_from_this());
+            const element::ptr parent = top->parent();
+            if(!std::dynamic_pointer_cast<html_tag>(top) || top->is_text() ||
+               (parent && inside_any(parent.get(), fresh_roots, inside_fresh)))
+                continue; // a text, or inside another fresh subtree, whose walk takes it
+            std::vector<std::pair<element::ptr, bool>> stack{{top, parent && inside_any(parent.get(), reaching, below_owner)}};
+            while(!stack.empty())
+            {
+                const auto [el, below] = stack.back();
+                stack.pop_back();
+                auto tag = std::dynamic_pointer_cast<html_tag>(el);
+                if(!tag || el->is_text() || generated_content(*el))
+                    continue;
+                m_replacement_steps++;
+                if(below)
+                {
+                    for(const auto& inner : el->children())
+                    {
+                        if(inner->tag() == __tag_before_ || inner->tag() == __tag_after_)
+                            release_pieces(inner);
+                    }
+                    // el_anchor::apply_stylesheet adds :link once per sheet while it has an href.
+                    if(typeid(*el) == typeid(el_anchor))
+                    {
+                        while(tag->set_pseudo_class(_link_, false))
+                        {
+                        }
+                    }
+                    const string_map attrs = tag->attributes();
+                    apply_retag(el, attrs, false);
+                    tag->forget_flips();
+                }
+                const bool children_below = below || reaching.count(el.get()) != 0;
+                const elements_list& kids = el->children();
+                for(auto it = kids.rbegin(); it != kids.rend(); ++it)
+                    stack.emplace_back(*it, children_below);
+            }
+        }
+    }
+
+    // Each parent asked once while it is pending, however many of its children the session changes: one noted stays
+    // noted until the commit takes it (match_position_children), and one no rule reaches stays unreached while its
+    // children only go. A parent the commit has taken is noted again when a later match makes its ::before or ::after
+    // come or go (edit 120).
     void document::note_position_parent(const element::ptr& parent)
     {
         if(!parent || m_patch_position_unreached.count(parent.get()) ||
@@ -2999,6 +3644,23 @@ namespace litehtml
         return false;
     }
 
+    // Telegram (VENDOR.md edit 124): one position scan per subject-positional rule read, as positions_reach.
+    bool document::generated_places_reach(const element::ptr& owner)
+    {
+        selector_scope();
+        if(!owner || !has_generated_ends(*owner))
+            return false;
+        if(m_generated_siblings)
+            return true;
+        for(const auto& rule : m_subject_positions)
+        {
+            m_position_scans++;
+            if(rule.tag == star_id && (rule.parent == star_id || rule.parent == owner->tag()))
+                return true;
+        }
+        return false;
+    }
+
     // Telegram (VENDOR.md edit 89): a parent whose children the session changes, each once with the first operation;
     // commit_patch links its render children or replaces it.
     void document::note_structure(const element::ptr& parent, const char* op, size_t index)
@@ -3026,6 +3688,8 @@ namespace litehtml
         m_layout_before_valid = false;
         record_boxes(parent);             // Telegram (VENDOR.md edit 74)
         note_structure(parent, "insert", index); // edits 89, 90
+        if(holds_id_bearer(*subtree))     // edits 97, 117
+            m_patch_structure[m_patch_structure_noted.at(parent.get())].id_content = true;
         note_position_parent(parent); // Telegram (VENDOR.md edit 42)
         note_empty_parent(parent);    // Telegram (VENDOR.md edit 88)
         link_subtree(parent, index, subtree);
@@ -3064,10 +3728,131 @@ namespace litehtml
                 index++;
             }
             note_structure(subtree->parent(), "remove", index);
+            if(holds_id_bearer(*subtree)) // edits 97, 117
+                m_patch_structure[m_patch_structure_noted.at(subtree->parent().get())].id_content = true;
         }
         note_position_parent(subtree->parent()); // Telegram (VENDOR.md edit 42)
         note_empty_parent(subtree->parent());    // Telegram (VENDOR.md edit 88)
         unlink_subtree(subtree);
+        return true;
+    }
+
+    // Telegram (VENDOR.md edit 110).
+    bool document::can_move_children(const element::ptr& parent)
+    {
+        if(!m_finalized || !m_root)
+            return refuse("not a rendered element");
+        if(parent == m_root)
+            return refuse("a document-level element");
+        return structure_parent_allowed(parent);
+    }
+
+    bool document::move_children(const element::ptr& parent, const std::vector<element::ptr>& order,
+                                 std::vector<element::ptr>* moved)
+    {
+        if(!parent || !can_move_children(parent))
+            return false;
+        // Each child but the generated ones, by its place among them; `order` names each once.
+        std::unordered_map<const element*, size_t> was;
+        size_t leading = 0;
+        for(const auto& child : parent->children())
+        {
+            m_replacement_steps++;
+            if(generated_content(*child))
+            {
+                if(was.empty())
+                    leading++;
+                continue;
+            }
+            was.emplace(child.get(), was.size());
+        }
+        if(order.size() != was.size())
+            return refuse("not the children");
+        std::vector<size_t> old;
+        old.reserve(order.size());
+        for(const auto& child : order)
+        {
+            m_replacement_steps++;
+            auto it = child ? was.find(child.get()) : was.end();
+            if(it == was.end() || it->second == size_t(-1))
+                return refuse("not the children");
+            old.push_back(it->second);
+            it->second = size_t(-1);
+        }
+        // The longest run in its old order (patience sorting); the others move.
+        const size_t        none = size_t(-1);
+        std::vector<size_t> tails, before(old.size(), none);
+        for(size_t i = 0; i < old.size(); i++)
+        {
+            m_replacement_steps++;
+            size_t lo = 0, hi = tails.size();
+            while(lo < hi)
+            {
+                m_replacement_steps++;
+                const size_t mid = (lo + hi) / 2;
+                if(old[tails[mid]] < old[i])
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            if(lo > 0)
+                before[i] = tails[lo - 1];
+            if(lo == tails.size())
+                tails.push_back(i);
+            else
+                tails[lo] = i;
+        }
+        std::vector<bool> stays(old.size(), false);
+        for(size_t i = tails.empty() ? none : tails.back(); i != none; i = before[i])
+        {
+            m_replacement_steps++;
+            stays[i] = true;
+        }
+        size_t first = none;
+        for(size_t i = 0; i < old.size(); i++)
+        {
+            m_replacement_steps++;
+            if(!stays[i])
+                first = std::min(first, std::min(i, old[i]));
+        }
+        if(first == none)
+            return true;
+        begin_patch_session();
+        m_match_epoch++;
+        note_style_change();
+        note_generated_change(); // edit 84: generated content in a new order, which near a cap the commit replays
+        m_layout_before_valid = false;
+        record_boxes(parent);                            // edit 74
+        note_structure(parent, "move", leading + first); // edits 89, 90: from the first place that changed
+        note_position_parent(parent);                    // edit 42
+        // The children spliced into the new order after the generated ones before them, each moved child noted, and its
+        // counted elements counting in a new order (edit 78).
+        auto at = parent->m_children.begin();
+        std::advance(at, leading);
+        std::unordered_map<const element*, elements_list::iterator> place;
+        for(auto it = at; it != parent->m_children.end(); ++it)
+        {
+            m_replacement_steps++;
+            place.emplace(it->get(), it);
+        }
+        for(size_t i = 0; i < order.size(); i++)
+        {
+            m_replacement_steps++;
+            const auto from = place.at(order[i].get());
+            if(from != at)
+                parent->m_children.splice(at, parent->m_children, from);
+            else
+                ++at;
+            if(!stays[i])
+            {
+                m_patch_moved.insert(order[i].get());
+                note_counted_subtree(order[i]);
+                if(holds_id_bearer(*order[i])) // edits 97, 117, as insert_subtree and remove_subtree
+                    m_patch_structure[m_patch_structure_noted.at(parent.get())].id_content = true;
+                if(moved)
+                    moved->push_back(order[i]);
+            }
+        }
         return true;
     }
 

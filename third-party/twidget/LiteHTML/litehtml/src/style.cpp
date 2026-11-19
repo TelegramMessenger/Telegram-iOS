@@ -173,6 +173,8 @@ namespace litehtml
             int                   environment = 0;
         };
         std::unordered_map<std::string, cached_declaration>&         declaration_cache = *new std::unordered_map<std::string, cached_declaration>;
+        // Telegram (VENDOR.md edit 129): the bytes of declaration_cache's keys, under declaration_cache_lock.
+        size_t declaration_cache_bytes = 0;
 
         // Telegram (VENDOR.md edit 79): the environment the declaration being parsed read.
         thread_local int g_environment = 0;
@@ -228,7 +230,19 @@ namespace litehtml
         }
     }
 
-    void style::add(const std::string& txt, const std::string& baseurl, document_container* container)
+    size_t style::declaration_cache_entries()
+    {
+        std::lock_guard<std::mutex> guard(declaration_cache_lock);
+        return declaration_cache.size();
+    }
+
+    size_t style::declaration_cache_key_bytes()
+    {
+        std::lock_guard<std::mutex> guard(declaration_cache_lock);
+        return declaration_cache_bytes;
+    }
+
+    void style::add(const std::string& txt, const std::string& baseurl, document_container* container, bool cache)
     {
         std::vector<std::pair<size_t, size_t>> declarations;
         if(!baseurl.empty() || !split_declarations(txt, declarations))
@@ -266,9 +280,14 @@ namespace litehtml
                 key.push_back('x');
                 key += std::to_string(media.height.value());
             }
+            // Telegram (VENDOR.md edit 129): a text the caller says will not come again (an animation's sample) is
+            // parsed uncached, and so is one longer than an eighth of the cache (8 KiB, the strict policy's longest
+            // inline style), which would take most of it on its own.
+            const bool cacheable = cache && key.size() <= max_declaration_cache_key_bytes / 8;
             std::vector<style_op> ops;
             int                   environment = 0;
             bool                  hit = false;
+            if(cacheable)
             {
                 std::lock_guard<std::mutex> guard(declaration_cache_lock);
                 auto                        it = declaration_cache.find(key);
@@ -290,10 +309,21 @@ namespace litehtml
                 recorded_ops = nullptr;
                 suppress_raw = suppressed;
                 environment  = scratch.m_environment;
+            }
+            if(!hit && cacheable)
+            {
                 std::lock_guard<std::mutex> guard(declaration_cache_lock);
-                if(declaration_cache.size() > 50000)
+                // Telegram (VENDOR.md edit 129): the cache starts again when its keys would pass
+                // max_declaration_cache_key_bytes, as upstream's does past 50,000 entries: an entry's parsed ops grow
+                // with its text, and the cache is the process's, counted against no document's limits.
+                if(declaration_cache.size() > 50000 ||
+                   declaration_cache_bytes + key.size() > max_declaration_cache_key_bytes)
+                {
                     declaration_cache.clear();
-                declaration_cache.emplace(key, cached_declaration{ops, environment});
+                    declaration_cache_bytes = 0;
+                }
+                if(declaration_cache.emplace(key, cached_declaration{ops, environment}).second)
+                    declaration_cache_bytes += key.size();
             }
             m_environment |= environment; // Telegram (VENDOR.md edit 79)
             for(const auto& op : ops)
@@ -2863,9 +2893,29 @@ namespace litehtml
     // Telegram (VENDOR.md edit 21): set when a splice was refused by the style-byte budget.
     static thread_local bool g_splice_refused = false;
 
+    // Telegram (VENDOR.md edit 203): the most tokens a value has after var() substitution, nested blocks' included
+    // (css-variables' long variables). Past it the value is invalid at computed-value time, unbuilt.
+    static constexpr size_t kMaxSubstitutedTokens = 16384;
+
+    // Telegram (VENDOR.md edit 203): the tokens of `tokens`, nested blocks' included.
+    static size_t substituted_tokens(const css_token_vector& tokens)
+    {
+        size_t count = tokens.size();
+        for(const auto& token : tokens)
+        {
+            if(token.is_component_value())
+                count += substituted_tokens(token.value);
+        }
+        return count;
+    }
+
     static bool resolve_vars(css_token_vector& tokens, const html_tag* el, std::set<string_id>& chain, int depth)
     {
         if(depth > 32)
+            return false;
+        // Telegram (VENDOR.md edit 203): this value's tokens as they are substituted.
+        size_t total = substituted_tokens(tokens);
+        if(total > kMaxSubstitutedTokens)
             return false;
         for(size_t i = 0; i < tokens.size(); i++)
         {
@@ -2888,15 +2938,29 @@ namespace litehtml
                 }
 #else
                 // Telegram (VENDOR.md edit 21): the splice is charged to the style-byte budget before the value is copied.
+                // Telegram (VENDOR.md edit 203): a custom property whose value does not resolve (past
+                // kMaxSubstitutedTokens, or reading one that does not) has the guaranteed-invalid value, as one with
+                // none: the var() takes its fallback. A refusal of the style budget drops the declaration (edit 21).
+                bool resolved = false;
+                const size_t here = 1 + substituted_tokens(tokens[i].value);
                 if(const css_token_vector* found = el->find_custom_property(name))
                 {
+                    // Telegram (VENDOR.md edit 203): a value already too long is not copied (substitution only adds).
+                    if(total - here + substituted_tokens(*found) > kMaxSubstitutedTokens)
+                        return false;
                     if(!el->charge_splice(token_heap(*found)))
                     {
                         g_splice_refused = true;
                         return false;
                     }
                     value = *found;
-                } else
+                    chain.insert(name);
+                    resolved = resolve_vars(value, el, chain, depth + 1);
+                    chain.erase(name);
+                    if(g_splice_refused)
+                        return false;
+                }
+                if(!resolved)
                 {
                     if(args.size() == 1)
                         return false;
@@ -2907,12 +2971,16 @@ namespace litehtml
                         return false;
                     }
                     value = args;
+                    chain.insert(name);
+                    const bool ok = resolve_vars(value, el, chain, depth + 1);
+                    chain.erase(name);
+                    if(!ok)
+                        return false;
                 }
 #endif
-                chain.insert(name);
-                const bool ok = resolve_vars(value, el, chain, depth + 1);
-                chain.erase(name);
-                if(!ok)
+                // Telegram (VENDOR.md edit 203): past the token cap this value is invalid, before it is built.
+                total = total - here + substituted_tokens(value);
+                if(total > kMaxSubstitutedTokens)
                     return false;
                 remove(tokens, static_cast<int>(i));
                 insert(tokens, static_cast<int>(i), value);
@@ -2920,8 +2988,16 @@ namespace litehtml
                 i--;
                 continue;
             }
-            if(tokens[i].is_component_value() && !resolve_vars(tokens[i].value, el, chain, depth + 1))
-                return false;
+            if(tokens[i].is_component_value())
+            {
+                const size_t before = substituted_tokens(tokens[i].value);
+                if(!resolve_vars(tokens[i].value, el, chain, depth + 1))
+                    return false;
+                // Telegram (VENDOR.md edit 203)
+                total = total - before + substituted_tokens(tokens[i].value);
+                if(total > kMaxSubstitutedTokens)
+                    return false;
+            }
         }
         return true;
     }
@@ -2958,11 +3034,21 @@ namespace litehtml
                     prop.second.m_has_var = false;
                     continue;
                 }
+                // Telegram (VENDOR.md edit 203): a custom property whose var() does not resolve (none and no fallback, a
+                // cycle, past kMaxSubstitutedTokens) is invalid at computed-value time: the guaranteed-invalid value, as
+                // initial stores it (edit 33), so a var() that reads it takes its fallback at once instead of resolving it
+                // again (edit 57 kept its tokens, and each reader repeated the failing substitution).
+                if(!resolved && _s(prop.first).compare(0, 2, "--") == 0)
+                {
+                    const int order = prop.second.m_order;
+                    prop.second = property_value(initial(), prop.second.m_important);
+                    prop.second.m_order = order;
+                    continue;
+                }
                 // Telegram (VENDOR.md edit 57): a var() that never resolves (no such property and no fallback, or a
                 // cycle) makes the declaration invalid at computed-value time: the property is unset, a shorthand's
                 // longhands with it (re-adding the unparsable value dropped the declaration, so earlier longhands stood),
-                // and a longhand written after the shorthand still wins. Custom properties keep their tokens: a var()
-                // that reads one fails there.
+                // and a longhand written after the shorthand still wins.
                 if(!resolved && _s(prop.first).compare(0, 2, "--") != 0)
                 {
                     std::vector<std::pair<string_id, property_value>> kept;

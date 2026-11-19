@@ -73,7 +73,7 @@ size_t countOf(const std::string& haystack, const std::string& needle) {
 class ReentrantHost final : public wr::RenderHost {
 public:
     FakeRenderHost fake;
-    JSContext* ctx = nullptr;
+    wr::Cx* ctx = nullptr;
     wr::RenderTree* tree = nullptr;
     int reentries = 0;
     bool innerChangedNothing = true;
@@ -132,7 +132,7 @@ WR_TEST(testBootBuildsTheParsedMarkup) {
 }
 
 // Spec §5: a first script that never ends still leaves the parsed markup laid out.
-WR_TEST(testHangingFirstScriptLeavesTheParsedMarkup) {
+WR_QUICKJS_ONLY(testHangingFirstScriptLeavesTheParsedMarkup) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env("<p>parsed</p><script>for(;;){}</script>", {}, false, [](HostEnv& host) {
         wr_test::stopAfter(host.runtime());
@@ -344,7 +344,7 @@ std::string themeDeclarations(wr::Theme theme) {
 
 } // namespace
 
-WR_TEST(testAStoppedWidgetKeepsItsLastFlush) {
+WR_QUICKJS_ONLY(testAStoppedWidgetKeepsItsLastFlush) {
     wr_test::ScopedProductSlices slices;
     RenderEnv env("<!doctype html><p id=t>before</p>");
     std::shared_ptr<const wr::LayerTree> tree = env.render().layerTree();
@@ -517,6 +517,7 @@ WR_TEST(testFlushIsNotReentrant) {
 }
 
 WR_TEST(testRenderTreeReleasesNodes) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kEmpty);
     env.env().eval("gc()");
     const size_t before = env.env().runtime().liveObjects();

@@ -516,18 +516,18 @@ private func ephemeralReplyTargetBotPeerId(transaction: Transaction, accountPeer
     guard replySubject.messageId.namespace == Namespaces.Message.EphemeralLocal, replySubject.messageId.id > 0, let replyMessage = transaction.getMessage(replySubject.messageId) else {
         return nil
     }
+    return ephemeralReplyBotPeerId(replyMessage, accountPeerId: accountPeerId)
+}
 
-    if replyMessage.flags.contains(.Incoming) {
-        guard let authorId = replyMessage.author?.id, authorId != accountPeerId else {
-            return nil
-        }
-        return authorId
+/// The `EphemeralLocal` message that `message`, which was not routed as an ephemeral message, replies to: no bot could
+/// be resolved for it (`ephemeralReplyBotPeerId`: the bot is not stored, or the message is gone), so the reply has
+/// nowhere to go and is not sent. Not sent rather than sent without the reply: the user wrote it as an ephemeral reply,
+/// visible to the bot only, and without the reply it would be a normal message, visible to everyone in the chat. The UI
+/// does not offer such a reply; this is the send path's guard.
+func unroutableEphemeralReplyTarget(_ message: EnqueueMessage) -> MessageId? {
+    if case let .message(_, _, _, _, _, replyToMessageId, _, _, _, _) = message, let replyToMessageId, replyToMessageId.messageId.namespace == Namespaces.Message.EphemeralLocal {
+        return replyToMessageId.messageId
     }
-
-    if let attribute = replyMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute, attribute.receiverId != 0 {
-        return PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(attribute.receiverId))
-    }
-
     return nil
 }
 
@@ -660,6 +660,7 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
     }
     let storeMessage = StoreMessage(id: localId, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: isWelcomeTemplate ? peerId : account.peerId, text: text, attributes: attributes, media: mediaList)
     let _ = transaction.addMessages([storeMessage], location: .Random)
+    markPendingEphemeralSend(transaction: transaction, peerId: peerId)
 
     return localId
 }
@@ -759,8 +760,14 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: 
 }
 
 public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+    let scheduledBatch = messages.allSatisfy { message in
+        message.attributes.contains { attribute in
+            guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
+            return schedule.scheduleTime != scheduleWhenOnlineTimestamp
+        }
+    }
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
-    if let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
+    if !scheduledBatch, let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
         signal = opportunisticallyTransformOutgoingMedia(network: account.network, postbox: account.postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messages: messages, userInteractive: true)
     } else {
         signal = .single(messages.map { (false, $0) })
@@ -780,6 +787,8 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
                         resultIds[i] = messageId
                         ephemeralMessageIds.append(messageId)
                     }
+                } else if let replyTargetId = unroutableEphemeralReplyTarget(message) {
+                    Logger.shared.log("EnqueueMessage", "not sending a reply to ephemeral message \(replyTargetId): no bot to send it to")
                 } else {
                     normalMessages.append((transformedMedia, message))
                     normalMessageIndices.append(i)
@@ -915,7 +924,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     // offer stays. A scheduled message reaches no one yet and changes nothing.
     if peerId.namespace == Namespaces.Peer.CloudUser, messages.contains(where: { !$0.1.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) }) {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings else {
+            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings, peerStatusSettings.botInviterId == nil else {
                 return current
             }
             peerStatusSettings.flags.subtract(.suspiciousPeer)

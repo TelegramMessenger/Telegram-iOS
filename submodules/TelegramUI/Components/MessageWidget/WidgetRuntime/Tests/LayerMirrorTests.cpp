@@ -560,6 +560,8 @@ WR_TEST(testOpsMatchAFreshMirror) {
          base + " :empty + *{display:none} div:not(:empty) + p::before{content:'e'} p:empty ~ span{float:left;width:9px}"
                 " li:empty ~ li b{display:block}",
          "", false, {0, 1, 2, 3, 4}},
+        // Twidget edit 93: text metrics restyled keep the render tree.
+        {"text styles", 116, 118, base, "", false, {32, 32, 32, 0, 1, 2, 3, 4, 6}},
     };
     const std::string helpers = wr_test::kEditHelpersJS;
     uint64_t flushes = 0, kept = 0, builds = 0, frames = 0, contents = 0, inserts = 0,
@@ -1050,14 +1052,14 @@ size_t countOps(const std::vector<LayerOp>& ops, LayerOp::Kind kind) {
     return size_t(std::count_if(ops.begin(), ops.end(), [kind](const LayerOp& op) { return op.kind == kind; }));
 }
 
-// A structural edit the fork does not link (inline content beside a block, twidget edit 89) replaces #b's render subtree
+// A structural edit the fork does not link (a table cell outside a table, twidget edit 89) replaces #b's render subtree
 // (edit 74), and the mirror removes its old nodes and inserts the new ones where a fresh walk has them; #a's nodes are
 // the same objects, the paragraph after moves.
 WR_TEST(testAReplacedSubtreeIsPlacedWithOperations) {
     RenderEnv env("<!doctype html><style>p{margin:0} div{border:1px solid #000;margin:2px}</style><body style='margin:0;height:200px'>"
                   "<div id=a><p>a</p></div><div id=b><p>b</p></div><p>after</p></body>");
-    CHECK(placedWithOperations(env, "const s = document.createElement('span'); s.textContent = 'new'; document.getElementById('b').append(s)",
-                               "a span appended to #b"));
+    CHECK(placedWithOperations(env, "const s = document.createElement('td'); s.textContent = 'new'; document.getElementById('b').append(s)",
+                               "a table cell appended to #b"));
     const std::vector<LayerOp>& ops = env.render().layerOps();
     CHECK(countOps(ops, LayerOp::Remove) > 0);
     CHECK(countOps(ops, LayerOp::Insert) > 0);
@@ -1403,4 +1405,1063 @@ WR_TEST(testAnInconsistencyStopsTheWidget) {
     }
     CHECK(diagnosed);
     CHECK(env.render().layerTree() == before);
+}
+
+// A group that starts over a clipped subtree keeps the clippers' ids: the clipped text's node keeps its id and its clips
+// name the same clippers (a re-placement maps a kept item's clipper as it keeps its nodes).
+WR_TEST(testAStartingGroupKeepsItsClippers) {
+    RenderEnv env("<!doctype html><body><div id=g><div style='overflow:hidden;height:30px;background:#eee'><p>inside</p>"
+                  "<span style='display:inline-block'>ib</span></div></div></body>");
+    std::shared_ptr<const LayerTree> before = env.render().layerTree();
+    const MirrorNode* was = before ? inlineWith(*before, "inside") : nullptr;
+    CHECK(was && !was->clips.empty());
+    edit(env, "document.getElementById('g').style.opacity = '0.5'");
+    std::shared_ptr<const LayerTree> after = env.render().layerTree();
+    const MirrorNode* now = after ? inlineWith(*after, "inside") : nullptr;
+    CHECK(now != nullptr);
+    if (!was || !now) {
+        return;
+    }
+    CHECK_EQ(now->id, was->id);
+    CHECK_EQ(now->clips.size(), was->clips.size());
+    for (size_t k = 0; k < now->clips.size() && k < was->clips.size(); k++) {
+        CHECK_EQ(now->clips[k].clipper, was->clips[k].clipper);
+    }
+    CHECK(equalsAFreshMirror(env, "the group"));
+}
+
+namespace {
+
+// `script`'s flush, as the app sees it: its ops apply to the previous tree's ids and rebuild the new tree's structure,
+// every node no op names is the previous tree's object, and the tree flattens as recorded and equals a fresh mirror.
+bool matchesTheOracles(RenderEnv& env, const std::string& script) {
+    std::shared_ptr<const LayerTree> before = env.render().layerTree();
+    edit(env, script);
+    std::shared_ptr<const LayerTree> after = env.render().layerTree();
+    if (!before || !after || !before->mirror() || !after->mirror()) {
+        std::printf("  no mirror around: %s\n", script.c_str());
+        return false;
+    }
+    const std::vector<LayerOp>& ops = env.render().layerOps();
+    IdTree structure = IdTree::of(*before->mirror());
+    bool applies = true;
+    for (const LayerOp& op : ops) {
+        applies = structure.apply(op) && applies;
+    }
+    const bool replayed = applies && structure == IdTree::of(*after->mirror());
+    std::string why;
+    const bool shared = unnamedAreShared(*before, *after, ops, why);
+    if (!replayed || !shared) {
+        std::printf("  %s: %s%s\n  ops: %s\n", script.c_str(), replayed ? "" : "the ops do not replay; ", why.c_str(),
+                    describe(ops).c_str());
+    }
+    const bool recorded = flattensAsRecorded(env, script);
+    const bool fresh = equalsAFreshMirror(env, script);
+    return replayed && shared && recorded && fresh;
+}
+
+} // namespace
+
+
+// A fork replacement (a child appended to and another removed from an inline-block) in the flush that starts a group
+// above it, and one in the flush that ends it: every oracle holds.
+WR_TEST(testAReplacementBesideAStartingGroupMatchesAFreshMirror) {
+    RenderEnv env("<!doctype html><body><div id=g><p>t <span id=ib style='display:inline-block;background:#eee'>"
+                  "<b>x</b><i id=y>y</i></span> u</p><p>after</p></div></body>");
+    for (const char* script : {"document.getElementById('g').style.opacity = '0.5'; const u = document.createElement('u');"
+                               " u.textContent = 'new'; document.getElementById('ib').append(u);"
+                               " document.getElementById('y').remove()",
+                               "document.getElementById('g').style.opacity = ''; document.getElementById('ib').append('more')"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 98: restyles that keep an element's tree keep its ::before and ::after, and the mirror places what they
+// change in place: a group starting on the ::before by its own rule, a transform on the element (a group over both), a
+// colour they inherit, a font size their em boxes read; and the custom property the ::after reads changed above it beside
+// such a restyle. Every oracle holds.
+WR_TEST(testKeptGeneratedContentMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>#a{position:relative;width:80px;height:40px;background:#eee}"
+                  " #a::before{content:'*';position:absolute;inset:20%;background:#0a0}"
+                  " #a::after{content:'x';padding:.5em;background:#ccf;color:var(--k)} .dim::before{opacity:.5}"
+                  " .big{font-size:21px} body{--k:#333}</style><body><div id=a>a</div><p>after</p></body>");
+    for (const char* script : {"document.getElementById('a').classList.add('dim')",
+                               "document.getElementById('a').style.transform = 'rotate(10deg)'",
+                               "document.getElementById('a').style.color = '#c00'",
+                               "document.getElementById('a').classList.add('big')",
+                               "document.getElementById('a').classList.remove('dim')",
+                               "document.getElementById('a').style.transform = ''",
+                               "document.body.style.setProperty('--k', '#c00'); document.getElementById('a').classList.add('dim')"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edits 98, 99: a theme flip under a ::before reading the theme's colour, and the root's declarations under an
+// opacity it reads (which starts the ::before's paint group, told by the commit's check of what readers read through
+// var()): the mirror equals a fresh one.
+WR_TEST(testAThemeFlipUnderAVarReadingPseudoElementMatchesAFreshMirror) {
+    {
+        RenderEnv env("<!doctype html><style>#a::before{content:'*';color:var(--tg-theme-text-color)}</style>"
+                      "<body><div id=a>a</div><p>after</p></body>");
+        const wr::Theme theme = env.render().options().theme == wr::Theme::Light ? wr::Theme::Dark : wr::Theme::Light;
+        env.render().setTheme(env.ctx(), theme, wr_test::themeDeclarations(theme));
+        env.flush();
+        CHECK(equalsAFreshMirror(env, "a theme flip under a colour"));
+    }
+    {
+        RenderEnv env("<!doctype html><style>:root{--o:1} #a{position:relative;width:60px;height:30px;background:#eee}"
+                      " #a::before{content:'';position:absolute;inset:4px;background:#0a0;opacity:var(--o)}</style>"
+                      "<body><div id=a>a</div><p>after</p></body>");
+        env.render().setTheme(env.ctx(), env.render().options().theme, "--o:0.5");
+        env.flush();
+        CHECK(equalsAFreshMirror(env, "the root's declarations under an opacity"));
+        CHECK(flattensAsRecorded(env, "the root's declarations under an opacity"));
+    }
+    {
+        RenderEnv env("<!doctype html><style>:root{--o:1} #a{position:relative;width:60px;height:30px;background:#eee;"
+                      "--O:var(--o)} #a::before{content:'';position:absolute;inset:4px;background:#0a0;"
+                      "opacity:var(--O)}</style><body><div id=a>a</div><p>after</p></body>");
+        env.render().setTheme(env.ctx(), env.render().options().theme, "--o:0.5");
+        env.flush();
+        CHECK(equalsAFreshMirror(env, "a mixed-case custom property chained to an opacity"));
+        CHECK(flattensAsRecorded(env, "a mixed-case custom property chained to an opacity"));
+    }
+}
+
+// Twidget edit 100: a table's rows inserted and removed (beside a rowspan, between collapsed borders, a row holding a
+// text): every oracle holds.
+WR_TEST(testTableRowLinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>table{border-collapse:collapse} td{border:1px solid #888;padding:2px}"
+                  " .hot td{background:#fcc;border-width:3px}</style><body><table><tbody id=g>"
+                  "<tr id=a><td rowspan=2>a</td><td>a2</td></tr><tr id=b><td>b2</td></tr>"
+                  "<tr id=c><td>c</td><td>c2</td></tr>"
+                  "</tbody></table><p>after</p></body>");
+    for (const char* script :
+         {"document.getElementById('a').insertAdjacentHTML('afterend', '<tr class=hot id=n><td>n2</td></tr>')",
+          "document.getElementById('n').remove()",
+          "document.getElementById('c').insertAdjacentHTML('beforebegin', '<tr id=m><td>m</td>words<td>m2</td></tr>')",
+          "document.getElementById('b').remove(); document.getElementById('g').append(document.createElement('tr'))",
+          "document.getElementById('m').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 102: a flex container's children inserted, removed, hidden, shown, ordered, wrapped onto a new line, an
+// inline-grid wrapped, an absolute child: every oracle holds.
+WR_TEST(testFlexLinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#f{display:flex;flex-wrap:wrap;width:200px;position:relative;gap:4px}"
+                  " #f>*{width:60px;background:#eef} .o{order:-1}</style><body><div id=f>words "
+                  "<div id=a>a</div><div id=b>b</div><div id=c class=o>c</div></div><p>after</p></body>");
+    for (const char* script :
+         {"document.getElementById('a').insertAdjacentHTML('afterend', '<div id=n>n</div>')",
+          "document.getElementById('b').hidden = true",
+          "document.getElementById('b').hidden = false",
+          "document.getElementById('n').remove()",
+          "document.getElementById('a').insertAdjacentHTML('beforebegin',"
+          " '<div id=g style=\"display:inline-grid\">g</div>')",
+          "document.getElementById('g').remove()",
+          "document.getElementById('c').insertAdjacentHTML('afterend',"
+          " '<div id=x style=\"position:absolute;top:0;right:0;background:#fcc\">x</div>')",
+          "document.getElementById('x').hidden = true",
+          "document.getElementById('a').insertAdjacentHTML('afterend', '<div style=\"display:table-cell\">t</div>')"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edits 102, 20: a flex container (no flow pass lays out its positioned children) filled by its children grows,
+// and its `inset: 0` positioned ::before with it; render_positioned writes the ::before's box, which the observer must
+// hear (tic-tac-toe's player pills). Every oracle holds.
+WR_TEST(testAPositionedChildOfAGrowingFlexContainerMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>#sc{display:flex;gap:8px} .pl{position:relative;z-index:0;flex:1;min-width:0;"
+                  "display:flex;padding:7px 9px} .pl:before{content:'';position:absolute;inset:0;z-index:-1;"
+                  "background:#e53935;opacity:.5}</style><body><div id=sc><div id=px class=pl></div><b>0 : 0</b>"
+                  "<div id=po class=pl></div></div></body>");
+    CHECK(matchesTheOracles(env, "for (const k of 'xo') document.getElementById('p' + k).innerHTML ="
+                                 " '<svg viewBox=\"0 0 24 24\" width=20 height=20></svg><span>Open</span>'"));
+}
+
+// Twidget edit 104: a corner radius changed keeps the tree, and the mirror follows it wherever it reaches: an overflow
+// clip's corners on every descendant (text, an inline-block, a block, a positioned child; a percentage beside a resize in
+// the same flush), a backdrop's corners, an inline's boxes. Every oracle holds.
+WR_TEST(testACornerRadiusMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>#c{overflow:hidden;height:60px;border-radius:4px;background:#eee;"
+                  "position:relative} #c i{display:inline-block;background:#cfc} #c .abs{position:absolute;top:2px;"
+                  "left:2px;background:#ccf} #bd{backdrop-filter:blur(2px);border-radius:3px;"
+                  "background:rgba(255,255,255,.5)} #in{background:#fcc}</style><body><div id=c>text <i>ib</i>"
+                  "<div>block</div><span class=abs>abs</span></div><div id=bd>backdrop</div>"
+                  "<p>a <span id=in>inline words</span> b</p></body>");
+    for (const char* script : {"document.getElementById('c').style.borderRadius = '12px'",
+                               "document.getElementById('c').style.borderRadius = '50%'",
+                               "document.getElementById('c').style.cssText = 'border-radius:30%;height:80px'",
+                               "document.getElementById('c').style.cssText = ''",
+                               "document.getElementById('bd').style.borderRadius = '10px'",
+                               "document.getElementById('in').style.borderRadius = '6px'"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 104, below the restyled element (the fork tells the restyle's top): a descendant clipper's corners by an
+// ancestor's class, a ::before's and an ::after's, a backdrop that paints nothing of its own, and em corners under a
+// font size. Every oracle holds.
+WR_TEST(testCornersBelowARestyleMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>.k{overflow:hidden;height:30px;background:#eee} .r .k{border-radius:9px}"
+                  " #a::before,#a::after{content:'xx yy';display:block;overflow:hidden;height:20px;background:#eee}"
+                  " .r#a::before{border-radius:9px} .r#a::after{border-radius:5px}"
+                  " #e{border-radius:1em;overflow:hidden;height:40px;width:100px;background:#eee}</style><body>"
+                  "<div id=p><div class=k>t<div style='background:#ccf'>in</div></div></div><div id=a>a</div>"
+                  "<div id=bd style='backdrop-filter:blur(3px);height:20px'></div>"
+                  "<div id=f><div id=e><div style='background:#ccf'>e</div></div></div></body>");
+    for (const char* script : {"document.getElementById('p').classList.add('r')",
+                               "document.getElementById('a').classList.add('r')",
+                               "document.getElementById('bd').style.borderRadius = '10px'",
+                               "document.getElementById('bd').style.borderRadius = '50%'",
+                               "document.getElementById('f').style.fontSize = '30px'",
+                               "document.getElementById('p').classList.remove('r')"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 105: custom properties an element declares otherwise, read below it by a colour, a width, a display (a
+// child hidden, linked alone), a ::before's content, and by keyframes (08-priya-bare's `--fx-from` by a class); one
+// removed. Every oracle holds.
+WR_TEST(testDeclaredCustomPropertiesMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#d .c{color:var(--x,#000);width:var(--w,120px);background:#eee}"
+                  " #d .h{display:var(--v,block)} #d .c::before{content:var(--t,'a')}"
+                  " @keyframes fx{from{opacity:0;transform:var(--fx-from)}to{opacity:1;transform:none}}"
+                  " .card{animation:fx 2s -1s both paused;background:#cfc} .fx-pop{--fx-from:scale(.5)}</style><body>"
+                  "<div id=d><div class=c>reader</div><div class=h>hidden soon</div><div>block</div></div>"
+                  "<div id=k><div class=card>card</div></div></body>");
+    for (const char* script : {"document.getElementById('d').style.setProperty('--x', '#c00')",
+                               "document.getElementById('d').style.setProperty('--w', '60px')",
+                               "document.getElementById('d').style.setProperty('--v', 'none')",
+                               "document.getElementById('d').style.setProperty('--t', \"'b'\")",
+                               "document.getElementById('k').classList.add('fx-pop')",
+                               "document.getElementById('d').style.removeProperty('--x')",
+                               "document.getElementById('d').style.cssText = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 106: block containers whose formatting context flips (07-leo-bare's cell, a table's caption,
+// 09-filter-chips' list, a <div> holding an inline-block and a float, a list item, a flex item, an inline-block): every
+// oracle holds.
+WR_TEST(testFormattingContextFlipsMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>[hidden]{display:none !important} .more{font-size:11px;padding-top:3px}"
+                  " #l .t{display:flex;padding:4px 0;border-bottom:1px solid #ccc} #f{display:flex}</style><body>"
+                  "<table><caption id=cap>cap</caption><tr><td>n</td><td id=c>Defaults to <code>text</code>. More words."
+                  "<div id=m class=more hidden></div></td></tr></table><div id=l> <div class=t>a</div> <div class=t>b</div> </div>"
+                  "<div id=d>words <b>bold</b> <span style='display:inline-block;background:#cfc'>ib</span>"
+                  "<span style='float:left;background:#ccf'>f</span></div><ul><li id=li>item</li></ul>"
+                  "<div id=f><div id=fi>flex item text</div><div>x</div></div>"
+                  "<p>t <span id=ib style='display:inline-block'>inner</span> u</p></body>");
+    for (const char* script : {"const m = document.getElementById('m'); m.hidden = false; m.innerHTML = 'Example: 42'",
+                               "document.getElementById('m').hidden = true",
+                               "document.getElementById('cap').innerHTML = '<p>x</p><span>y</span>'",
+                               "document.getElementById('cap').textContent = 'cap'",
+                               "for (const t of document.querySelectorAll('#l .t')) t.hidden = true",
+                               "for (const t of document.querySelectorAll('#l .t')) t.hidden = false",
+                               "const b = document.createElement('div'); b.id = 'blk'; b.textContent = 'block';"
+                               " document.getElementById('d').appendChild(b)",
+                               "document.getElementById('blk').remove()",
+                               "const x = document.createElement('div'); x.textContent = 'more';"
+                               " document.getElementById('li').appendChild(x)",
+                               "const y = document.createElement('div'); y.textContent = 'more';"
+                               " document.getElementById('fi').appendChild(y)",
+                               "const z = document.createElement('div'); z.textContent = 'z';"
+                               " document.getElementById('ib').appendChild(z)"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 108: box properties restyled to the box they had (an inline display set to its value, a class's rule
+// declaring it, a [hidden] rule a winning rule overrides, a static position) and to another (block to flex, to none,
+// static to relative): every oracle holds.
+WR_TEST(testBoxPropertiesToTheSameBoxMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>[hidden]{display:none} .t{display:block;background:#eee} .k{display:block;"
+                  "color:#c00}</style><body><div id=a class=t>a <b>b</b></div><div id=b>b</div><p id=c>c</p></body>");
+    for (const char* script : {"document.getElementById('b').style.display = 'block'",
+                               "document.getElementById('b').className = 'k'",
+                               "document.getElementById('a').hidden = true",
+                               "document.getElementById('c').style.position = 'static'",
+                               "document.getElementById('b').style.display = 'flex'",
+                               "document.getElementById('c').style.position = 'relative'",
+                               "document.getElementById('b').style.display = 'none'",
+                               "document.getElementById('a').hidden = false"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 109: a block context's runs changed (a span inserted and removed, a block inserted in a run's middle and
+// removed between two runs, a block made inline and back, an inline made an inline-block, a run left with white space
+// alone; an inline-block's text moved out into the run that holds it, so that the kept inline-block loses its runs):
+// every oracle holds.
+WR_TEST(testRunsRemadeMatchTheOracles) {
+    {
+        RenderEnv env("<!doctype html><body><pre id=d><div>block</div><span id=sp>  spaced  out  </span>"
+                      "<button id=btn>zz</button></pre></body>");
+        CHECK(matchesTheOracles(env, "const t = document.getElementById('btn').firstChild;"
+                                     " document.getElementById('d').insertBefore(t, document.getElementById('sp'))"));
+    }
+    RenderEnv env("<!doctype html><style>#x{background:#cfc}</style><body><div id=d>one <b>two</b> <i id=i>three</i>"
+                  "<div id=x>block</div><span id=u>four</span> <div>end</div></div></body>");
+    for (const char* script : {"const s = document.createElement('span'); s.id = 's'; s.textContent = 'new ';"
+                               " document.getElementById('d').insertBefore(s, document.getElementById('i'))",
+                               "document.getElementById('s').remove()",
+                               "const p = document.createElement('p'); p.id = 'p'; p.textContent = 'mid';"
+                               " document.getElementById('d').insertBefore(p, document.getElementById('i'))",
+                               "document.getElementById('p').remove()",
+                               "document.getElementById('x').style.display = 'inline'",
+                               "document.getElementById('x').style.display = ''",
+                               "document.getElementById('i').style.display = 'inline-block'",
+                               "document.getElementById('u').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 110: nodes moved within their parents (blocks, a run's span, a Text, a flex item, a list item, a table
+// row, a block holding a positioned box and a float, a re-sort, a move beside an insertion): every oracle holds.
+WR_TEST(testMovesWithinAParentMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#x{background:#cfc} .pos{position:relative} .pos i{position:absolute;top:2px}"
+                  " .fl{float:left;width:20px;height:20px;background:#fcc} li{background:#eef}</style><body>"
+                  "<div id=d>one <b id=bb>two</b> <i id=ii>three</i><div id=x>block</div><span id=u>four</span>"
+                  "<div id=k class=pos>k<i>abs</i><span class=fl></span></div><div id=e>end</div></div>"
+                  "<div id=f style='display:flex'><span id=f1>f1</span>text<div id=f2>f2</div></div>"
+                  "<ol id=l><li id=l1>a</li><li id=l2>b</li><li id=l3>c</li></ol>"
+                  "<table><tbody id=t><tr id=r1><td>1</td></tr><tr id=r2><td>2</td></tr></tbody></table></body>");
+    for (const char* script : {"const d = document.getElementById('d'); d.insertBefore(document.getElementById('e'), d.firstChild)",
+                               "const d = document.getElementById('d'); d.appendChild(document.getElementById('bb'))",
+                               "const d = document.getElementById('d'); d.appendChild(d.firstChild)",
+                               "const d = document.getElementById('d'); d.insertBefore(document.getElementById('k'),"
+                               " document.getElementById('x'))",
+                               "const f = document.getElementById('f'); f.appendChild(document.getElementById('f1'))",
+                               "const l = document.getElementById('l'); l.appendChild(document.getElementById('l1'))",
+                               "const t = document.getElementById('t'); t.appendChild(document.getElementById('r1'))",
+                               "const d = document.getElementById('d'); for (const n of [...d.childNodes].reverse())"
+                               " d.appendChild(n)",
+                               "const d = document.getElementById('d'); const s = document.createElement('p'); s.textContent = 'p';"
+                               " d.insertBefore(s, document.getElementById('x')); d.appendChild(document.getElementById('x'))"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 110: a kept item told linked at its new place takes all of its nodes there: a paint group moved, then
+// another made one and moved; a block whose ::before is its own Context (an inline-block, an opacity); an open
+// <details>' summary (its marker); a flex container's text run moved beside another moved child. Every oracle holds,
+// and the widget runs on.
+WR_TEST(testMovedItemsTakeTheirContexts) {
+    const auto running = [](RenderEnv& env) { return env.env().runtime().stopReason() == wr::StopReason::None; };
+    {
+        RenderEnv env("<!doctype html><style>.o{opacity:.6}</style><body><div id=l><div id=l0>a</div><div id=l1>b</div>"
+                      "<div id=l2 class=o>c</div><div id=l3>d</div></div></body>");
+        CHECK(matchesTheOracles(env, "document.getElementById('l').appendChild(document.getElementById('l2'))"));
+        CHECK(matchesTheOracles(env, "document.getElementById('l3').classList.add('o');"
+                                     " document.getElementById('l').appendChild(document.getElementById('l3'))"));
+        CHECK(running(env));
+    }
+    for (const char* rule : {"display:inline-block;width:10px;background:#cfc", "opacity:.5"}) {
+        RenderEnv env(std::string("<!doctype html><style>#p > div::before{content:'*';") + rule +
+                      "}</style><body><div id=p><div id=a>a</div><div id=b>b</div><div id=c>c</div></div></body>");
+        CHECK(matchesTheOracles(env, "document.getElementById('p').appendChild(document.getElementById('a'))"));
+    }
+    {
+        RenderEnv env("<!doctype html><body><details id=p open><summary id=s>s</summary><div id=a>a</div>"
+                      "<div id=b>b</div></details></body>");
+        CHECK(matchesTheOracles(env, "document.getElementById('p').appendChild(document.getElementById('s'))"));
+    }
+    for (const char* tail : {"<i id=f3>f3</i>", "<div id=f3>f3</div>"}) {
+        RenderEnv env(std::string("<!doctype html><style>#fx{display:flex}</style><body><div id=fx>text<div id=f0>f0</div>"
+                                  "<div id=f1>f1</div><div id=f2>f2</div>") +
+                      tail + "</div></body>");
+        CHECK(matchesTheOracles(env, "const fx = document.getElementById('fx'); const text = fx.firstChild;"
+                                     " fx.appendChild(document.getElementById('f0'));"
+                                     " fx.insertBefore(text, document.getElementById('f3'))"));
+    }
+}
+
+// Twidget edit 110: random moves within parents (a block context, a flex row, a list, an inline context), beside
+// insertions, removals, re-sorts and class toggles that make paint groups: every oracle holds, the patch is a
+// rebuild's, and the widget runs on.
+WR_TEST(testRandomMovesWithinParentsMatchTheOracles) {
+    const char* page = "<!doctype html><style>.f{float:left;width:8px;height:8px;background:#fcc}"
+                       " .r{position:relative;top:2px;background:#cfc} .o{opacity:.6} #fx{display:flex} li{background:#eef}"
+                       " .i{display:inline-block;width:12px;height:6px;background:#ccc} #p > :first-child{color:#c00}"
+                       " #p > :nth-child(3){padding:2px}</style><body>"
+                       "<div id=p><div id=p0>zero</div>one <b id=p1>two</b> <i id=p2>three</i><div id=p3 class=r>block</div>"
+                       "<span id=p4 class=i></span><div id=p5 class=f></div><span id=p6 class=o>six</span>"
+                       "<div id=p7>seven <em>em</em></div></div>"
+                       "<div id=fx><span id=f0>f0</span>text<div id=f1>f1</div><div id=f2 class=r>f2</div><i id=f3>f3</i></div>"
+                       "<ol id=l><li id=l0>a</li><li id=l1>b</li><li id=l2 class=o>c</li><li id=l3>d</li></ol>"
+                       "<p id=q>alpha <b id=q0>beta</b> gamma <i id=q1>delta</i> <span id=q2 class=i></span> eps</p></body>";
+    for (int seed : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 44, 100, 131, 143}) {
+        std::mt19937 rng{uint32_t(seed)};
+        RenderEnv env(page);
+        for (int step = 0; step < 4; step++) {
+            std::string s = "const ps = ['p','fx','l','q'].map(i => document.getElementById(i));"
+                            " const R = (n) => Math.floor(rnd() * n); let st = " +
+                            std::to_string(rng()) +
+                            "; const rnd = () => { st = (st * 1103515245 + 12345) % 2147483648; return st / 2147483648; };"
+                            " for (let k = 0; k < 3; k++) { const p = ps[R(4)]; const kids = [...p.childNodes];"
+                            " if (!kids.length) continue; const op = R(10);"
+                            " if (op < 6) { const n = kids[R(kids.length)]; const ref = kids[R(kids.length + 1)] || null;"
+                            " if (ref !== n) p.insertBefore(n, ref); }"
+                            " else if (op < 7) { for (const n of kids.slice().sort(() => rnd() - 0.5)) p.appendChild(n); }"
+                            " else if (op < 8) { const e = document.createElement(R(2) ? 'span' : 'div'); e.textContent = 'n' + R(9);"
+                            " p.insertBefore(e, kids[R(kids.length)]); }"
+                            " else if (op < 9) { kids[R(kids.length)].remove(); }"
+                            " else { const n = kids[R(kids.length)]; if (n.nodeType === 1) n.classList.toggle('o');"
+                            " else n.data = n.data + 'x'; p.appendChild(n); } }";
+            const bool oracles = matchesTheOracles(env, s);
+            const bool running = env.env().runtime().stopReason() == wr::StopReason::None;
+            bool rebuilt = false;
+            if (running) {
+                auto [layout, input, tree] = wr_test::rebuildDump(env);
+                rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                          env.render().layerTree()->dump() == tree;
+            }
+            if (!oracles || !running || !rebuilt) {
+                std::printf("  seed %d step %d: oracles %d, running %d, a rebuild's %d\n", seed, step, oracles, running, rebuilt);
+            }
+            CHECK(oracles && running && rebuilt);
+            if (!running) {
+                break;
+            }
+        }
+    }
+}
+
+// Twidget edit 110: a block moved within its parent and hidden in the same flush (by a class of its own or of its
+// parent): the re-placement's walk captures none of its nodes, which go from where they stood; shown again in the next
+// flush, it is placed again. Every oracle holds and each patch is a rebuild's.
+WR_TEST(testAMovedBlockHiddenLeavesNoLayers) {
+    const char* const page = "<!doctype html><style>.vis{visibility:hidden}</style><body><div id=p1><div id=a>a b</div>"
+                             "<div id=x>x</div><div id=y>y</div></div><div id=p2><div id=b>b</div></div></body>";
+    for (const char* script : {"const p1 = document.getElementById('p1'), a = document.getElementById('a');"
+                               " p1.append(a); a.classList.add('vis')",
+                               "const p1 = document.getElementById('p1'), a = document.getElementById('a');"
+                               " p1.append(a); p1.classList.add('vis')"}) {
+        RenderEnv env(page);
+        for (const std::string& step : {std::string(script), std::string("for (const e of document.querySelectorAll('.vis'))"
+                                                                          " e.classList.remove('vis')")}) {
+            CHECK(matchesTheOracles(env, step));
+            auto [layout, input, tree] = wr_test::rebuildDump(env);
+            const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                                 env.render().layerTree()->dump() == tree;
+            if (!rebuilt) {
+                std::printf("  not a rebuild's after: %s\n", step.c_str());
+            }
+            CHECK(rebuilt);
+        }
+    }
+}
+
+// Twidget edit 111: a captioned table restyled by its own class so that its caption has no height (a descendant rule,
+// the table's font size) keeps its render tree; laid out again, the grid's top-caption offset starts at a fresh grid's
+// 0. Every oracle holds and each patch is a rebuild's, its reads (a row's place) included.
+WR_TEST(testATableWhoseCaptionEmptiesMatchesARebuild) {
+    RenderEnv env("<!doctype html><style>#t{background:#eee} .z caption{height:0} .f{font-size:0}</style>"
+                  "<body><table id=t><caption>cap</caption><tr id=r><td>x</td><td>y</td></tr></table><p>after</p></body>");
+    for (const char* script : {"document.getElementById('t').classList.add('z')",
+                               "document.getElementById('t').classList.remove('z')",
+                               "document.getElementById('t').classList.add('f')"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        wr::RenderOptions options = env.render().options();
+        options.selectorStepCut = false;
+        wr::RenderTree fresh(env.ctx(), env.host(), options);
+        fresh.build(env.ctx());
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree &&
+                             wr_test::readsDump(env.render(), env.ctx()) == wr_test::readsDump(fresh, env.ctx());
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 112: a block context holding table parts outside a table (rows moved into the body, a display:table-cell
+// div), wrapped in anonymous tables: its other children inserted and removed keep them, and what a run refuses (a row
+// beside it, a block between its rows, white space beside it, a covered row moved or removed) is built again. Every
+// oracle holds and each patch is a rebuild's.
+WR_TEST(testTableRunsOutsideATableMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>.cell{display:table-cell;padding:2px}</style><body><p id=a>alpha</p>"
+                  "<table><tr id=r><td>c1</td><td>c2</td></tr><tr id=s><td>c3</td></tr></table>"
+                  "<div id=b>beta</div><div class=cell id=k>cell</div><p id=c>gamma</p></body>");
+    for (const char* script :
+         {"document.body.insertBefore(document.getElementById('r'), document.getElementById('b'))",
+          "const d = document.createElement('div'); d.id = 'n'; d.textContent = 'new';"
+          " document.body.insertBefore(d, document.getElementById('a'))",
+          "document.getElementById('c').remove()",
+          "document.body.insertBefore(document.getElementById('s'), document.getElementById('b'))",
+          "document.body.insertBefore(document.createElement('p'), document.getElementById('s'))",
+          "document.body.insertBefore(document.createTextNode(' '), document.getElementById('b'))",
+          "document.getElementById('n').remove()", "document.body.append(document.getElementById('r'))",
+          "document.getElementById('k').remove()", "document.getElementById('s').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 113: a table's row groups and captions (top and bottom) inserted, moved in and removed, a group holding a
+// loose block, white space among a group's rows, under collapsed borders and spans, and a group displayed as a header
+// group (wrapped in an anonymous row group, so refused). Every oracle holds and each patch is a rebuild's.
+WR_TEST(testTableChildrenMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>table{border-collapse:collapse} td{border:1px solid #888;padding:2px}"
+                  " caption.b{caption-side:bottom}</style><body><table id=t><thead id=h><tr><td rowspan=2>h</td><td>h2</td>"
+                  "</tr></thead><tbody id=g><tr><td>b1</td></tr><tr><td>c1</td><td>c2</td></tr></tbody></table>"
+                  "<p>after</p></body>");
+    for (const char* script :
+         {"const g = document.createElement('tbody'); g.id = 'n'; g.innerHTML = '<tr><td>n1</td><td>n2</td></tr>';"
+          " document.getElementById('t').insertBefore(g, document.getElementById('g'))",
+          "const c = document.createElement('caption'); c.id = 'c'; c.textContent = 'top';"
+          " document.getElementById('t').prepend(c)",
+          "const c = document.createElement('caption'); c.id = 'd'; c.className = 'b'; c.textContent = 'bottom';"
+          " document.getElementById('t').append(c)",
+          "const f = document.createElement('tfoot'); f.innerHTML = '<tr><td colspan=2>foot</td></tr>';"
+          " f.append(document.createElement('div')); document.getElementById('t').append(f)",
+          "document.getElementById('g').insertBefore(document.createTextNode(' '), document.getElementById('g').lastChild)",
+          "document.getElementById('h').remove()", "document.getElementById('c').remove()",
+          "document.getElementById('n').remove()",
+          "for (const t of [...document.getElementById('g').childNodes]) if (t.nodeType === 3) t.remove()",
+          "const h = document.createElement('tbody'); h.style.display = 'table-header-group';"
+          " h.innerHTML = '<tr><td>h1</td><td>h2</td></tr>'; document.getElementById('t').prepend(h)"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 114: ::before and ::after made again and linked alone: a content change, one appearing and going, one
+// made a block and positioned (its own paint context), counters renumbered by an insertion, attr() printing a changed
+// attribute, beside a ::after kept. Every oracle holds and each patch is a rebuild's.
+WR_TEST(testPseudoElementRemakesMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#p{position:relative} .a::after{content:' a'} .b::after{content:' bb'}"
+                  " #q::before{content:attr(data-n) ': '} .blk::before{content:'B';display:block}"
+                  " .abs::before{content:'P';position:absolute;top:0;right:0;opacity:.5}"
+                  " ol{counter-reset:n} li{counter-increment:n} li::before{content:counter(n) '. '}"
+                  " #k::after{content:'!'}</style><body><div id=p class=a>para <span id=k>kept</span></div>"
+                  "<p id=q data-n=1>q</p><ol id=o><li>one</li><li>two</li></ol></body>");
+    for (const char* script :
+         {"document.getElementById('p').className = 'b'", "document.getElementById('p').className = ''",
+          "document.getElementById('p').className = 'a'", "document.getElementById('q').dataset.n = '22'",
+          "document.getElementById('q').className = 'blk'", "document.getElementById('q').className = 'abs'",
+          "const li = document.createElement('li'); li.textContent = 'zero'; document.getElementById('o').prepend(li)",
+          "document.getElementById('o').firstChild.remove()", "document.getElementById('q').className = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 118: counted stories whose ::before prints their number, each script through every oracle and equal to a
+// rebuild: a class on the last story set and taken off (its print waits for the counter run and is kept), a class on a
+// middle story (the later ones renumber, as a build does), a story prepended beside a class (all renumber), and the first
+// story removed.
+WR_TEST(testCountedPrintsMatchTheOracles) {
+    std::string html = "<!doctype html><style>.d{counter-reset:story}"
+                       " .s{counter-increment:story;position:relative;padding-left:54px;min-height:40px}"
+                       " .s::before{content:'0' counter(story);position:absolute;left:14px;top:10px}"
+                       " .s.k{background-color:#eee}</style><body><div class=d id=d>";
+    for (int i = 1; i <= 6; i++) html += "<div class=s id=s" + std::to_string(i) + ">story " + std::to_string(i) + "</div>";
+    html += "</div></body>";
+    RenderEnv env(html);
+    for (const char* script :
+         {"document.getElementById('s6').className = 's k'", "document.getElementById('s6').className = 's'",
+          "document.getElementById('s3').className = 's k'",
+          "const s = document.createElement('div'); s.className = 's'; s.textContent = 'new';"
+          " document.getElementById('d').prepend(s); document.getElementById('s2').className = 's k'",
+          "document.getElementById('d').firstChild.remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 120: a ::before or ::after that comes or goes moves its owner's children's places (litehtml counts it for
+// :first-child and :last-child), so they are matched again: a class bringing a ::before beside p:first-child, taking it
+// away, bringing an ::after beside p:last-child; a block ::before on <body>, made by the author pass, which the UA
+// layer's `body>:first-child{margin-top:0}` (the master pass) does not count, as a build's master pass had not made it,
+// a paragraph prepended beside it (edit 42's re-match), and the ::before going; then in one flush the ::before coming
+// and the first paragraph's class (matched twice in one epoch: a memo replay). Every oracle, a rebuild's dumps.
+WR_TEST(testGeneratedContentMovingPositionsMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>.w > div.k::before{content:'x'} .w > div > p:first-child{color:#c00}"
+                  " .w > div.e::after{content:'y'} .w > div > p:last-child{color:#00c}"
+                  " body.t::before{content:'top';display:block} .x{color:#c00}</style>"
+                  "<body><p id=f>first</p><div class=w><div id=a><p>a1</p><p>a2</p></div>"
+                  "<div id=b><p>b1</p><p>b2</p></div></div></body>");
+    for (const char* script :
+         {"document.getElementById('b').className = 'k'", "document.getElementById('b').className = ''",
+          "document.getElementById('b').className = 'e'", "document.body.className = 't'",
+          "const p = document.createElement('p'); p.textContent = 'zero'; document.body.prepend(p)",
+          "document.body.className = ''",
+          "document.body.className = 't'; document.body.firstElementChild.className = 'x'"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
+// Twidget edit 115: a ::before's content grown through attr() at the text-piece cap, the element's rules unchanged: the
+// commit replays the style pass, so the flush is a rebuild's, its counts and limits too.
+WR_TEST(testContentGrownAtTheTextCapIsARebuilds) {
+    for (int fill : {4993, 4994, 4995, 4996}) {
+        std::string words;
+        for (int i = 0; i < fill; i++) words += i ? " w" : "w";
+        RenderEnv env("<!doctype html><style>p.a::before{content:attr(data-t)} p.b::before{content:'b1 b2 b3 b4'}</style>"
+                      "<body><div id=filler>" + words + "</div><p id=a class=a data-t='a1 a2 a3'>x</p><p id=b class=b>y</p>"
+                      "</body>");
+        const std::string what = "attr() grown at the text cap with " + std::to_string(fill) + " words";
+        edit(env, "document.getElementById('a').setAttribute('data-t', 'a1 a2 a3 a4 a5')");
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", what.c_str());
+        }
+        CHECK(rebuilt);
+        CHECK(wr_test::countsMatchAFreshBuild(env, what));
+    }
+}
+
+// Twidget edit 101: floats and out-of-flow boxes restyled to another box (hidden, shown, made positioned or static, a
+// z-indexed one holding a positioned child): every oracle holds.
+WR_TEST(testOutOfFlowRelinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#l{position:relative;height:80px} .z{position:absolute;z-index:2;top:10px;"
+                  "background:#fcc} .z i{position:absolute;top:4px}"
+                  " .f{float:left;width:30px;height:30px;background:#cfc}"
+                  "</style><body><div id=l><div id=a>a</div><div id=z class=z>z<i>i</i></div></div>"
+                  "<div id=f class=f></div><p>words that wrap around the float</p></body>");
+    for (const char* script : {"document.getElementById('z').hidden = true",
+                               "document.getElementById('z').hidden = false",
+                               "document.getElementById('f').hidden = true",
+                               "document.getElementById('f').hidden = false",
+                               "document.getElementById('a').style.position = 'absolute'",
+                               "document.getElementById('a').style.position = ''",
+                               "document.getElementById('f').style.cssFloat = 'none'"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 101: overlapping positioned rows of one z-index, the middle one hidden, shown, sent below with a
+// negative z-index and hidden again; a negative z-index box beside in-flow text hidden and shown. Every oracle holds.
+WR_TEST(testOutOfFlowZOrderRelinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>#l{position:relative;height:60px}"
+                  " .r{position:absolute;width:50px;height:30px;z-index:1}"
+                  " #n{position:absolute;z-index:-1;top:0;width:40px;height:20px;background:#fcf}</style><body>"
+                  "<div id=l><div class=r id=a style='left:0;background:#fcc'>a</div>"
+                  "<div class=r id=b style='left:20px;background:#cfc'>b</div>"
+                  "<div class=r id=c style='left:40px;background:#ccf'>c</div></div>"
+                  "<p>text<span id=n></span></p></body>");
+    for (const char* script : {"document.getElementById('b').hidden = true",
+                               "document.getElementById('b').hidden = false",
+                               "document.getElementById('b').style.cssText = 'position:absolute;z-index:-1;top:5px'",
+                               "document.getElementById('b').hidden = true",
+                               "document.getElementById('b').hidden = false",
+                               "document.getElementById('n').hidden = true",
+                               "document.getElementById('n').hidden = false"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 101: a fixed box in a transformed parent hidden and shown (the transform removed beside the show), an
+// absolute child of a static parent under a contain:paint ancestor shown, made static and hidden, and a float made
+// absolute and back. Every oracle holds.
+WR_TEST(testContainedOutOfFlowRelinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><body><div id=t style='transform:translateX(5px)'><div>a</div>"
+                  "<div id=x style='position:fixed;top:2px;background:#ccf'>x</div></div>"
+                  "<div style='contain:paint;height:40px'><div><div id=k style='position:absolute;top:4px;display:none;"
+                  "background:#fcc'>k</div></div></div>"
+                  "<div id=f style='float:left;width:30px;height:30px;background:#cfc'></div><p>words</p></body>");
+    for (const char* script :
+         {"document.getElementById('x').hidden = true",
+          "document.getElementById('x').hidden = false; document.getElementById('t').style.transform = 'none'",
+          "document.getElementById('k').style.display = 'block'",
+          "document.getElementById('k').style.position = 'static'",
+          "document.getElementById('k').style.display = 'none'",
+          "document.getElementById('f').style.position = 'absolute'",
+          "document.getElementById('f').style.position = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 100: a row inserted beside a cell whose padding is a percentage, and removed: the kept cell reads its
+// outlines again, as a fresh build's first layout does. Every oracle holds.
+WR_TEST(testATableRowBesideAPercentPaddedCellMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>td.p{width:40px;padding:0 10%;border-left:5px solid #000}</style><body><table>"
+                  "<tbody><tr id=a><td>c</td><td class=p>d</td></tr><tr id=b><td>b1</td><td>b2</td></tr>"
+                  "</tbody></table></body>");
+    for (const char* script : {"document.getElementById('a').insertAdjacentHTML('afterend',"
+                               " '<tr id=n><td>n1</td><td>n2</td></tr>')",
+                               "document.getElementById('n').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 100: a row with a background of its own inserted and removed. Every oracle holds.
+WR_TEST(testATableRowsBackgroundMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>tr.bg{background:#cfc}</style><body><table><tbody>"
+                  "<tr id=a><td>a1</td><td>a2</td></tr><tr id=b><td>b1</td><td>b2</td></tr></tbody></table></body>");
+    for (const char* script : {"document.getElementById('b').insertAdjacentHTML('beforebegin',"
+                               " '<tr class=bg id=m><td>m1</td><td>m2</td></tr>')",
+                               "document.getElementById('m').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 100: a positioned row holding a stacked block and a table inserted and removed. Every oracle holds.
+WR_TEST(testAPositionedRowHoldingATableMatchesTheOracles) {
+    RenderEnv env("<!doctype html><body><table><tbody><tr id=a><td>a1</td><td>a2</td></tr>"
+                  "<tr id=b><td>b1</td><td>b2</td></tr></tbody></table></body>");
+    for (const char* script :
+         {"document.getElementById('b').insertAdjacentHTML('afterend', '<tr id=r style=\"position:relative;z-index:2\">"
+          "<td><div style=\"position:relative;z-index:3\">z</div></td>"
+          "<td><table><tr><td>in</td></tr></table></td></tr>')",
+          "document.getElementById('r').remove()"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// Twidget edit 99: the root's declarations (the same theme) under an element reading through var() an opacity, which
+// starts its group, and a display, which hides it: the mirror equals a fresh one and flattens as recorded.
+WR_TEST(testAThemeVarStartingAnElementsGroupMatchesAFreshMirror) {
+    const std::pair<const char*, const char*> cases[] = {
+        {"<!doctype html><style>:root{--o:1} #a{position:relative;width:60px;height:30px;background:#eee}"
+         " #b{position:absolute;inset:4px;background:#0a0;opacity:var(--o)}</style>"
+         "<body><div id=a>a<div id=b></div></div><p>after</p></body>",
+         "--o:0.5"},
+        {"<!doctype html><style>:root{--d:block} #b{display:var(--d);background:#0a0}</style>"
+         "<body><div id=a>a<div id=b>b</div></div><p>after</p></body>",
+         "--d:none"},
+    };
+    for (const auto& [page, declarations] : cases) {
+        RenderEnv env(page);
+        env.render().setTheme(env.ctx(), env.render().options().theme, declarations);
+        env.flush();
+        CHECK(equalsAFreshMirror(env, declarations));
+        CHECK(flattensAsRecorded(env, declarations));
+    }
+}
+
+// Text changed again and again leaves the mirror's tables as they were: a removed piece leaves its element's row with its
+// entry, an added one joins it, and a row that empties goes (a runs replay, a line a re-placement builds again, a Text
+// replaced whole, a text emptied). No row is empty and every entry is its item's, after every flush.
+WR_TEST(testTextChangesLeaveTheMirrorsTablesFlat) {
+    RenderEnv env("<!doctype html><body><p id=p>hello world</p><div><span id=s>a b</span></div><div id=v>v</div></body>");
+    wr::LayerMirror::TableSizes settled;
+    for (int k = 0; k < 40; k++) {
+        const std::string n = std::to_string(k);
+        const std::string text = k % 4 == 2 ? "" : "w" + n + " x" + n + " y z";
+        edit(env, "document.getElementById('p').firstChild.data = '" + text + "';"
+                  " document.getElementById('s').textContent = 'n " + n + "';"
+                  " document.getElementById('v').style.visibility = '" + (k % 2 ? "hidden" : "visible") + "'");
+        const wr::LayerMirror* mirror = env.render().mirrorForTesting();
+        CHECK(mirror != nullptr);
+        if (!mirror) {
+            return;
+        }
+        const wr::LayerMirror::TableSizes now = mirror->tableSizesForTesting();
+        if (now.emptyRows || now.strayEntries) {
+            std::printf("  after %d: %zu empty rows, %zu stray entries\n", k, now.emptyRows, now.strayEntries);
+        }
+        CHECK_EQ(now.emptyRows, size_t(0));
+        CHECK_EQ(now.strayEntries, size_t(0));
+        if (k == 4) {
+            settled = now;
+        } else if (k > 4 && k % 4 == 0) {
+            if (now.items != settled.items || now.rows != settled.rows || now.rowEntries != settled.rowEntries) {
+                std::printf("  after %d: items %zu rows %zu entries %zu (settled %zu %zu %zu)\n", k, now.items, now.rows,
+                            now.rowEntries, settled.items, settled.rows, settled.rowEntries);
+            }
+            CHECK_EQ(now.items, settled.items);
+            CHECK_EQ(now.rows, settled.rows);
+            CHECK_EQ(now.rowEntries, settled.rowEntries);
+        }
+    }
+    CHECK(equalsAFreshMirror(env, "the last text"));
+}
+// The mirror's re-placements that keep their items' nodes, each flush against every oracle: a group starting, changing
+// and ending on a box that holds contexts (an inline-block, a relative box with an absolute child, a float), a float and
+// a negative-z box becoming groups (their Contexts change kind), an inline group whose line changes its runs with a text
+// change, an outer group starting as an inner one ends, and a line with an inline table (re-placed late).
+WR_TEST(testKeptNodesMatchAFreshMirror) {
+    struct Case {
+        const char* page;
+        std::vector<const char*> scripts;
+    };
+    const Case cases[] = {
+        {"<!doctype html><body style='margin:0'><div id=g><p>text <span style='display:inline-block;background:#eee'>ib"
+         "</span> more</p><div style='position:relative;background:#cfc'>rel<div style='position:absolute;left:4px;"
+         "top:2px;background:#ccf'>abs</div></div><div style='float:left;width:40px;background:#fcc'>fl</div></div>"
+         "<p>after</p></body>",
+         {"document.getElementById('g').style.opacity = '0.5'", "document.getElementById('g').style.opacity = '0.6'",
+          "document.getElementById('g').style.opacity = ''", "document.getElementById('g').style.transform = 'translateX(3px)'",
+          "document.getElementById('g').style.transform = ''"}},
+        {"<!doctype html><body style='margin:0'><div id=f style='float:left;width:60px;background:#eee'>float <div "
+         "style='position:absolute;left:70px;top:0;background:#cfc'>abs</div></div><div id=n style='position:relative;"
+         "z-index:-1;background:#ccf'>neg</div><p>para</p></body>",
+         {"document.getElementById('f').style.opacity = '0.5'", "document.getElementById('n').style.opacity = '0.5'",
+          "document.getElementById('f').style.opacity = ''", "document.getElementById('n').style.opacity = ''"}},
+        {"<!doctype html><body style='margin:0;width:120px'><p id=p>a <span id=s style='background:#eee'>b</span> c</p>"
+         "</body>",
+         {"document.getElementById('s').style.opacity = '0.5';"
+          " document.getElementById('p').lastChild.data = ' a longer tail that wraps onto lines'",
+          "document.getElementById('s').style.opacity = ''; document.getElementById('p').lastChild.data = ' c'"}},
+        {"<!doctype html><body style='margin:0'><div id=o><div id=i style='opacity:.5'><p>inner <span "
+         "style='display:inline-block'>ib</span></p></div></div></body>",
+         {"document.getElementById('o').style.opacity = '0.7'; document.getElementById('i').style.opacity = ''",
+          "document.getElementById('o').style.opacity = ''; document.getElementById('i').style.opacity = '0.5'"}},
+        {"<!doctype html><body style='margin:0'><p id=p>a <span id=s>b</span> <table style='display:inline-table'><tr>"
+         "<td>cell</td></tr></table> c</p></body>",
+         {"document.getElementById('s').style.opacity = '0.5'", "document.getElementById('p').style.opacity = '0.5'",
+          "document.getElementById('s').style.opacity = ''; document.getElementById('p').style.opacity = ''"}},
+    };
+    for (const Case& c : cases) {
+        RenderEnv env(c.page);
+        for (const char* script : c.scripts) {
+            CHECK(matchesTheOracles(env, script));
+        }
+    }
+}
+
+// Opacity on the document element (whose render item has no parent: the root is a group only for a clip path) places the
+// root again, its Context and every node kept, and the widget keeps running (a stop throws Aborted out of the flush).
+WR_TEST(testAnOpacityOnTheDocumentElementKeepsTheWidgetRunning) {
+    RenderEnv env("<!doctype html><body><p>a <span style='display:inline-block;background:#eee'>ib</span> b</p></body>");
+    for (const char* script : {"document.documentElement.style.opacity = '0.5'",
+                               "document.documentElement.style.opacity = '0.6'",
+                               "document.documentElement.style.opacity = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+    }
+}
+
+// A positioned inline element's stacking context moves with its line, which reports no move of it (an inline item has
+// no box of its own): a line that changes (a text before it, an inline-block linked into it) places the line again
+// whole, its nodes kept and moved; a negative z-index's context too, which paints before its line.
+WR_TEST(testAPositionedInlineMovesWithItsLine) {
+    for (const char* zindex : {"auto", "-1"}) {
+        for (const char* script : {"document.getElementById('d').firstChild.data = 'a much longer text that wraps the line here'",
+                                   "const x = document.createElement('button'); x.textContent = 'press';"
+                                   " x.style.border = '3px solid'; document.getElementById('d').append(x)",
+                                   "const s = document.createElement('span'); s.textContent = 'inserted words';"
+                                   " const d = document.getElementById('d'); d.insertBefore(s, d.firstChild)",
+                                   "document.getElementById('d').firstChild.data = 'a'"}) {
+            RenderEnv env(std::string("<!doctype html><body><div id=d>a<b style='position:relative;top:2px;z-index:") +
+                          zindex + "'>b</b> <i>c</i></div></body>");
+            CHECK(matchesTheOracles(env, script));
+        }
+    }
+}
+
+namespace {
+
+// The flushed tree's layout, render input and layer tree equal a fresh rebuild's.
+bool equalsARebuild(RenderEnv& env, const char* what) {
+    auto [layout, input, layer] = wr_test::rebuildDump(env);
+    std::shared_ptr<const LayerTree> tree = env.render().layerTree();
+    const std::string dump = tree ? tree->dump() : std::string();
+    const bool same = env.render().layoutDump() == layout && env.render().renderInput() == input && dump == layer;
+    if (!same) {
+        std::printf("  differs from a rebuild after: %s\n", what);
+    }
+    return same;
+}
+
+} // namespace
+
+// Twidget edit 116: inline children relinked alone: a positioned, a z-indexed and an opacity span hidden and shown, an
+// inline-block made inline and back, a float in a paragraph, a span between two spaces, the last block of a <div> made
+// inline and back (its formatting context flips), a span shown in a table cell. Every oracle holds, and the tree equals
+// a rebuild's.
+WR_TEST(testInlineRelinksMatchTheOracles) {
+    RenderEnv env("<!doctype html><style>.f{float:left;width:30px;height:30px;background:#cfc}</style><body>"
+                  "<p>one <span id=r style='position:relative;top:2px;background:#fcc'>rel</span> two "
+                  "<span id=z style='position:relative;z-index:1;background:#ccf'>zed</span> three "
+                  "<span id=o style='opacity:.5'>half</span> four "
+                  "<b id=b style='display:inline-block;border:1px solid'>box</b> five <i id=w>gone</i> six</p>"
+                  "<p><span id=f class=f></span>words that wrap around the float when it shows</p>"
+                  "<div id=d>text <div id=m>blk</div></div>"
+                  "<table><tr><td>ab<span id=t hidden> wider text</span></td><td>n</td></tr></table></body>");
+    for (const char* script : {"document.getElementById('r').hidden = true",
+                               "document.getElementById('r').hidden = false",
+                               "document.getElementById('z').hidden = true",
+                               "document.getElementById('z').hidden = false",
+                               "document.getElementById('o').hidden = true",
+                               "document.getElementById('o').hidden = false",
+                               "document.getElementById('b').style.display = 'inline'",
+                               "document.getElementById('b').style.display = 'inline-block'",
+                               "document.getElementById('f').hidden = true",
+                               "document.getElementById('f').hidden = false",
+                               "document.getElementById('w').hidden = true",
+                               "document.getElementById('w').hidden = false",
+                               "document.getElementById('m').style.display = 'inline'",
+                               "document.getElementById('m').style.display = ''",
+                               "document.getElementById('t').hidden = false",
+                               "document.getElementById('t').hidden = true"}) {
+        CHECK(matchesTheOracles(env, script));
+        CHECK(equalsARebuild(env, script));
+    }
+}
+
+// Twidget edit 116: what comes to hold a block box where an inline's split reaches it (a float inside a <span>, an
+// inline-flex inside a <b>) makes the paragraph again, as a fresh build splits the inline around it; a sibling relinked
+// in the same flush links only outside it. Every oracle holds, and the tree equals a rebuild's.
+WR_TEST(testSplitReachingChangesMatchTheOracles) {
+    RenderEnv env("<!doctype html><body><p>a <span>b <span id=f style='float:left;width:12px;height:12px'>"
+                  "<span id=x>t</span></span> c <span id=m>m</span></span></p>"
+                  "<p>a <b><span id=c style='display:inline-flex'><span id=y style='display:none'>x y</span></span> c</b></p>"
+                  "<p>after <span id=s>s</span></p></body>");
+    for (const char* script :
+         {"document.getElementById('x').style.display = 'block';"
+          " document.getElementById('m').style.position = 'relative'; document.getElementById('s').hidden = true",
+          "document.getElementById('x').style.display = ''", "document.getElementById('x').style.position = 'absolute'",
+          "document.getElementById('x').style.position = ''",
+          "document.getElementById('y').style.display = 'inline-block'",
+          "document.getElementById('y').style.display = 'none'",
+          "const n = document.createElement('span'); n.textContent = 'n'; document.getElementById('c').append(n)"}) {
+        CHECK(matchesTheOracles(env, script));
+        CHECK(equalsARebuild(env, script));
+    }
+}
+
+// Twidget edit 117: an <a> bearing an id is a group the svg painter draws (its SVG-named children), so a visible <use>
+// aimed at a hidden <a id=x> draws what the session puts into it: a circle inserted, hidden and shown, and the <a>
+// hidden and shown. Every oracle holds, and the tree equals a rebuild's.
+WR_TEST(testAnAnchorAUseDrawsMatchesTheOracles) {
+    RenderEnv env("<!doctype html><body><svg width=40 height=10><use href='#x' x=10 /></svg><p>visible</p>"
+                  "<div id=h style='display:none'><a id=x></a></div></body>");
+    for (const char* script : {"const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');"
+                               " c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '4');"
+                               " c.setAttribute('fill', 'red'); document.getElementById('x').appendChild(c)",
+                               "document.querySelector('#x circle').style.display = 'none'",
+                               "document.querySelector('#x circle').style.display = ''",
+                               "document.getElementById('x').style.display = 'none'",
+                               "document.getElementById('x').style.display = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+        CHECK(equalsARebuild(env, script));
+    }
+}
+
+namespace {
+const char* const kSvgNs = "'http://www.w3.org/2000/svg'";
+
+void svgOutsideRun(const char* html, const std::vector<std::string>& scripts) {
+    RenderEnv env(html);
+    for (const std::string& script : scripts) {
+        const bool oracles = matchesTheOracles(env, script);
+        const bool rebuilt = equalsARebuild(env, script.c_str());
+        if (!oracles || !rebuilt) {
+            std::printf("  oracles %d, rebuild %d after: %s\n", int(oracles), int(rebuilt), script.c_str());
+        }
+        CHECK(oracles);
+        CHECK(rebuilt);
+    }
+}
+} // namespace
+
+// SVG content a <use> draws from outside any <svg>, made by createElementNS under HTML parents: a circle in an <a id>, a
+// <symbol id> holding a circle in a <div>; restyled by its style, a class, its holder's colour or opacity. The mirror
+// captures every <svg> again when the restyled element, an ancestor or an element below it is drawn by id
+// (litehtml::document::drawn_by_id), as for an <svg> at, in or above it. Every oracle, and equal to a rebuild.
+WR_TEST(testSvgContentOutsideAnSvgMatchesTheOracles) {
+    svgOutsideRun("<!doctype html><style>.b{fill:blue}</style><body><svg width=40 height=10><use href='#dot' x=10 /></svg>"
+                  "<p>visible</p><a id=dot></a></body>",
+                  {std::string("const c = document.createElementNS(") + kSvgNs + ", 'circle'); c.id = 'cc';"
+                       " c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '4');"
+                       " c.setAttribute('fill', 'red'); document.getElementById('dot').appendChild(c)",
+                   "document.getElementById('cc').style.fill = 'green'",
+                   "document.getElementById('cc').setAttribute('class', 'b')",
+                   "document.getElementById('dot').style.opacity = '0.5'"});
+    svgOutsideRun("<!doctype html><style>.b{fill:blue}</style><body><svg width=40 height=10><use href='#s' width=10 height=10 />"
+                  "</svg><p>visible</p><div id=d></div></body>",
+                  {std::string("const s = document.createElementNS(") + kSvgNs + ", 'symbol'); s.id = 's';"
+                       " s.setAttribute('viewBox', '0 0 10 10'); const c = document.createElementNS(" + kSvgNs +
+                       ", 'circle'); c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '4');"
+                       " c.setAttribute('fill', 'red'); s.appendChild(c); document.getElementById('d').appendChild(s)",
+                   "document.querySelector('#s circle').style.fill = 'green'",
+                   "document.querySelector('#s circle').setAttribute('class', 'b')",
+                   "document.getElementById('d').style.color = '#0c0'"});
+    // A <text id> there, restyled. (Its text changed is not captured again yet: the mirror's text path asks no <svg>.)
+    svgOutsideRun("<!doctype html><body><svg width=60 height=12><use href='#t' /></svg><p>visible</p><div id=d></div></body>",
+                  {std::string("const t = document.createElementNS(") + kSvgNs + ", 'text'); t.id = 't';"
+                       " t.setAttribute('x', '0'); t.setAttribute('y', '10'); t.textContent = 'hi';"
+                       " document.getElementById('d').appendChild(t)",
+                   "document.getElementById('t').style.fill = 'blue'"});
+}
+
+// The cost side: a restyle of an HTML element bearing an id (a <span>, which no <use> draws) captures no <svg> again, so
+// it publishes as many Content ops as the same restyle of an id-less span.
+WR_TEST(testAnIdBearingSpanCapturesNoSvgAgain) {
+    const auto contents = [](const char* attribute) {
+        RenderEnv env(std::string("<!doctype html><body><svg width=20 height=10><circle cx=5 cy=5 r=4 fill=red /></svg>"
+                                  "<p><span ") + attribute + ">x</span></p></body>");
+        edit(env, "document.querySelector('span').style.color = '#0c0'");
+        size_t n = 0;
+        for (const LayerOp& op : env.render().layerOps()) {
+            n += op.kind == LayerOp::Content;
+        }
+        return n;
+    };
+    const size_t withId = contents("id=k");
+    const size_t withClass = contents("class=k");
+    if (withId != withClass) {
+        std::printf("  Content ops: %zu with an id, %zu with a class\n", withId, withClass);
+    }
+    CHECK_EQ(withId, withClass);
+}
+
+// Twidget edit 117: changes in a hidden panel, in a document with an <svg>: an id given to, renamed on, given again to
+// and taken from a span there, before the visible <circle id=dot> a <use> draws (the <use> draws the first bearer); a
+// hidden holder of a gradient (a visible rect's fill) and of a <symbol> a visible <use> draws made a block, then hidden
+// by `visibility` (which the <use>'s instance inherits), and a fill changed inside its <svg>; an id-less <svg> shown
+// there; three restyles there, then the panel shown. Every oracle holds, and the tree equals a rebuild's.
+WR_TEST(testHiddenRestylesMatchTheOracles) {
+    RenderEnv env("<!doctype html><body><div id=h style='display:none'><span id=s>x</span>"
+                  "<span id=k style='color:#c00'><svg width=0 height=0><linearGradient id=g><stop offset=0 "
+                  "stop-color=red /><stop offset=1 stop-color=blue /></linearGradient><symbol id=sy><circle cx=5 cy=5 r=4 "
+                  "fill=green /></symbol></svg></span>"
+                  "<span id=ic><svg width=8 height=8 style='display:none'><path d='M0 0L8 8' stroke='#000' /></svg></span>"
+                  "<b>gate <span id=b hidden>3</span></b> <i id=i>i</i></div><p>visible</p>"
+                  "<svg width=50 height=10><circle id=dot cx=5 cy=5 r=4 fill=red /><use href='#dot' x=10 />"
+                  "<rect x=20 width=20 height=10 fill='url(#g)' /><use href='#sy' x=40 /></svg></body>");
+    for (const char* script : {"document.getElementById('s').id = 'dot'",
+                               "document.getElementById('dot').id = 'dash'",
+                               "document.getElementById('dash').id = 'dot'",
+                               "document.getElementById('dot').removeAttribute('id')",
+                               "document.getElementById('k').style.cssText = 'display:block;color:#00c'",
+                               "document.getElementById('k').style.visibility = 'hidden'",
+                               "document.querySelector('#sy circle').setAttribute('fill', 'blue')",
+                               "document.querySelector('#ic svg').style.display = ''",
+                               "document.getElementById('b').hidden = false",
+                               "document.getElementById('i').style.display = 'block'",
+                               "document.getElementById('ic').style.position = 'relative'",
+                               "document.getElementById('h').style.display = ''"}) {
+        CHECK(matchesTheOracles(env, script));
+        CHECK(equalsARebuild(env, script));
+    }
 }

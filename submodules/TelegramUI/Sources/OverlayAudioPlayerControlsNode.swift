@@ -157,6 +157,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
     private var profileAudio: ComponentView<Empty>?
     
     private let scrubberNode: MediaPlayerScrubbingNode
+    /// VoiceOver: the scrubber as one adjustable element ("Playback position", "0:30 of 3:05"); swiping up/down
+    /// seeks 15 seconds, as the gallery's scrubber does.
+    private let scrubberAccessibilityNode: AccessibilityAreaNode
+    private var currentPlaybackStatus: MediaPlayerStatus?
     private let leftDurationLabel: MediaPlayerTimeTextNode
     private let rightDurationLabel: MediaPlayerTimeTextNode
     private let infoNode: ASTextNode
@@ -272,6 +276,11 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.rightDurationLabel.alignment = .right
         self.rightDurationLabel.keepPreviousValueOnEmptyState = true
         
+        self.scrubberAccessibilityNode = AccessibilityAreaNode()
+        self.scrubberAccessibilityNode.accessibilityLabel = presentationData.strings.VoiceOver_Gallery_PlaybackPosition
+        self.scrubberAccessibilityNode.accessibilityTraits = [.adjustable]
+        self.scrubberAccessibilityNode.accessibilityElementsHidden = true
+        
         self.infoNode = ASTextNode()
         self.infoNode.maximumNumberOfLines = 1
         self.infoNode.isUserInteractionEnabled = false
@@ -319,6 +328,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.addSubnode(self.rightDurationLabel)
         self.addSubnode(self.infoNode)
         self.addSubnode(self.scrubberNode)
+        self.addSubnode(self.scrubberAccessibilityNode)
         
         self.addSubnode(self.orderButton)
         self.addSubnode(self.loopingButton)
@@ -437,13 +447,16 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                 strongSelf.rateButton.isHidden = rateButtonIsHidden
                 
                 strongSelf.currentPosition = value.status.timestamp
+                strongSelf.currentPlaybackStatus = value.status
             } else {
                 strongSelf.playPauseButton.isEnabled = false
                 strongSelf.backwardButton.isEnabled = false
                 strongSelf.forwardButton.isEnabled = false
                 strongSelf.rateButton.isHidden = true
                 displayData = nil
+                strongSelf.currentPlaybackStatus = nil
             }
+            strongSelf.updateScrubberAccessibility(position: nil)
             
             if strongSelf.displayData != displayData {
                 strongSelf.displayData = displayData
@@ -531,6 +544,31 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.scrubberNode.seek = { [weak self] value in
             self?.control?(.seek(value))
         }
+        
+        self.scrubberAccessibilityNode.increment = { [weak self] in
+            self?.accessibilitySeek(by: 15.0)
+        }
+        self.scrubberAccessibilityNode.decrement = { [weak self] in
+            self?.accessibilitySeek(by: -15.0)
+        }
+        self.scrubberAccessibilityNode.focused = { [weak self] in
+            self?.updateScrubberAccessibility(position: nil)
+        }
+        
+        self.shareNode.accessibilityLabel = presentationData.strings.VoiceOver_MessageContextShare
+        self.shareNode.accessibilityTraits = [.button]
+        self.backwardButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PreviousTrack
+        self.backwardButton.accessibilityTraits = [.button]
+        self.forwardButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_NextTrack
+        self.forwardButton.accessibilityTraits = [.button]
+        self.playPauseButton.accessibilityTraits = [.button]
+        self.orderButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackOrder
+        self.orderButton.accessibilityTraits = [.button]
+        self.loopingButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_Repeat
+        self.loopingButton.accessibilityTraits = [.button]
+        self.rateButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackRate
+        self.rateButton.accessibilityHint = presentationData.strings.VoiceOver_Media_PlaybackRateChange
+        self.rateButton.accessibilityTraits = [.button]
         
         self.shareNode.addTarget(self, action: #selector(self.sharePressed), forControlEvents: .touchUpInside)
         self.orderButton.addTarget(self, action: #selector(self.orderPressed), forControlEvents: .touchUpInside)
@@ -660,6 +698,44 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         }
     }
     
+    private static func accessibilityTime(_ value: Double) -> String {
+        let seconds = max(0, Int(value.rounded(.down)))
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+        }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+    
+    /// The position the player is at now: the last status, advanced by the time since it was generated while playing.
+    private func accessibilityCurrentPosition(_ status: MediaPlayerStatus) -> Double {
+        var position = max(0.0, status.timestamp)
+        if case .playing = status.status, !status.generationTimestamp.isZero {
+            position += (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
+        }
+        return min(position, status.duration)
+    }
+    
+    private func updateScrubberAccessibility(position: Double?) {
+        guard let status = self.currentPlaybackStatus, !status.duration.isZero else {
+            self.scrubberAccessibilityNode.accessibilityElementsHidden = true
+            self.scrubberAccessibilityNode.accessibilityValue = nil
+            return
+        }
+        self.scrubberAccessibilityNode.accessibilityElementsHidden = false
+        let positionString = OverlayAudioPlayerControlsNode.accessibilityTime(position ?? self.accessibilityCurrentPosition(status))
+        let durationString = OverlayAudioPlayerControlsNode.accessibilityTime(status.duration)
+        self.scrubberAccessibilityNode.accessibilityValue = self.presentationData.strings.Items_NOfM(positionString, durationString).string
+    }
+    
+    private func accessibilitySeek(by delta: Double) {
+        guard let status = self.currentPlaybackStatus, !status.duration.isZero else {
+            return
+        }
+        let position = max(0.0, min(status.duration, self.accessibilityCurrentPosition(status) + delta))
+        self.control?(.seek(position))
+        self.updateScrubberAccessibility(position: position)
+    }
+    
     func updatePresentationData(_ presentationData: PresentationData) {
         guard self.presentationData.theme !== presentationData.theme else {
             return
@@ -677,6 +753,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.rightDurationLabel.textColor = presentationData.theme.list.itemSecondaryTextColor
         self.backwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Previous"), color: presentationData.theme.list.itemPrimaryTextColor)
         self.forwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Next"), color: presentationData.theme.list.itemPrimaryTextColor)
+        self.scrubberAccessibilityNode.accessibilityLabel = presentationData.strings.VoiceOver_Gallery_PlaybackPosition
         if let isPaused = self.currentIsPaused {
             self.updatePlayPauseButton(paused: isPaused, animated: false)
         }
@@ -732,6 +809,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
             if titleView.superview == nil {
                 self.view.addSubview(titleView)
             }
+            let titleText = titleString?.string ?? ""
+            titleView.isAccessibilityElement = !titleText.isEmpty
+            titleView.accessibilityLabel = titleText
+            titleView.accessibilityTraits = [.staticText]
             transition.updateFrame(view: titleView, frame: CGRect(origin: CGPoint(x: self.isExpanded ? floor((width - titleSize.width) / 2.0) : (leftInset + sideInset + infoLabelsLeftInset), y: infoVerticalOrigin), size: titleSize))
         }
         
@@ -746,6 +827,11 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         let _ = descriptionApply()
         
         self.artistButton.frame = descriptionFrame.insetBy(dx: -8.0, dy: -8.0)
+        // The artist reads as a button when it searches by artist, as text otherwise (the text node is never an element).
+        let descriptionText = descriptionString?.string ?? ""
+        self.artistButton.accessibilityLabel = descriptionText
+        self.artistButton.accessibilityTraits = hasArtist ? [.button] : [.staticText]
+        self.artistButton.isAccessibilityElement = !descriptionText.isEmpty
         
         var albumArt: SharedMediaPlaybackAlbumArt?
         if let displayData = self.displayData {
@@ -766,6 +852,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
     
     private func updatePlayPauseButton(paused: Bool, animated: Bool) {
         self.playPauseIconNode.customColor = self.presentationData.theme.list.itemPrimaryTextColor
+        self.playPauseButton.accessibilityLabel = paused ? self.presentationData.strings.VoiceOver_Media_PlaybackPlay : self.presentationData.strings.VoiceOver_Media_PlaybackPause
         if paused {
             self.playPauseIconNode.enqueueState(.play, animated: animated)
         } else {
@@ -774,6 +861,14 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
     }
     
     private func updateOrderButton(_ order: MusicPlaybackSettingsOrder) {
+        switch order {
+            case .regular:
+                self.orderButton.accessibilityValue = self.presentationData.strings.VoiceOver_Media_PlaybackOrderRegular
+            case .reversed:
+                self.orderButton.accessibilityValue = self.presentationData.strings.VoiceOver_Media_PlaybackOrderReversed
+            case .random:
+                self.orderButton.accessibilityValue = self.presentationData.strings.VoiceOver_Media_PlaybackOrderShuffle
+        }
         switch order {
             case .regular:
                 self.orderButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/OrderReverse"), color: self.presentationData.theme.list.itemSecondaryTextColor)
@@ -788,6 +883,14 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         let baseColor = self.presentationData.theme.list.itemSecondaryTextColor
         switch looping {
             case .none:
+                self.loopingButton.accessibilityValue = self.presentationData.strings.VoiceOver_Common_Off
+            case .item:
+                self.loopingButton.accessibilityValue = self.presentationData.strings.VoiceOver_Media_RepeatOne
+            case .all:
+                self.loopingButton.accessibilityValue = self.presentationData.strings.VoiceOver_Media_RepeatAll
+        }
+        switch looping {
+            case .none:
                 self.loopingButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Repeat"), color: baseColor)
             case .item:
                 self.loopingButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/RepeatOne"), color: self.presentationData.theme.list.itemAccentColor)
@@ -799,6 +902,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
     private func updateRateButton(_ playbackBaseRate: AudioPlaybackRate) {
         let rate = self.previousRate ?? playbackBaseRate
         
+        self.rateButton.accessibilityValue = rate.stringValue
         self.rateButton.setContent(.image(optionsRateImage(rate: rate.stringValue.uppercased(), color: self.presentationData.theme.list.itemSecondaryTextColor)))
     }
     
@@ -864,6 +968,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         // The scrubber, the info label and the centre buttons keep to the band between the side insets (iPhone Duo's
         // side strip), like the duration labels and the side buttons.
         transition.updateFrame(node: self.scrubberNode, frame: CGRect(origin: CGPoint(x: leftInset + sideInset + scrubberInset, y: scrubberVerticalOrigin - 8.0), size: CGSize(width: width - leftInset - rightInset - (sideInset + scrubberInset) * 2.0, height: 10.0 + 8.0 * 2.0)))
+        transition.updateFrame(node: self.scrubberAccessibilityNode, frame: CGRect(origin: CGPoint(x: leftInset + sideInset + scrubberInset, y: scrubberVerticalOrigin - 8.0), size: CGSize(width: width - leftInset - rightInset - (sideInset + scrubberInset) * 2.0, height: 10.0 + 8.0 * 2.0)))
         
         let leftLabelVerticalOffset: CGFloat = self.leftDurationLabelPushed ? 6.0 : 0.0
         transition.updateFrame(node: self.leftDurationLabel, frame: CGRect(origin: CGPoint(x: leftInset + sideInset + scrubberInset, y: scrubberVerticalOrigin + 19.0 + leftLabelVerticalOffset), size: CGSize(width: 100.0, height: 20.0)))

@@ -456,6 +456,8 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
     let toggleUpdated: ((Bool) -> Void)?
     let contextAction: ((ASDisplayNode, ContextGesture?) -> Void)?
     let hasTopStripe: Bool
+    /// The last row's closing stripe (as `hasTopStripe` is the first row's).
+    let hasBottomStripe: Bool
     let hasTopGroupInset: Bool
     let noInsets: Bool
     let noCorners: Bool
@@ -480,6 +482,16 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
     let disableInteractiveTransitionIfNecessary: Bool
     let storyStats: EnginePeerStoryStats?
     let openStories: ((UIView) -> Void)?
+    /// The title's, status's and label's colours (and the marks' accent) animate as layer properties: each text is drawn
+    /// white and coloured by its layer's multiply colour, its emoji in an untinted twin above it. The host sets the
+    /// change's transition on the node (`pendingTintTransition`) before updating it. For a theme update that must not
+    /// cross-fade (Profile v2's look switch). Off: the item draws as it always has.
+    public var tintsText = false
+    /// The theme the avatar draws with (its icons and story ring; its placeholder colour is the row's when it loads, and
+    /// an avatar loaded in one look keeps that one's), when not the row's. A host whose themes
+    /// differ only in the text colours (`tintsText`'s look switch) passes the one they derive from: a new theme object
+    /// makes the avatar load its image again and fade it in (`AvatarNode.setPeer`).
+    public var avatarTheme: PresentationTheme?
 
     public var hasActiveRevealOptions: Bool {
         return self.editing.revealed == true
@@ -516,6 +528,7 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
         toggleUpdated: ((Bool) -> Void)? = nil,
         contextAction: ((ASDisplayNode, ContextGesture?) -> Void)? = nil,
         hasTopStripe: Bool = true,
+        hasBottomStripe: Bool = true,
         hasTopGroupInset: Bool = true,
         noInsets: Bool = false,
         noCorners: Bool = false,
@@ -559,6 +572,7 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
         self.toggleUpdated = toggleUpdated
         self.contextAction = contextAction
         self.hasTopStripe = hasTopStripe
+        self.hasBottomStripe = hasBottomStripe
         self.hasTopGroupInset = hasTopGroupInset
         self.noInsets = noInsets
         self.noCorners = noCorners
@@ -604,6 +618,7 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
         toggleUpdated: ((Bool) -> Void)? = nil,
         contextAction: ((ASDisplayNode, ContextGesture?) -> Void)? = nil,
         hasTopStripe: Bool = true,
+        hasBottomStripe: Bool = true,
         hasTopGroupInset: Bool = true,
         noInsets: Bool = false,
         noCorners: Bool = false,
@@ -647,6 +662,7 @@ public final class ItemListPeerItem: ListViewItem, ItemListItem, ItemListRevealO
         self.toggleUpdated = toggleUpdated
         self.contextAction = contextAction
         self.hasTopStripe = hasTopStripe
+        self.hasBottomStripe = hasBottomStripe
         self.hasTopGroupInset = hasTopGroupInset
         self.noInsets = noInsets
         self.noCorners = noCorners
@@ -755,6 +771,12 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
     private var avatarButton: HighlightTrackingButton?
     
     private let titleNode: TextNode
+    /// `tintsText`: the title's, status's and label's tints and emoji twins (`TextNodeTint`).
+    private let titleTint = TextNodeTint()
+    private let statusTint = TextNodeTint()
+    private let labelTint = TextNodeTint()
+    /// The transition the next update applies a change of the tints with (`ItemListPeerItem.tintsText`); used once.
+    public var pendingTintTransition: ComponentTransition?
     private let labelNode: TextNodeWithEntities
     private let labelBadgeNode: ASImageNode
     private var labelArrowNode: ASImageNode?
@@ -890,7 +912,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
         self.containerNode.addSubnode(self.titleNode)
         self.containerNode.addSubnode(self.statusNode)
         self.containerNode.addSubnode(self.labelNode.textNode)
-        
+
         self.peerPresenceManager = PeerPresenceStatusManager(update: { [weak self] in
             if let strongSelf = self, let layoutParams = strongSelf.layoutParams {
                 let (_, apply) = strongSelf.asyncLayout()(layoutParams.0, layoutParams.1, layoutParams.2, layoutParams.3)
@@ -925,6 +947,9 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeStatusLayout = TextNode.asyncLayout(self.statusNode)
         let makeLabelLayout = TextNodeWithEntities.asyncLayout(self.labelNode)
+        let makeTitleEmojiLayout = TextNode.asyncLayout(self.titleTint.twin as? TextNode)
+        let makeStatusEmojiLayout = TextNode.asyncLayout(self.statusTint.twin as? TextNode)
+        let makeLabelEmojiLayout = TextNodeWithEntities.asyncLayout(self.labelTint.twin as? TextNodeWithEntities)
         let editableControlLayout = ItemListEditableControlNode.asyncLayout(self.editableControlNode)
         let reorderControlLayout = ItemListEditableReorderControlNode.asyncLayout(self.reorderControlNode)
         
@@ -1284,13 +1309,27 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
             
             labelInset += reorderInset
             
-            let (labelLayout, labelApply) = makeLabelLayout(TextNodeLayoutArguments(attributedString: labelAttributedString, backgroundColor: nil, maximumNumberOfLines: labelMaximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - 16.0 - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: labelAlignment, lineSpacing: labelLineSpacing, cutout: nil, insets: UIEdgeInsets()))
+            // `tintsText`: each text (one colour) is drawn white, its colour its layer's tint.
+            let tintedTitle = TextNodeTint.white(titleAttributedString, enabled: item.tintsText)
+            let tintedStatus = TextNodeTint.white(statusAttributedString, enabled: item.tintsText)
+            let tintedLabel = TextNodeTint.white(labelAttributedString, enabled: item.tintsText)
+            titleAttributedString = tintedTitle.text
+            statusAttributedString = tintedStatus.text
+            labelAttributedString = tintedLabel.text
+
+            let labelArguments = TextNodeLayoutArguments(attributedString: labelAttributedString, backgroundColor: nil, maximumNumberOfLines: labelMaximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - 16.0 - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: labelAlignment, lineSpacing: labelLineSpacing, cutout: nil, insets: UIEdgeInsets())
+            let (labelLayout, labelApply) = makeLabelLayout(labelArguments)
+            let labelEmojiApply = item.tintsText && labelLayout.hasEmojiContent ? makeLabelEmojiLayout(TextNodeTint.twinArguments(labelArguments)).1 : nil
             
             let constrainedTitleSize = CGSize(width: params.width - leftInset - 12.0 - editingOffset - rightInset - labelLayout.size.width - labelInset - titleIconsWidth, height: CGFloat.greatestFiniteMagnitude)
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: constrainedTitleSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let titleArguments = TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: constrainedTitleSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (titleLayout, titleApply) = makeTitleLayout(titleArguments)
+            let titleEmojiApply = item.tintsText && titleLayout.hasEmojiContent ? makeTitleEmojiLayout(TextNodeTint.twinArguments(titleArguments)).1 : nil
             
             let constrainedStatusSize = CGSize(width: params.width - leftInset - 8.0 - editingOffset - rightInset - labelLayout.size.width - labelInset, height: CGFloat.greatestFiniteMagnitude)
-            let (statusLayout, statusApply) = makeStatusLayout(TextNodeLayoutArguments(attributedString: statusAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: constrainedStatusSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let statusArguments = TextNodeLayoutArguments(attributedString: statusAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: constrainedStatusSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (statusLayout, statusApply) = makeStatusLayout(statusArguments)
+            let statusEmojiApply = item.tintsText && statusLayout.hasEmojiContent ? makeStatusEmojiLayout(TextNodeTint.twinArguments(statusArguments)).1 : nil
             
             var insets = itemListNeighborsGroupedInsets(neighbors, params)
             if !item.hasTopGroupInset {
@@ -1387,10 +1426,21 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                     }
                     
-                    strongSelf.topStripeNode.backgroundColor = itemSeparatorColor
-                    strongSelf.bottomStripeNode.backgroundColor = itemSeparatorColor
-                    strongSelf.backgroundNode.backgroundColor = itemBackgroundColor
-                    strongSelf.highlightedBackgroundNode.backgroundColor = item.presentationData.theme.list.itemHighlightedBackgroundColor
+                    // `tintsText`: a change of the tints (and of these colours) animates through the transition the host set,
+                    // used once; a first colour applies at once.
+                    let tintTransition = strongSelf.pendingTintTransition ?? .immediate
+                    strongSelf.pendingTintTransition = nil
+                    if item.tintsText {
+                        let colored: [(ASDisplayNode, UIColor)] = [(strongSelf.topStripeNode, itemSeparatorColor), (strongSelf.bottomStripeNode, itemSeparatorColor), (strongSelf.backgroundNode, itemBackgroundColor), (strongSelf.highlightedBackgroundNode, item.presentationData.theme.list.itemHighlightedBackgroundColor)]
+                        for (node, color) in colored {
+                            (node.layer.backgroundColor == nil ? .immediate : tintTransition).setBackgroundColor(layer: node.layer, color: color)
+                        }
+                    } else {
+                        strongSelf.topStripeNode.backgroundColor = itemSeparatorColor
+                        strongSelf.bottomStripeNode.backgroundColor = itemSeparatorColor
+                        strongSelf.backgroundNode.backgroundColor = itemBackgroundColor
+                        strongSelf.highlightedBackgroundNode.backgroundColor = item.presentationData.theme.list.itemHighlightedBackgroundColor
+                    }
                     
                     strongSelf.backgroundNode.isHidden = !item.displayBackground
                     
@@ -1475,6 +1525,15 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         let _ = labelApply(nil)
                     }
                     strongSelf.labelNode.textNode.isHidden = labelAttributedString == nil
+
+                    // `tintsText`: the texts without their emoji, tinted (a first tint at once); their emoji, if they have
+                    // any, in untinted twins above them.
+                    let titleTwin = titleEmojiApply?()
+                    strongSelf.titleTint.apply(node: strongSelf.titleNode, twin: titleTwin, twinTextNode: titleTwin, enabled: item.tintsText, tint: tintedTitle.tint, size: titleLayout.size, transition: tintTransition)
+                    let statusTwin = statusEmojiApply?()
+                    strongSelf.statusTint.apply(node: strongSelf.statusNode, twin: statusTwin, twinTextNode: statusTwin, enabled: item.tintsText, tint: tintedStatus.tint, size: statusLayout.size, transition: tintTransition)
+                    let labelTwin = labelEmojiApply?(nil)
+                    strongSelf.labelTint.apply(node: strongSelf.labelNode.textNode, twin: labelTwin, twinTextNode: labelTwin?.textNode, enabled: item.tintsText, tint: tintedLabel.tint, size: labelLayout.size, transition: tintTransition)
                     
                     if strongSelf.backgroundNode.supernode == nil {
                         strongSelf.insertSubnode(strongSelf.backgroundNode, at: 0)
@@ -1512,7 +1571,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         bottomStripeInset = 0.0
                         bottomStripeOffset = 0.0
                         hasBottomCorners = true
-                        bottomStripeIsHidden = hasCorners || !item.displayDecorations
+                        bottomStripeIsHidden = hasCorners || !item.displayDecorations || !item.hasBottomStripe
                     }
                     strongSelf.updateRevealOptionsSeparatorNodes(top: strongSelf.topStripeNode, bottom: strongSelf.bottomStripeNode, topIsHidden: topStripeIsHidden, bottomIsHidden: bottomStripeIsHidden, topHiddenByPreviousRevealOptions: neighbors.topHasActiveRevealOptions, bottomHiddenByNextRevealOptions: neighbors.bottomHasActiveRevealOptions)
                     
@@ -1532,10 +1591,12 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         let animationRenderer = item.context.animationRenderer
                         
                         var verifiedIconTransition = transition
+                        var verifiedIconIsNew = false
                         let verifiedIconView: ComponentHostView<Empty>
                         if let current = strongSelf.verifiedIconView {
                             verifiedIconView = current
                         } else {
+                            verifiedIconIsNew = true
                             verifiedIconTransition = .immediate
                             verifiedIconView = ComponentHostView<Empty>()
                             strongSelf.containerNode.view.addSubview(verifiedIconView)
@@ -1551,12 +1612,14 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                             content: verifiedIcon,
                             isVisibleForAnimations: strongSelf.visibilityStatus,
                             action: nil,
-                            emojiFileUpdated: nil
+                            emojiFileUpdated: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.verifiedIconComponent = verifiedIconComponent
                                                 
                         let iconSize = verifiedIconView.update(
-                            transition: .immediate,
+                            // `tintsText`: its colour through the tint transition (a mark made now at once).
+                            transition: item.tintsText && !verifiedIconIsNew ? tintTransition : .immediate,
                             component: AnyComponent(verifiedIconComponent),
                             environment: {},
                             containerSize: CGSize(width: 16.0, height: 16.0)
@@ -1580,10 +1643,12 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         let animationRenderer = item.context.animationRenderer
                         
                         var creditibilityIconTransition = transition
+                        var credibilityIconIsNew = false
                         let credibilityIconView: ComponentHostView<Empty>
                         if let current = strongSelf.credibilityIconView {
                             credibilityIconView = current
                         } else {
+                            credibilityIconIsNew = true
                             creditibilityIconTransition = .immediate
                             credibilityIconView = ComponentHostView<Empty>()
                             strongSelf.containerNode.view.addSubview(credibilityIconView)
@@ -1600,11 +1665,13 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                             particleColor: credibilityParticleColor,
                             isVisibleForAnimations: strongSelf.visibilityStatus,
                             action: nil,
-                            emojiFileUpdated: nil
+                            emojiFileUpdated: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.credibilityIconComponent = credibilityIconComponent
                         let iconSize = credibilityIconView.update(
-                            transition: .immediate,
+                            // `tintsText`: its colour through the tint transition (a mark made now at once).
+                            transition: item.tintsText && !credibilityIconIsNew ? tintTransition : .immediate,
                             component: AnyComponent(credibilityIconComponent),
                             environment: {},
                             containerSize: CGSize(width: 20.0, height: 20.0)
@@ -1785,13 +1852,16 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                             transition.updateFrame(view: avatarIconComponentView, frame: threadIconFrame)
                         }
                     } else {
+                        // `avatarTheme`: one theme across the host's looks keeps the avatar's image. Its placeholder colour is
+                        // the row's when the image loads (not a reason to reload: a loaded avatar keeps its look's).
+                        let avatarTheme = item.avatarTheme ?? item.presentationData.theme
                         if item.peer.id == item.context.accountPeerId, case .threatSelfAsSaved = item.aliasHandling {
                             strongSelf.avatarNode.setPeer(
                                 accountPeerId: item.context.accountPeerId,
                                 postbox: item.context.engine.account.postbox,
                                 network: item.context.engine.account.network,
                                 contentSettings: item.context.contentSettings,
-                                theme: item.presentationData.theme,
+                                theme: avatarTheme,
                                 peer: item.peer,
                                 overrideImage: .savedMessagesIcon,
                                 emptyColor: item.presentationData.theme.list.mediaPlaceholderColor,
@@ -1803,7 +1873,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                                 postbox: item.context.engine.account.postbox,
                                 network: item.context.engine.account.network,
                                 contentSettings: item.context.contentSettings,
-                                theme: item.presentationData.theme,
+                                theme: avatarTheme,
                                 peer: item.peer,
                                 overrideImage: .repliesIcon,
                                 emptyColor: item.presentationData.theme.list.mediaPlaceholderColor,
@@ -1828,7 +1898,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                                 postbox: item.context.engine.account.postbox,
                                 network: item.context.engine.account.network,
                                 contentSettings: item.context.contentSettings,
-                                theme: item.presentationData.theme,
+                                theme: avatarTheme,
                                 peer: item.peer,
                                 overrideImage: overrideImage,
                                 emptyColor: item.presentationData.theme.list.mediaPlaceholderColor,
@@ -1844,7 +1914,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                                     hasLiveItems: storyStats.hasLiveItems
                                 )
                             }, presentationParams: AvatarNode.StoryPresentationParams(
-                                colors: AvatarNode.Colors(theme: item.presentationData.theme),
+                                colors: AvatarNode.Colors(theme: avatarTheme),
                                 lineWidth: 1.33,
                                 inactiveLineWidth: 1.33
                             ), transition: .immediate)
@@ -1914,7 +1984,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         customAvatarIconView.removeFromSuperview()
                     }
                     
-                    strongSelf.backgroundNode.isHidden = !item.displayDecorations
+                    strongSelf.backgroundNode.isHidden = !item.displayDecorations || !item.displayBackground
                     
                     strongSelf.updateLayout(size: layout.contentSize, leftInset: params.leftInset, rightInset: params.rightInset)
                     

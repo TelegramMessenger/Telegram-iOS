@@ -17,6 +17,12 @@ struct FinalStateReplayer {
     var storyRefreshContext: StoryRefreshContext? = nil
     var storyViewRefreshContext: StoryViewRefreshContext? = nil
 
+    #if DEBUG
+    /// Called with the policy of every replay, before it runs: `Tests/StateSync` (the core path never replays
+    /// `.unverifiedChannelReset`). nil outside tests; DEBUG builds only.
+    static var replayPolicyObserverForTesting: ((ReplayPolicy) -> Void)?
+    #endif
+
     /// Replays `finalState` in the caller's `transaction` under `policy` (`replayFinalState`, with the account's media
     /// box), logs a replay that took more than a second, and records the messages it deleted in
     /// `messagesRemovedContext` at once, inside the transaction, so a view that transaction updates already finds
@@ -24,6 +30,9 @@ struct FinalStateReplayer {
     /// transaction (the channel reset clears its invalidated-channel records first, a discarded batch replays
     /// nothing) stays with the caller. nil: the replay was refused (`ReplayPolicy.verifiesTransaction`).
     func applyReplay(_ finalState: AccountFinalState, policy: ReplayPolicy, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], transaction: Transaction) -> AccountReplayedFinalState? {
+        #if DEBUG
+        FinalStateReplayer.replayPolicyObserverForTesting?(policy)
+        #endif
         let startTime = CFAbsoluteTimeGetCurrent()
         let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, storyReactionContext: self.storyReactionContext, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
         let deltaTime = CFAbsoluteTimeGetCurrent() - startTime

@@ -8,6 +8,12 @@ This repo has been patched to support native macOS arm64 builds (`darwin_arm64` 
 - `third-party/webrtc/BUILD` — added `@platforms//os:linux` to `arch_specific_cflags` select (fixes macOS getting Linux flags via `//conditions:default`); moved `cocoa_threading.mm` from `cc_library` to `webrtc_platform_helpers` `objc_library` (Bazel 8 rejects `.mm` in `cc_library`); replaced UIKit with AppKit for macOS
 - `third-party/openh264/BUILD` — added `//conditions:default` to `select()` statements
 - `third-party/webrtc/absl/absl/base/attributes.h` — disabled `ABSL_ATTRIBUTE_LIFETIME_BOUND` (newer Xcode clang rejects it on void-returning functions)
+- **Host builds define `NDEBUG` in every compilation mode** (`debug_build` in `third-party/webrtc/BUILD` and here
+  matches the iOS debug app only): the host tests, the tgcalls CLI and `Tests/BroadcastRunner` set `-DNDEBUG` in their
+  own copts, and a binary whose parts disagree on `RTC_DCHECK_IS_ON` sees two layouts of one class (a stack smash, or an
+  unresolved `UnreachableCodeReached`, under the `-c dbg` that `Make.py test` forces). With DCHECKs off on the host one
+  contract goes unchecked: the CLI's and the runner's recorders pass `bytes_per_sample = 2` for stereo, where WebRTC's
+  `RecordedDataIsAvailable` DCHECKs `2 * channels` (nothing else reads it).
 
 ### Vendored webrtc seams for tgcalls (no behaviour patches)
 
@@ -41,6 +47,16 @@ future start glare. Reproduce/verify with the CLI: `tgcalls_cli --mode p2p
 --version 19.0.0 --version2 19.0.0 --video` must show 4 description sets per
 call and one `Creating data channel`.
 
+**One upstream backport changes behaviour**, marked `TGCALLS BACKPORT`: setParameters matches an encoding's codec
+(`RtpEncodingParameters::codec`, the send pin) ignoring the H.264/H.265 level, as upstream's
+`IsSameRtpCodecIgnoringLevel` (`media/base/codec_comparators`) does. `Codec::MatchesRtpCodecIgnoringLevel`
+(`media/base/codec.{h,cc}`) compares H.264's `profile-level-id` by profile only and drops H.265's `level-id`; every other
+parameter must still be equal. It replaces the exact match at three sites: `CheckScalabilityModeValues`
+(`media/base/media_engine.cc`, against the sender's own codecs) and `SetRtpSendParameters` /
+`GetChangedSenderParameters` (`media/engine/webrtc_video_engine.cc`, against the negotiated ones). Without it no H.264 pin
+passed both checks between devices of different H.264 levels (an iPhone's own `640c1f` against a peer's `640c29`).
+Drop it when a WebRTC bump brings upstream's. Test: tgcalls `run-av1-tests.sh` `av1-debug-h264-levels`.
+
 History, so nobody reintroduces them: between 2026-09-01 and 2026-09-16 the
 fork carried three *behaviour* patches instead ("Allow SCTP without DTLS" in
 `pc/peer_connection.cc` and `pc/media_session.cc`, "Inactive DtlsTransport
@@ -62,6 +78,50 @@ The repo supports native Linux arm64 and x86_64 builds. Key changes from the iOS
 - Third-party genrule build scripts — Linux architecture cases added (libvpx, dav1d, ffmpeg), system cmake/meson/ninja used instead of downloaded macOS binaries
 - BoringSSL — `_Generic` C11 guarded for C++ mode (GCC compatibility)
 - tgcalls headers — `#include <cstdint>` added for GCC 15 strictness
+
+## AV1: the build pieces
+
+What AV1 in `InstanceV2ReferenceImpl` needs at build time. Its behaviour is in `tgcalls/CLAUDE.md`, "AV1 in
+InstanceV2ReferenceImpl".
+
+- **SVT-AV1** is vendored at v4.2.0 (upstream commit `9292ec8e32bce26f781f277ec8739b53426c4300`) in
+  `third-party/svt-av1/SVT-AV1/`. The tree holds the CMake files, `Source/API`, `Source/Lib`, the `fastfeat` and
+  `safestringlib` third-party directories it builds, and the licences.
+  - The genrule `svt_av1_build` runs `build-svt-av1-bazel.sh` (CMake with Unix Makefiles, webp's pattern) and produces
+    `libSvtAv1Enc.a`. `cc_library svt_av1` exports the header as `svt-av1/EbSvtAv1Enc.h`.
+  - It always builds `CMAKE_BUILD_TYPE=Release` with `RTC_BUILD=ON`, in debug configurations too: an unoptimised
+    encoder cannot keep up in real time.
+  - The script gives the deployment target to the assembler as well (`ASMFLAGS`). CMake builds the NEON `.S` files as
+    its ASM language, which does not read `CFLAGS`; without it they carry the SDK's own minimum OS and the app's link
+    warns.
+  - `sysctl` is called as `/usr/sbin/sysctl`, which is not on the genrule's PATH. Linux uses the system cmake.
+- **dav1d for WebRTC.** WebRTC's `modules/video_coding/codecs/av1/dav1d_decoder.cc`, built in `third-party/webrtc/BUILD`,
+  includes `third_party/dav1d/libdav1d/include/dav1d/dav1d.h`. `//third-party/dav1d:dav1d_webrtc` publishes the headers
+  at that path (the genrule `dav1d_webrtc_headers`) over the same `dav1d_lib` that FFmpeg links. There is no second
+  dav1d.
+- **`TGCALLS_ENABLE_AV1`** is defined by the Bazel targets only: the `TgVoipWebrtc` objc_library and `tgcalls_core`.
+  They compile `av1_sources` and the Darwin AV1 decoder and depend on `//third-party/svt-av1:svt_av1`.
+  - Telegram-Mac's `tgcalls/Package.swift` does not define it, and excludes `tgcalls/av1`,
+    `Av1VideoToolboxDecoder.{cpp,h}` and `TGRTCVideoDecoderAV1.{mm,h}`.
+  - AV1 code in shared files sits under the define: the Darwin interface and decoder factory, `InstanceV2ReferenceImpl`
+    and the fake platform.
+  - A new AV1 source file joins both BUILD lists and that `exclude:` list.
+- **The host tests** compile with `av1_test_copts` / `av1_test_linkopts`. `av1_videotoolbox_decoder_test`, and the
+  `av1_videotoolbox_decoder` cc_library it uses, are macOS-only. That test lives in `tgcalls/av1/`, not
+  `platform/darwin/`, because the objc_library compiles every source under `platform/darwin` and a test `main()` would
+  land in the app.
+
+## The call screen's video debug controls
+
+Debug Settings ▸ "Call video debug controls" (`ExperimentalUISettings.callVideoDebugControls`) puts a panel on the 1:1
+call screen (`CallVideoDebugOverlayView`, laid out by `CallControllerNodeV2`): the camera sender's codec and bitrate
+overrides and the engine's latest `video stats` line, polled every second. A tap opens action sheets that set the codec
+(auto, AV1, H265, H264, VP9, VP8) or the bitrate cap (default 1200, 150–5000 kbps) through
+`PresentationCallImpl.setVideoSendOverrides` → `OngoingCallContext.setVideoSendOverrides` (kept and replayed when the
+native context is created, as the AV1 power value is) → `Instance::setVideoSendCodecOverride` /
+`setVideoSendMaxBitrateKbps`. They act on this phone's camera only, at once and without a renegotiation, and only on
+call versions 10.0.0 and 11.0.0; the engine side is in `tgcalls/CLAUDE.md`, "AV1 in InstanceV2ReferenceImpl". The
+setting is read when the call screen is created, and works in release builds.
 
 ## SCTP Signaling
 
@@ -85,7 +145,7 @@ Key files:
 
 WebRTC's stock `DcSctpSocket` has a bug: `max_timer_backoff_duration` is wired to the T3-rtx (data retransmission) timer but **not** to the t1_init and t1_cookie (handshake) timers. The handshake timers use unlimited exponential backoff (1000, 2000, 4000, 8000ms...), causing the SCTP handshake to stall for 20+ seconds under packet loss with simultaneous-open (both sides call `Connect()`).
 
-Fix: `CustomDcSctpSocket` (in `tgcalls/v2/`) is a copy of `DcSctpSocket` with the 6-line fix that passes `max_timer_backoff_duration` to the t1_init and t1_cookie timer constructors. A `CustomDcSctpSocketFactory` in `SignalingSctpConnection.cpp` creates it instead of the stock socket, with configurable timer overrides. WebRTC source is **untouched**.
+Fix: `CustomDcSctpSocket` (in `tgcalls/v2/`) is a copy of `DcSctpSocket` with the 6-line fix that passes `max_timer_backoff_duration` to the t1_init and t1_cookie timer constructors, and one more change, in `OnCookieTimerExpiry` (see "The first message travels with the COOKIE ECHO" below). A `CustomDcSctpSocketFactory` in `SignalingSctpConnection.cpp` creates it instead of the stock socket, with configurable timer overrides. WebRTC source is **untouched**.
 
 Default signaling SCTP timer values (set in `SignalingSctpConnection::Options`):
 
@@ -108,7 +168,7 @@ runs over SCTP:
 | 10.0.0 | `InstanceV2ReferenceImpl` | no |
 | **11.0.0** | `InstanceV2ReferenceImpl` | yes |
 | **12.0.0, 13.0.0** | `InstanceV2Impl` | yes, unless `network_signaling_nosctp` |
-| **14.0.0** | `InstanceV2CompatImpl` | yes, unless `network_signaling_nosctp` (on `dev/android`, always) |
+| 14.0.0 | `InstanceV2CompatImpl` | no: 8.0.0's framing (`network_kcp_experiment` moves it onto SCTP); `dev/android`'s CompatImpl still runs 13.0.0's framing without SCTP |
 | **18.0.0, 19.0.0** | `CallCoreHost` | yes |
 
 Mind the names: `InstanceV2ReferenceImpl`'s "V2" signaling is the SCTP one, `InstanceV2Impl`'s
@@ -118,69 +178,200 @@ the keys; `InstanceV2CompatImpl` gained them that day, and 11.0.0 and 18/19 late
 - `network_sctp_t1_init_ms` — T1-init timeout (default 400ms)
 - `network_sctp_t1_cookie_ms` — T1-cookie timeout (default 400ms)
 - `network_sctp_max_backoff_ms` — max timer backoff cap (default 750ms)
+- `network_sctp_send_before_connected` — hand messages to SCTP before the association is up (off
+  unless the server sends `true`, for an A/B arm; see "The first message travels with the COOKIE
+  ECHO")
+- `network_sctp_fast_path` — send the first messages beside SCTP too (off unless the server sends
+  `true`, for an A/B arm; see "The fast path")
 
-An absent key, a non-number or a value outside 1–60000 ms (RFC 4960's RTO.Max) keeps the default;
+An absent key, a non-number or a timer value outside 1–60000 ms (RFC 4960's RTO.Max) keeps the default;
 a fraction is truncated. Before the range check a negative value silently ran dcsctp's own
 1000/1000/3000 ms, and a seconds-for-milliseconds slip held the first INIT retransmission for
 minutes. `//submodules/TgVoipWebrtc:signaling_sctp_options_test` pins this. The constructor takes
 `Options` with no default, so a new engine cannot silently skip the overrides.
 
 Every connection logs the values it runs with, e.g. `SignalingSctpConnection: initiator, t1_init
-400 ms, t1_cookie 400 ms, max backoff 750 ms`, so a call log shows whether an override arrived.
+400 ms, t1_cookie 400 ms, max backoff 750 ms, send before connected 0, fast path 0`, so a call log shows whether
+an override arrived.
 Check an engine with `tgcalls_cli --mode p2p --version V --delay 5000-5000 --custom-params
 '{"network_sctp_t1_init_ms":1500,"network_sctp_max_backoff_ms":3000}'` (same for
 `--custom-params2`), V being one of the SCTP versions above. The callee's `adding data of 44 bytes`
 lines, the caller's INIT retries, must arrive 1.5 s and then 3.0 s apart. With the defaults they
 arrive 0.4 s, then every 0.75 s.
 
+### The first message travels with the COOKIE ECHO
+
+The handshake is four one-way signaling legs (INIT, INIT-ACK, COOKIE ECHO, COOKIE ACK). With
+`network_sctp_send_before_connected: true` from the server (off by default, for an A/B test;
+`Options::sendBeforeConnected`), `SignalingSctpConnection::send` hands messages to
+`DcSctpTransport` before the association is up, and dcsctp queues them and sends the first packet's worth with
+the COOKIE ECHO (RFC 9260 §5.1). The caller's first messages (11.0.0's offer; 13.0.0's
+NegotiateChannels offer, 340 bytes, and InitialSetup, 248) therefore reach the callee after three
+legs instead of five, and 11.0.0 connects after four legs instead of six. Only the sender changes:
+every receiver must accept DATA after a COOKIE ECHO, and dcsctp's receive path (`HandleCookieEcho`,
+then `HandleData` in the same packet) is the one iOS 13.2 and Android 13.2.1 ship.
+
+**Unchanged peers.**
+- 11.0.0 has signaled over SCTP since it appeared (tgcalls `9a0b378`, 2022-05).
+- Every receiver traced uses dcsctp:
+  - iOS: WebRTC's factory defaults to it, tgcalls only ever sets `WebRTC-DataChannel-Dcsctp/Enabled/`, and the build
+    has had no usrsctp since 2022-11.
+  - Android: its factory creates only dcsctp, and 13.2+ uses it directly.
+  - Desktop: tg_owt's factory creates only dcsctp.
+- The 2022 fork's dcsctp already dispatched the DATA after a COOKIE ECHO.
+- Not run end to end against a real older build: the CLI is one binary.
+
+- **The queued data lives in the TCB until acknowledged.** A COOKIE ECHO that makes the socket drop
+  its TCB (RFC 9260 §5.2.4 cases A and B: a restarted peer, or a peer whose INIT and INIT-ACK carry
+  different tags) would discard it with nothing left to resend it. tgcalls peers do not produce B:
+  the callee's `Connect()` runs synchronously when its transport turns writable, before it handles
+  the caller's INIT, so it answers every INIT with its connect tag and the simultaneous open lands in
+  case D (TCB kept).
+
+- **One packet before the COOKIE ACK.** dcsctp sends nothing else until the COOKIE ACK (MTU 1191,
+  COOKIE ECHO chunk 52 bytes). 11.0.0's first offers are 708–723 bytes (366 production callers),
+  so the offer and up to two candidates fit. Whatever does not fit waits for the COOKIE ACK, as all
+  of it used to.
+- **A lost first packet is resent whole.** `CustomDcSctpSocket::OnCookieTimerExpiry` marks
+  outstanding data for retransmission (`HandleT3RtxTimerExpiry`) before resending the COOKIE ECHO.
+  Stock dcsctp leaves that data to T3-rtx, which `TransmissionControlBlock` skips while T1-cookie
+  runs: the offer then went out only after the COOKIE ACK and a backed-off T3, ~1.25 s after its
+  first send. A connection that sent nothing before the association has nothing outstanding there
+  and behaves as before.
+
+Check a build with `tgcalls_cli --mode p2p --version 11.0.0 --delay 400-400 --custom-params
+'{"network_sctp_send_before_connected":true}' --log-file …` (only the caller's value matters): the
+caller logs `sent data of N bytes before the association is up`, and the callee's
+`processSignalingData` for the offer comes 1.2 s after start, not 2.0 s.
+
+### The fast path: the first messages beside SCTP
+
+Even with the offer in the COOKIE ECHO, 11.0.0 needs four legs (INIT, INIT-ACK, COOKIE ECHO + offer,
+answer); 8.0.0 needs two. With `network_sctp_fast_path: true` (off by default, for an A/B test;
+`Options::fastPath`), `SignalingSctpConnection` also sends every message at once in an envelope
+straight on the signaling channel until its own association is up, so the offer and the answer
+cross in one leg each and 11.0.0 connects as fast as 8.0.0. SCTP still carries every message and
+stays the reliable, ordered copy; both options can be on together. The code is
+`signaling_fast_path` in `SignalingSctpConnection.{h,cpp}`.
+
+- **Who sends envelopes.** The caller, whenever the option is on. The callee only once it has
+  received one: then it also sends envelopes for what it sent before (13.0.0's callee sends its ICE
+  candidates at start; without them 13.0.0 took four legs). A peer without the fast path, or with
+  it off, never gets one from a
+  callee, and the presence of the caller's envelope is the whole negotiation: no server or version
+  change.
+- **What an older peer does with one.** The envelope looks like an SCTP packet that dcsctp rejects
+  whatever its checksum options: ports 0/0, magic `TGFP` where the verification tag goes, a fixed
+  non-zero checksum and a chunk header of length 0. The receiver treats it as the peer's first packet
+  (the callee's handshake starts) and logs one `DcSctpTransport…OnError(error=PARSE_FAILED,
+  message=Failed to parse received SCTP packet)` per envelope, a handful at call start (5 for an
+  11.0.0 audio call); the call then runs over SCTP as before. PARSE_FAILED on *every* packet is
+  something else: two peers speaking different framings (see "InstanceV2CompatImpl").
+- **Delivery: once each, in the sender's order.** The envelope carries the message's position in the
+  sender's `send()` order, and SCTP delivers every message in that order, so the receiver's j-th SCTP
+  message is position j. `signaling_fast_path::Receiver` delivers each position once from whichever
+  copy comes first, holds an envelope that arrives ahead of a gap until the gap fills (from an
+  envelope or from SCTP), and drops the other copy after comparing it byte for byte. A copy that
+  differs means the positions no longer line up: SCTP's is delivered, the mismatch is logged
+  (`does not match the fast-path message at its position`) and SCTP passes straight through for
+  the rest of the call. Envelopes go to positions below 64 only.
+- **The invariant it rests on: every `send()` enters the SCTP stream, in order.**
+  `OnReadyToSend` keeps a failed message and every one after it queued, in order; a message missing
+  from the stream would shift every later position.
+- **Android:** the caller's first envelope is the callee's first incoming message, the one Android
+  13.2.1 drops when it arrives before the call's native instance exists (`VoIPService.onSignalingData`);
+  then the call falls back to SCTP. iOS queues it (`CallSessionManager`) and delivers it after the
+  native context, and the engine's `start()`, exist.
+
+### What the options measure
+
+CLI, p2p, time to Established, all calls connected unless noted; "both" is both options on:
+
+| fixed one-way delay | off (today) | send before connected | fast path | both |
+|---|---|---|---|---|
+| 11.0.0, 150 ms | 0.93 s | 0.62 s | 0.32 s | 0.32 s |
+| 11.0.0, 400 ms | 2.43 s | 1.63 s | 0.82 s | 0.82 s |
+| 13.0.0, 150 / 400 ms | 0.93 / 2.45 s | | 0.32 / 0.82 s | |
+| 18.0.0, 150 / 400 ms | 1.00 / 2.51 s | | 0.37 / 0.90 s | |
+| 8.0.0, for reference (no SCTP) | 0.31 / 0.83 s | | | |
+
+- Mixed pairings at 150 ms: a fast-path caller against a callee without it 0.93 s (as today), 0.62 s
+  if the caller also sends before connected; a callee with it against a caller without it 0.93 s.
+- 30% signaling loss, 150 ms, 60 calls each, 11.0.0: off p50 1.84 s / p90 3.10 s; send before
+  connected 1.16 / 2.29 s; fast path 0.33 / 1.84 s; both 0.62 / 1.43 s (8.0.0: 0.32 / 5.17 s, 53/60
+  connected within 10 s). At 30% loss the offer's and answer's envelopes both arrive in ~49% of calls,
+  so the median sits at the edge of the two-leg bucket (31/60 and 28/60 calls there); above it "both"
+  is faster, its SCTP copies arriving two legs earlier.
+- Reordering (random 0–600 ms delay): 30 calls each with cameras at start, off and both, all with
+  video both ways and no mismatch; 13.0.0 with cameras at start and mid-call, 20 each, the same.
+  `android-late-cam`'s shape, 30 each: the callee received video in 23 calls off, 30 with both on
+  (the offers no longer reach the callee together behind the handshake).
+- The CLI's signaling bridge looks the target side up when a packet arrives and holds packets for a
+  side main() has not wired yet; a packet emitted while the callee was being created used to vanish
+  and cost an INIT retransmission (0.4 s).
+
 `network_signaling_nosctp` drops the SCTP layer altogether (`ExternalSignalingConnection`, same
 gzip + `encryptRawPacket` framing). It changes the wire, so every engine that speaks 13.0.0's
-signaling must honour it: until 2026-10-27 `InstanceV2CompatImpl` ignored it, and a 14.0.0 ↔ 13.0.0
-call under the flag never connected (one side sent SCTP INITs the other could not parse).
+signaling must honour it: `InstanceV2CompatImpl` does wherever it runs that framing (13.0.0, or any
+version under `network_kcp_experiment`); a side that ignored it sent SCTP INITs its peer could not
+parse.
 
 Key files:
-- `tgcalls/v2/CustomDcSctpSocket.h/.cpp` — patched `DcSctpSocket` copy
-- `tgcalls/v2/SignalingSctpConnection.h/.cpp` — `CustomDcSctpSocketFactory`, timer option plumbing, `Options::fromCustomParameters`
+- `tgcalls/v2/CustomDcSctpSocket.h/.cpp` — patched `DcSctpSocket` copy (timer backoff, `OnCookieTimerExpiry`)
+- `tgcalls/v2/SignalingSctpConnection.h/.cpp` — `CustomDcSctpSocketFactory`, option plumbing, `Options::fromCustomParameters`, sending before the association, `signaling_fast_path`
+- `tgcalls/v2/SignalingFastPathTest.cpp` (`//submodules/TgVoipWebrtc:signaling_fast_path_test`) — the envelope (dcsctp must reject it under every checksum option) and the receiver's ordering and duplicates
 
 ## InstanceV2CompatImpl (version 14.0.0)
 
 A 13.0.0-protocol endpoint whose media engine is a WebRTC PeerConnection. It speaks `InstanceV2Impl`'s
 signaling (`InitialSetupMessage`, `NegotiateChannelsMessage`, `CandidatesMessage`, `MediaStateMessage`)
-and interoperates with itself and with `InstanceV2Impl` under the **same call version**: constructed
-as 7.0.0, 8.0.0, 9.0.0, 12.0.0 or 13.0.0 it talks to an unchanged client of that version (since
-2026-10-27; before that it always used 13.0.0's framing, and 7.0.0/8.0.0/9.0.0 peers rejected every
-packet). Rewritten 2026-10-11, when it carried two-way media in no pairing (design record:
-telegram-ios `docs/superpowers/specs/2026-10-11-tgcalls-compatimpl-v2-protocol-design.md`).
+and interoperates with itself and with `InstanceV2Impl`. Under **its own version, 14.0.0, it speaks
+8.0.0's wire**: the server serves 14.0.0 to one end of a call and 8.0.0 (`InstanceV2Impl`) to the
+other, an A/B of this engine against unchanged 8.0.0 clients. Constructed as 7.0.0, 8.0.0, 9.0.0,
+12.0.0 or 13.0.0 (the CLI's `compat:` versions) it talks to an unchanged client of that version.
+Design record: telegram-ios `docs/superpowers/specs/2026-10-11-tgcalls-compatimpl-v2-protocol-design.md`.
 
-### Legacy call versions: the framing is chosen by `descriptor.version`
+### The framing is chosen by `descriptor.version`
 
 Only the signaling framing differs between `InstanceV2Impl`'s versions (`_signalingProtocolVersion`
 is its one version-dependent branch); messages, channel protocol and glare rules are the same since
 2022-03, before 8.0.0 existed, and the message parser is unchanged since 8.0.0 shipped (2022-05)
-apart from the rotation-field fix and the empty-ssrc-group check. CompatImpl mirrors the map:
+apart from the rotation-field fix and the empty-ssrc-group check. CompatImpl mirrors the map, and
+gives its own version the framing of the peer it is served against
+(`tgcalls/v2/CompatSignalingFraming.h`, pinned by `//submodules/TgVoipWebrtc:compat_signaling_framing_test`):
 
 | version | framing | transport |
 |---|---|---|
 | 7.0.0 | `encryptRawPacket`, no gzip | `ExternalSignalingConnection` |
-| 8.0.0, 9.0.0 | EncryptedConnection's reliable messages (`prepareForSendingRawMessage(msg, true)` / `handleIncomingRawPacket`, seq + acks + resends after 3–5 s), no gzip | `ExternalSignalingConnection` |
-| anything else (12.0.0, 13.0.0, **14.0.0**) | gzip + `encryptRawPacket` | SCTP, or bare under `network_signaling_nosctp` |
+| 8.0.0, 9.0.0, **14.0.0** | EncryptedConnection's reliable messages (`prepareForSendingRawMessage(msg, true)` / `handleIncomingRawPacket`, seq + acks + resends after 3–5 s), no gzip | `ExternalSignalingConnection` |
+| anything else (12.0.0, 13.0.0) | gzip + `encryptRawPacket` | SCTP, or bare under `network_signaling_nosctp` |
 
-`network_kcp_experiment` moves any version to the last row, as in `InstanceV2Impl`. **Unlike
-`InstanceV2Impl`'s map, an unknown version is V3, not V2**: copying its default would move every
-14.0.0 call to V2. 9.0.0 was SCTP-framed from 2022-05 to 2023-04, so a 9.0.0 client built in that
-window speaks V3 and will not interoperate (with `InstanceV2Impl` either).
+`network_kcp_experiment` moves any version to the last row, as in `InstanceV2Impl`; both ends get
+the same custom parameters, so it is how a 14.0.0 end talks to a 13.0.0 one. An unknown version is
+V3 here and V2 in `InstanceV2Impl`. 9.0.0 was SCTP-framed from 2022-05 to 2023-04, so a 9.0.0
+client built in that window speaks V3 and will not interoperate (with `InstanceV2Impl` either).
 
-**Routing is the server's and the registry's.** The server returns one version for both ends and
-`Meta::Create` builds whatever the client registered for it; `Meta::RegisterOne` keeps the *first*
-registration per version. Today the app registers `InstanceV2Impl` first and CompatImpl's
-`GetVersions` lists only 14.0.0, so an 8.0.0 call gets `InstanceV2Impl` until the registration says
-otherwise. The CLI runs CompatImpl under a version with `--version compat:8.0.0`.
+**Each end frames by its own version, and nothing in-band names the peer's.** Each end builds
+`library_versions[0]` of the `phoneCall` the server sends *it* (`CallSessionManager.swift`), and
+the server may send the two ends different versions, as its v8 + v14 A/B does. So a version's
+framing must be the framing of the peer it is served against. `Meta::Create` builds whatever the
+client registered for the version, and `Meta::RegisterOne` keeps the *first* registration: the app
+registers `InstanceV2Impl` first and CompatImpl's `GetVersions` lists only 14.0.0, so 8.0.0 always
+gets `InstanceV2Impl`. The CLI runs CompatImpl under another version with `--version compat:8.0.0`.
+
+**A 14.0.0 build without `CompatSignalingFraming.h` speaks 13.0.0's framing** (gzip over SCTP).
+Against an 8.0.0 end no message crosses either way: its side logs `DcSctpTransport…OnError(error=PARSE_FAILED`
+for every peer packet, the 8.0.0 side `ERROR! Bad incoming data hash.`, and the call ends
+not_inited whatever the network (every call of the 2026-11-06 production sample,
+`getlogstgcalls/analysis/FINDINGS-v14-v8.md`). It fails the same way against a 14.0.0 build that
+has the map. Serve 14.0.0 only to builds that have it: tgcalls `d96e244` or a cherry-pick of it.
 
 **The target is "compat + 8.0.0 no worse than 8.0.0 + 8.0.0"**, against clients that cannot change.
 `tools/cli/run-parity-tests.sh` measures exactly that (CompatImpl as caller and as callee against
-8 ↔ 8, per scenario: failures with a Fisher p, first audio and first video per side). Two
-CompatImpl defects stood between the framing alone and parity; both are fixed, and both are V2-only,
-so 14.0.0 is unchanged:
+8 ↔ 8, per scenario: failures with a Fisher p, first audio and first video per side); `-c 14.0.0`
+runs the served pairing, 14.0.0 against 8.0.0. Two CompatImpl defects stood between the framing
+alone and parity; both are fixed, and both are V2-only, so they apply to 14.0.0 and not to 12.0.0
+or 13.0.0:
 
 - **A message sent with nothing queued had no resend timer.** `EncryptedConnection` arms its 5 s
   resend timer only from a packet sent while an earlier message still waits for its ack
@@ -303,14 +494,17 @@ after a callee glare rollback), two signalled audio receive streams, no `Descrip
 `OPEN_ACK`, media state and frames both ways.
 
 ```bash
-# every pairing, join-time and mid-call cameras (callee at 3 s, caller at 5 s)
-tgcalls_cli --mode p2p --version 14.0.0 --version2 13.0.0 --duration 10 --video-late --log-file …
-tgcalls_cli --mode p2p --version 13.0.0 --version2 14.0.0 --duration 10 --video --log-file …
+# the served pairing, both roles, join-time and mid-call cameras (callee at 3 s, caller at 5 s)
+tgcalls_cli --mode p2p --version 14.0.0 --version2 8.0.0 --duration 10 --video-late --log-file …
+tgcalls_cli --mode p2p --version 8.0.0 --version2 14.0.0 --duration 10 --video --log-file …
+# against 13.0.0 (13.0.0's framing: compat:13.0.0, or 14.0.0 with network_kcp_experiment on both ends)
+tgcalls_cli --mode p2p --version compat:13.0.0 --version2 13.0.0 --duration 10 --video-late --log-file …
 # lossy signaling
 tgcalls_cli --mode p2p --version 14.0.0 --duration 25 --drop-rate 0.3 --delay 50-200 --video-late
 ```
 
-Measured 2026-10-11 (8 runs each): field-like delay (`--delay 100-300`) 8/8 in all six
+Measured 2026-10-11, when 14.0.0 ran 13.0.0's framing (the 14.0.0 ↔ 13.0.0 pairings are
+`compat:13.0.0` today; 8 runs each): field-like delay (`--delay 100-300`) 8/8 in all six
 pairing/video combinations; 30% loss with `--video`, audio-only, and 14 ↔ 14 `--video-late` 8/8;
 `network_use_mtproto` on both ends works in all three pairings (data channel included, zero DTLS
 handshakes). **Not exercised: the caller's ICE restart**, and with it every path that only a
@@ -337,9 +531,10 @@ is already true for a hostname with a port, so the gate it lifts never dropped a
 Ported 2026-10-27, from the other engines:
 
 - **13.0.0's signaling options**: `network_sctp_t1_init_ms` / `_t1_cookie_ms` / `_max_backoff_ms`
-  and `network_signaling_nosctp` (see "SCTP Signaling" above). With `--drop-rate 1.0` and the
-  timers set to 1500/3000 the caller's INITs now go out at 0, 1.5, 4.5, 7.5 s, as 13.0.0's do
-  (before: 0, 0.4, 1.17, 1.91 s, the defaults).
+  and `network_signaling_nosctp` (see "SCTP Signaling" above), read wherever CompatImpl runs 13.0.0's
+  framing (`compat:13.0.0`, or 14.0.0 under `network_kcp_experiment`; 14.0.0 alone has no SCTP).
+  With `--drop-rate 1.0` and the timers set to 1500/3000 the caller's INITs go out at 0, 1.5, 4.5,
+  7.5 s, as 13.0.0's do (the defaults: 0, 0.4, 1.17, 1.91 s).
 - **Mute stops the audio send stream** (`applyOutgoingAudioMuteState`, the sender's
   `encodings[0].active`), as 13.0.0's `OutgoingAudioChannel::setIsMuted` does and as
   `GroupInstanceReferenceImpl` was fixed to on 2026-09-15. A disabled track alone kept encoding and
@@ -355,10 +550,19 @@ Ported 2026-10-27, from the other engines:
   first `SetLocalDescription`, and the re-sent offer applies them to a new SSRC, whatever the mute
   state is by then. A callee that unmuted between its first offer and a glare stayed **silent for the
   rest of the call** (a callee muted in that window would send again). Reproduce:
-  13.0.0 → 14.0.0, `--delay 0-1200 --mute-participants 1 --unmute-after 3`, caller camera swept with
+  13.0.0 → compat:13.0.0, `--delay 0-1200 --mute-participants 1 --unmute-after 3`, caller camera swept with
   `--video-late-caller-ms 1000…4000` (the 13.0.0 caller's camera offer crosses the callee's first
   audio offer in ~27 of 31 runs): without the re-apply the callee's last audio SSRC never logs
   `AudioSendStream::Start` in 1, 17 and 11 of 31 runs for an unmute at 2, 3 and 4 s; with it, 0.
+
+  **The video encoding is re-applied the same way** (`reapplyOutgoingVideoEncodingIfReset`): a camera switched
+  to a screen share while its first offer was pending went out with the camera's encoding (1228800 bps, no
+  frame-rate cap) for the rest of the call once a glare rolled that offer back. Each step reads the sender's
+  encoding back and logs `a negotiation step reset the outgoing video encoding … applying it again` when it
+  differs. Reproduce: 13.0.0 → compat:13.0.0, `--delay 300-300 --video-late-caller-ms 4000 --video-late-callee-ms
+  4000 --video-screen-callee-ms 4100` (the two camera offers cross): without the re-apply every later step
+  reads 1228800 back, 5 of 5 runs (switch at 4050…4250 ms); with it, one reset right after the rollback and
+  2000000 (the screen capture's cap) from then on. Camera-only and screen-only calls never log it.
 
 Checked and not needed here: 11.0.0's DTLS-role backstop (2026-10-12) — `SignalingTranslator` pins
 `setup` by role in both directions, so a rejected answer cannot leave this engine without a role or
@@ -421,7 +625,7 @@ see "Receiver video constraints" under ReferenceImpl for what happened when one 
 
 An alternative group call implementation that uses standard WebRTC PeerConnection instead of the manual ICE/DTLS/SRTP management in `GroupInstanceCustomImpl`. Supports both audio and video (H264 simulcast). Implements the same `GroupInstanceInterface`.
 
-**Selection in the app:** opt-in in any build through Debug Settings ▸ "Group calls: reference engine" (`ExperimentalUISettings.groupCallReferenceEngine`, read in `PresentationGroupCall.swift` when the call context is created — a running call keeps its engine), or from the server via the `ios_calls_group_reference_impl` app-config flag (non-zero turns it on; it cannot turn the debug switch off). Live streams always use the custom engine: the reference engine has no broadcast mode. Before 2026-09-04 the reference engine was the default of every DEBUG build, which is what the fixed real-call bugs above were found under.
+**Selection in the app:** opt-in in any build through Debug Settings ▸ "Group calls: reference engine" (`ExperimentalUISettings.groupCallReferenceEngine`, read in `PresentationGroupCall.swift` when the call context is created — a running call keeps its engine), or from the server via the `ios_calls_group_reference_impl` app-config flag (non-zero turns it on; it cannot turn the debug switch off). Stream-audio calls (an RTC live story's viewer; RTMP streams have no engine) always use the custom engine: the reference engine has no connection modes (its `setConnectionMode` does nothing), and a stream's viewer is always a broadcast listener. A large voice chat's listener on the reference engine plays broadcast through the app's listener session all the same; that pairing has not been run on a real call. Before 2026-09-04 the reference engine was the default of every DEBUG build, which is what the fixed real-call bugs above were found under.
 
 **Reference-engine calls wrote EMPTY log files until 2026-09-08.** The constructor built its
 `LogSinkImpl` and the destructor called `RemoveLogToStream` on it, but nothing ever called
@@ -711,6 +915,35 @@ Group calls never negotiate payload types per pair: every client sends with the 
 
 `mungeVideoCodecsInOffer()` therefore rewrites the codec list of EVERY video m-line in every local offer (initial and renegotiation, outgoing and recvonly) to that table, copying each entry from the engine's own codec list (so feedback params stay what the engine supports; H264 = the constrained-baseline packetization-mode 1 entry, VP9 = profile 0) and dropping red/ulpfec/flexfec. The synthesized answer (`buildRemoteAnswer`) already speaks 104/105. Do not "clean this up" by removing the munge or by trusting `SetCodecPreferences` — preferences reorder but never renumber. The CLI reproduces the failure because `FakeInterface` now advertises formats in the iOS order (`--builtin-codec-order` restores the raw one): with the munge removed, `--participants 1 --reference-participants 1 --video` fails 1/2 pairs.
 
+### The in-app screen share (`iosInAppScreencast`)
+
+The iOS in-app capture's share connection runs on this engine when the call's main connection does (app side:
+`submodules/TelegramCallsUI/CLAUDE.md`, "Engines"), and it encodes it as CustomImpl does:
+
+- **Encoder**: `makeVideoEncoderFactory(_iosInAppScreencast, …)`, i.e. VideoToolbox H264 offered as constrained high
+  5.2 (`640c34`) only, with screen-content rate control. The synthesized answer must name **the profile the local
+  offer has** on our outgoing m-line (`offeredH264ProfileLevelId`): an answer with another H264 profile negotiates no
+  H264, and the old hard-coded `42e01f` would also have held the hardware encoder near 27 fps at screen size. Incoming
+  m-lines keep `42e01f`.
+- **Layers**: two for a `Screencast` connection (as CustomImpl), three otherwise. `applyScreencastEncodingIfNeeded`
+  sets `iosScreencastLayerParameters` for the outgoing track's frame size through `sender()->SetParameters`, after the
+  first local description (the sender has its SIM encodings only then), after every renegotiation, when a track is
+  attached and once a second (folding and rotation change the frame size); it writes only when the sender's
+  encodings differ and logs `GroupRef: Screencast send parameters for WxH, applied: …`. Transport caps:
+  `PeerConnection::SetBitrate` with CustomImpl's min, 400 kbit/s start and `iosScreencastTotalMaxBitrateBps()`.
+- **Audio**: a `Screencast` connection starts unmuted, takes `addExternalAudioSamples` into a `FakeAudioDeviceModule`
+  with `ExternalAudioRecorder` (`group/GroupExternalAudio.{h,cpp}`, shared with CustomImpl, pinned by
+  `//submodules/TgVoipWebrtc:group_external_audio_test`) when no audio device hook is set, and turns voice processing
+  off (echo cancellation, noise suppression, AGC, high-pass; no RNNoise post-processor), since it carries app audio.
+- **A `Generic` connection with the flag** (CustomImpl ignores it there) is the app's debug "screen share as camera":
+  its camera transceiver carries the screen capture with the same encoder, three layers and caps.
+- **Probing**: `RTCConfiguration::media_config.video.periodic_alr_bandwidth_probing` (CustomImpl: the outgoing
+  video channel's `cricket::MediaConfig`), and `GRFieldTrials` answers `iosScreencastFieldTrial`'s
+  `WebRTC-Bwe-ProbingConfiguration` (`skip_if_est_larger_than_fraction_of_max:0.9`) for this factory only. Logged as
+  `GroupRef: in-app screen capture, periodic bandwidth probing on …`. Why, and what it costs:
+  `submodules/TelegramCallsUI/CLAUDE.md`, "Periodic bandwidth probes"; pinned against WebRTC's `ProbeController` by
+  `//submodules/TgVoipWebrtc:screencast_probing_test` (a misspelled trial is otherwise ignored silently).
+
 ### Receiver video constraints must be CustomImpl's, byte for byte in shape (2026-09-22)
 
 `sendReceiverVideoConstraints` used to send `minHeight = maxHeight` = 90/180/360, derived from
@@ -808,6 +1041,34 @@ CustomImpl's `IncomingVideoChannel` calls `SetSink(_mainVideoSsrc, ...)` where `
 
 ### `assignPayloadTypes` Codec Ordering
 WebRTC's `assignPayloadTypes` assigns dynamic PTs starting at 100 in order: VP8 (100/101), VP9 (102/103), H264 (104/105). Both sender and receiver call this independently with the same codec list, so PTs match. The SFU's join response codec PTs (100 for H264 in our case) are used by `configureVideoParams` to SELECT which codec to use, but the actual PT assignment comes from `assignPayloadTypes`.
+
+## The shared call audio device's mixer, and where broadcast audio attaches
+
+Calls that share one audio device (`WrappedAudioDeviceModuleIOS` in `Sources/OngoingCallThreadLocalContext.mm`: a 1:1
+call on hold beside a group call) each register their transport through a child module
+(`WrappedChildAudioDeviceModule`). The list and the playout mix are `tgcalls_ios::SharedAudioDeviceMixer`
+(`Sources/SharedAudioDeviceMixer.{h,cpp}`), pinned by `//submodules/TgVoipWebrtc:shared_audio_device_mixer_test`.
+Its rules, fixed 2026-11-02 (before that the mix was inline in `NeedMorePlayData`):
+
+- `nBytesPerSample` is the size of a **frame** (`AudioDeviceBuffer` passes `channels × 2`): the block is
+  `nSamples × nBytesPerSample` bytes and `nSamples × nChannels` samples. The old mix summed only `nSamples` samples
+  (half of a stereo block) and cleared `nSamples × nBytesPerSample × nChannels` bytes, twice the block in stereo.
+- One active transport fills the block directly; none gives zeros with `nSamplesOut = nSamples` (a lone inactive
+  transport used to play anyway); two or more are summed with saturation, the last active one supplying the
+  timestamps. An empty list returns `nSamplesOut = 0`, as before.
+- A child registers its transport **whether active or not** and joins the mix when activated (an inactive child never
+  entered the list). Registering a transport replaces the child's previous one; the same transport is never listed
+  twice. `isActiveByDefault || true` at the group context's call site stays as it was.
+- Recording goes to every registered transport, active or not, as it always did; `PullRenderData` to the most recently
+  registered one.
+
+**Broadcast audio attaches per call, below this mixer**: the group context wraps its own child
+(`BroadcastAudioChildModule`) or, with a device of its own, that device, with `broadcast_audio::wrapWithBroadcastAudio`,
+so a core overwrites only that call's share of the mix. Never wrap the shared root: that would overwrite every call on
+the device. A wrapper around a child must leave the child's transport list on `RegisterAudioCallback(nullptr)` and
+before it is destroyed (webrtc's `ADMWrapper` never unregisters itself, and the shared device keeps pulling);
+`BroadcastAudioChildModule` (`Sources/BroadcastAudioChildModule.h`) does. The core and its rules:
+`BroadcastAudio/CLAUDE.md`.
 
 ## Known Issues
 - `ThreadLocalObject::~ThreadLocalObject()` posts fire-and-forget cleanup tasks to the tgcalls media thread. If the process does orderly static destruction, the static thread pool may be torn down while these tasks are still executing, causing "pure virtual function called". The CLI tool uses `_exit()` to avoid this. This is not a problem in the real Telegram app.

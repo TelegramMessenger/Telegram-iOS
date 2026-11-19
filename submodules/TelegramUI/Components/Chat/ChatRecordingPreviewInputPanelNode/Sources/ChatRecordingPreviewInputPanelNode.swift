@@ -74,9 +74,13 @@ final class PlayButtonNode: ASDisplayNode {
     fileprivate let playPauseIconNode: PlayPauseIconNode
     let durationLabel: MediaPlayerTimeTextNode
     
+    private var theme: PresentationTheme
+    
     var pressed: () -> Void = {}
     
     init(theme: PresentationTheme) {
+        self.theme = theme
+        
         self.backgroundView = UIImageView()
         self.backgroundView.isUserInteractionEnabled = true
         self.backgroundView.clipsToBounds = true
@@ -101,6 +105,11 @@ final class PlayButtonNode: ASDisplayNode {
         self.backgroundView.addSubview(self.durationLabel.view)
         
         self.playButton.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
+        self.playButton.accessibilityTraits = [.button, .startsMediaSession]
+    }
+    
+    func updateAccessibility(strings: PresentationStrings, isPlaying: Bool) {
+        self.playButton.accessibilityLabel = isPlaying ? strings.VoiceOver_Media_PlaybackPause : strings.VoiceOver_Media_PlaybackPlay
     }
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -112,6 +121,12 @@ final class PlayButtonNode: ASDisplayNode {
     }
     
     func update(theme: PresentationTheme, size: CGSize, transition: ContainedViewLayoutTransition) {
+        if self.theme !== theme {
+            self.theme = theme
+            self.playPauseIconNode.customColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7)
+            self.durationLabel.textColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7)
+        }
+        
         var buttonSize = CGSize(width: 63.0, height: 22.0)
         if size.width < 70.0 {
             buttonSize.width = 27.0
@@ -395,12 +410,14 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
         let waveformBackgroundFrame = CGRect(origin: CGPoint(x: 3.0, y: 3.0), size: CGSize(width: width - 3.0 * 2.0, height: 40.0 - 3.0 * 2.0))
         
         if self.presentationInterfaceState != interfaceState {
+            let themeUpdated = self.presentationInterfaceState?.theme !== interfaceState.theme
             var updateWaveform = false
             if self.presentationInterfaceState?.interfaceState.mediaDraftState != interfaceState.interfaceState.mediaDraftState {
                 updateWaveform = true
             }
             if self.presentationInterfaceState?.strings !== interfaceState.strings {
                 self.waveformButton.accessibilityLabel = interfaceState.strings.VoiceOver_Chat_RecordPreviewVoiceMessage
+                self.playButtonNodeImpl.updateAccessibility(strings: interfaceState.strings, isPlaying: self.statusValue != nil)
             }
             
             self.presentationInterfaceState = interfaceState
@@ -418,11 +435,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                         view.removeFromSuperview()
                     }
                     
-                    if updateWaveform {
+                    if updateWaveform || themeUpdated {
                         self.waveformNode.waveformNode.setup(color: interfaceState.theme.chat.inputPanel.panelControlColor.withMultipliedAlpha(0.4), gravity: .center, waveform: audio.waveform)
                         self.waveformNode.foregroundWaveformNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.5), gravity: .center, waveform: audio.waveform)
                         self.tintWaveformNode.setup(color: UIColor(white: 0.0, alpha: 0.5), gravity: .center, waveform: audio.waveform)
                         self.waveformForegroundNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor, gravity: .center, waveform: audio.waveform)
+                    }
+                    if themeUpdated {
+                        self.waveformBackgroundNodeImpl.image = generateStretchableFilledCircleImage(diameter: 40.0 - 2.0 * 2.0, color: interfaceState.theme.list.itemCheckColors.fillColor)
+                    }
+                    if updateWaveform {
                         if self.mediaPlayer != nil {
                             self.mediaPlayer?.pause()
                         }
@@ -459,10 +481,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                                         self.ensureHasTimer()
                                     }
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.pause, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: true)
+                                    }
                                 default:
                                     self.statusValue = nil
                                     self.stopTimer()
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.play, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: false)
+                                    }
                                 }
                             }
                         }))

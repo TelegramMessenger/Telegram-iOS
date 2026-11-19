@@ -1,8 +1,11 @@
+load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # The message-widget native runtime (docs/message-widgets-native-runtime.md): a
-# C++ DOM whose nodes are QuickJS objects, with bindings generated from WebIDL by //build-system/WidgetIDL. Optimized
+# C++ DOM whose nodes are its JavaScript engine's objects, reached through the engine layer (Sources/Engine/), with
+# bindings generated from WebIDL by //build-system/WidgetIDL. Optimized
 # in every configuration, as quickjs-ng and the litehtml fork are: its work runs inside the chat's layout waits.
 # Host tests: ./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/...
 WR_COPTS = [
@@ -15,29 +18,113 @@ WR_COPTS = [
     "-Wno-missing-field-initializers",
 ]
 
+# The engine layer (docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md, §4) with the
+# runtime core it is one layer with (Sources/Engine/ includes Runtime.h and Support's headers; Runtime.cpp calls through
+# Cx): engine-neutral, with no engine's headers. build-system/Make/QuickJSImportCheck.py keeps it so.
 cc_library(
-    name = "WidgetRuntimeSupport",
-    srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp"]),
-    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h"]),
+    name = "WidgetRuntimeEngine",
+    srcs = glob(
+        ["Sources/Support/*.cpp", "Sources/Runtime/*.cpp", "Sources/Engine/*.cpp"],
+        exclude = ["Sources/Engine/Engines.cpp"],
+    ),
+    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h", "Sources/Engine/*.h"]),
     includes = ["."],
     copts = WR_COPTS,
-    deps = ["//third-party/quickjs-ng:quickjs"],
+    deps = [
+        # The layout-query limits (Runtime::queryLimitHit, queryLimitReason).
+        "//third-party/widget-sandbox:CpuBudget",
+    ],
+)
+
+# The QuickJS backend (Sources/Engine/QuickJS/): the only target that depends on quickjs-ng. Its parts over the DOM
+# (Bindings/, Intl/) and the generated QuickJS glue are built with WidgetRuntime, whose headers they use.
+cc_library(
+    name = "WidgetRuntimeQuickJS",
+    srcs = glob(["Sources/Engine/QuickJS/*.cpp"]),
+    hdrs = glob(["Sources/Engine/QuickJS/*.h"]),
+    includes = ["."],
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntimeEngine",
+        "//third-party/quickjs-ng:quickjs",
+    ],
+)
+
+# The JSC backend (spec D11): in host builds and builds with --define=wr_engine_jsc=1; with neither, no JSC code or
+# import is in the binary and EngineKind::JSC makes a QuickJS context.
+config_setting(
+    name = "wr_engine_jsc_define",
+    define_values = {"wr_engine_jsc": "1"},
+)
+
+config_setting(
+    name = "macos_host",
+    constraint_values = ["@platforms//os:macos"],
+)
+
+selects.config_setting_group(
+    name = "wr_engine_jsc",
+    match_any = [":wr_engine_jsc_define", ":macos_host"],
+)
+
+# The JSC backend (Sources/Engine/JSC/): the only target that includes JavaScriptCore.
+cc_library(
+    name = "WidgetRuntimeJSC",
+    srcs = glob(["Sources/Engine/JSC/*.cpp"]),
+    hdrs = glob(["Sources/Engine/JSC/*.h"]),
+    includes = ["."],
+    copts = WR_COPTS,
+    linkopts = ["-framework", "JavaScriptCore"],
+    deps = [":WidgetRuntimeEngine"],
+)
+
+# The engine layer over every backend: the selector that makes a runtime's context by its EngineKind
+# (Sources/Engine/Engines.cpp, createContext).
+cc_library(
+    name = "WidgetRuntimeSupport",
+    srcs = ["Sources/Engine/Engines.cpp"],
+    includes = ["."],
+    copts = WR_COPTS,
+    local_defines = select({
+        ":wr_engine_jsc": ["WR_ENGINE_JSC"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":WidgetRuntimeEngine",
+        ":WidgetRuntimeQuickJS",
+    ] + select({
+        ":wr_engine_jsc": [":WidgetRuntimeJSC"],
+        "//conditions:default": [],
+    }),
 )
 
 genrule(
     name = "TestBindingsGenerated",
     testonly = True,
     srcs = ["Tests/IDL/test.webidl"],
-    outs = ["Generated/TestBindings.h", "Generated/TestBindings.cpp"],
+    outs = [
+        "Generated/TestBindings.h",
+        "Generated/TestBindings.cpp",
+        "Generated/QuickJSTestBindings.h",
+        "Generated/QuickJSTestBindings.cpp",
+        "Generated/ValueAPITestBindings.h",
+        "Generated/ValueAPITestBindings.cpp",
+    ],
     tools = ["//build-system/WidgetIDL"],
     cmd = " ".join([
         "$(execpath //build-system/WidgetIDL)",
         "--impl-namespace wr::testidl",
         "--table-namespace wr::testidl",
         "--header-name Generated/TestBindings.h",
-        "--include Tests/TestImpl.h",
+        "--include Tests/QuickJS/TestImpl.h",
         "--output-header $(location Generated/TestBindings.h)",
         "--output-source $(location Generated/TestBindings.cpp)",
+        "--engine quickjs",
+        "--engine valueapi",
+        "--output-quickjs-header $(location Generated/QuickJSTestBindings.h)",
+        "--output-quickjs-source $(location Generated/QuickJSTestBindings.cpp)",
+        "--output-valueapi-header $(location Generated/ValueAPITestBindings.h)",
+        "--output-valueapi-source $(location Generated/ValueAPITestBindings.cpp)",
         "$(location Tests/IDL/test.webidl)",
     ]),
 )
@@ -45,8 +132,8 @@ genrule(
 cc_library(
     name = "WidgetRuntimeTestBindings",
     testonly = True,
-    srcs = ["Generated/TestBindings.cpp", "Tests/TestImpl.cpp"],
-    hdrs = ["Generated/TestBindings.h", "Tests/TestImpl.h"],
+    srcs = ["Generated/TestBindings.cpp", "Generated/QuickJSTestBindings.cpp", "Generated/ValueAPITestBindings.cpp", "Tests/QuickJS/TestImpl.cpp"],
+    hdrs = ["Generated/TestBindings.h", "Generated/QuickJSTestBindings.h", "Generated/ValueAPITestBindings.h", "Tests/QuickJS/TestImpl.h"],
     includes = ["."],
     copts = WR_COPTS,
     deps = [":WidgetRuntimeSupport"],
@@ -64,7 +151,7 @@ cc_library(
 
 cc_test(
     name = "WidgetRuntimeBindingTests",
-    srcs = ["Tests/BindingTests.cpp"],
+    srcs = ["Tests/QuickJS/BindingTests.cpp"],
     copts = WR_COPTS,
     deps = [
         ":WidgetRuntimeTestBindings",
@@ -75,7 +162,14 @@ cc_test(
 genrule(
     name = "BindingsGenerated",
     srcs = ["IDL/dom.webidl", "IDL/html.webidl", "IDL/events.webidl", "IDL/hr-time.webidl", "IDL/window.webidl", "IDL/webidl.webidl", "IDL/telegram.webidl", "IDL/cssom.webidl", "IDL/cssom-properties.webidl", "IDL/cssom-view.webidl", "IDL/resize-observer.webidl", "IDL/intersection-observer.webidl", "IDL/inert.webidl", "IDL/storage.webidl", "IDL/builtins.webidl", "IDL/canvas.webidl", "IDL/web-animations.webidl", "IDL/css-animations.webidl"],
-    outs = ["Generated/Bindings.h", "Generated/Bindings.cpp"],
+    outs = [
+        "Generated/Bindings.h",
+        "Generated/Bindings.cpp",
+        "Generated/QuickJSBindings.h",
+        "Generated/QuickJSBindings.cpp",
+        "Generated/ValueAPIBindings.h",
+        "Generated/ValueAPIBindings.cpp",
+    ],
     tools = ["//build-system/WidgetIDL"],
     cmd = " ".join([
         "$(execpath //build-system/WidgetIDL)",
@@ -89,6 +183,12 @@ genrule(
         "--include Sources/Animation/WebAnimations.h",
         "--output-header $(location Generated/Bindings.h)",
         "--output-source $(location Generated/Bindings.cpp)",
+        "--engine quickjs",
+        "--engine valueapi",
+        "--output-quickjs-header $(location Generated/QuickJSBindings.h)",
+        "--output-quickjs-source $(location Generated/QuickJSBindings.cpp)",
+        "--output-valueapi-header $(location Generated/ValueAPIBindings.h)",
+        "--output-valueapi-source $(location Generated/ValueAPIBindings.cpp)",
         "$(location IDL/dom.webidl)",
         "$(location IDL/html.webidl)",
         "$(location IDL/events.webidl)",
@@ -119,7 +219,11 @@ cc_library(
         "Sources/Events/*.cpp",
         "Sources/Host/*.cpp",
         "Sources/Render/*.cpp",
-    ]) + ["Generated/Bindings.cpp"],
+        # The QuickJS backend's parts built with the runtime: Sources/Engine/Convert.h's definitions (over the
+        # generated bindings) and the built-ins QuickJS lacks (Intl, over the host).
+        "Sources/Engine/QuickJS/Bindings/*.cpp",
+        "Sources/Engine/QuickJS/Intl/*.cpp",
+    ]) + ["Generated/Bindings.cpp", "Generated/QuickJSBindings.cpp", "Generated/ValueAPIBindings.cpp"],
     hdrs = glob([
         "Sources/Animation/*.h",
         "Sources/Canvas/*.h",
@@ -127,13 +231,15 @@ cc_library(
         "Sources/Events/*.h",
         "Sources/Host/*.h",
         "Sources/Render/*.h",
-    ]) + ["Generated/Bindings.h"],
+        "Sources/Engine/QuickJS/Intl/*.h",
+    ]) + ["Generated/Bindings.h", "Generated/QuickJSBindings.h", "Generated/ValueAPIBindings.h"],
     # The supported CSS properties (IDL/generate-css-properties.py), included by StyleDeclaration.cpp.
     # Profile 1's tables (IDL/generate-profile-tables.py), included by Profile.cpp.
     textual_hdrs = ["Sources/DOM/CSSProperties.inc", "Sources/Host/ProfileTables.inc"],
     includes = ["."],
     copts = WR_COPTS,
     deps = [
+        ":WidgetRuntimeQuickJS",
         ":WidgetRuntimeSupport",
         "//third-party/gumbo",
         # Selectors parse with litehtml's CSS Syntax tokenizer (Sources/DOM/Selectors.cpp), the policy layer's.
@@ -148,12 +254,45 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The layer-tree codec (the Enhanced Security extension's M3): its own target, a few seconds, apart from
+# WidgetRuntimeTests' minutes.
+cc_test(
+    name = "WidgetRuntimeCodecTests",
+    srcs = [
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/LayerTreeCodecLimitsTests.cpp",
+        "Tests/LayerTreeCodecTests.cpp",
+        "Tests/TreeEquality.h",
+    ],
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
+# One binary, three targets (Tests/wr_test.h's categories): the default cases here, sharded; the cases that compare run
+# times alone (:WidgetRuntimeTimingTests), as tests beside them skew the times; the random-edit oracle
+# (:WidgetRuntimeRandomEditsTests), about 1,200 s of CPU in 8 slices, sharded.
+WIDGET_RUNTIME_TEST_DATA = [
+    "//third-party/widget-sandbox:PaintPolicyFixture",
+    "//third-party/widget-sandbox:ProfileJSON",
+    "//third-party/widget-sandbox:VersionJSON",
+]
+
+WIDGET_RUNTIME_TEST_ENV = {
+    "WR_PAINT_POLICY_JSON": "$(location //third-party/widget-sandbox:PaintPolicyFixture)",
+    "WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)",
+    "WR_VERSION_JSON": "$(location //third-party/widget-sandbox:VersionJSON)",
+}
+
 cc_test(
     name = "WidgetRuntimeTests",
-    # About 250 s on an idle machine (the randomized oracles), past the default 300 s timeout under load.
+    # The default cases: about 260 s of CPU, over 8 shards.
     size = "large",
+    shard_count = 8,
     srcs = glob(["Tests/*Tests.cpp"], exclude = [
-        "Tests/BindingTests.cpp",
         "Tests/MeasurementTests.cpp",
         "Tests/BuilderHtml5libTests.cpp",
         "Tests/CorpusBootTests.cpp",
@@ -165,6 +304,10 @@ cc_test(
         "Tests/URLDataTests.cpp",
         "Tests/IntlCasesTests.cpp",
         "Tests/BidiTests.cpp",
+        "Tests/LayerTreeCodecLimitsTests.cpp",
+        "Tests/LayerTreeCodecTests.cpp",
+        "Tests/CorpusCodecTests.cpp",
+        "Tests/CodecFuzzTests.cpp",
     ]) + [
         "Tests/DOMHarness.cpp",
         "Tests/DOMHarness.h",
@@ -184,14 +327,152 @@ cc_test(
         "Tests/WPT/WPTSupport.h",
     ],
     copts = WR_COPTS,
-    # Profile 1's definition, for ProfileTablesTests.
-    data = ["//third-party/widget-sandbox:ProfileJSON"],
-    env = {"WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)"},
+    # Profile 1's definition, for ProfileTablesTests; the release's versions, for VersionTests; the heavy-box fixture,
+    # for PaintPolicyTests.
+    data = WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "default"},
     deps = [
         ":WidgetRuntime",
         ":WidgetRuntimeTestSupport",
         # WidgetContainerTests lays fixtures out through litehtml_test::TestContainer as the metrics' oracle.
         "//third-party/twidget:litehtml_test_container",
+    ],
+)
+
+# The cases that compare run times (WR_TEST_IN(timing, …)): alone, as tests running beside them skew the times.
+sh_test(
+    name = "WidgetRuntimeTimingTests",
+    size = "medium",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "timing"},
+    tags = ["exclusive"],
+)
+
+# The random-edit oracle (testRandomEditsMatchARebuild0…7, WR_TEST_IN(randomEdits, …)): each slice a group in 8,
+# one slice a shard.
+sh_test(
+    name = "WidgetRuntimeRandomEditsTests",
+    size = "large",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_CATEGORY": "randomEdits"},
+    shard_count = 8,
+)
+
+# The suite's third build (M2): the default cases again with the value-API glue on QuickJS (Runtime::Options::glue,
+# WR_TEST_GLUE): the interfaces made by the neutral materializer from the glue every engine can run, so a case that
+# fails on JSC and passes here is the JSC backend's.
+sh_test(
+    name = "WidgetRuntimeValueAPITests",
+    size = "large",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {"WR_TEST_GLUE": "valueapi"},
+    shard_count = 8,
+)
+
+# The suite on JSC (M2 Task 4): the default cases with WR_TEST_ENGINE=jsc (the value-API glue, the JSC backend). A case
+# QuickJS alone can run is WR_QUICKJS_ONLY, and every difference is listed in Tests/JSC/Expectations.md.
+sh_test(
+    name = "WidgetRuntimeJSCSuiteTests",
+    size = "large",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeTests)"],
+    data = [":WidgetRuntimeTests"] + WIDGET_RUNTIME_TEST_DATA,
+    env = WIDGET_RUNTIME_TEST_ENV | {
+        "WR_TEST_CATEGORY": "default",
+        "WR_TEST_ENGINE": "jsc",
+    },
+    shard_count = 8,
+    target_compatible_with = select({
+        ":wr_engine_jsc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# The generated glue's own tests through the value-API glue (the test IDL's ValueAPITestBindings).
+sh_test(
+    name = "WidgetRuntimeValueAPIBindingTests",
+    size = "small",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeBindingTests)"],
+    data = [":WidgetRuntimeBindingTests"],
+    env = {"WR_TEST_GLUE": "valueapi"},
+)
+
+# The generated glue's own tests on JSC (the value-API glue, M2 Task 4).
+sh_test(
+    name = "WidgetRuntimeJSCBindingTests",
+    size = "small",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeBindingTests)"],
+    data = [":WidgetRuntimeBindingTests"],
+    env = {"WR_TEST_ENGINE": "jsc"},
+    target_compatible_with = select({
+        ":wr_engine_jsc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# The QuickJS backend's own tests (the engine layer, docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md):
+# with the generated glue's (WidgetRuntimeBindingTests), the only tests that may reach QuickJS directly.
+cc_test(
+    name = "WidgetRuntimeQuickJSTests",
+    # The QuickJS backend's Intl (Sources/Engine/QuickJS/Intl/) runs on HostEnv; the generated glue's own tests are
+    # WidgetRuntimeBindingTests.
+    srcs = glob(["Tests/QuickJS/*Tests.cpp"], exclude = ["Tests/QuickJS/BindingTests.cpp"]) + [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/MaterializerDescribe.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+    ],
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
+# The JSC backend's tests (M2): the value API's and the engine layer's cases on JSC (WR_TEST_ENGINE), and the backend's
+# own (Tests/JSC/), the only tests that may reach JSC directly.
+cc_test(
+    name = "WidgetRuntimeJSCTests",
+    srcs = glob(["Tests/JSC/*Tests.cpp"]) + [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/EngineWithoutDOMTests.cpp",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/MaterializerDescribe.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/ValueAPITests.cpp",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+    ],
+    copts = WR_COPTS,
+    env = {"WR_TEST_ENGINE": "jsc"},
+    target_compatible_with = select({
+        ":wr_engine_jsc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeJSC",
+        ":WidgetRuntimeTestSupport",
     ],
 )
 
@@ -216,6 +497,7 @@ cc_test(
     data = [
         "Tests/WPT/wpt-report.js",
         "wpt-expectations.txt",
+        "wpt-expectations-jsc.txt",
         "wpt-skip.txt",
         "//third-party/wpt:LICENSE.md",
         "//third-party/wpt:TestFiles",
@@ -227,6 +509,33 @@ cc_test(
         "WR_WPT_SKIP": "$(rootpath wpt-skip.txt)",
     },
     deps = [":WidgetRuntime"],
+)
+
+# WPT on JSC (M2 Task 4): the same pages against wpt-expectations-jsc.txt, which ratchets apart.
+sh_test(
+    name = "WidgetRuntimeJSCWPTTests",
+    size = "large",
+    srcs = ["Tests/RunCategory.sh"],
+    args = ["$(location :WidgetRuntimeWPTTests)"],
+    data = [
+        ":WidgetRuntimeWPTTests",
+        "Tests/WPT/wpt-report.js",
+        "wpt-expectations-jsc.txt",
+        "wpt-skip.txt",
+        "//third-party/wpt:LICENSE.md",
+        "//third-party/wpt:TestFiles",
+    ],
+    env = {
+        "WR_TEST_ENGINE": "jsc",
+        "WR_WPT_EXPECTATIONS": "$(rootpath wpt-expectations-jsc.txt)",
+        "WR_WPT_LICENSE": "$(rootpath //third-party/wpt:LICENSE.md)",
+        "WR_WPT_REPORT_SHIM": "$(rootpath Tests/WPT/wpt-report.js)",
+        "WR_WPT_SKIP": "$(rootpath wpt-skip.txt)",
+    },
+    target_compatible_with = select({
+        ":wr_engine_jsc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 # html5lib's tree-construction suite through our DOM builder (M1b Task 15): the parsing coverage of spec 9.3.
@@ -370,6 +679,34 @@ cc_test(
     ],
 )
 
+# The engines side by side (spec D12's numbers): the same scripts on QuickJS and JSC in one process. Manual, -c opt.
+cc_test(
+    name = "WidgetRuntimeEngineBenchTests",
+    srcs = [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/EngineBenchTests.cpp",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+    ],
+    copts = WR_COPTS,
+    tags = ["manual"],
+    target_compatible_with = select({
+        ":wr_engine_jsc": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
 # The corpus and attack gates (M1c plan, Task 11): every corpus document booted with a render tree, run, flushed and
 # held to build-path and mirror parity; every attack document loads nothing. The whole corpus, so it is large.
 cc_test(
@@ -458,6 +795,72 @@ cc_test(
     ],
 )
 
+# Every corpus document's and client fixture's publishes round-trip through the layer-tree codec.
+cc_test(
+    name = "WidgetRuntimeCorpusCodecTests",
+    size = "large",
+    srcs = [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/TreeEquality.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+        "Tests/CorpusCodecTests.cpp",
+    ],
+    copts = WR_COPTS,
+    data = [
+        "//third-party/widget-sandbox:CorpusFiles",
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+    ],
+    env = {
+        "WR_CORPUS_FILES": "$(locations //third-party/widget-sandbox:CorpusFiles)",
+        "WR_FIXTURES": "$(locations //submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures)",
+    },
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
+# The layer-tree decoder, fuzzed: run it with the sanitizer flags its source's header gives.
+cc_test(
+    name = "WidgetRuntimeCodecFuzzTests",
+    size = "large",
+    srcs = [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/TreeEquality.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+        "Tests/CodecFuzzTests.cpp",
+    ],
+    copts = WR_COPTS,
+    data = [
+        "//third-party/widget-sandbox:CorpusFiles",
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+    ],
+    env = {
+        "WR_CORPUS_FILES": "$(locations //third-party/widget-sandbox:CorpusFiles)",
+        "WR_FIXTURES": "$(locations //submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures)",
+    },
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
 # Nothing in the runtime may open a URL, a file or a socket (spec hard rules): the sources compiled into :WidgetRuntime,
 # scanned with comments and strings stripped.
 filegroup(
@@ -469,6 +872,8 @@ filegroup(
     ]) + [
         "Generated/Bindings.cpp",
         "Generated/Bindings.h",
+        "Generated/QuickJSBindings.cpp",
+        "Generated/QuickJSBindings.h",
         "//third-party/gumbo:ScanSources",
         "//third-party/quickjs-ng:ScanSources",
         "//third-party/twidget:ScanSources",

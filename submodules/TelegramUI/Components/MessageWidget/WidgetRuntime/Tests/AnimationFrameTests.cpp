@@ -21,13 +21,10 @@ struct AnimationFramesTestAccess {
 namespace {
 
 /// globalThis.setNextFrameHandle(h): the handle the next requestAnimationFrame tries first, from inside a callback.
-JSValue setNextFrameHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    uint32_t handle = 0;
-    if (JS_ToUint32(ctx, &handle, argv[0]) < 0) {
-        return JS_EXCEPTION;
-    }
+wr::Local setNextFrameHandle(wr::Cx* ctx, const wr::Local& thisArg, std::span<const wr::Local> args, int magic) {
+    const uint32_t handle = uint32_t(ctx->toInt64(args[0]));
     wr::AnimationFramesTestAccess::setNextHandle(wr::EventLoop::of(ctx).animationFrames(), handle);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 } // namespace
@@ -104,7 +101,7 @@ WR_TEST(testAnimationFramesHaveALimitOfTheirOwn) {
     CHECK_JS(env, "requestAnimationFrame(() => {}) > 0");
 }
 
-WR_TEST(testStoppedRuntimeRunsNoFrames) {
+WR_QUICKJS_ONLY(testStoppedRuntimeRunsNoFrames) {
     wr_test::HostEnv env;
     env.eval("var ran = false; requestAnimationFrame(() => { ran = true; });");
     wr_test::stopAfter(env.runtime());
@@ -138,24 +135,24 @@ WR_TEST(testVisibilityChange) {
 // captured; a callback that waits holds it.
 WR_TEST(testFrameCallbacksReleaseWhatTheyHold) {
     wr_test::HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JS_RunGC(rt);
+    wr::Cx* gcCx = env.runtime().context();
+    gcCx->collectGarbage();
     size_t before = env.runtime().liveObjects();
     const char* tree = "const keep = document.createElement('div'); for (let i = 0; i < 100; i++) keep.appendChild(document.createElement('p'));";
     env.eval(std::string("(() => { ") + tree + " cancelAnimationFrame(requestAnimationFrame(() => keep.remove())); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " requestAnimationFrame(() => { keep.id = 'x'; }); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.frame(16);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     env.eval(std::string("(() => { ") + tree + " let b; requestAnimationFrame(() => cancelAnimationFrame(b)); b = requestAnimationFrame(() => { keep.id = 'y'; }); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() > before + 100);
     env.frame(16);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
     CHECK_EQ(wr::EventLoop::of(env.ctx()).liveCallbackCount(), size_t(0));
 }
@@ -181,8 +178,8 @@ WR_TEST(testHandlesWrapPastUint32MaxAndSkipThoseInUse) {
 // frame. The frame runs the callbacks present when it started, so the new callback still waits for the next frame.
 WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
-    env.runtime().setGlobal("setNextFrameHandle", JS_NewCFunction(ctx, setNextFrameHandle, "setNextFrameHandle", 1));
+    wr::Cx* ctx = env.ctx();
+    ctx->setGlobal("setNextFrameHandle", ctx->newFunction(setNextFrameHandle, "setNextFrameHandle", 1), false);
     env.eval("var log = [], b, c; setNextFrameHandle(10);"
              "var a = requestAnimationFrame(() => { log.push('a'); cancelAnimationFrame(b); setNextFrameHandle(b); c = requestAnimationFrame(() => log.push('c')); });"
              "b = requestAnimationFrame(() => log.push('b'));");
@@ -194,9 +191,9 @@ WR_TEST(testAReusedHandleRequestedInsideAFrameRunsNextFrame) {
 }
 
 /// A host call on a stopped runtime (here setVisible, which queues a task) neither throws to the host nor runs anything.
-WR_TEST(testSetVisibleNeverThrowsToTheHost) {
+WR_QUICKJS_ONLY(testSetVisibleNeverThrowsToTheHost) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr_test::stopAfter(env.runtime());
     CHECK_EQ(env.eval("for (;;) {}"), std::string("ABORTED"));
     bool threw = false;
@@ -208,7 +205,7 @@ WR_TEST(testSetVisibleNeverThrowsToTheHost) {
         threw = true;
     }
     CHECK(!threw);
-    CHECK(!JS_HasException(ctx));
+    CHECK(!ctx->hasException());
     CHECK(env.step() == wr::StepResult::Stopped);
     CHECK(!wr::DOMState::of(ctx).document().isHidden());
 }

@@ -18,6 +18,13 @@ private func sortedUpdates(_ updates: [Api.Update]) -> [Api.Update] {
                 } else {
                     updatesByChannel[peerId]!.append(update)
                 }
+            case let .updateEditForumTopic(data):
+                let peerId = data.peer.peerId
+                if peerId.namespace == Namespaces.Peer.CloudChannel {
+                    updatesByChannel[peerId, default: []].append(update)
+                } else {
+                    otherUpdates.append(update)
+                }
             case let .updatePinnedForumTopic(updatePinnedForumTopicData):
                 let peerId = updatePinnedForumTopicData.peer.peerId
                 if updatesByChannel[peerId] == nil {
@@ -137,23 +144,82 @@ private func sortedUpdates(_ updates: [Api.Update]) -> [Api.Update] {
     return result
 }
 
-func finalStateWithUpdates(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, updates: [Api.Update], shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, updatesDate: Int32?, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?) -> Signal<AccountFinalState, NoError> {
+/// `channelPolls` (the core path's pushed commits): the channels a pushed batch would poll are handed to it instead,
+/// for the channel machine, and the batch polls none.
+func finalStateWithUpdates(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, updates: [Api.Update], shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, updatesDate: Int32?, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, channelPolls: ((Set<PeerId>) -> Void)? = nil, references: SyncReferencePolicy = .inline, raisesTooLongChannels: Bool = true) -> Signal<AccountFinalState, NoError> {
     return network.currentGlobalTime
     |> take(1)
     |> mapToSignal { serverTime -> Signal<AccountFinalState, NoError> in
-        return finalStateWithUpdatesAndServerTime(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, updates: updates, shouldPoll: shouldPoll, missingUpdates: missingUpdates, shouldResetChannels: shouldResetChannels, updatesDate: updatesDate, serverTime: Int32(serverTime), asyncResetChannels: asyncResetChannels)
+        return finalStateWithUpdatesAndServerTime(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, updates: updates, shouldPoll: shouldPoll, missingUpdates: missingUpdates, shouldResetChannels: shouldResetChannels, updatesDate: updatesDate, serverTime: Int32(serverTime), asyncResetChannels: asyncResetChannels, channelPolls: channelPolls, references: references, raisesTooLongChannels: raisesTooLongChannels)
     }
 }
 
-private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, updates: [Api.Update], shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, updatesDate: Int32?, serverTime: Int32, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?) -> Signal<AccountFinalState, NoError> {
+private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, updates: [Api.Update], shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, updatesDate: Int32?, serverTime: Int32, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, channelPolls: ((Set<PeerId>) -> Void)?, references: SyncReferencePolicy, raisesTooLongChannels: Bool) -> Signal<AccountFinalState, NoError> {
     var interpreter = UpdateInterpreter(accountPeerId: accountPeerId, state: state, updatesDate: updatesDate, serverTime: serverTime)
     for update in sortedUpdates(updates) {
         interpreter.apply(update)
     }
-    let updatedState = interpreter.updatedState
-    let channelRecovery = interpreter.channelRecovery
+    var updatedState = interpreter.updatedState
+    let counterStateBothWays = messageCounterStateBothWays(updates)
+    if !counterStateBothWays.isEmpty {
+        // After the batch's own changes: its pts updates went first, so which counter state is newer is lost.
+        updatedState.forgetMessageCounters(counterStateBothWays)
+    }
+    var channelRecovery = interpreter.channelRecovery
+    if let channelPolls = channelPolls, !shouldResetChannels, !channelRecovery.isEmpty {
+        channelPolls(channelRecovery.channelIds)
+        channelRecovery = ChannelRecoveryRequests()
+    }
     
-    return finalStateWithChannelRecovery(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, channelRecovery: channelRecovery, shouldPoll: shouldPoll, missingUpdates: missingUpdates, shouldResetChannels: shouldResetChannels, asyncResetChannels: asyncResetChannels)
+    return finalStateWithChannelRecovery(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, channelRecovery: channelRecovery, shouldPoll: shouldPoll, missingUpdates: missingUpdates, shouldResetChannels: shouldResetChannels, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: raisesTooLongChannels)
+}
+
+/// The messages one batch gives counter state both with a pts (a new or edited message, which carries its mention,
+/// reactions and poll; a channel's deletion) and without one (a reactions or poll update, a channel's read of contents).
+/// `sortedUpdates` puts the batch's pts updates first and arrival order is gone by then, so which state is newer is lost:
+/// their keys are forgotten (unread counters, "confirmed means exact", D7). On the core path a channel's pts updates are
+/// the channel machine's commit, apart from its pts-less ones, and never meet them here.
+func messageCounterStateBothWays(_ updates: [Api.Update]) -> [MessageId] {
+    var withoutPts = Set<MessageId>()
+    var withPts = Set<MessageId>()
+    let channel: (Int64) -> PeerId = { PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value($0)) }
+    for update in updates {
+        switch update {
+        case let .updateMessageReactions(data):
+            withoutPts.insert(MessageId(peerId: data.peer.peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
+        case let .updateMessagePoll(data):
+            if let peer = data.peer, let msgId = data.msgId {
+                withoutPts.insert(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId))
+            }
+        case let .updateChannelReadMessagesContents(data):
+            for id in data.messages {
+                withoutPts.insert(MessageId(peerId: channel(data.channelId), namespace: Namespaces.Message.Cloud, id: id))
+            }
+        case let .updateNewMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateEditMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateNewChannelMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateEditChannelMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateDeleteChannelMessages(data):
+            for id in data.messages {
+                withPts.insert(MessageId(peerId: channel(data.channelId), namespace: Namespaces.Message.Cloud, id: id))
+            }
+        default:
+            break
+        }
+    }
+    return Array(withoutPts.intersection(withPts))
 }
 
 /// One batch of updates (a pushed batch, or the other updates of a difference) interpreted into
@@ -305,8 +371,8 @@ struct UpdateInterpreter {
                 self.applyPinnedSavedDialogs(updatePinnedSavedDialogsData)
             case let .updatePinnedForumTopic(updatePinnedForumTopicData):
                 self.applyPinnedForumTopic(updatePinnedForumTopicData)
-            case let .updateEditForumTopic(updateEditForumTopicData):
-                self.applyEditForumTopic(updateEditForumTopicData)
+            case let .updateEditForumTopic(data):
+                self.applyEditForumTopic(data)
             case let .updateReadMessagesContents(updateReadMessagesContentsData):
                 self.applyReadMessagesContents(updateReadMessagesContentsData)
             case let .updateChannelReadMessagesContents(updateChannelReadMessagesContentsData):
@@ -387,6 +453,12 @@ struct UpdateInterpreter {
                 self.applyMessageExtendedMedia(updateMessageExtendedMediaData)
             case let .updateMessageWidgetData(updateMessageWidgetDataData):
                 self.applyMessageWidgetData(updateMessageWidgetDataData)
+            #if TELEGRAM_BOT_PROFILE_WIDGET_API
+            case let .updateBotProfileWidget(updateBotProfileWidgetData):
+                self.applyBotProfileWidget(updateBotProfileWidgetData)
+            case let .updateBotProfileWidgetData(updateBotProfileWidgetDataData):
+                self.applyBotProfileWidgetData(updateBotProfileWidgetDataData)
+            #endif
             case let .updateStory(updateStoryData):
                 self.applyStory(updateStoryData)
             case let .updateReadStories(updateReadStoriesData):

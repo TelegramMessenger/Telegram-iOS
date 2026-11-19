@@ -25,6 +25,18 @@ public enum MessageWidgetPreviewLayout {
     /// The tallest a results row draws a widget; a taller one is scaled down to it (the user, 2026-10-27).
     public static let maximumListHeight: CGFloat = 240.0
 
+    /// The tallest a standalone message preview's bubble (`ChatPresentationData.isPreview`: a Mini App's Share Message
+    /// sheet) draws its widget. A taller one is cut off there as a bot's fixed height cuts it, never scaled (the user,
+    /// 2026-11-06), so the sheet stays on screen.
+    public static let maximumBubbleHeight: CGFloat = 240.0
+
+    /// A widget bubble's height bound, `limit` being the chat's (the fixed height, the reported one or 600 pt), lowered to
+    /// `maximumBubbleHeight` in a standalone preview. The bubble passes it to the widget as its `maximumHeight` too, so
+    /// the document ends at the cut and a stopped widget's badge stays in view.
+    public static func bubbleHeightLimit(_ limit: CGFloat, isPreview: Bool) -> CGFloat {
+        return isPreview ? min(limit, maximumBubbleHeight) : limit
+    }
+
     /// The widget as its sent bubble lays it out `availableWidth` wide: the anchors' width rule, and its height (fixed;
     /// else the reported one; else the 160 pt placeholder), clamped as the bubble clamps them.
     public static func contentSize(anchors: MessageWidgetAnchors, availableWidth: CGFloat, reportedHeight: CGFloat?) -> CGSize {

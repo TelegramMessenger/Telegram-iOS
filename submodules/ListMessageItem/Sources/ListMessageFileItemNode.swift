@@ -181,6 +181,8 @@ private func selectStoryMedia(item: Stories.Item, preferredHighQuality: Bool) ->
 public final class ListMessageFileItemNode: ListMessageNode {
     public final class DescriptionNode: ASDisplayNode {
         let descriptionNode: TextNode
+        /// `asyncLayoutTinted`'s tint and emoji twin.
+        let descriptionTint = TextNodeTint()
         var titleTopicArrowNode: ASImageNode?
         var topicTitleNode: TextNode?
         var titleTopicIconView: ComponentHostView<Empty>?
@@ -211,16 +213,32 @@ public final class ListMessageFileItemNode: ListMessageNode {
         }
         
         func asyncLayout() -> (_ context: AccountContext, _ constrainedWidth: CGFloat, _ theme: PresentationTheme, _ authorTitle: NSAttributedString?, _ truncateType: CTLineTruncationType, _ topic: (title: NSAttributedString, showIcon: Bool, iconId: Int64?, iconColor: Int32)?) -> (CGSize, () -> Void) {
+            let layout = self.asyncLayoutTinted()
+            return { context, constrainedWidth, theme, authorTitle, truncateType, topic in
+                let (size, apply) = layout(context, constrainedWidth, theme, authorTitle, truncateType, topic, false)
+                return (size, {
+                    apply(.immediate)
+                })
+            }
+        }
+        
+        /// `tints`: the text drawn white, its colour its layer's tint (`TextNodeTint`), set through the apply's transition.
+        /// The topic (a search result's) is not tinted.
+        func asyncLayoutTinted() -> (_ context: AccountContext, _ constrainedWidth: CGFloat, _ theme: PresentationTheme, _ authorTitle: NSAttributedString?, _ truncateType: CTLineTruncationType, _ topic: (title: NSAttributedString, showIcon: Bool, iconId: Int64?, iconColor: Int32)?, _ tints: Bool) -> (CGSize, (ComponentTransition) -> Void) {
             let makeDescriptionLayout = TextNode.asyncLayout(self.descriptionNode)
+            let makeDescriptionTwinLayout = TextNode.asyncLayout(self.descriptionTint.twin as? TextNode)
             let makeTopicTitleLayout = TextNode.asyncLayout(self.topicTitleNode)
             
-            return { [weak self] context, constrainedWidth, theme, authorTitle, truncateType, topic in
+            return { [weak self] context, constrainedWidth, theme, authorTitle, truncateType, topic, tints in
                 var maxTitleWidth = constrainedWidth
                 if let _ = topic {
                     maxTitleWidth = floor(constrainedWidth * 0.7)
                 }
                 
-                let descriptionLayout = makeDescriptionLayout(TextNodeLayoutArguments(attributedString: authorTitle, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: truncateType, constrainedSize: CGSize(width: maxTitleWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets(top: 2.0, left: 1.0, bottom: 2.0, right: 1.0)))
+                let tintedTitle = TextNodeTint.white(authorTitle, enabled: tints)
+                let descriptionArguments = TextNodeLayoutArguments(attributedString: tintedTitle.text, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: truncateType, constrainedSize: CGSize(width: maxTitleWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets(top: 2.0, left: 1.0, bottom: 2.0, right: 1.0))
+                let descriptionLayout = makeDescriptionLayout(descriptionArguments)
+                let descriptionTwinApply = tints && descriptionLayout.0.hasEmojiContent ? makeDescriptionTwinLayout(TextNodeTint.twinArguments(descriptionArguments)).1 : nil
                 
                 var remainingWidth = constrainedWidth - descriptionLayout.0.size.width
                 
@@ -247,12 +265,14 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     size.width += 10.0 + topicTitleLayout.0.size.width
                 }
                 
-                return (size, {
+                return (size, { tintTransition in
                     guard let self else {
                         return
                     }
                     
                     let _ = descriptionLayout.1()
+                    let descriptionTwin = descriptionTwinApply?()
+                    self.descriptionTint.apply(node: self.descriptionNode, twin: descriptionTwin, twinTextNode: descriptionTwin, enabled: tints, tint: tintedTitle.tint, size: descriptionLayout.0.size, transition: tintTransition)
                     let authorFrame = CGRect(origin: CGPoint(), size: descriptionLayout.0.size)
                     self.descriptionNode.frame = authorFrame
                     
@@ -369,7 +389,17 @@ public final class ListMessageFileItemNode: ListMessageNode {
     private let iconButtonNode: HighlightTrackingButtonNode
     
     private let restrictionNode: ASDisplayNode
-    
+
+    /// The transition the next update applies a change of the colours with (`ListMessageItem.tintsText`); used once.
+    public var pendingTintTransition: ComponentTransition?
+    /// `tintsText`: the progress text's tint.
+    private let descriptionProgressTint = TextNodeTint()
+    /// `tintsText`: a voice message's play button circle, under the status node (which draws its icon white, tinted), so
+    /// that its colour animates.
+    private var iconStatusBackgroundLayer: SimpleLayer?
+    /// `tintsText`: the status node's layer holds a tint set here (a multiply colour is opaque white until set, never nil).
+    private var iconStatusHasTint = false
+
     private var currentIconImage: FileIconImage?
     public var currentMedia: EngineRawMedia?
     
@@ -608,9 +638,9 @@ public final class ListMessageFileItemNode: ListMessageNode {
     }
     
     override public func asyncLayout() -> (_ item: ListMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: Bool, _ mergedBottom: Bool, _ dateHeaderAtBottom: Bool) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation) -> Void) {
-        let titleNodeMakeLayout = self.titleNode.asyncLayout()
+        let titleNodeMakeLayout = self.titleNode.asyncLayoutTinted()
         let textNodeMakeLayout = TextNode.asyncLayout(self.textNode)
-        let descriptionNodeMakeLayout = self.descriptionNode.asyncLayout()
+        let descriptionNodeMakeLayout = self.descriptionNode.asyncLayoutTinted()
         let extensionIconTextMakeLayout = TextNode.asyncLayout(self.extensionIconText)
         let dateNodeMakeLayout = TextNode.asyncLayout(self.dateNode)
         let iconImageLayout = self.iconImageNode.asyncLayout()
@@ -631,6 +661,9 @@ public final class ListMessageFileItemNode: ListMessageNode {
             if currentItem?.presentationData.theme.theme !== item.presentationData.theme.theme {
                 updatedTheme = item.presentationData.theme.theme
             }
+            // `tintsText`: what is drawn once and not tinted takes the theme of every look, so a look switch does not
+            // redraw it.
+            let imageTheme: PresentationTheme = item.tintsText ? (item.baseTheme ?? item.presentationData.theme.theme) : item.presentationData.theme.theme
             
             let titleFont = Font.semibold(floor(item.presentationData.fontSize.baseDisplaySize * 16.0 / 17.0))
             let audioTitleFont = Font.semibold(floor(item.presentationData.fontSize.baseDisplaySize * 16.0 / 17.0))
@@ -1046,11 +1079,11 @@ public final class ListMessageFileItemNode: ListMessageNode {
             
             let (dateNodeLayout, dateNodeApply) = dateNodeMakeLayout(TextNodeLayoutArguments(attributedString: dateAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - leftOffset - contentRightInset - 12.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
-            let (titleNodeLayout, titleNodeApply) = titleNodeMakeLayout(item.context, params.width - leftInset - leftOffset - contentRightInset - dateNodeLayout.size.width - 4.0, item.presentationData.theme.theme, titleText, isAudio ? .end : .middle, titleExtraData)
+            let (titleNodeLayout, titleNodeApply) = titleNodeMakeLayout(item.context, params.width - leftInset - leftOffset - contentRightInset - dateNodeLayout.size.width - 4.0, item.presentationData.theme.theme, titleText, isAudio ? .end : .middle, titleExtraData, item.tintsText)
             
             let (textNodeLayout, textNodeApply) = textNodeMakeLayout(TextNodeLayoutArguments(attributedString: captionText, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - leftOffset - contentRightInset - 30.0, height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
-            let (descriptionNodeLayout, descriptionNodeApply) = descriptionNodeMakeLayout(item.context, params.width - leftInset - leftOffset - contentRightInset - 30.0, item.presentationData.theme.theme, descriptionText, .middle, descriptionExtraData)
+            let (descriptionNodeLayout, descriptionNodeApply) = descriptionNodeMakeLayout(item.context, params.width - leftInset - leftOffset - contentRightInset - 30.0, item.presentationData.theme.theme, descriptionText, .middle, descriptionExtraData, item.tintsText)
             
             var (extensionTextLayout, extensionTextApply) = extensionIconTextMakeLayout(TextNodeLayoutArguments(attributedString: extensionText, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 38.0, height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             if extensionTextLayout.truncated, let text = extensionText?.string  {
@@ -1064,17 +1097,17 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     case let .imageRepresentation(_, representation):
                         let iconSize = CGSize(width: 40.0, height: 40.0)
                         let imageCorners = ImageCorners(radius: iconCornerRadius, curve: item.systemStyle == .glass ? .continuous : .circular)
-                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: representation.dimensions.cgSize.aspectFilled(iconSize), boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: item.presentationData.theme.theme.list.mediaPlaceholderColor)
+                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: representation.dimensions.cgSize.aspectFilled(iconSize), boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: imageTheme.list.mediaPlaceholderColor)
                         iconImageApply = iconImageLayout(arguments)
                     case .albumArt:
                         let iconSize = CGSize(width: 40.0, height: 40.0)
                         let imageCorners = ImageCorners(radius: iconSize.width / 2.0)
-                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: iconSize, boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: item.presentationData.theme.theme.list.mediaPlaceholderColor)
+                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: iconSize, boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: imageTheme.list.mediaPlaceholderColor)
                         iconImageApply = iconImageLayout(arguments)
                     case let .roundVideo(file):
                         let iconSize = CGSize(width: 40.0, height: 40.0)
                         let imageCorners = ImageCorners(radius: iconSize.width / 2.0)
-                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: (file.dimensions ?? PixelDimensions(width: 320, height: 320)).cgSize.aspectFilled(iconSize), boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: item.presentationData.theme.theme.list.mediaPlaceholderColor)
+                        let arguments = TransformImageArguments(corners: imageCorners, imageSize: (file.dimensions ?? PixelDimensions(width: 320, height: 320)).cgSize.aspectFilled(iconSize), boundingSize: iconSize, intrinsicInsets: UIEdgeInsets(), emptyColor: imageTheme.list.mediaPlaceholderColor)
                         iconImageApply = iconImageLayout(arguments)
                 }
             }
@@ -1084,10 +1117,17 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     if let iconImage = iconImage {
                         switch iconImage {
                             case let .imageRepresentation(media, representation):
+                                let hasSpoiler = message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
                                 if let file = media as? TelegramMediaFile {
-                                    updateIconImageSignal = chatWebpageSnippetFile(account: item.context.account, userLocation: .peer(message.id.peerId), mediaReference: FileMediaReference.message(message: MessageReference(message), media: file).abstract, representation: representation)
+                                    if !hasSpoiler {
+                                        updateIconImageSignal = chatWebpageSnippetFile(account: item.context.account, userLocation: .peer(message.id.peerId), mediaReference: FileMediaReference.message(message: MessageReference(message), media: file).abstract, representation: representation)
+                                    } else if file.isVideo {
+                                        updateIconImageSignal = mediaGridMessageVideo(postbox: item.context.account.postbox, userLocation: .peer(message.id.peerId), videoReference: FileMediaReference.message(message: MessageReference(message), media: file), autoFetchFullSizeThumbnail: true, blurred: true)
+                                    } else {
+                                        updateIconImageSignal = .complete()
+                                    }
                                 } else if let image = media as? TelegramMediaImage {
-                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image))
+                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image), blurred: hasSpoiler)
                                 } else {
                                     updateIconImageSignal = .complete()
                                 }
@@ -1118,6 +1158,8 @@ public final class ListMessageFileItemNode: ListMessageNode {
             
             return (nodeLayout, { animation in
                 if let strongSelf = self {
+                    let tintTransition = strongSelf.pendingTintTransition ?? .immediate
+                    strongSelf.pendingTintTransition = nil
                     if strongSelf.downloadStatusIconNode == nil {
                         strongSelf.downloadStatusIconNode = DownloadIconNode(theme: item.presentationData.theme.theme)
                     }
@@ -1161,7 +1203,33 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     strongSelf.currentLeftOffset = leftOffset
                     strongSelf.currentRightOffset = rightOffset + reorderInset
                     
-                    if let _ = updatedTheme {
+                    if item.tintsText {
+                        // The backgrounds through the tint transition (a first colour at once: a layer's background colour is nil
+                        // until set).
+                        let theme = item.presentationData.theme.theme
+                        var colored: [(CALayer, UIColor)] = [
+                            (strongSelf.separatorNode.layer, theme.list.itemPlainSeparatorColor),
+                            (strongSelf.highlightedBackgroundNode.layer, theme.list.itemHighlightedBackgroundColor),
+                            (strongSelf.restrictionNode.layer, theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.6))
+                        ]
+                        if item.displayBackground || item.canReorder {
+                            let backgroundNode: ASDisplayNode
+                            if let current = strongSelf.backgroundNode {
+                                backgroundNode = current
+                            } else {
+                                backgroundNode = ASDisplayNode()
+                                strongSelf.backgroundNode = backgroundNode
+                                strongSelf.insertSubnode(backgroundNode, at: 0)
+                            }
+                            colored.append((backgroundNode.layer, item.canReorder ? theme.list.itemModalBlocksBackgroundColor : theme.list.itemBlocksBackgroundColor))
+                        }
+                        for (layer, color) in colored {
+                            (layer.backgroundColor == nil ? .immediate : tintTransition).setBackgroundColor(layer: layer, color: color)
+                        }
+                        // The download arrow and the progress bar: white, tinted.
+                        strongSelf.linearProgressNode?.applyTint(color: theme.list.itemAccentColor, transition: tintTransition)
+                        strongSelf.downloadStatusIconNode?.applyTint(color: theme.list.itemAccentColor, transition: tintTransition)
+                    } else if let _ = updatedTheme {
                         if item.displayBackground || item.canReorder {
                             let backgroundNode: ASDisplayNode
                             if let current = strongSelf.backgroundNode {
@@ -1280,7 +1348,7 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     }
                     
                     transition.updateFrame(node: strongSelf.titleNode, frame: CGRect(origin: CGPoint(x: leftOffset + leftInset - 1.0, y: 7.0 + verticalInset), size: titleNodeLayout))
-                    let _ = titleNodeApply()
+                    let _ = titleNodeApply(tintTransition)
                     
                     var descriptionOffset: CGFloat = 0.0
                     if let resourceStatus = strongSelf.resourceStatus {
@@ -1301,7 +1369,7 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     let _ = textNodeApply()
                     
                     transition.updateFrame(node: strongSelf.descriptionNode, frame: CGRect(origin: CGPoint(x: leftOffset + leftInset + descriptionOffset - 1.0, y: strongSelf.titleNode.frame.maxY - 3.0 + (textNodeLayout.size.height > 0.0 ? textNodeLayout.size.height + 3.0 : 0.0)), size: descriptionNodeLayout))
-                    let _ = descriptionNodeApply()
+                    let _ = descriptionNodeApply(tintTransition)
                     
                     let _ = dateNodeApply()
                     transition.updateFrame(node: strongSelf.dateNode, frame: CGRect(origin: CGPoint(x: params.width - contentRightInset - dateNodeLayout.size.width, y: 11.0), size: dateNodeLayout.size))
@@ -1314,6 +1382,9 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     transition.updateFrame(node: strongSelf.extensionIconText, frame: CGRect(origin: CGPoint(x: iconFrame.minX + floorToScreenPixels((iconFrame.width - extensionTextLayout.size.width) / 2.0), y: iconFrame.minY + 5.0 + floorToScreenPixels((iconFrame.height - extensionTextLayout.size.height) / 2.0)), size: extensionTextLayout.size))
                     
                     transition.updateFrame(node: strongSelf.iconStatusNode, frame: iconFrame)
+                    if let iconStatusBackgroundLayer = strongSelf.iconStatusBackgroundLayer {
+                        transition.updateFrame(layer: iconStatusBackgroundLayer, frame: iconFrame)
+                    }
                     
                     strongSelf.iconButtonNode.isHidden = item.interaction.toggleMediaPlayback == nil
                     strongSelf.iconButtonNode.frame = iconFrame.insetBy(dx: -8.0, dy: -8.0)
@@ -1384,9 +1455,14 @@ public final class ListMessageFileItemNode: ListMessageNode {
                             }
                         }))*/
                     }
-                                        
-                    strongSelf.updateStatus(transition: transition)
-                    
+
+                    // A row reused for an item with no voice file (or no media) leaves the voice button's tint circle
+                    // now: the status update below waits for a media and its status, and kept the circle until then.
+                    if (strongSelf.currentMedia as? TelegramMediaFile)?.isVoice != true {
+                        strongSelf.removeIconStatusTint()
+                    }
+                    strongSelf.updateStatus(transition: transition, tintTransition: tintTransition)
+
                     if item.message == nil {
                         let shimmerNode: ShimmerEffectNode
                         if let current = strongSelf.placeholderNode {
@@ -1433,7 +1509,7 @@ public final class ListMessageFileItemNode: ListMessageNode {
         }
     }
     
-    private func updateStatus(transition: ContainedViewLayoutTransition) {
+    private func updateStatus(transition: ContainedViewLayoutTransition, tintTransition: ComponentTransition = .immediate) {
         guard let item = self.item, let media = self.currentMedia, let _ = self.fetchStatus, let status = self.resourceStatus, let layoutParams = self.layoutParams, let contentSize = self.contentSizeValue else {
             return
         }
@@ -1459,11 +1535,44 @@ public final class ListMessageFileItemNode: ListMessageNode {
             iconStatusForegroundColor = item.presentationData.theme.theme.list.itemCheckColors.foregroundColor
         }
         
+        if item.tintsText {
+            // An icon colour that is not opaque is cut out of the circle (a custom theme's): drawn white and tinted it
+            // would vanish, so such a row keeps its own drawing (its colours then change at once in a look switch).
+            if isVoice, iconStatusForegroundColor.cgColor.alpha > 0.99 {
+                // A circle under the node, its colour animating; the node draws its icon white, its layer tinted.
+                let backgroundLayer: SimpleLayer
+                if let current = self.iconStatusBackgroundLayer {
+                    backgroundLayer = current
+                } else {
+                    backgroundLayer = SimpleLayer()
+                    self.iconStatusBackgroundLayer = backgroundLayer
+                    self.offsetContainerNode.layer.insertSublayer(backgroundLayer, below: self.iconStatusNode.layer)
+                }
+                backgroundLayer.frame = self.iconStatusNode.frame
+                backgroundLayer.cornerRadius = self.iconStatusNode.frame.width / 2.0
+                (backgroundLayer.backgroundColor == nil ? .immediate : tintTransition).setBackgroundColor(layer: backgroundLayer, color: iconStatusBackgroundColor)
+                (self.iconStatusHasTint ? tintTransition : .immediate).setTintColor(layer: self.iconStatusNode.layer, color: iconStatusForegroundColor)
+                self.iconStatusHasTint = true
+                iconStatusBackgroundColor = .clear
+                iconStatusForegroundColor = .white
+            } else {
+                self.removeIconStatusTint()
+                if isAudio, !isVoice, let baseTheme = item.baseTheme {
+                    // Music draws its album art, not these colours: the theme of every look, so a switch does not
+                    // redraw it.
+                    iconStatusBackgroundColor = baseTheme.list.itemAccentColor
+                    iconStatusForegroundColor = baseTheme.list.itemCheckColors.foregroundColor
+                }
+            }
+        } else {
+            self.removeIconStatusTint()
+        }
+
         if !isAudio && !isInstantVideo {
-            self.updateProgressFrame(size: contentSize, leftInset: layoutParams.leftInset, rightInset: layoutParams.rightInset, transition: .immediate)
+            self.updateProgressFrame(size: contentSize, leftInset: layoutParams.leftInset, rightInset: layoutParams.rightInset, transition: .immediate, tintTransition: tintTransition)
         } else {
             if item.isDownloadList {
-                self.updateProgressFrame(size: contentSize, leftInset: layoutParams.leftInset, rightInset: layoutParams.rightInset, transition: .immediate)
+                self.updateProgressFrame(size: contentSize, leftInset: layoutParams.leftInset, rightInset: layoutParams.rightInset, transition: .immediate, tintTransition: tintTransition)
             }
             switch status {
             case let .fetchStatus(fetchStatus):
@@ -1551,7 +1660,20 @@ public final class ListMessageFileItemNode: ListMessageNode {
         self.containerNode.cancelGesture()
     }
     
-    private func updateProgressFrame(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
+    /// Out of `tintsText`'s voice play button: the circle goes, the status node draws its colours again.
+    private func removeIconStatusTint() {
+        if let backgroundLayer = self.iconStatusBackgroundLayer {
+            self.iconStatusBackgroundLayer = nil
+            backgroundLayer.removeFromSuperlayer()
+        }
+        if self.iconStatusHasTint {
+            self.iconStatusHasTint = false
+            self.iconStatusNode.layer.removeAnimation(forKey: "contentsMultiplyColor")
+            self.iconStatusNode.layer.layerTintColor = nil
+        }
+    }
+
+    private func updateProgressFrame(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition, tintTransition: ComponentTransition = .immediate) {
         guard let item = self.appliedItem else {
             return
         }
@@ -1592,6 +1714,9 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     } else {
                         linearProgressNode = LinearProgressNode()
                         linearProgressNode.updateTheme(theme: item.presentationData.theme.theme)
+                        if item.tintsText {
+                            linearProgressNode.applyTint(color: item.presentationData.theme.theme.list.itemAccentColor, transition: .immediate)
+                        }
                         self.linearProgressNode = linearProgressNode
                         self.addSubnode(linearProgressNode)
                     }
@@ -1676,8 +1801,11 @@ public final class ListMessageFileItemNode: ListMessageNode {
         }
         
         let descriptionFont = Font.with(size: floorToScreenPixels(item.presentationData.fontSize.baseDisplaySize * 13.0 / 17.0), design: .regular, weight: .regular, traits: [.monospacedNumbers])
-        self.descriptionProgressNode.attributedText = NSAttributedString(string: downloadingString ?? "", font: descriptionFont, textColor: item.presentationData.theme.theme.list.itemSecondaryTextColor)
+        // `tintsText`: white, its colour the layer's tint.
+        let progressText = TextNodeTint.white(NSAttributedString(string: downloadingString ?? "", font: descriptionFont, textColor: item.presentationData.theme.theme.list.itemSecondaryTextColor), enabled: item.tintsText)
+        self.descriptionProgressNode.attributedText = progressText.text
         let descriptionSize = self.descriptionProgressNode.updateLayout(CGSize(width: size.width - 14.0, height: size.height))
+        self.descriptionProgressTint.apply(node: self.descriptionProgressNode, twin: nil, twinTextNode: nil, enabled: item.tintsText, tint: progressText.tint, size: descriptionSize, transition: tintTransition)
         transition.updateFrame(node: self.descriptionProgressNode, frame: CGRect(origin: CGPoint(x: self.descriptionNode.frame.minX, y: self.descriptionNode.frame.minY + floorToScreenPixels((self.descriptionNode.bounds.height - descriptionSize.height) / 2.0)), size: descriptionSize))
     }
     
@@ -1764,7 +1892,10 @@ private final class LinearProgressNode: ASDisplayNode {
     private var currentProgressAnimation: (from: CGFloat, to: CGFloat, startTime: Double, completion: () -> Void)?
     
     private var shimmerPhase: CGFloat = 0.0
-    
+    /// `ListMessageItem.tintsText`: the bar drawn white, its layer tinted (`applyTint`).
+    private var isTinted = false
+    private var hasTint = false
+
     private var inHierarchyValue: Bool = false
     private var shouldAnimate: Bool = false
     
@@ -1813,7 +1944,24 @@ private final class LinearProgressNode: ASDisplayNode {
         }
     }
     
+    /// `ListMessageItem.tintsText`: the bar's colour through `transition` (the first at once). The shimmer keeps the theme's.
+    func applyTint(color: UIColor, transition: ComponentTransition) {
+        if !self.isTinted {
+            self.isTinted = true
+            self.barNode.image = generateStretchableFilledCircleImage(diameter: 3.0, color: .white)
+        }
+        (self.hasTint ? transition : .immediate).setTintColor(layer: self.barNode.layer, color: color)
+        self.hasTint = true
+    }
+
     func updateTheme(theme: PresentationTheme) {
+        if self.isTinted {
+            // Out of the tint mode.
+            self.isTinted = false
+            self.hasTint = false
+            self.barNode.layer.removeAnimation(forKey: "contentsMultiplyColor")
+            self.barNode.layer.layerTintColor = nil
+        }
         self.barNode.image = generateStretchableFilledCircleImage(diameter: 3.0, color: theme.list.itemAccentColor)
         self.shimmerNode.image = generateImage(CGSize(width: 100.0, height: 3.0), opaque: false, rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1897,6 +2045,12 @@ private final class DownloadIconNode: ASImageNode {
     private let duration: Double = 0.3
     private var iconState: DownloadIconNodeState = .download
     private var animationNode: ManagedAnimationNode?
+    /// `ListMessageItem.tintsText`: the arrow drawn white, its colour the multiply colour of its own layer and of the
+    /// animation's image node (its frames' layer, which a multiply colour on this layer does not reach), so it animates.
+    private var tint: UIColor?
+    /// The layers hold a tint set here (a multiply colour is opaque white until set, never nil).
+    private var hasTint = false
+    private static let whiteIcon: UIImage? = generateDownloadIcon(color: .white)
     
     init(theme: PresentationTheme) {
         self.customColor = theme.list.itemAccentColor
@@ -1910,6 +2064,15 @@ private final class DownloadIconNode: ASImageNode {
     }
 
     func updateTheme(theme: PresentationTheme) {
+        if self.tint != nil {
+            // Out of the tint mode.
+            self.tint = nil
+            self.hasTint = false
+            for layer in [self.layer, self.animationNode?.imageNode.layer].compactMap({ $0 }) {
+                layer.removeAnimation(forKey: "contentsMultiplyColor")
+                layer.layerTintColor = nil
+            }
+        }
         if self.image != nil {
             self.image = PresentationResourcesChat.sharedMediaFileDownloadStartIcon(theme, generate: {
                 return generateDownloadIcon(color: theme.list.itemAccentColor)
@@ -1917,6 +2080,25 @@ private final class DownloadIconNode: ASImageNode {
         }
         self.customColor = theme.list.itemAccentColor
         self.animationNode?.customColor = self.customColor
+    }
+
+    /// `ListMessageItem.tintsText`, in place of `updateTheme`: the colour through `transition` (the first at once).
+    func applyTint(color: UIColor, transition: ComponentTransition) {
+        if self.tint == nil {
+            if self.image != nil {
+                self.image = DownloadIconNode.whiteIcon
+            }
+            self.customColor = .white
+            self.animationNode?.customColor = .white
+        }
+        self.tint = color
+        let tintTransition: ComponentTransition = self.hasTint ? transition : .immediate
+        tintTransition.setTintColor(layer: self.layer, color: color)
+        if let animationNode = self.animationNode {
+            // Its frames are drawn into its image node.
+            tintTransition.setTintColor(layer: animationNode.imageNode.layer, color: color)
+        }
+        self.hasTint = true
     }
     
     func enqueueState(_ state: DownloadIconNodeState, animated: Bool) {
@@ -1927,6 +2109,11 @@ private final class DownloadIconNode: ASImageNode {
         if self.animationNode == nil {
             let animationNode = ManagedAnimationNode(size: CGSize(width: 18.0, height: 18.0))
             self.animationNode = animationNode
+            if let tint = self.tint {
+                // `tintsText`: white, tinted as this node is.
+                animationNode.customColor = .white
+                animationNode.imageNode.layer.layerTintColor = tint.cgColor
+            }
             animationNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: 18.0, height: 18.0))
             animationNode.trackTo(item: ManagedAnimationItem(source: .local("anim_shareddownload"), frames: .range(startFrame: 0, endFrame: 0), duration: 0.01))
             self.addSubnode(animationNode)

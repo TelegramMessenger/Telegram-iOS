@@ -253,9 +253,10 @@ private final class StarsRevenueStatsContextImpl {
     
     public func setUpdated(_ f: @escaping () -> Void) {
         let peerId = self.peerId
+        let currency: CurrencyAmount.Currency = self.ton ? .ton : .stars
         self.updateDisposable.set((account.stateManager.updatedStarsRevenueStatus()
         |> deliverOnMainQueue).startStrict(next: { updates in
-            if let _ = updates[peerId] {
+            if updates[peerId]?.availableBalance.currency == currency {
                 f()
             }
         }))
@@ -276,7 +277,7 @@ private final class StarsRevenueStatsContextImpl {
             |> then(
                 account.stateManager.updatedStarsRevenueStatus()
                 |> mapToSignal { updates in
-                    if let balances = updates[peerId] {
+                    if let balances = updates[peerId], balances.availableBalance.currency == initial.balances.availableBalance.currency {
                         return .single(initial.withUpdated(balances: balances))
                     }
                     return .complete()
@@ -465,6 +466,86 @@ func _internal_requestStarsRevenueWithdrawalUrl(account: Account, ton: Bool, pee
     }
     |> mapError { _ -> RequestStarsRevenueWithdrawalError in }
     |> switchToLatest
+}
+
+public enum WithdrawTonRevenueToWalletError: Equatable {
+    case unavailable
+    case walletUnavailable
+    case walletCreating
+    case twoStepAuthMissing
+    case twoStepAuthTooFresh(Int32)
+    case authSessionTooFresh(Int32)
+    case invalidPassword
+    case temporaryPasswordRejected
+    case amountTooSmall
+    case amountTooLarge
+    case limitExceeded
+    case outcomeUnknown
+    case generic
+
+    init(rpcError: MTRpcError, afterWithdrawalRequest: Bool) {
+        let description = rpcError.errorDescription ?? ""
+        switch description {
+        case "API_WITHDRAWAL_FEATURE_DISABLED", "FEATURE_DISABLED", "PEER_ID_INVALID", "STARS_REVENUE_ONLY_TON":
+            self = .unavailable
+        case "WALLET_UNAVAILABLE":
+            self = .walletUnavailable
+        case "WALLET_CREATING":
+            self = .walletCreating
+        case "NO_PASSWORD", "PASSWORD_MISSING":
+            self = .twoStepAuthMissing
+        case "PASSWORD_HASH_INVALID":
+            self = .invalidPassword
+        case "TMP_PASSWORD_REQUIRED", "TMP_PASSWORD_INVALID", "SRP_ID_INVALID":
+            self = .temporaryPasswordRejected
+        case "AVAILABLE_BALANCE_TOO_SMALL", "AMOUNT_TOO_SMALL":
+            self = .amountTooSmall
+        case "AMOUNT_TOO_LARGE":
+            self = .amountTooLarge
+        default:
+            if description.hasPrefix("FLOOD_WAIT") {
+                self = .limitExceeded
+            } else if description.hasPrefix("PASSWORD_TOO_FRESH_"), let seconds = Int32(description.dropFirst("PASSWORD_TOO_FRESH_".count)), seconds > 0 {
+                self = .twoStepAuthTooFresh(seconds)
+            } else if description.hasPrefix("SESSION_TOO_FRESH_"), let seconds = Int32(description.dropFirst("SESSION_TOO_FRESH_".count)), seconds > 0 {
+                self = .authSessionTooFresh(seconds)
+            } else if afterWithdrawalRequest && !(400 ..< 500).contains(rpcError.errorCode) {
+                self = .outcomeUnknown
+            } else {
+                self = .generic
+            }
+        }
+    }
+}
+
+func _internal_withdrawTonRevenueToWallet(account: Account, password: String, amount: Int64?) -> Signal<Void, WithdrawTonRevenueToWalletError> {
+    guard !password.isEmpty else {
+        return .fail(.invalidPassword)
+    }
+
+    if let amount, amount <= 0 {
+        return .fail(.amountTooSmall)
+    }
+    let flags: Int32 = amount == nil ? (1 << 0) : ((1 << 0) | (1 << 1))
+
+    return _internal_requestTemporaryTwoStepPasswordTokenWithRpcError(account: account, password: password, period: 10 * 60, requiresBiometrics: false, automaticFloodWait: false)
+    |> mapError { WithdrawTonRevenueToWalletError(rpcError: $0, afterWithdrawalRequest: false) }
+    |> mapToSignal { token -> Signal<Void, WithdrawTonRevenueToWalletError> in
+        return account.network.request(
+            Api.functions.payments.withdrawStarsRevenueToWallet(flags: flags, peer: .inputPeerSelf, amount: amount, tmpPassword: Buffer(data: token.token)),
+            automaticFloodWait: false,
+            failOnServerErrors: true
+        )
+        |> mapError { WithdrawTonRevenueToWalletError(rpcError: $0, afterWithdrawalRequest: true) }
+        |> mapToSignal { result -> Signal<Void, WithdrawTonRevenueToWalletError> in
+            switch result {
+            case .boolTrue:
+                return .single(())
+            case .boolFalse:
+                return .fail(.generic)
+            }
+        }
+    }
 }
 
 func _internal_requestStarsRevenueAdsAccountlUrl(account: Account, peerId: EnginePeer.Id) -> Signal<String?, NoError> {

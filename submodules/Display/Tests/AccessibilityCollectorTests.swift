@@ -144,6 +144,33 @@ final class AccessibilityCollectorTests: XCTestCase {
         return result
     }
 
+    /// The rows VoiceOver's swipe visits from `start`: each step takes the next (or previous) element in the list's
+    /// reading order whose frame is on screen (intersects the list's bounds), and focuses it, until there is none.
+    private func voiceOverWalk(_ listView: ListViewImpl, from start: String, forward: Bool, maxSteps: Int = 100) -> [String] {
+        guard let startNode = self.rowNode(listView, label: start) else {
+            return []
+        }
+        startNode.view.accessibilityElementDidBecomeFocused()
+        self.spinRunLoop()
+        var visited: [String] = [start]
+        var current = start
+        for _ in 0 ..< maxSteps {
+            let elements = (listView.view.accessibilityElements ?? []).compactMap { $0 as? UIView }
+            guard let currentIndex = elements.firstIndex(where: { $0.accessibilityLabel == current }) else {
+                break
+            }
+            let candidates = forward ? Array(elements[(currentIndex + 1)...]) : Array(elements[..<currentIndex].reversed())
+            guard let next = candidates.first(where: { !$0.convert($0.bounds, to: listView.view).intersection(listView.bounds).isEmpty }) else {
+                break
+            }
+            next.accessibilityElementDidBecomeFocused()
+            self.spinRunLoop()
+            current = next.accessibilityLabel ?? ""
+            visited.append(current)
+        }
+        return visited
+    }
+
     // MARK: - Tests
 
     func testNodeOverrideIsForwarded() {
@@ -211,7 +238,7 @@ final class AccessibilityCollectorTests: XCTestCase {
         XCTAssertEqual(self.labels(of: listView.view), self.visibleAndEdgeRowLabels(listView))
     }
 
-    /// Focusing the exposed row below the bottom edge scrolls it into view (`ensureItemNodeVisible`), and the row after
+    /// Focusing the exposed row below the bottom edge scrolls it into view (`ensureItemNodeVisibleForAccessibilityFocus`), and the row after
     /// it becomes the new edge row in the tree.
     func testFocusingEdgeRowScrollsItIntoView() {
         let listView = self.makeListView(rowCount: 20)
@@ -230,6 +257,63 @@ final class AccessibilityCollectorTests: XCTestCase {
         XCTAssertTrue(after.contains("row 4"))
         XCTAssertTrue(after.contains("row 5"))
         XCTAssertEqual(after, self.visibleAndEdgeRowLabels(listView))
+    }
+
+    /// VoiceOver's one-finger swipe through the list: each step focuses the next (or previous) row in reading order that
+    /// is on screen. VoiceOver does not move to an element outside the screen when no scroll view can bring it in, so
+    /// focusing a row has to leave the row after it (in the direction of travel) partly on screen.
+    func testVoiceOverSwipeReadsThroughWholeList() {
+        let listView = self.makeListView(rowCount: 20)
+
+        let forward = self.voiceOverWalk(listView, from: "row 0", forward: true)
+        XCTAssertEqual(forward, (0 ..< 20).map { "row \($0)" })
+
+        let backward = self.voiceOverWalk(listView, from: "row 19", forward: false)
+        XCTAssertEqual(backward, (0 ..< 20).reversed().map { "row \($0)" })
+    }
+
+    /// The same under a tab bar and a navigation bar: rows drawn under the insets are on screen, focusing one scrolls it
+    /// out from under the bar.
+    func testVoiceOverSwipeReadsThroughWholeListWithInsets() {
+        let listView = self.makeListView(rowCount: 20)
+        listView.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: CGSize(width: 400.0, height: 300.0), insets: UIEdgeInsets(top: 40.0, left: 0.0, bottom: 50.0, right: 0.0), duration: 0.0, curve: .Default(duration: nil)), updateOpaqueState: nil)
+        self.spinRunLoop()
+
+        let forward = self.voiceOverWalk(listView, from: "row 0", forward: true)
+        XCTAssertEqual(forward, (0 ..< 20).map { "row \($0)" })
+        guard let last = self.rowNode(listView, label: "row 19") else {
+            XCTFail("row 19 is not loaded")
+            return
+        }
+        XCTAssertLessThanOrEqual(last.frame.maxY, 300.0 - 50.0 + 0.5, "the focused row is scrolled out from under the bottom inset")
+
+        let backward = self.voiceOverWalk(listView, from: "row 19", forward: false)
+        XCTAssertEqual(backward, (0 ..< 20).reversed().map { "row \($0)" })
+        XCTAssertEqual(self.rowNode(listView, label: "row 0")?.frame.minY, 40.0, "the first row is not pulled below the top inset")
+    }
+
+    /// The pure decision: nothing to do while the row and the edge of its neighbour in the direction of travel are on
+    /// screen; otherwise the row's edge in that direction goes `peek` inside the visible band. A row taller than the band
+    /// shows its far edge, so the swipe can go on past it.
+    func testAccessibilityFocusScrollPosition() {
+        let band: (CGFloat, CGFloat) = (0.0, 300.0)
+        XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 76.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true))
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 228.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .bottom(-22.0))
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 10.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false), .top(22.0))
+        // Moving forward onto a row whose top is cut: it comes fully into view.
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: -30.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .top(22.0))
+        // Taller than the band: its far edge in the direction of travel.
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 100.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .bottom(-22.0))
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: -400.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false), .top(22.0))
+        XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: -300.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true))
+        // An element inside a row taller than the band (a button under a long post): that element comes in with what
+        // follows it, and the position names the row (its bottom 38 pt below the band puts the button's bottom at 278).
+        let tallRow = CGRect(x: 0.0, y: -400.0, width: 400.0, height: 1000.0)
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: 500.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false), .bottom(38.0))
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: -300.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .top(-78.0))
+        XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: 100.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true))
+        // No row before the first one: nothing to show above it.
+        XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 0.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false, peekBefore: 0.0))
     }
 
     func testLayerBackedLabelledNodeBecomesElement() {

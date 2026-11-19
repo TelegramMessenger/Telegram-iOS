@@ -15,15 +15,6 @@ final class ChannelPollSiteTests: StateSyncTestCase {
     /// The `updates.getChannelDifference` `pollChannel` sends for broadcast channel `channelId` (access hash 1,
     /// as `seedChannel` stores it) from `pts`: 1 when there is no local pts. `pollChannel`'s limit is 2 in DEBUG
     /// builds, 100 otherwise.
-    private func channelDifferencePayload(channelId: Int64, pts: Int32) -> Data {
-        #if DEBUG
-        let limit: Int32 = 2
-        #else
-        let limit: Int32 = 100
-        #endif
-        return Api.functions.updates.getChannelDifference(flags: 0, channel: .inputChannel(.init(channelId: channelId, accessHash: 1)), filter: .channelMessagesFilterEmpty, pts: pts, limit: limit).1.makeData()
-    }
-
     /// Exactly one `updates.getChannelDifference` was sent, for `channelId` from `pts`.
     private func assertOneChannelPoll(channelId: Int64, pts: Int32, file: StaticString = #filePath, line: UInt = #line) {
         let polls = self.server.requests.filter { $0.name == Name.getChannelDifference }

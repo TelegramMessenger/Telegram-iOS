@@ -723,6 +723,19 @@ public final class NewsFeedPostComponent: Component {
             self.component?.action()
         }
 
+        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and whether the
+        /// row shows the whole post (an expanded row whose text is not cut), so its height is the post's full height.
+        public var readMetricsSubject: (messageId: EngineMessage.Id, showsWholePost: Bool)? {
+            guard let component = self.component, let first = component.messages.first else {
+                return nil
+            }
+            var showsWholePost = false
+            if component.displayMode == .expanded, let contentView = self.expandedContentView, contentView.superview != nil {
+                showsWholePost = !contentView.hasShowMore
+            }
+            return (first.id, showsWholePost)
+        }
+
         /// How much taller this post grows once Show more is tapped, for the list to keep the rows under it loaded while
         /// they slide down. nil when it is not cut.
         public var textExpansionGrowth: CGFloat? {

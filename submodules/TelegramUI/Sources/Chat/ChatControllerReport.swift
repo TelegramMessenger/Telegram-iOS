@@ -118,6 +118,9 @@ import AudioWaveform
 import PeerNameColorScreen
 import ChatEmptyNode
 import ChatMediaInputStickerGridItem
+import ComponentFlow
+import AlertComponent
+import AlertCheckComponent
 
 extension ChatControllerImpl {
     func unblockPeer() {
@@ -149,55 +152,34 @@ extension ChatControllerImpl {
         self.chatDisplayNode.dismissInput()
         
         if let peer = peer as? TelegramChannel, let username = peer.addressName, !username.isEmpty {
-            let actionSheet = ActionSheetController(presentationData: self.presentationData)
+            let text: String
+            if case .group = peer.info {
+                text = self.presentationData.strings.Conversation_ReportSpamGroupConfirmation
+            } else {
+                text = self.presentationData.strings.Conversation_ReportSpamChannelConfirmation
+            }
+            let alertController = AlertScreen(
+                title: self.presentationData.strings.Conversation_ReportSpam,
+                text: text,
+                actions: [
+                    AlertScreen.Action(title: self.presentationData.strings.Common_Cancel, type: .generic),
+                    AlertScreen.Action(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, type: .defaultDestructive, action: { [weak self] in
+                        if let strongSelf = self {
+                            strongSelf.deleteChat(reportChatSpam: true)
+                        }
+                    })
+                ],
+                updatedPresentationData: (initial: self.presentationData, signal: .single(self.presentationData))
+            )
             
-            var items: [ActionSheetItem] = []
-            items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, color: .destructive, action: { [weak self, weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                if let strongSelf = self {
-                    strongSelf.deleteChat(reportChatSpam: true)
-                }
-            }))
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            
-            self.present(actionSheet, in: .window(.root))
+            self.present(alertController, in: .window(.root))
         } else if let _ = peer as? TelegramUser {
-            let presentationData = self.presentationData
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
-            var reportSpam = true
-            var deleteChat = true
-            var items: [ActionSheetItem] = []
-            if !peer.isDeleted {
-                items.append(ActionSheetTextItem(title: presentationData.strings.UserInfo_BlockConfirmationTitle(EnginePeer(peer).compactDisplayTitle).string))
-            }
-            items.append(contentsOf: [
-                ActionSheetCheckboxItem(title: presentationData.strings.Conversation_Moderate_Report, label: "", value: reportSpam, action: { [weak controller] checkValue in
-                    reportSpam = checkValue
-                    controller?.updateItem(groupIndex: 0, itemIndex: 1, { item in
-                        if let item = item as? ActionSheetCheckboxItem {
-                            return ActionSheetCheckboxItem(title: item.title, label: item.label, value: !item.value, action: item.action)
-                        }
-                        return item
-                    })
-                }),
-                ActionSheetCheckboxItem(title: presentationData.strings.ReportSpam_DeleteThisChat, label: "", value: deleteChat, action: { [weak controller] checkValue in
-                    deleteChat = checkValue
-                    controller?.updateItem(groupIndex: 0, itemIndex: 2, { item in
-                        if let item = item as? ActionSheetCheckboxItem {
-                            return ActionSheetCheckboxItem(title: item.title, label: item.label, value: !item.value, action: item.action)
-                        }
-                        return item
-                    })
-                }),
-                ActionSheetButtonItem(title: presentationData.strings.UserInfo_BlockActionTitle(EnginePeer(peer).compactDisplayTitle).string, color: .destructive, action: { [weak self] in
-                    dismissAction()
+            self.presentBlockPeerConfirmation(
+                peerTitle: EnginePeer(peer).compactDisplayTitle,
+                displayText: !peer.isDeleted,
+                displayDeleteChat: true,
+                actionTitle: self.presentationData.strings.UserInfo_BlockActionTitle(EnginePeer(peer).compactDisplayTitle).string,
+                action: { [weak self] reportSpam, deleteChat in
                     guard let strongSelf = self else {
                         return
                     }
@@ -205,20 +187,20 @@ extension ChatControllerImpl {
                     if let _ = chatPeer as? TelegramSecretChat {
                         let _ = strongSelf.context.engine.peers.terminateSecretChat(peerId: chatPeer.id, requestRemoteHistoryRemoval: true).startStandalone()
                     }
+                    // A bot the account was invited to: the report is on the user who invited (the server reads the
+                    // inviter from the dialog), the bot is only blocked.
+                    let isBotInvitation = strongSelf.presentationInterfaceState.contactStatus?.peerStatusSettings?.botInviterId != nil
+                    if isBotInvitation && reportSpam {
+                        let _ = strongSelf.context.engine.peers.reportBotInvitationSpam(botPeerId: peer.id).startStandalone()
+                    }
                     if deleteChat {
-                        let _ = strongSelf.context.engine.peers.removePeerChat(peerId: chatPeer.id, reportChatSpam: reportSpam).startStandalone()
+                        let _ = strongSelf.context.engine.peers.removePeerChat(peerId: chatPeer.id, reportChatSpam: reportSpam && !isBotInvitation).startStandalone()
                         strongSelf.effectiveNavigationController?.filterController(strongSelf, animated: true)
-                    } else if reportSpam {
+                    } else if reportSpam && !isBotInvitation {
                         let _ = strongSelf.context.engine.peers.reportPeer(peerId: peer.id, reason: .spam, message: "").startStandalone()
                     }
-                })
-            ] as [ActionSheetItem])
-            
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                }
+            )
         } else {
             let title: String
             var infoString: String?
@@ -236,25 +218,71 @@ extension ChatControllerImpl {
                 title = self.presentationData.strings.Conversation_ReportSpam
                 infoString = self.presentationData.strings.Conversation_ReportSpamConfirmation
             }
-            let actionSheet = ActionSheetController(presentationData: self.presentationData)
+            let alertController = AlertScreen(
+                text: infoString ?? "",
+                actions: [
+                    AlertScreen.Action(title: self.presentationData.strings.Common_Cancel, type: .generic),
+                    AlertScreen.Action(title: title, type: .defaultDestructive, action: { [weak self] in
+                        if let strongSelf = self {
+                            strongSelf.deleteChat(reportChatSpam: true)
+                        }
+                    })
+                ],
+                updatedPresentationData: (initial: self.presentationData, signal: .single(self.presentationData))
+            )
             
-            var items: [ActionSheetItem] = []
-            if let infoString = infoString {
-                items.append(ActionSheetTextItem(title: infoString))
-            }
-            items.append(ActionSheetButtonItem(title: title, color: .destructive, action: { [weak self, weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                if let strongSelf = self {
-                    strongSelf.deleteChat(reportChatSpam: true)
-                }
-            }))
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            
-            self.present(actionSheet, in: .window(.root))
+            self.present(alertController, in: .window(.root))
         }
+    }
+    
+    /// Block confirmation with a "Report Spam" checkbox and, when `displayDeleteChat`, a "Delete this Chat" one (both on
+    /// by default); `action` gets their values.
+    func presentBlockPeerConfirmation(peerTitle: String, displayText: Bool, displayDeleteChat: Bool, actionTitle: String, action: @escaping (_ reportSpam: Bool, _ deleteChat: Bool) -> Void) {
+        let presentationData = self.presentationData
+        let reportSpamState = AlertCheckComponent.ExternalState()
+        let deleteChatState = AlertCheckComponent.ExternalState()
+        
+        var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
+        content.append(AnyComponentWithIdentity(
+            id: "title",
+            component: AnyComponent(
+                AlertTitleComponent(title: presentationData.strings.UserInfo_BlockConfirmation(peerTitle).string)
+            )
+        ))
+        if displayText {
+            content.append(AnyComponentWithIdentity(
+                id: "text",
+                component: AnyComponent(
+                    AlertTextComponent(content: .plain(presentationData.strings.UserInfo_BlockConfirmationTitle(peerTitle).string))
+                )
+            ))
+        }
+        content.append(AnyComponentWithIdentity(
+            id: "reportSpam",
+            component: AnyComponent(
+                AlertCheckComponent(title: presentationData.strings.Conversation_Moderate_Report, alignment: .default, initialValue: true, externalState: reportSpamState)
+            )
+        ))
+        if displayDeleteChat {
+            content.append(AnyComponentWithIdentity(
+                id: "deleteChat",
+                component: AnyComponent(
+                    AlertCheckComponent(title: presentationData.strings.ReportSpam_DeleteThisChat, alignment: .default, initialValue: true, externalState: deleteChatState)
+                )
+            ))
+        }
+        
+        let alertController = AlertScreen(
+            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+            content: content,
+            actions: [
+                AlertScreen.Action(title: actionTitle, type: .defaultDestructive, action: {
+                    action(reportSpamState.value, displayDeleteChat ? deleteChatState.value : false)
+                }),
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel, type: .generic)
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        self.present(alertController, in: .window(.root))
     }
 }

@@ -58,7 +58,7 @@ extension ChatMediaEditorScreen.Node {
         }
         button.setThumbnail(self.coverModel?.coverImage(for: self.pageModel.currentItem.uniqueId))
         let headerFrame = self.coverHeaderFrame(layout: layout, safeInsets: safeInsets)
-        let buttonFrame = chatMediaEditorCoverButtonFrame(size: layout.size, safeInsets: safeInsets, headerFrame: headerFrame, buttonWidth: button.contentWidth, toolbarSide: self.toolbarSide(layout: layout))
+        let buttonFrame = chatMediaEditorCoverButtonFrame(size: layout.size, safeInsets: safeInsets, headerFrame: headerFrame, buttonWidth: button.contentWidth, toolbarSide: self.toolbarSide(layout: layout), reservedCorners: layout.reservedCorners)
         if isNew {
             button.frame = buttonFrame
         } else {

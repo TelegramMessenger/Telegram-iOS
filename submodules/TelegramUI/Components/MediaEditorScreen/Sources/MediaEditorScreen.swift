@@ -8076,7 +8076,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: defaultDarkColorPresentationTheme)
         
         var dismissImpl: (() -> Void)?
-        let controller = stickerPackEditTitleController(context: self.context, forceDark: true, title: presentationData.strings.MediaEditor_NewStickerPack_Title, text: presentationData.strings.MediaEditor_NewStickerPack_Text, placeholder: presentationData.strings.ImportStickerPack_NamePlaceholder, actionTitle: presentationData.strings.Common_Done, value: nil, maxLength: 64, apply: { [weak self] title in
+        let controller = stickerPackEditTitleAlertScreen(context: self.context, forceDark: true, title: presentationData.strings.MediaEditor_NewStickerPack_Title, text: presentationData.strings.MediaEditor_NewStickerPack_Text, placeholder: presentationData.strings.ImportStickerPack_NamePlaceholder, actionTitle: presentationData.strings.Common_Done, value: nil, maxLength: 64, apply: { [weak self] title in
             guard let self else {
                 return
             }
@@ -8645,7 +8645,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
             let images = imageItems as! [UIImage]
             if images.count == 1, let image = images.first, max(image.size.width, image.size.height) > 1.0 {
-                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image, .sticker)), scale: 2.5)
+                // Upright pixels for the export, which reads `cgImage` (bugs.telegram.org c/67904).
+                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image.fixedOrientation(), .sticker)), scale: 2.5)
             }
         }
     }

@@ -215,9 +215,9 @@ func mediaPickerGridModeConfiguration(_ kind: MediaPickerGridModeKind) -> MediaP
     case .chatAttachment:
         return MediaPickerGridModeConfiguration(isZoomEnabled: true, cellAspect: 1.0, fitsLandscapeImages: false, tracksDownloads: false, cameraColumns: [3])
     case .story:
-        return MediaPickerGridModeConfiguration(isZoomEnabled: false, cellAspect: 1.227, fitsLandscapeImages: true, tracksDownloads: true, cameraColumns: [3, 5])
+        return MediaPickerGridModeConfiguration(isZoomEnabled: true, cellAspect: 1.227, fitsLandscapeImages: true, tracksDownloads: true, cameraColumns: [3, 5])
     case .other:
-        return MediaPickerGridModeConfiguration(isZoomEnabled: false, cellAspect: 1.0, fitsLandscapeImages: false, tracksDownloads: true, cameraColumns: [3, 5])
+        return MediaPickerGridModeConfiguration(isZoomEnabled: true, cellAspect: 1.0, fitsLandscapeImages: false, tracksDownloads: true, cameraColumns: [3, 5])
     }
 }
 

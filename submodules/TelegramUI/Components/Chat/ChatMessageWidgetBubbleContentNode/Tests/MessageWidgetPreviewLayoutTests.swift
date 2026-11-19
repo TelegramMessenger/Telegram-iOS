@@ -39,6 +39,17 @@ final class MessageWidgetPreviewLayoutTests: XCTestCase {
         XCTAssertEqual(fitted.scale, 1.0)
     }
 
+    /// A standalone message preview (a Mini App's Share Message sheet) cuts a widget off at 240 pt, never scaling it
+    /// (the user, 2026-11-06); the chat's bubble keeps the chat's bound.
+    func testAStandalonePreviewCutsATallWidgetOffAt240() {
+        let auto = MessageWidgetBubbleSize.maximumHeight
+        XCTAssertEqual(MessageWidgetPreviewLayout.bubbleHeightLimit(auto, isPreview: true), 240.0)
+        XCTAssertEqual(MessageWidgetPreviewLayout.bubbleHeightLimit(400.0, isPreview: true), 240.0)
+        XCTAssertEqual(MessageWidgetPreviewLayout.bubbleHeightLimit(160.0, isPreview: true), 160.0)
+        XCTAssertEqual(MessageWidgetPreviewLayout.bubbleHeightLimit(auto, isPreview: false), auto)
+        XCTAssertEqual(MessageWidgetPreviewLayout.bubbleHeightLimit(400.0, isPreview: false), 400.0)
+    }
+
     func testOnlyAWidgetResultWithWidgetsOnIsPreviewed() {
         let media = TelegramMediaWidget(width: 0, height: 0, payload: Data([1]))
         let message = ChatContextResultMessage.widget(media: media, caption: "", entities: nil, replyMarkup: nil)

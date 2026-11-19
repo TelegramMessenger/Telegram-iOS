@@ -56,6 +56,105 @@ private let recentSessionCheckIcon: UIImage = {
     })!.withRenderingMode(.alwaysTemplate)
 }()
 
+private final class SessionIconScreenBlendComponent: Component {
+    let content: AnyComponent<Empty>
+    
+    init(content: AnyComponent<Empty>) {
+        self.content = content
+    }
+    
+    static func ==(lhs: SessionIconScreenBlendComponent, rhs: SessionIconScreenBlendComponent) -> Bool {
+        return lhs.content == rhs.content
+    }
+    
+    final class View: UIView {
+        private let content = ComponentView<Empty>()
+        
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            
+            self.layer.compositingFilter = "screenBlendMode"
+        }
+        
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+        
+        func update(component: SessionIconScreenBlendComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let size = self.content.update(
+                transition: transition,
+                component: component.content,
+                environment: {},
+                containerSize: availableSize
+            )
+            if let view = self.content.view {
+                if view.superview == nil {
+                    self.addSubview(view)
+                }
+                view.frame = CGRect(origin: CGPoint(), size: size)
+            }
+            return size
+        }
+    }
+    
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+    
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+private var sessionIconBackgroundImages: [UInt32: UIImage] = [:]
+
+// The session icon's tile: the color lit from above (as the 30pt list icons are) with a thin
+// rim that fades towards the bottom. Main thread only.
+private func sessionIconBackgroundImage(color: UIColor) -> UIImage? {
+    let key = color.argb
+    if let image = sessionIconBackgroundImages[key] {
+        return image
+    }
+    let image = generateImage(CGSize(width: 92.0, height: 92.0), rotatedContext: { size, context in
+        let bounds = CGRect(origin: CGPoint(), size: size)
+        context.clear(bounds)
+        
+        var red: CGFloat = 0.0
+        var green: CGFloat = 0.0
+        var blue: CGFloat = 0.0
+        var alpha: CGFloat = 0.0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func lightened(_ amount: CGFloat) -> CGColor {
+            return UIColor(red: min(1.0, red + amount), green: min(1.0, green + amount), blue: min(1.0, blue + amount), alpha: alpha).cgColor
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        
+        context.saveGState()
+        context.addPath(UIBezierPath(roundedRect: bounds, cornerRadius: 20.0).cgPath)
+        context.clip()
+        var fillLocations: [CGFloat] = [0.0, 0.45, 0.9]
+        let fillColors = [lightened(41.0 / 255.0), lightened(13.0 / 255.0), lightened(0.0)]
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: fillColors as CFArray, locations: &fillLocations) {
+            context.drawLinearGradient(gradient, start: CGPoint(), end: CGPoint(x: 0.0, y: size.height), options: [.drawsAfterEndLocation])
+        }
+        context.restoreGState()
+        
+        context.saveGState()
+        context.addPath(UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 19.5).cgPath)
+        context.setLineWidth(1.0)
+        context.replacePathWithStrokedPath()
+        context.clip()
+        var rimLocations: [CGFloat] = [0.0, 1.0]
+        let rimColors = [UIColor(white: 1.0, alpha: 0.34).cgColor, UIColor(white: 1.0, alpha: 0.34 * 0.18).cgColor]
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: rimColors as CFArray, locations: &rimLocations) {
+            context.drawLinearGradient(gradient, start: CGPoint(), end: CGPoint(x: 0.0, y: size.height), options: [])
+        }
+        context.restoreGState()
+    })
+    sessionIconBackgroundImages[key] = image
+    return image
+}
+
 private final class RecentSessionSheetContent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
     
@@ -309,37 +408,20 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let (image, backgroundColor, animationName, colorsArray) = iconForSession(session)
                 
                 var items: [AnyComponentWithIdentity<Empty>] = []
-                items.append(
-                    AnyComponentWithIdentity(
-                        id: "background",
-                        component: AnyComponent(
-                            FilledRoundedRectangleComponent(
-                                color: backgroundColor ?? .clear,
-                                cornerRadius: .value(20.0),
-                                smoothCorners: true
-                            )
-                        )
-                    )
-                )
+                items.append(AnyComponentWithIdentity(id: "background", component: AnyComponent(Image(image: sessionIconBackgroundImage(color: backgroundColor ?? .clear)))))
                 if let animationName {
-                    var colors: [String: UIColor] = [:]
-                    if let colorsArray {
-                        for color in colorsArray {
-                            colors[color] = backgroundColor
-                        }
+                    var animationComponent = AnyComponent(LottieAnimationComponent(
+                        animation: .init(name: animationName, mode: .animating(loop: false)),
+                        colors: [:],
+                        size: CGSize(width: 92.0, height: 92.0)
+                    ))
+                    if colorsArray != nil {
+                        // These animations draw their cutouts in black over a white glyph. Screen-blended
+                        // onto the tile, black shows the tile's gradient through (recoloring the cutouts
+                        // to one color would leave flat patches on it).
+                        animationComponent = AnyComponent(SessionIconScreenBlendComponent(content: animationComponent))
                     }
-                    items.append(
-                        AnyComponentWithIdentity(
-                            id: "animation",
-                            component: AnyComponent(
-                                LottieAnimationComponent(
-                                    animation: .init(name: animationName, mode: .animating(loop: false)),
-                                    colors: colors,
-                                    size: CGSize(width: 92.0, height: 92.0)
-                                )
-                            )
-                        )
-                    )
+                    items.append(AnyComponentWithIdentity(id: "animation", component: animationComponent))
                 } else if let image {
                     items.append(
                         AnyComponentWithIdentity(
@@ -415,10 +497,16 @@ private final class RecentSessionSheetContent: CombinedComponent {
             let connectedBot: TelegramAccountConnectedBot?
             
             let openBotProfile: () -> Void = {
-                guard let botPeer = state.botPeer, let navigationController = environment.controller()?.navigationController as? NavigationController, let peerInfoController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: botPeer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                guard let botPeer = state.botPeer, let controller = environment.controller(), let navigationController = controller.navigationController as? NavigationController else {
                     return
                 }
-                navigationController.pushViewController(peerInfoController)
+                // A component body, not on the main actor.
+                let context = component.context
+                Task { @MainActor [weak controller, weak navigationController] in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: botPeer, source: controller, push: { peerInfoController in
+                        navigationController?.pushViewController(peerInfoController)
+                    })
+                }
             }
             
             switch component.subject {

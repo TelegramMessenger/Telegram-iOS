@@ -45,8 +45,7 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             return nil
         },
         existingMessageTags: MessageTags.all,
-        messageTagsWithSummary: [.unseenPersonalMessage, .pinned, .video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file, .unseenReaction, .unseenPollVote],
-        messageTagsWithThreadSummary: [.unseenPersonalMessage, .unseenReaction, .unseenPollVote],
+        messageTagsWithSummary: [.pinned, .video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file],
         existingGlobalMessageTags: GlobalMessageTags.all,
         peerNamespacesRequiringMessageTextIndex: [Namespaces.Peer.SecretChat],
         peerSummaryCounterTags: { peer, isContact in
@@ -276,7 +275,21 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             
             return result
         },
-        displaySavedMessagesAsTopicListPreferencesKey: PreferencesKeys.displaySavedChatsAsTopics()
+        displaySavedMessagesAsTopicListPreferencesKey: PreferencesKeys.displaySavedChatsAsTopics(),
+        messageCounterNamespace: Namespaces.Message.Cloud,
+        messageCounterKinds: messageCounterKinds,
+        // The unseen mention, reaction and poll vote tags, by the raw bits they had (the conversion's input; the bits are
+        // retired).
+        legacyMessageCounterTags: [.mention: MessageTags(rawValue: 1 << 5), .reaction: MessageTags(rawValue: 1 << 11), .pollVote: MessageTags(rawValue: 1 << 15)],
+        messageCounterKeptKinds: { peerId, peer, threadId in
+            return MessageCounterKind(messageCounterKeptKinds(peerId: peerId, peer: peer, threadId: threadId))
+        },
+        // A read here the server has not acknowledged: a stored copy that counts its message again is kept out (plan 5).
+        messageCounterPendingReads: [.consumeUnseenPersonalMessage: .mention, .readReactionOrPollVote: [.reaction, .pollVote]],
+        // ... and is stored as the read left the message (batch 5).
+        messageCounterKeptOutVersion: { kinds, attributes, media in
+            return messageCounterKeptOutVersion(kinds: kinds, attributes: attributes, media: media)
+        }
     )
 }()
 

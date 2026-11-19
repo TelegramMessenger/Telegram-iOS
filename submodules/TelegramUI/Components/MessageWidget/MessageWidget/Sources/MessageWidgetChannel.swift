@@ -73,12 +73,16 @@ public enum MessageWidgetChannel {
         var posts: [Post]
     }
 
-    /// `channel.json`'s posts, in order; throws when the file is not that shape.
+    /// `channel.json`'s posts, in order; throws when the file is not that shape. A post for the bot's profile page (a
+    /// profile message kind, `auto/46`–`48`) is left out: it runs on a profile screen, never as a message.
     public static func posts(fromJSON data: Data) throws -> [MessageWidgetChannelPost] {
         guard let file = try? JSONDecoder().decode(File.self, from: data) else {
             throw Malformed()
         }
-        return file.posts.map { post in
+        let messagePosts = file.posts.filter { post in
+            !(post.message.flatMap { MessageWidgetMessageKind(rawValue: $0.kind) }?.isProfile ?? false)
+        }
+        return messagePosts.map { post in
             let message = post.message.flatMap { message in
                 MessageWidgetMessageKind(rawValue: message.kind).map { MessageWidgetChannelMessage(kind: $0, chatData: message.chatData, publicData: message.publicData) }
             }

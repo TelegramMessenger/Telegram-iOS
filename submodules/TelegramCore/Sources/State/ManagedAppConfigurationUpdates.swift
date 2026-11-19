@@ -6,9 +6,12 @@ import MtProtoKit
 
 /// `confirmed` gets the stored configuration once the server confirmed it is current (a new one was
 /// stored, or the stored one is not modified).
-func updateAppConfigurationOnce(postbox: Postbox, network: Network, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)? = nil) -> Signal<Void, NoError> {
+///
+/// `forced` asks with hash 0, so the server answers with the configuration itself and never with
+/// `appConfigNotModified` for the hash stored here.
+func updateAppConfigurationOnce(postbox: Postbox, network: Network, forced: Bool = false, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)? = nil) -> Signal<Void, NoError> {
     return fetchAppConfiguration(
-        storedHash: postbox.transaction { transaction -> Int32 in
+        storedHash: forced ? .single(0) : postbox.transaction { transaction -> Int32 in
             return currentAppConfiguration(transaction: transaction).hash
         },
         request: { hash in

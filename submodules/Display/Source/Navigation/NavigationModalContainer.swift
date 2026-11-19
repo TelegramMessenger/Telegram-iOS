@@ -105,6 +105,15 @@ final class NavigationModalContainer: ASDisplayNode, ASScrollViewDelegate, ASGes
         }
         self.scrollNode.view.delaysContentTouches = false
         self.scrollNode.view.clipsToBounds = false
+        if #available(iOS 26.0, *) {
+            // The scroll view only carries the modal down to dismiss it, and rests scrolled to its content, so UIKit's
+            // automatic top edge effect stayed on over every modal: a soft blur, sampled from the screen under the modal,
+            // across the top of a full-screen mini app and the corners of a sheet. The modal draws its own edges.
+            self.scrollNode.view.topEdgeEffect.isHidden = true
+            self.scrollNode.view.bottomEdgeEffect.isHidden = true
+            self.scrollNode.view.leftEdgeEffect.isHidden = true
+            self.scrollNode.view.rightEdgeEffect.isHidden = true
+        }
         self.scrollNode.view.delegate = self.wrappedScrollViewDelegate
         self.scrollNode.view.tag = 0x5C4011
         self.scrollNode.view.scrollsToTop = false

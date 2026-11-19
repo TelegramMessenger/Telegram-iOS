@@ -237,6 +237,15 @@ final class EmojiListInputComponent: Component {
         // not a tap.
         private var selectionChangedDuringTouch: Bool = false
         
+        // The edit menu a tap on the caret opens. A touch outside it closes it before the touch reaches the field, so
+        // `isCaretMenuClosingByTouch` stays set for the rest of that event, where `shouldReceive` reads it.
+        private weak var caretMenu: ContextMenuController?
+        private var isCaretMenuClosingByTouch: Bool = false
+        // At the start of the current touch: where the caret was shown (nil if it was not), and whether the touch
+        // closed the caret menu.
+        private var shownCaretPositionAtTouch: Int?
+        private var touchClosedCaretMenu: Bool = false
+        
         override init(frame: CGRect) {
             self.caretIndicator = CaretIndicatorView(frame: CGRect())
             self.caretIndicator.image = generateImage(CGSize(width: 2.0, height: 4.0), rotatedContext: { size, context in
@@ -263,6 +272,12 @@ final class EmojiListInputComponent: Component {
         
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             self.selectionChangedDuringTouch = false
+            if let component = self.component, component.isInputActive, component.selectedRange.flatMap({ $0.length != 0 }) != true {
+                self.shownCaretPositionAtTouch = component.caretPosition
+            } else {
+                self.shownCaretPositionAtTouch = nil
+            }
+            self.touchClosedCaretMenu = self.isCaretMenuClosingByTouch
             return true
         }
         
@@ -355,25 +370,89 @@ final class EmojiListInputComponent: Component {
             if case .ended = recognizer.state {
                 let point = recognizer.location(in: self)
                 
-                var tapOnItem = false
+                var tappedCaretPosition = component.reactionItems.count
                 for (itemId, itemLayer) in self.itemLayers {
                     if itemLayer.frame.insetBy(dx: -6.0, dy: -6.0).contains(point) {
                         if let itemIndex = component.reactionItems.firstIndex(where: { $0.file.fileId.id == itemId }) {
-                            var caretPosition = point.x >= itemLayer.frame.midX ? (itemIndex + 1) : itemIndex
-                            caretPosition = max(0, min(component.reactionItems.count, caretPosition))
-                            component.setCaretPosition(caretPosition)
-                            component.activateInput()
+                            let caretPosition = point.x >= itemLayer.frame.midX ? (itemIndex + 1) : itemIndex
+                            tappedCaretPosition = max(0, min(component.reactionItems.count, caretPosition))
                         }
-                        tapOnItem = true
                         break
                     }
                 }
                 
-                if !tapOnItem {
-                    component.setCaretPosition(component.reactionItems.count)
+                switch emojiListFieldTapAction(tappedCaretPosition: tappedCaretPosition, shownCaretPosition: self.shownCaretPositionAtTouch, closedCaretMenu: self.touchClosedCaretMenu) {
+                case .showCaretMenu:
+                    self.displayCaretMenu()
+                case let .placeCaret(caretPosition):
+                    component.setCaretPosition(caretPosition)
                     component.activateInput()
                 }
             }
+        }
+        
+        // The edit menu of a text field's caret, in the style of the selection's own menu: Select (the reaction to the
+        // right of the caret) and Select All, which hand the range to the selection.
+        private func displayCaretMenu() {
+            guard let component = self.component, !component.reactionItems.isEmpty, !self.caretIndicator.isHidden else {
+                return
+            }
+            
+            var actions: [ContextMenuAction] = []
+            if emojiListCaretMenuSelectRange(caretPosition: component.caretPosition, itemCount: component.reactionItems.count) != nil {
+                actions.append(ContextMenuAction(content: .text(title: component.strings.Conversation_ContextMenuSelect, accessibilityLabel: component.strings.Conversation_ContextMenuSelect), action: { [weak self] in
+                    guard let self, let component = self.component, let range = emojiListCaretMenuSelectRange(caretPosition: component.caretPosition, itemCount: component.reactionItems.count) else {
+                        return
+                    }
+                    self.selectReactions(in: range)
+                }))
+            }
+            actions.append(ContextMenuAction(content: .text(title: component.strings.TextSelection_SelectAll, accessibilityLabel: component.strings.TextSelection_SelectAll), action: { [weak self] in
+                guard let self, let component = self.component, !component.reactionItems.isEmpty else {
+                    return
+                }
+                self.selectReactions(in: NSRange(location: 0, length: component.reactionItems.count))
+            }))
+            
+            self.caretMenu?.dismiss()
+            
+            let caretRect = self.caretIndicator.frame.insetBy(dx: 0.0, dy: -12.0)
+            let contextMenu = makeContextMenuController(actions: actions, catchTapsOutside: false, hasHapticFeedback: false, isDark: component.theme.overallDarkAppearance)
+            contextMenu.dismissOnTap = { [weak self] _, _ in
+                guard let self else {
+                    return true
+                }
+                // The menu closes itself after this callback; a second dismiss would cut its fade short.
+                self.caretMenu = nil
+                self.isCaretMenuClosingByTouch = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.isCaretMenuClosingByTouch = false
+                }
+                return true
+            }
+            self.caretMenu = contextMenu
+            component.present(contextMenu, ContextMenuControllerPresentationArguments(sourceViewAndRect: { [weak self] in
+                guard let self, let rootView = self.component?.rootView() else {
+                    return nil
+                }
+                return (self, caretRect, rootView, rootView.bounds)
+            }, bounce: false))
+        }
+        
+        private func dismissCaretMenu() {
+            if let caretMenu = self.caretMenu {
+                self.caretMenu = nil
+                caretMenu.dismiss()
+            }
+        }
+        
+        private func selectReactions(in range: NSRange) {
+            guard let component = self.component, let textSelectionNode = self.textSelectionNode, range.location >= 0, range.length > 0, range.location + range.length <= component.reactionItems.count else {
+                return
+            }
+            // Called from the caret menu's own action, which closes the menu.
+            self.caretMenu = nil
+            textSelectionNode.setSelection(range: range, displayMenu: true)
         }
         
         // VoiceOver: the field is one element. It reads the reactions it shows (each as its emoji) and, empty, its
@@ -459,6 +538,11 @@ final class EmojiListInputComponent: Component {
             
             if let previousComponent = self.component, (previousComponent.reactionItems.count != component.reactionItems.count || previousComponent.isInputActive != component.isInputActive) {
                 self.caretIndicator.restartAnimations(delayStart: true)
+            }
+            let reactionItemCountChanged = self.component.flatMap({ $0.reactionItems.count != component.reactionItems.count }) ?? false
+            // The caret menu belongs to the caret where it opened.
+            if let previousComponent = self.component, (previousComponent.reactionItems != component.reactionItems || previousComponent.isInputActive != component.isInputActive || previousComponent.caretPosition != component.caretPosition || previousComponent.selectedRange != component.selectedRange || previousComponent.theme !== component.theme) {
+                self.dismissCaretMenu()
             }
             
             self.component = component
@@ -597,6 +681,13 @@ final class EmojiListInputComponent: Component {
             
             self.updateTextSelection(component: component)
             if let textSelectionNode = self.textSelectionNode {
+                // Ended while the adapter still has the text the selection was made in: `getSelection()` walks its range
+                // over the current text and never returns once the text is shorter than the range (backspace over a
+                // selection). Nor does a selection outlive a change in the number of reactions.
+                if component.selectedRange == nil || reactionItemCountChanged, textSelectionNode.getSelection() != nil {
+                    textSelectionNode.cancelSelection()
+                }
+                
                 let selectionLayout = EmojiListTextSelectionAdapter.Layout(itemFrames: itemFrames, itemsPerRow: itemsPerRow, itemSpacing: itemSpacing)
                 let layoutUpdated = self.textSelectionAdapter.layout != selectionLayout || self.textSelectionAdapter.frame.size != size
                 self.textSelectionAdapter.update(layout: selectionLayout)
@@ -604,11 +695,7 @@ final class EmojiListInputComponent: Component {
                 textSelectionNode.frame = CGRect(origin: CGPoint(), size: size)
                 textSelectionNode.highlightAreaNode.frame = CGRect(origin: CGPoint(), size: size)
                 
-                if component.selectedRange == nil {
-                    if textSelectionNode.getSelection() != nil {
-                        textSelectionNode.cancelSelection()
-                    }
-                } else if layoutUpdated {
+                if component.selectedRange != nil, layoutUpdated {
                     textSelectionNode.updateLayout()
                 }
             }

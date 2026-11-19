@@ -36,10 +36,10 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
             self = .webpage(text: decoder.decodeStringForKey("t", orElse: ""), entities: decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute, url: decoder.decodeStringForKey("url", orElse: ""), previewParameters: decoder.decodeObjectForKey("prp") as? WebpagePreviewMessageAttribute, replyMarkup: decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute)
         case 6:
             let caption = decoder.decodeStringForKey("c", orElse: "")
-            let entities = decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute
-            let replyMarkup = decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute
-            if let media = decoder.decodeObjectForKey("w") as? TelegramMediaWidget {
-                self = .widget(media: media, caption: caption, entities: entities, replyMarkup: replyMarkup)
+            let entities = decoder.decodeObjectForKey("e", decoder: { TextEntitiesMessageAttribute(decoder: $0) }) as? TextEntitiesMessageAttribute
+            let replyMarkup = decoder.decodeObjectForKey("m", decoder: { ReplyMarkupMessageAttribute(decoder: $0) }) as? ReplyMarkupMessageAttribute
+            if let media = decoder.decodeObjectForKey("w", decoder: { TelegramMediaWidget(decoder: $0) }) as? TelegramMediaWidget {
+                self = .widget(media: media.withUpdatedCaptionInversion(media.invertMedia || decoder.decodeInt32ForKey("im", orElse: 0) != 0), caption: caption, entities: entities, replyMarkup: replyMarkup)
             } else {
                 self = .auto(caption: caption, entities: entities, replyMarkup: replyMarkup)
             }
@@ -134,6 +134,7 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
             encoder.encodeInt32(6, forKey: "_v")
             encoder.encodeObject(media, forKey: "w")
             encoder.encodeString(caption, forKey: "c")
+            encoder.encodeInt32(media.invertMedia ? 1 : 0, forKey: "im")
             if let entities = entities {
                 encoder.encodeObject(entities, forKey: "e")
             } else {
@@ -648,7 +649,7 @@ extension ChatContextResultMessage {
                 // widget-sandbox v0.2 (sdk-v1 §2.16, tgw-format.md "Via the bot"): a result is not a message, so it has
                 // no is_copy / can_query / background_query; the state is the bot's text, kept as its UTF-8 as a
                 // message's widget keeps it (StoreMessage_Telegram), with the shared state's hash beside it.
-                let media = TelegramMediaWidget(width: botInlineMessageWidgetData.width, height: botInlineMessageWidgetData.height, payload: botInlineMessageWidgetData.payload.makeData(), chatData: botInlineMessageWidgetData.chatData.map { Data($0.utf8) }, publicData: botInlineMessageWidgetData.publicData.map { Data($0.utf8) }, publicDataHash: botInlineMessageWidgetData.publicDataHash, widgetId: botInlineMessageWidgetData.widgetId)
+                let media = TelegramMediaWidget(width: botInlineMessageWidgetData.width, height: botInlineMessageWidgetData.height, payload: botInlineMessageWidgetData.payload.makeData(), chatData: botInlineMessageWidgetData.chatData.map { Data($0.utf8) }, publicData: botInlineMessageWidgetData.publicData.map { Data($0.utf8) }, publicDataHash: botInlineMessageWidgetData.publicDataHash, widgetId: botInlineMessageWidgetData.widgetId, invertMedia: (botInlineMessageWidgetData.flags & (1 << 5)) != 0)
                 var parsedEntities: TextEntitiesMessageAttribute?
                 if let entities = botInlineMessageWidgetData.entities, !entities.isEmpty {
                     parsedEntities = TextEntitiesMessageAttribute(entities: messageTextEntitiesFromApiEntities(entities))

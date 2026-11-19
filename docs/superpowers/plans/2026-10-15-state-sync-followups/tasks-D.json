@@ -1,0 +1,162 @@
+[
+ {
+  "id": "D1",
+  "title": "Remove ContactSyncManager.addIsContactUpdates and its .updateIsContact operation",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/ContactSyncManager.swift",
+    "old": "    case sync(importableContacts: [DeviceContactNormalizedPhoneNumber: ImportableDeviceContactData]?)\n    case updateIsContact([(PeerId, Bool)])\n}\n",
+    "new": "    case sync(importableContacts: [DeviceContactNormalizedPhoneNumber: ImportableDeviceContactData]?)\n}\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ContactSyncManager.swift",
+    "old": "    func addIsContactUpdates(_ updates: [(PeerId, Bool)]) {\n        self.addOperation(.updateIsContact(updates))\n    }\n    \n    func addOperation(_ content: ContactSyncOperationContent) {\n",
+    "new": "    func addOperation(_ content: ContactSyncOperationContent) {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ContactSyncManager.swift",
+    "old": "            case let .updateIsContact(updates):\n                var mergedUpdates: [(PeerId, Bool)] = []\n                var removeIndices: [Int] = []\n                for i in 0 ..< self.operations.count {\n                    if case let .updateIsContact(operationUpdates) = self.operations[i].content {\n                        if !self.operations[i].isRunning {\n                            mergedUpdates.append(contentsOf: operationUpdates)\n                            removeIndices.append(i)\n                        }\n                    }\n                }\n                mergedUpdates.append(contentsOf: updates)\n                for index in removeIndices.reversed() {\n                    self.operations.remove(at: index)\n                }\n                if self.operations.isEmpty || !self.operations[0].isRunning {\n                    self.operations.insert(operation, at: 0)\n                } else {\n                    self.operations.insert(operation, at: 1)\n                }\n",
+    "new": ""
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ContactSyncManager.swift",
+    "old": "            case let .updateIsContact(updates):\n                disposable.add((self.postbox.transaction { transaction -> Void in\n                    var contactPeerIds = transaction.getContactPeerIds()\n                    for (peerId, isContact) in updates {\n                        if isContact {\n                            contactPeerIds.insert(peerId)\n                        } else {\n                            contactPeerIds.remove(peerId)\n                        }\n                    }\n                    transaction.replaceContactPeerIds(contactPeerIds)\n                }\n                |> deliverOnMainQueue).start(completed: {\n                    completion()\n                }))\n",
+    "new": ""
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ContactSyncManager.swift",
+    "old": "            impl.beginSync(importableContacts: importableContacts)\n        }\n    }\n    \n    func addIsContactUpdates(_ updates: [(PeerId, Bool)]) {\n        self.impl.with { impl in\n            impl.addIsContactUpdates(updates)\n        }\n    }\n",
+    "new": "            impl.beginSync(importableContacts: importableContacts)\n        }\n    }\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "D2",
+  "title": "Remove the write-only HoleFromPreviousState.validateChannelPts",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "struct HoleFromPreviousState {\n    var validateChannelPts: Int32?\n    \n    func mergedWith(_ other: HoleFromPreviousState) -> HoleFromPreviousState {\n        var result = self\n        if let pts = self.validateChannelPts, let otherPts = other.validateChannelPts {\n            result.validateChannelPts = max(pts, otherPts)\n        } else if let pts = self.validateChannelPts {\n            result.validateChannelPts = pts\n        } else if let otherPts = other.validateChannelPts {\n            result.validateChannelPts = otherPts\n        }\n        return result\n    }\n}\n",
+    "new": "/// A namespace of a peer that gets a hole above its stored top message when the state is replayed\n/// (`namespacesWithHolesFromPreviousState`, read by the replay in StateReplay.swift, which uses only the\n/// key). It carries nothing: the channel pts it used to hold was written and merged but never read.\nstruct HoleFromPreviousState {\n    func mergedWith(_ other: HoleFromPreviousState) -> HoleFromPreviousState {\n        return self\n    }\n}\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "    mutating func setNeedsHoleFromPreviousState(peerId: PeerId, namespace: MessageId.Namespace, validateChannelPts: Int32?) {\n",
+    "new": "    mutating func setNeedsHoleFromPreviousState(peerId: PeerId, namespace: MessageId.Namespace) {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "        let namespaceState = HoleFromPreviousState(validateChannelPts: validateChannelPts)\n",
+    "new": "        let namespaceState = HoleFromPreviousState()\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "                var channelPts: Int32?\n                if let state = channelStates[id.peerId] {\n                    channelPts = state.pts\n                }\n                updatedState.setNeedsHoleFromPreviousState(peerId: id.peerId, namespace: id.namespace, validateChannelPts: channelPts)\n",
+    "new": "                updatedState.setNeedsHoleFromPreviousState(peerId: id.peerId, namespace: id.namespace)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "updatedState.setNeedsHoleFromPreviousState(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, validateChannelPts: pts)\n",
+    "new": "updatedState.setNeedsHoleFromPreviousState(peerId: peer.peerId, namespace: Namespaces.Message.Cloud)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncResolve.swift",
+    "old": "updatedState.setNeedsHoleFromPreviousState(peerId: peerId, namespace: Namespaces.Message.Cloud, validateChannelPts: pts)\n",
+    "new": "updatedState.setNeedsHoleFromPreviousState(peerId: peerId, namespace: Namespaces.Message.Cloud)\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "D3",
+  "title": "Remove the channelPts aliases in pollChannel",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "                apiTimeout = timeout\n                let channelPts: Int32 = pts\n                updatedState.updateChannelState(peer.id, pts: channelPts)\n",
+    "new": "                apiTimeout = timeout\n                updatedState.updateChannelState(peer.id, pts: pts)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "                apiTimeout = timeout\n\n                let channelPts: Int32 = pts\n                updatedState.updateChannelState(peer.id, pts: channelPts)\n\n                return .single((updatedState, true, apiTimeout))\n",
+    "new": "                apiTimeout = timeout\n\n                updatedState.updateChannelState(peer.id, pts: pts)\n\n                return .single((updatedState, true, apiTimeout))\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "D4",
+  "title": "One ghost-tail confirm helper for the account reset and the chat-list hole fill",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift",
+    "old": "    return (ids, versions)\n}\n",
+    "new": "    return (ids, versions)\n}\n\n/// A fetched chat-list page's ghost tail, confirmed: the server's answer for the stored Cloud messages above\n/// each fetched dialog's top message (`storedCloudMessagesAboveTopMessages`), and the `stableVersion` each had\n/// when it was read. `applyStoredMessageConfirmation` applies the answer only to a candidate still at that\n/// version, so a newer write wins.\nstruct ConfirmedGhostTail {\n    let confirmation: StoredMessageConfirmation\n    let versions: [MessageId: UInt32]\n}\n\n/// The \"read candidates, confirm\" step the account reset and the chat-list hole fill share (spec section 3\n/// point 3 of the differenceTooLong design). Reads the ghost tail of `fetchedChats` in a transaction of its\n/// own and confirms it with `confirmStoredMessages` through `.network`. A channel is asked with the page's\n/// own access hash (`knownPeers`): the page's peers are stored only by the caller's transaction, which runs\n/// after this one. `confirmStoredMessages` retries until it gets an answer. With no candidates, the normal\n/// case, nothing is requested and the result is nil. `logPrefix` names the caller in the State log line that\n/// counts the candidates.\n///\n/// Both callers apply the result inside the transaction that stores the page, after storing its messages and\n/// before resetting the read states.\nfunc confirmStoredMessagesAboveTopMessages(postbox: Postbox, network: Network, accountPeerId: PeerId, fetchedChats: FetchedChatList, logPrefix: String) -> Signal<ConfirmedGhostTail?, NoError> {\n    return postbox.transaction { transaction -> (ids: [MessageId], versions: [MessageId: UInt32]) in\n        return storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats)\n    }\n    |> mapToSignal { candidates -> Signal<ConfirmedGhostTail?, NoError> in\n        if candidates.ids.isEmpty {\n            return .single(nil)\n        }\n        Logger.shared.log(\"State\", \"\\(logPrefix): confirming \\(candidates.ids.count) stored message(s) above the fetched top messages\")\n        return confirmStoredMessages(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), ids: candidates.ids, knownPeers: fetchedChats.peers)\n        |> map { confirmation -> ConfirmedGhostTail? in\n            return ConfirmedGhostTail(confirmation: confirmation, versions: candidates.versions)\n        }\n    }\n}\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ResetState.swift",
+    "old": "/// The ghost tail of a reset (spec section 3 point 3), confirmed before the reset's transaction: the server's\n/// answer for the candidates, and the `stableVersion` each had when it was read. The transaction applies the\n/// answer only to a candidate still at that version, so a newer write wins.\nprivate struct ResetGhostTail {\n    let confirmation: StoredMessageConfirmation\n    let versions: [MessageId: UInt32]\n}\n\n/// What the reset's transaction writes from the network.\nprivate struct FetchedAccountReset {\n    let chats: FetchedChatList\n    let ghostTail: ResetGhostTail?\n}\n\n/// Confirms the reset's ghost tail with the server before the reset's transaction. The candidates are the\n/// stored Cloud messages above each fetched dialog's top message, by the rule the chat-list hole fill shares\n/// (`storedCloudMessagesAboveTopMessages`). The reset stores the top messages with `.UpperHistoryBlock`, which\n/// removes the hole from them upward, so a candidate deleted during the gap would be shown at once and become\n/// the chat-list preview. Channels are asked with the page's access hashes (`knownPeers`), which the\n/// transaction stores only later. `confirmStoredMessages` retries until it gets an answer. With no candidates,\n/// the normal case, it sends nothing and returns nil.\nprivate func confirmResetGhostTail(postbox: Postbox, network: Network, accountPeerId: PeerId, fetchedChats: FetchedChatList) -> Signal<ResetGhostTail?, NoError> {\n    return postbox.transaction { transaction -> (ids: [MessageId], versions: [MessageId: UInt32]) in\n        return storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats)\n    }\n    |> mapToSignal { candidates -> Signal<ResetGhostTail?, NoError> in\n        if candidates.ids.isEmpty {\n            return .single(nil)\n        }\n        Logger.shared.log(\"State\", \"account reset: confirming \\(candidates.ids.count) stored message(s) above the fetched top messages\")\n        return confirmStoredMessages(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), ids: candidates.ids, knownPeers: fetchedChats.peers)\n        |> map { confirmation -> ResetGhostTail? in\n            return ResetGhostTail(confirmation: confirmation, versions: candidates.versions)\n        }\n    }\n}\n\n",
+    "new": "/// What the reset's transaction writes from the network.\nprivate struct FetchedAccountReset {\n    let chats: FetchedChatList\n    let ghostTail: ConfirmedGhostTail?\n}\n\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/ResetState.swift",
+    "old": "        return confirmResetGhostTail(postbox: postbox, network: network, accountPeerId: accountPeerId, fetchedChats: fetchedChats)\n",
+    "new": "        // The ghost tail is confirmed before the reset's transaction. The reset stores the top messages with\n        // `.UpperHistoryBlock`, which removes the hole from them upward, so a candidate deleted during the gap\n        // would otherwise be shown at once and become the chat-list preview.\n        return confirmStoredMessagesAboveTopMessages(postbox: postbox, network: network, accountPeerId: accountPeerId, fetchedChats: fetchedChats, logPrefix: \"account reset\")\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Holes.swift",
+    "old": "        return postbox.transaction { transaction -> (ids: [MessageId], versions: [MessageId: UInt32]) in\n            return storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats)\n        }\n        |> mapToSignal { candidates -> Signal<FetchedChatsWithGhostTail?, NoError> in\n            if candidates.ids.isEmpty {\n                let fetched: FetchedChatsWithGhostTail = (fetchedChats: fetchedChats, ghostTail: nil, ghostTailVersions: [:])\n                return .single(fetched)\n            }\n            return confirmStoredMessages(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), ids: candidates.ids, knownPeers: fetchedChats.peers)\n            |> map { confirmation -> FetchedChatsWithGhostTail? in\n                let fetched: FetchedChatsWithGhostTail = (fetchedChats: fetchedChats, ghostTail: confirmation, ghostTailVersions: candidates.versions)\n                return fetched\n            }\n        }\n",
+    "new": "        return confirmStoredMessagesAboveTopMessages(postbox: postbox, network: network, accountPeerId: accountPeerId, fetchedChats: fetchedChats, logPrefix: \"chat list hole fill\")\n        |> map { ghostTail -> FetchedChatsWithGhostTail? in\n            let fetched: FetchedChatsWithGhostTail = (fetchedChats: fetchedChats, ghostTail: ghostTail?.confirmation, ghostTailVersions: ghostTail?.versions ?? [:])\n            return fetched\n        }\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "D5",
+  "title": "Format the getDifference log durations only when logging is on",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "    func logEnd(endPts: Int32?) {\n        let totalTime = differenceLogSeconds(CFAbsoluteTimeGetCurrent() - self.startTime)\n        if let endPts = endPts {\n            let covered = Int64(endPts) - Int64(self.startPts)\n            Logger.shared.log(\"State\", \"getDifference chain: pts \\(self.startPts) -> \\(endPts) (\\(covered) pts), \\(self.requestCount) request(s), \\(self.tooLongCount) differenceTooLong (gaps \\(self.tooLongGapPts) pts), \\(totalTime)\")\n        } else {\n            Logger.shared.log(\"State\", \"getDifference chain from pts \\(self.startPts) ended without a difference: \\(self.requestCount) request(s), \\(self.tooLongCount) differenceTooLong (gaps \\(self.tooLongGapPts) pts), \\(totalTime)\")\n        }\n    }\n}\n\nprivate func differenceLogSeconds(_ seconds: Double) -> String {\n    return String(format: \"%.3f s\", seconds)\n}\n",
+    "new": "    func logEnd(endPts: Int32?) {\n        if let endPts = endPts {\n            let covered = Int64(endPts) - Int64(self.startPts)\n            Logger.shared.log(\"State\", \"getDifference chain: pts \\(self.startPts) -> \\(endPts) (\\(covered) pts), \\(self.requestCount) request(s), \\(self.tooLongCount) differenceTooLong (gaps \\(self.tooLongGapPts) pts), \\(differenceLogElapsed(since: self.startTime))\")\n        } else {\n            Logger.shared.log(\"State\", \"getDifference chain from pts \\(self.startPts) ended without a difference: \\(self.requestCount) request(s), \\(self.tooLongCount) differenceTooLong (gaps \\(self.tooLongGapPts) pts), \\(differenceLogElapsed(since: self.startTime))\")\n        }\n    }\n}\n\n/// The time since `startTime`, formatted for a State log line. Call it inside the logged string: `Logger.log`\n/// takes the string as an autoclosure and builds it only while logging is on.\nprivate func differenceLogElapsed(since startTime: Double) -> String {\n    return String(format: \"%.3f s\", CFAbsoluteTimeGetCurrent() - startTime)\n}\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "    let wallTime = differenceLogSeconds(CFAbsoluteTimeGetCurrent() - requestStartTime)\n    switch difference {\n",
+    "new": "    switch difference {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "final, \\(wallTime)\")\n    case let .differenceSlice",
+    "new": "final, \\(differenceLogElapsed(since: requestStartTime))\")\n    case let .differenceSlice"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "slice, \\(wallTime)\")\n",
+    "new": "slice, \\(differenceLogElapsed(since: requestStartTime))\")\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "final, \\(wallTime)\")\n    case let .differenceTooLong",
+    "new": "final, \\(differenceLogElapsed(since: requestStartTime))\")\n    case let .differenceTooLong"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/DifferenceChainLog.swift",
+    "old": "gap \\(gap), \\(wallTime)\")\n",
+    "new": "gap \\(gap), \\(differenceLogElapsed(since: requestStartTime))\")\n"
+   }
+  ],
+  "newProdFiles": []
+ }
+]

@@ -7,6 +7,10 @@
 #include "types.h"
 #include <algorithm>
 #include <cmath>
+#if LITEHTML_POISON_DESTROYED_ITEMS
+#include <cstddef>
+#include <sanitizer/asan_interface.h>
+#endif
 #include <functional>
 #include <set>
 #include <typeinfo>
@@ -17,6 +21,11 @@ thread_local litehtml::paint_visitor* litehtml::g_paint_visitor = nullptr;
 
 litehtml::render_item::render_item(std::shared_ptr<element> _src_el) :
     m_element(std::move(_src_el))
+{
+    read_outlines();
+}
+
+void litehtml::render_item::read_outlines()
 {
     document::ptr doc = src_el()->get_document();
     auto          fm  = css().get_font_metrics();
@@ -31,10 +40,19 @@ litehtml::render_item::render_item(std::shared_ptr<element> _src_el) :
     m_padding.top    = doc->to_pixels(src_el()->css().get_padding().top, fm, 0_px);
     m_padding.bottom = doc->to_pixels(src_el()->css().get_padding().bottom, fm, 0_px);
 
-    m_borders.left   = doc->to_pixels(src_el()->css().get_borders().left.width, fm, 0_px);
-    m_borders.right  = doc->to_pixels(src_el()->css().get_borders().right.width, fm, 0_px);
-    m_borders.top    = doc->to_pixels(src_el()->css().get_borders().top.width, fm, 0_px);
-    m_borders.bottom = doc->to_pixels(src_el()->css().get_borders().bottom.width, fm, 0_px);
+    m_borders = style_borders();
+}
+
+litehtml::margins litehtml::render_item::style_borders() const
+{
+    document::ptr doc = src_el()->get_document();
+    auto          fm  = css().get_font_metrics();
+    margins       borders;
+    borders.left   = doc->to_pixels(src_el()->css().get_borders().left.width, fm, 0_px);
+    borders.right  = doc->to_pixels(src_el()->css().get_borders().right.width, fm, 0_px);
+    borders.top    = doc->to_pixels(src_el()->css().get_borders().top.width, fm, 0_px);
+    borders.bottom = doc->to_pixels(src_el()->css().get_borders().bottom.width, fm, 0_px);
+    return borders;
 }
 
 bool litehtml::render_item::same_layout_input(const layout_entry& entry, const containing_block_context& cb, bool second_pass)
@@ -160,6 +178,13 @@ litehtml::rendered_width litehtml::render_item::render(pixel_t x, pixel_t y,
             doc->note_layout_check_mismatch();
         return fresh;
     }
+    // Telegram (VENDOR.md edit 202): past the layout budget a box is not laid out, and keeps no layout to reuse.
+    if(doc && !doc->charge_layout())
+    {
+        m_last_layout.valid = false;
+        m_layout_dirty      = true;
+        return {};
+    }
     if(cacheable && doc)
         doc->note_layout_miss();
 
@@ -187,6 +212,13 @@ litehtml::rendered_width litehtml::render_item::render(pixel_t x, pixel_t y,
         fmt_ctx->pop_position(x + content_left, y + content_top);
     }
     m_layout_dirty = false;
+    // Telegram (VENDOR.md edit 202): a box finished past the budget laid its children out with nothing: nothing is kept.
+    if(doc && doc->layout_over_budget())
+    {
+        m_layout_dirty      = true;
+        m_last_layout.valid = false;
+        return ret;
+    }
     if(cacheable && doc)
     {
         m_layout_epoch = doc->layout_epoch();
@@ -231,7 +263,7 @@ litehtml::rendered_width litehtml::render_item::measure(pixel_t x, pixel_t y,
     rendered_width ret = render(x, y, containing_block_size, fmt_ctx, second_pass);
     if(measured_height)
         *measured_height = height();
-    if(cacheable)
+    if(cacheable && !(doc && doc->layout_over_budget())) // Telegram (VENDOR.md edit 202): nothing past the budget is kept
     {
         m_measured[m_measured_next] = {containing_block_size, ret, second_pass, true, height()};
         m_measured_next ^= 1;
@@ -472,6 +504,10 @@ void litehtml::render_item::render_positioned(render_type rt)
 
         if(process)
         {
+            // Telegram (VENDOR.md edits 20, 102): the box before the writes below, for the render observer. A block's
+            // flow pass rendered the item first (its static position), which saved it; a flex container's lays out no
+            // positioned child, so its first write is here.
+            el->observe_geometry();
             containing_block_context containing_block_size;
             if(el_position == element_position_fixed || (is_root() && !src_el()->is_positioned()))
             {
@@ -2627,3 +2663,16 @@ bool litehtml::paint_clip(const render_item& item, pixel_t x, pixel_t y, positio
     radius = bdr_radius;
     return true;
 }
+
+#if LITEHTML_POISON_DESTROYED_ITEMS
+// Telegram (VENDOR.md edit 128): render_item's other members are destroyed by now; the vptr and the
+// enable_shared_from_this base sit before this member and stay readable for the rest of the teardown.
+litehtml::render_item::destroyed_poison::~destroyed_poison()
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+    const size_t offset = offsetof(render_item, m_destroyed_poison);
+#pragma clang diagnostic pop
+    ASAN_POISON_MEMORY_REGION(this, sizeof(render_item) - offset);
+}
+#endif

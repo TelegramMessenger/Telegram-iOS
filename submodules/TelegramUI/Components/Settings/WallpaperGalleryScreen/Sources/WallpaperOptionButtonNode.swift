@@ -36,6 +36,45 @@ private func generateColorsImage(diameter: CGFloat, colors: [UIColor]) -> UIImag
     })
 }
 
+/// The glass of the controls over a wallpaper preview, as QrStudioScreen's (`QrStudioGlass`): untinted glass, which
+/// before iOS 27 is the clear style with what shows through blurred.
+public enum WallpaperControlsGlass {
+    /// The dimming the dark glass carries before iOS 27, so that white content stays readable over a light wallpaper
+    /// (what the stock dark `.clear` glass uses). iOS 27's glass takes no tint.
+    public static var dimColor: UIColor {
+        if #available(iOS 27.0, *) {
+            return .clear
+        } else {
+            return UIColor(white: 0.0, alpha: 0.28)
+        }
+    }
+
+    public static func tint(isDark: Bool) -> GlassBackgroundView.TintColor {
+        let color: UIColor = isDark ? WallpaperControlsGlass.dimColor : .clear
+        if #available(iOS 27.0, *) {
+            return GlassBackgroundView.TintColor(kind: .custom(style: .default, color: color))
+        } else {
+            return GlassBackgroundView.TintColor(kind: .custom(style: .clear, color: color))
+        }
+    }
+
+    public static var isClear: Bool {
+        if #available(iOS 27.0, *) {
+            return false
+        } else {
+            return true
+        }
+    }
+
+    public static var blurRadius: CGFloat? {
+        return WallpaperControlsGlass.isClear ? 8.0 : nil
+    }
+
+    public static func foregroundColor(isDark: Bool) -> UIColor {
+        return isDark ? UIColor(white: 0.96, alpha: 1.0) : UIColor(white: 0.1, alpha: 1.0)
+    }
+}
+
 final class WallpaperLightButtonBackgroundNode: ASDisplayNode {
     private let backgroundNode: NavigationBackgroundNode
     private let overlayNode: ASDisplayNode
@@ -69,13 +108,13 @@ final class WallpaperLightButtonBackgroundNode: ASDisplayNode {
     }
 }
 
-final class WallpaperOptionBackgroundNode: ASDisplayNode {
-    var enableSaturation: Bool {
+public final class WallpaperOptionBackgroundNode: ASDisplayNode {
+    public var enableSaturation: Bool {
         didSet {
         }
     }
     
-    var isDark: Bool {
+    public var isDark: Bool {
         didSet {
             if self.isDark != oldValue, let validSize = self.validSize {
                 self.updateLayout(size: validSize)
@@ -85,7 +124,7 @@ final class WallpaperOptionBackgroundNode: ASDisplayNode {
 
     private var validSize: CGSize?
 
-    init(enableSaturation: Bool = false, isDark: Bool = true) {
+    public init(enableSaturation: Bool = false, isDark: Bool = true) {
         self.enableSaturation = enableSaturation
         self.isDark = isDark
 
@@ -100,54 +139,59 @@ final class WallpaperOptionBackgroundNode: ASDisplayNode {
         return self.view as! GlassBackgroundView
     }
     
-    var contentView: UIView {
+    public var contentView: UIView {
         return self.glassView.contentView
     }
 
-    func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition = .immediate) {
+    public func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition = .immediate) {
         self.validSize = size
-        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: self.isDark, tintColor: .init(kind: .panel), isInteractive: true, transition: ComponentTransition(transition))
+        self.glassView.nativeBlurRadius = WallpaperControlsGlass.blurRadius
+        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: self.isDark, tintColor: WallpaperControlsGlass.tint(isDark: self.isDark), isInteractive: true, transition: ComponentTransition(transition))
     }
 }
 
-final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
-    enum Content {
+public final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
+    public enum Content {
         case icon(image: UIImage?, size: CGSize)
         case text(String)
         case dayNight(isNight: Bool)
     }
     
-    var enableSaturation: Bool = false {
+    public var enableSaturation: Bool = false {
         didSet {
             self.backgroundNode.enableSaturation = self.enableSaturation
         }
     }
     
     private let content: Content
-    var dark: Bool {
+    public var dark: Bool {
         didSet {
             if self.dark != oldValue {
-                self.backgroundNode.removeFromSupernode()
-                if self.dark {
-                    self.backgroundNode = WallpaperOptionBackgroundNode(enableSaturation: self.enableSaturation, isDark: true)
-                } else {
-                    self.backgroundNode = WallpaperOptionBackgroundNode(enableSaturation: self.enableSaturation, isDark: false)
+                // The content lives in the glass's content view, so the glass is kept and only its appearance changes.
+                self.backgroundNode.isDark = self.dark
+                let color = WallpaperControlsGlass.foregroundColor(isDark: self.dark)
+                if let icon = self.icon {
+                    self.iconNode.image = generateTintedImage(image: icon, color: color)
                 }
-                self.insertSubnode(self.backgroundNode, at: 0)
+                if let string = self.textNode.attributedText?.string, !string.isEmpty {
+                    self.textNode.attributedText = NSAttributedString(string: string, font: Font.semibold(15.0), textColor: color)
+                }
             }
         }
     }
     
-    private var backgroundNode: WallpaperOptionBackgroundNode
+    private let backgroundNode: WallpaperOptionBackgroundNode
     private let iconNode: ASImageNode
+    private var icon: UIImage?
     private let textNode: ImmediateTextNode
     private var animationNode: AnimationNode?
     
-    func setIcon(_ image: UIImage?) {
-        self.iconNode.image = generateTintedImage(image: image, color: self.dark ? .white : .black)
+    public func setIcon(_ image: UIImage?) {
+        self.icon = image
+        self.iconNode.image = generateTintedImage(image: image, color: WallpaperControlsGlass.foregroundColor(isDark: self.dark))
     }
     
-    init(content: Content, dark: Bool) {
+    public init(content: Content, dark: Bool) {
         self.content = content
         self.dark = dark
         
@@ -157,7 +201,7 @@ final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
         self.iconNode.displaysAsynchronously = false
         self.iconNode.contentMode = .center
         
-        let iconColor: UIColor = dark ? .white : .black
+        let iconColor: UIColor = WallpaperControlsGlass.foregroundColor(isDark: dark)
         
         var title: String
         switch content {
@@ -165,7 +209,8 @@ final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
             title = text
         case let .icon(icon, _):
             title = ""
-            self.iconNode.image = generateTintedImage(image: icon, color: .black)
+            self.icon = icon
+            self.iconNode.image = generateTintedImage(image: icon, color: iconColor)
         case let .dayNight(isNight):
             title = ""
             let animationNode = AnimationNode(animation: isNight ? "anim_sun_reverse" : "anim_sun", colors: ["__allcolors__": iconColor], scale: 1.0)
@@ -190,8 +235,8 @@ final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
         }
     }
     
-    func setIsNight(_ isNight: Bool) {
-        let iconColor: UIColor = self.dark ? .white : .black
+    public func setIsNight(_ isNight: Bool) {
+        let iconColor: UIColor = WallpaperControlsGlass.foregroundColor(isDark: self.dark)
         self.animationNode?.setAnimation(name: !isNight ? "anim_sun_reverse" : "anim_sun", colors: ["__allcolors__": iconColor])
         self.animationNode?.speed = 1.66
         self.animationNode?.playOnce()
@@ -203,7 +248,7 @@ final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
     }
     
     private var textSize: CGSize?
-    override func measure(_ constrainedSize: CGSize) -> CGSize {
+    public override func measure(_ constrainedSize: CGSize) -> CGSize {
         switch self.content {
         case .text:
             let size = self.textNode.updateLayout(constrainedSize)
@@ -216,7 +261,7 @@ final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
         }
     }
     
-    override func layout() {
+    public override func layout() {
         super.layout()
 
         let size = self.bounds.size
@@ -266,20 +311,37 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
                 self._value = .colors(newValue, colors)
             }
             self.checkNode.setSelected(newValue, animated: false)
+            self.updateAccessibility()
         }
     }
     
     public var title: String {
         didSet {
-            self.textNode.attributedText = NSAttributedString(string: title, font: Font.medium(13), textColor: self.dark ? .white : .black)
+            self.textNode.attributedText = NSAttributedString(string: title, font: Font.medium(13), textColor: WallpaperControlsGlass.foregroundColor(isDark: self.dark))
+            self.updateAccessibility()
         }
+    }
+    
+    private var isOptionEnabled = true
+    
+    /// VoiceOver: the option reads its title, selected while checked (or, for a colours option, while its panel is open).
+    private func updateAccessibility() {
+        self.accessibilityLabel = self.title
+        var traits: UIAccessibilityTraits = .button
+        if self.isSelected {
+            traits.insert(.selected)
+        }
+        if !self.isOptionEnabled {
+            traits.insert(.notEnabled)
+        }
+        self.accessibilityTraits = traits
     }
     
     public var dark: Bool = false {
         didSet {
-            let color: UIColor = self.dark ? .white : .black
+            let color: UIColor = WallpaperControlsGlass.foregroundColor(isDark: self.dark)
             self.checkNode.theme = CheckNodeTheme(backgroundColor: color, strokeColor: .clear, borderColor: color, overlayBorder: false, hasInset: false, hasShadow: false, borderWidth: 1.5)
-            self.textNode.attributedText = NSAttributedString(string: self.title, font: Font.medium(13), textColor: self.dark ? .white : .black)
+            self.textNode.attributedText = NSAttributedString(string: self.title, font: Font.medium(13), textColor: WallpaperControlsGlass.foregroundColor(isDark: self.dark))
             let _ = self.textNode.updateLayout(CGSize(width: 160.0, height: 40.0))
         }
     }
@@ -323,6 +385,9 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
         self.backgroundNode.contentView.addSubnode(self.checkNode)
         self.backgroundNode.contentView.addSubnode(self.textNode)
         self.backgroundNode.contentView.addSubnode(self.colorNode)
+        
+        self.isAccessibilityElement = true
+        self.updateAccessibility()
     }
     
     public var color: UIColor? {
@@ -391,6 +456,7 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
             self._value = .colors(selected, colors)
         }
         self.checkNode.setSelected(selected, animated: animated)
+        self.updateAccessibility()
     }
     
     public func setEnabled(_ enabled: Bool) {
@@ -399,6 +465,8 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
         self.colorNode.alpha = alpha
         self.textNode.alpha = alpha
         self.isUserInteractionEnabled = enabled
+        self.isOptionEnabled = enabled
+        self.updateAccessibility()
     }
     
     public override func measure(_ constrainedSize: CGSize) -> CGSize {

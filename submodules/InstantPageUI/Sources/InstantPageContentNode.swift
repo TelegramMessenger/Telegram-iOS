@@ -362,8 +362,8 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
         }
     }
     
-    func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
-        var contentOffset = CGPoint()
+    public func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
+        var contentOffset = instantPageScrollableInitialContentOffset(item)
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let itemNode = itemNode as? InstantPageScrollableNode, itemNode.item === item {
                 contentOffset = itemNode.contentOffset
@@ -448,8 +448,12 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
         }
         return nil
     }
-    
-    
+
+    func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
+        return instantPageSelectableTextEntries(items: self.currentLayout.items, effectiveFrame: { self.effectiveFrameForItem($0) }, scrollableContentOffset: { self.scrollableContentOffset(item: $0) }, detailsNode: { self.nodeForDetailsItem($0) }, isDetailsExpanded: { self.currentExpandedDetails?[$0.index] ?? $0.initiallyExpanded })
+    }
+
+
     func tapActionAtPoint(_ point: CGPoint) -> TapLongTapOrDoubleTapGestureRecognizerAction {
         for item in self.currentLayout.items {
             let frame = self.effectiveFrameForItem(item)

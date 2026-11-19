@@ -3,6 +3,21 @@
 The Rust MTProto engine (engine selection, `RustEngineActions`, and the gates a logout must pass) is
 `submodules/MTProtoRustEngine/CLAUDE.md`: read it before touching the engine, permanent-key or logout paths here.
 
+## A removed account's network (`NetworkRequestGate`)
+
+- **Every request goes through the network's gate** (`Network.request`, `requestWithAdditionalInfo`, and `Download`'s
+  for every worker). Once the account's record is removed (`Network.closeWhenAccountRecordIsRemoved`, started by
+  `Account.init`; logged out here or remotely), `closeForRemovedAccount` fails each pending request once with
+  `400 ACCOUNT_REMOVED` (cancelled in its engine first) and refuses every later one, which never completes and keeps
+  nothing: work that retries on every error (`retryRequest`, 106 uses) lets go instead of looping. Without it a request
+  that could no longer be answered (the account's connection paused, a worker waiting for an authorization export) kept
+  detached work alive, and with it the network it captures and the account's Postbox, until the process ended (a history
+  fill's follow-up, `historyFillStore`). It only follows a removal the account manager made: it never decides a
+  logout, and must not be wired to anything that does (`submodules/MTProtoRustEngine/CLAUDE.md`). A refused request
+  never reaches the engine, so telemetry does not record it. Tests: `NetworkRequestGateTests`.
+- **New request paths go through the gate too** (`requestGate.add(request, to: service)`), never straight to a
+  `NetworkEngineRequestService`.
+
 ## Network telemetry (`NetworkTelemetry`)
 
 TelegramCore records every request of an account's network above the engine (`RecordingNetworkEngine.swift`), so

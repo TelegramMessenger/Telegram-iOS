@@ -28,6 +28,16 @@ struct ScrollAxis {
     /// against moved edges without knowing the recognizer's cumulative translation.
     private var lastProposedOffset: CGFloat = 0
     private(set) var phase: Phase = .idle
+    /// What a deceleration does at each edge (`ScrollEdgeBehavior`); kept across `setBounds`.
+    private(set) var minBehavior: ScrollEdgeBehavior = .bounce
+    private(set) var maxBehavior: ScrollEdgeBehavior = .bounce
+    /// The last `step` ended the deceleration on a stopping edge: ms into that step, on-screen velocity (pts/ms).
+    private(set) var lastStopArrival: (timeMs: CGFloat, velocity: CGFloat)?
+    /// A host-owned drag (`ScrollDragMapping`) in place of the rubber band; nil: UIKit's rubber band.
+    var dragMapping: ScrollDragMapping?
+    /// A scroll chain's leader (`ScrollFlightLink`): the drag shows nothing above this offset (the boundary; the excess
+    /// moves the trailer). Checked before the mapping.
+    var dragCeiling: CGFloat?
 
     init(offset: CGFloat, min: CGFloat, max: CGFloat, range: CGFloat,
          rate: CGFloat, scale: CGFloat, vScale: CGFloat = 1, c: CGFloat = RubberBand.touchCoefficient) {
@@ -38,8 +48,17 @@ struct ScrollAxis {
     }
 
     mutating func beginDrag() {
-        dragStartOffset = offset
+        dragStartOffset = dragMapping?.inverse(offset) ?? offset
         lastProposedOffset = offset
+        velocity = 0
+        phase = .dragging
+    }
+
+    /// A drag whose proposed offset starts at `rawStart` while the content stays where it is (a scroll chain's combined
+    /// offset, when the leader holds at its ceiling and the trailer is scrolled).
+    mutating func beginDrag(from rawStart: CGFloat) {
+        dragStartOffset = rawStart
+        lastProposedOffset = rawStart
         velocity = 0
         phase = .dragging
     }
@@ -51,7 +70,13 @@ struct ScrollAxis {
     mutating func drag(translation: CGFloat) {
         let proposed = dragStartOffset - translation                       // §3
         lastProposedOffset = proposed
-        offset = RubberBand.offset(proposed, min: min, max: max, range: range, c: c) // §1
+        if let dragCeiling, proposed > dragCeiling {
+            offset = dragCeiling
+        } else if let dragMapping {
+            offset = dragMapping.map(proposed)
+        } else {
+            offset = RubberBand.offset(proposed, min: min, max: max, range: range, c: c) // §1
+        }
     }
 
     /// Re-anchor an in-progress drag so the CURRENT offset survives an edge change: the anchor moves
@@ -65,7 +90,9 @@ struct ScrollAxis {
     /// The chat moves the newest edge mid-drag to hold its overscroll action open, and needs this.
     mutating func reanchorDragToCurrentOffset() {
         guard phase == .dragging else { return }
-        let preImage = RubberBand.inverse(offset, min: min, max: max, range: range, c: c)
+        // Held at the ceiling, the proposal's excess beyond it is the trailer's (a chain): kept.
+        if let dragCeiling, lastProposedOffset > dragCeiling, offset == dragCeiling { return }
+        let preImage = dragMapping?.inverse(offset) ?? RubberBand.inverse(offset, min: min, max: max, range: range, c: c)
         dragStartOffset += preImage - lastProposedOffset
         lastProposedOffset = preImage
     }
@@ -97,8 +124,9 @@ struct ScrollAxis {
         // full-precision offset/velocity. Do NOT hoist it into stored state — that would discard
         // the inter-frame precision the integrator depends on.
         var d = Deceleration(offset: offset, velocity: velocity, min: min, max: max,
-                             rate: rate, vScale: vScale)
+                             rate: rate, vScale: vScale, minBehavior: minBehavior, maxBehavior: maxBehavior)
         let (settled, endedDeceleration) = d.step(dtMs: dtMs)
+        lastStopArrival = d.stopArrival
         offset = d.offset                                                   // keep full precision
         velocity = d.velocity
         if settled { phase = .idle }
@@ -111,9 +139,31 @@ struct ScrollAxis {
     /// dragStartOffset). The analogue of a UIScrollView `contentSize` change — lets a
     /// scroll engine declare a freshly-loaded edge mid-interaction. Changes no physics formula.
     /// `range` (the viewport dimension, not the content span) is intentionally left unchanged.
+    /// How fast the shown offset moves per point of finger travel where the drag last was: the host mapping's slope
+    /// there (1 without a mapping). A release's content velocity is the finger's times this.
+    /// The unbanded proposed offset (`dragStart − translation`, what a drag mapping receives) while dragging.
+    var proposedDragOffset: CGFloat? { phase == .dragging ? lastProposedOffset : nil }
+
+    var dragMappingSlope: CGFloat {
+        guard let dragMapping else { return 1 }
+        return dragMapping.map(lastProposedOffset + 0.5) - dragMapping.map(lastProposedOffset - 0.5)
+    }
+
+    mutating func setEdgeBehavior(min: ScrollEdgeBehavior, max: ScrollEdgeBehavior) {
+        self.minBehavior = min
+        self.maxBehavior = max
+    }
+
     mutating func setBounds(min: CGFloat, max: CGFloat) {
         self.min = min
         self.max = max
+    }
+
+    /// The drag's proposal moved by `dy`, the offset not (a chain's leader held at its ceiling). No-op outside a drag.
+    mutating func shiftProposal(by dy: CGFloat) {
+        guard phase == .dragging else { return }
+        dragStartOffset += dy
+        lastProposedOffset += dy
     }
 
     /// Rigidly re-base the axis: the offset AND the in-progress drag anchor move together, so a

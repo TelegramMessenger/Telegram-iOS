@@ -91,9 +91,9 @@ private final class CoreListChatScrollMotion {
     }
 }
 
-// PoC alternative ChatHistoryListViewBackend backed by CoreVirtualListView (from the vendored
-// CoreList module). Selected via the `coreListChatBackend` experimental flag; the default
-// ListViewImpl path is unaffected.
+// The ChatHistoryListViewBackend of every rotated chat history, backed by CoreVirtualListView (from
+// the vendored CoreList module). Other lists keep ListViewImpl unless the `coreListChatBackend`
+// experimental flag forces this one (`ChatHistoryListNodeImpl.makeListView`).
 //
 // This is a proof of concept: it targets display / scroll / load-more only. Members outside that
 // scope are safe stubs (no-ops / plain storage) and must never crash. Architecture, invariants, and
@@ -101,7 +101,7 @@ private final class CoreListChatScrollMotion {
 //
 // Made through `makeCoreListChatHistoryBackend(rotated:scrollTrace:)`, the one public entry point: the chat's
 // history and the widget harness both host it.
-final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend {
+final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend, ListViewItemNodeAccessibilityFocusHost {
     // Matches ListViewImpl's rotation math: the wrapper (ChatHistoryListNodeImpl) applies the chat's
     // π rotation to itself, and each chat item node (ChatMessageItemView.init(rotated:)) applies its
     // own π rotation. Those two compose to upright content in a bottom-anchored inverted list (the
@@ -181,6 +181,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // changes which recognizers can see it — which is the entire point.
     var scrollGestureHostView: UIView { return self.coreList.scrollGestureHostView }
 
+    var scrollEngine: PhysicsScrollEngine? { return self.coreList.physicsScrollEngine }
+
     func holdOverscrollAction(distance: CGFloat, movesContent: Bool) {
         guard distance != self.overscrollHoldDistance else {
             return
@@ -228,8 +230,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.updateVisibleContentOffset(transition: .immediate, geometry: .settled)
     }
 
+    /// A top-down history (a profile tab's embedded chat) takes it as its engine's wish, which the profile's lock and the
+    /// scroll chain read; written on a change only, since every write of `false` halts the engine. The rotated chat
+    /// keeps it as plain storage, as before.
+    var scrollEnabled: Bool = true {
+        didSet {
+            guard !self.rotated, let engine = self.scrollEngine, engine.isScrollEnabled != self.scrollEnabled else {
+                return
+            }
+            engine.isScrollEnabled = self.scrollEnabled
+        }
+    }
+
     // MARK: - Config flags (plain storage; no behavior for the PoC)
-    var scrollEnabled: Bool = true
     var preloadPages: Bool = true
     var experimentalSnapScrollToItem: Bool = false
     var stackFromBottom: Bool = false
@@ -315,6 +328,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.coreList.releaseScrollHold()
     }
 
+    func releaseBottomEdgePin() {
+        CoreListScrollTrace.log("RELEASE-BOTTOM-EDGE-PIN \(self.traceLocation())")
+        self.coreList.releaseBottomEdgePin()
+    }
+
     // MARK: - Tracking
     //
     // Parity with `ListViewImpl.isTracking`: a finger is on the list right now. Unlike the two flags
@@ -338,13 +356,16 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // visible, because in that pre-threshold window the content is not yet scrolling — so the inset
     // compensation is the only thing moving it, in the same direction and by the same amount the finger
     // would have. The handover is continuous rather than a step.
-    private var isTracking = false
+    private(set) var isTracking = false
 
     // Backing state for the header flashing driver in CoreListChatHistoryHeaders.swift.
     // `SwiftSignalKit.Timer` explicitly: `Timer` alone is ambiguous here, since Foundation's is in
     // scope too.
     var headerFlashTimer: SwiftSignalKit.Timer?
     var isFlashingHeaders = false
+    // The same for stacked headers (a forum's topic pills), which stay longer (`listViewHeaderFlashDelay`).
+    var stackedHeaderFlashTimer: SwiftSignalKit.Timer?
+    var isFlashingStackedHeaders = false
 
     // MARK: - Callbacks the controller installs
     var displayedItemRangeChanged: (ListViewDisplayedItemRange, Any?) -> Void = { _, _ in }
@@ -353,6 +374,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     var endedInteractiveDragging: (CGPoint) -> Void = { _ in }
     var didEndScrolling: ((Bool) -> Void)? = nil
     var didEndScrollingWithOverscroll: (() -> Void)? = nil
+    var edgeBumped: ((CGFloat) -> Void)?
+    var scrollSway: ((CFTimeInterval) -> Float)? {
+        return self.scrollTiltProvider
+    }
+    private var edgeBumpTimer: Foundation.Timer?
     // Straight through to the scroll engine's own release hook — no state of ours in between, so the
     // predicate is evaluated at the release rather than at some earlier moment we cached.
     var shouldStopScrolling: ((CGFloat) -> Bool)? {
@@ -774,6 +800,29 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    /// Whether `pan`'s move so far is mostly sideways (`dx >= dy`, the widget recognizer's own test, so a diagonal goes
+    /// one way only) and a view under the point where its touch went down takes that drag for itself
+    /// (`takesHorizontalDragTest`, asked from the hit view up to the pan's view).
+    static func touchTakesHorizontalDrag(of pan: UIPanGestureRecognizer) -> Bool {
+        guard let view = pan.view else {
+            return false
+        }
+        let translation = pan.translation(in: view)
+        guard translation != .zero, abs(translation.x) >= abs(translation.y) else {
+            return false
+        }
+        let location = pan.location(in: view)
+        let down = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        var current = view.hitTest(down, with: nil)
+        while let candidate = current, candidate !== view {
+            if let test = candidate.takesHorizontalDragTest, test(candidate.convert(down, from: view)) {
+                return true
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+
     override init() {
         self.coreList = CoreVirtualListView(forEmbedding: .zero)
         super.init()
@@ -781,6 +830,32 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // gates its history dequeue on isNodeLoaded, mirroring ListViewImpl's eager view load.
         let _ = self.view
         self.view.addSubview(self.coreList)
+
+        // A message widget takes a drag its press claims sideways 4 pt in, ahead of this pan's 10 pt, but a move delivered
+        // past both at once (a fast swipe, or a stalled main thread coalescing the moves) begins this pan first, in that
+        // event, and the widget lets go of a press the chat drags. So the pan asks before beginning, as the back swipe and
+        // swipe-to-reply ask at their start: a move mostly sideways over a view that takes the touch's horizontal drag
+        // leaves the list off the touch. A vertical move never asks: the chat always scrolls.
+        self.coreList.scrollPanShouldBegin = { pan in
+            return !CoreListChatHistoryBackend.touchTakesHorizontalDrag(of: pan)
+        }
+
+        // A flight that bounces off an edge bumps when the content gets there. Each re-bake replaces the
+        // schedule; a flight caught before the edge, or re-baked away from it, bumps nothing.
+        self.coreList.onScrollFlightChanged = { [weak self] flight in
+            guard let self else { return }
+            self.edgeBumpTimer?.invalidate()
+            self.edgeBumpTimer = nil
+            guard let flight, self.edgeBumped != nil, let arrival = flight.edgeArrival else { return }
+            let delay = flight.beginTime + arrival.time - CACurrentMediaTime()
+            guard delay > -0.02 else { return }
+            let velocity = self.rotated ? arrival.velocity : -arrival.velocity
+            self.edgeBumpTimer = Foundation.Timer.scheduledTimer(withTimeInterval: max(0.0, delay), repeats: false, block: { [weak self] _ in
+                guard let self else { return }
+                self.edgeBumpTimer = nil
+                self.edgeBumped?(velocity)
+            })
+        }
 
         self.coreList.onUserScrollDelta = { [weak self] delta, timestamp in
             guard let self, !self.globalIgnoreScrollingEvents else { return }
@@ -881,6 +956,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self else { return }
             self.isTracking = false
             self.scrollMotion.holding = false
+            // The headers stayed while the finger was down; their delay starts from its lift.
+            self.noteHeaderFlashingActivity()
 
             let isDecelerating = self.coreList.isScrollFlightActive
             // `contentOffset.y < -48.0` (ListView.swift:913) against the near edge. Its only consumer is
@@ -912,6 +989,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // The timer holds `self` weakly, so this is not a cycle — but a fired timer on a dead
         // backend is still wasted work on the main run loop.
         self.headerFlashTimer?.invalidate()
+        self.stackedHeaderFlashTimer?.invalidate()
     }
 
     override func layout() {
@@ -1322,6 +1400,17 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             self.coreList.animateInsertedBlock(identities: arrivingStableIds,
                                                origin: .beforeBlock,
                                                transition: transition)
+            // What `animateInsertion` does besides the slide is the message's own, and some of it is no
+            // animation of the row at all: a received dice rolls to its value from there, and shows its
+            // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
+            // calls it on: those that animate their insertions (ListView.swift:2126). Not on every animated
+            // pass: going down to the newest messages from further up arrives here too, on an animated
+            // scroll, and the messages it brings in were already in the chat. Their nodes are built by now,
+            // inside `applyChanges`; a pass CoreList deferred for re-entrancy has not built them, and its
+            // rows are not told.
+            if options.contains(.AnimateInsertion) {
+                self.notifyArrivals(Set(arrivingStableIds))
+            }
         }
 
         // Transaction end is where programmatic movement is reported: setOffset / applyShift /
@@ -1344,12 +1433,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // chat made it appear (mid-inset-animation the emission read ~98pt against a settled 0, past the
         // 40pt `minOffsetForNavigation` threshold in ChatControllerLoadDisplayNode.swift:5393).
         //
-        // Settled is also what ListViewImpl reports at its equivalent points, and it is self-correcting
-        // in the one case where the two disagree for a reason — a transaction landing mid-fling — because
-        // the next scroll frame re-reports presented.
+        // Settled is also what ListViewImpl reports at its equivalent points.
+        //
+        // EXCEPT while the engine still moves the content after the pass (a fling, a programmatic motion,
+        // a profile's chained flight): then the settled geometry is that motion's destination, and the
+        // scroll path reports presented every frame anyway, so this reports presented too. Settled here
+        // was meant to be corrected by the next scroll frame, which holds for one transaction; a host
+        // that lays the chat out every frame of a flight (a profile's chat tab, laid out on each step
+        // of the page's scroll) made the two alternate, and the go-down button flickered before the pin
+        // (the flight's chat half waits at the top until then, the destination is past 40pt).
         let offsetTransition: ContainedViewLayoutTransition = ComponentTransition(transition).containedViewLayoutTransition
         self.updateVisibleItemRange(force: false)
-        self.updateVisibleContentOffset(transition: offsetTransition, geometry: .settled)
+        let isMovingOnItsOwn = self.scrollEngine?.isMoving ?? false
+        self.updateVisibleContentOffset(transition: offsetTransition, geometry: isMovingOnItsOwn ? .presented : .settled)
         // On the pass transition, so the item's re-centring travels with the content-height or inset
         // change that moved it. `ListViewImpl` derives snapToBounds' transition from the same two
         // producers (`updateSizeAndInsets`/`scrollToItem`); this value additionally covers the
@@ -1360,8 +1456,18 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         completion(self.displayedItemRange)
     }
 
+    /// Tells the loaded rows of these entries that they arrived (`ChatMessageItemView.animateArrival`).
+    private func notifyArrivals(_ stableIds: Set<AnyHashable>) {
+        for entry in self.coreList.loadedItemEntries {
+            guard let hostView = entry.view as? CoreListNodeHostView, stableIds.contains(AnyHashable(hostView.stableId)) else {
+                continue
+            }
+            (hostView.itemNode as? ChatMessageItemView)?.animateArrival()
+        }
+    }
+
     /// The stable ids of a transaction that is a plain arrival at the newest edge, or nil when it is
-    /// anything else. Feeds the entering-block slide above.
+    /// anything else. Feeds the entering-block slide and the arrival notification above.
     ///
     /// Positional rather than by message direction: a bot's reply, a message from another peer and one
     /// you sent from a second device all land the same way, and the backend deals in stableIds and
@@ -1681,6 +1787,77 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    // ListViewImpl.ensureItemNodeVisibleForAccessibilityFocus with this file's substitutions (index and list-space frame
+    // of a loaded row, currentSize/currentInsets): VoiceOver focused a row, so it comes into view with the next row in the
+    // direction of travel showing at the edge, which VoiceOver's next swipe can then reach.
+    private var lastAccessibilityFocusedIndex: Int?
+    private weak var lastAccessibilityFocusedNode: ListViewItemNode?
+
+    func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode, focusedFrame: CGRect?) {
+        guard let index = self.loadedIndex(of: node), let frame = self.loadedFrame(of: node) else {
+            return
+        }
+        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        self.lastAccessibilityFocusedIndex = index
+        self.lastAccessibilityFocusedNode = node
+        guard let position = listViewAccessibilityFocusScrollPosition(
+            itemFrame: frame,
+            focusedFrame: focusedFrame.flatMap { self.coreList.convert($0, from: nil) },
+            visibleMinY: self.currentInsets.top,
+            visibleMaxY: self.currentSize.height - self.currentInsets.bottom,
+            forward: forward,
+            peekBefore: index > 0 ? listViewAccessibilityFocusPeek : 0.0,
+            peekAfter: index < self.entries.count - 1 ? listViewAccessibilityFocusPeek : 0.0
+        ) else {
+            return
+        }
+        self.chatHistoryTransaction(
+            deleteIndices: [],
+            insertIndicesAndItems: [],
+            updateIndicesAndItems: [],
+            options: ListViewDeleteAndInsertOptions(),
+            scrollToItem: ListViewScrollToItem(index: index, position: position, animated: false, curve: .Default(duration: nil), directionHint: forward ? .Down : .Up),
+            additionalScrollDistance: 0.0,
+            updateSizeAndInsets: nil,
+            stationaryItemRange: nil,
+            customAnimationTransition: nil,
+            updateOpaqueState: nil,
+            completion: { _ in }
+        )
+    }
+
+    // VoiceOver's three-finger swipe: a page, as ListViewImpl.accessibilityScroll; focus moves to the row now where the
+    // focused one was.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let distance = floor(self.currentSize.height - self.currentInsets.top - self.currentInsets.bottom)
+        let scrollDirection: ListViewScrollDirection
+        switch direction {
+        case .down:
+            scrollDirection = self.rotated ? .up : .down
+        default:
+            scrollDirection = self.rotated ? .down : .up
+        }
+        let focusedFrame = self.lastAccessibilityFocusedNode.flatMap { self.loadedFrame(of: $0) }
+        guard self.scrollWithDirection(scrollDirection, distance: distance) else {
+            return false
+        }
+        var target: ListViewItemNode?
+        if let focusedFrame {
+            for hostView in self.itemNodeHostViews {
+                if let itemNode = hostView.itemNode, self.listFrame(of: hostView).intersects(focusedFrame) {
+                    target = itemNode
+                    break
+                }
+            }
+        }
+        if let target {
+            UIAccessibility.post(notification: .layoutChanged, argument: target.view)
+        } else {
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        }
+        return true
+    }
+
     // Parity with ListViewImpl.updateVisibleItemRange (ListView.swift:4673): recompute, and fire
     // displayedItemRangeChanged only when the range actually changed (or when forced). This is the one
     // place displayedItemRange is written. The mirror is committed before the callback fires, so a
@@ -1937,7 +2114,8 @@ private final class CoreListEntryItem: CoreListItem {
     }
 
     func view() -> UIView & CoreListItemView {
-        return CoreListNodeHostView(listItem: self.listItem,
+        return CoreListNodeHostView(stableId: self.stableId,
+                                    listItem: self.listItem,
                                     neighbors: self.neighbors,
                                     leftInset: self.leftInset,
                                     rightInset: self.rightInset,
@@ -1970,6 +2148,7 @@ private final class CoreListEntryItem: CoreListItem {
 
     func apply(to view: UIView & CoreListItemView, transition: CoreListTransition) {
         (view as? CoreListNodeHostView)?.setListItem(self.listItem,
+                                                     stableId: self.stableId,
                                                      neighbors: self.neighbors,
                                                      leftInset: self.leftInset,
                                                      rightInset: self.rightInset,
@@ -1979,6 +2158,8 @@ private final class CoreListEntryItem: CoreListItem {
 
 // Hosts a ListViewItemNode's view inside CoreVirtualListView
 private final class CoreListNodeHostView: UIView, CoreListItemView {
+    /// The entry this view shows, by the backend's key: what tells the backend which views are a pass's arrivals.
+    fileprivate private(set) var stableId: UInt64
     private var listItem: ListViewItem
     private var neighbors: ListViewItemNeighbors
     fileprivate private(set) var itemNode: ListViewItemNode?
@@ -2004,7 +2185,8 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     private var leftInset: CGFloat
     private var rightInset: CGFloat
 
-    init(listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+    init(stableId: UInt64, listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+        self.stableId = stableId
         self.listItem = listItem
         self.neighbors = neighbors
         self.leftInset = leftInset
@@ -2027,6 +2209,15 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     // reservation is the node's TOP inset even though it renders at the visual bottom.
     private let rotated: Bool
 
+    // The chat's top edge is its newest edge (the list is rotated): a message still streaming grows past it, below the
+    // screen, instead of pushing up what the reader is reading.
+    var growsTowardTopEdge: Bool {
+        guard self.rotated, let itemNode = self.itemNode as? ChatMessageItemView else {
+            return false
+        }
+        return itemNode.isStreamingContent
+    }
+
     var attachmentBandTrim: CGFloat {
         guard let itemNode = self.itemNode else {
             return 0.0
@@ -2037,10 +2228,12 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setListItem(_ item: ListViewItem,
+                     stableId: UInt64,
                      neighbors: ListViewItemNeighbors,
                      leftInset: CGFloat,
                      rightInset: CGFloat,
                      transition: CoreListTransition) {
+        self.stableId = stableId
         self.listItem = item
         self.neighbors = neighbors
         self.leftInset = leftInset

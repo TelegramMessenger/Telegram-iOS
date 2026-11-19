@@ -46,15 +46,64 @@ public struct ValueBoxEncryptionParameters {
         }
     }
     
+    public struct Previous {
+        public let key: Key
+        public let salt: Salt
+
+        public init(key: Key, salt: Salt) {
+            self.key = key
+            self.salt = salt
+        }
+    }
+
     public let forceEncryptionIfNoSet: Bool
     public let key: Key
     public let salt: Salt
-    
-    public init(forceEncryptionIfNoSet: Bool, key: Key, salt: Salt) {
+    public let previous: Previous?
+
+    public init(forceEncryptionIfNoSet: Bool, key: Key, salt: Salt, previous: Previous? = nil) {
         self.forceEncryptionIfNoSet = forceEncryptionIfNoSet
         self.key = key
         self.salt = salt
+        self.previous = previous
     }
+
+    public func withForceEncryptionIfNoSet(_ forceEncryptionIfNoSet: Bool) -> ValueBoxEncryptionParameters {
+        return ValueBoxEncryptionParameters(forceEncryptionIfNoSet: forceEncryptionIfNoSet, key: self.key, salt: self.salt, previous: self.previous)
+    }
+}
+
+public enum ValueBoxDatabaseKeyState: Equatable {
+    case missing
+    case plaintext
+    case current
+    case previous
+    case unreadable
+    case unavailable(Int32)
+}
+
+public struct ValueBoxDatabaseKeyProbe: Equatable {
+    public let state: ValueBoxDatabaseKeyState
+    public let plaintextCode: Int32?
+    public let currentKeyCode: Int32?
+    public let previousKeyCode: Int32?
+    
+    public init(state: ValueBoxDatabaseKeyState, plaintextCode: Int32?, currentKeyCode: Int32?, previousKeyCode: Int32?) {
+        self.state = state
+        self.plaintextCode = plaintextCode
+        self.currentKeyCode = currentKeyCode
+        self.previousKeyCode = previousKeyCode
+    }
+}
+
+public enum ValueBoxDatabaseMigrationResult: Equatable {
+    case missing
+    case alreadyCurrent
+    case plaintextKept
+    case migrated(from: ValueBoxDatabaseKeyState)
+    case unreadable
+    case unavailable(Int32)
+    case failed(from: ValueBoxDatabaseKeyState, reason: String)
 }
 
 public enum ValueBoxFilterResult {

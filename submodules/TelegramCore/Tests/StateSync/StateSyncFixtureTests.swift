@@ -54,4 +54,23 @@ final class StateSyncFixtureTests: XCTestCase {
         XCTAssertNotNil(self.fixture.accountState())
         XCTAssertNil(self.fixture.accountState()?.state)
     }
+
+    /// close() removes the directory only after the account manager's queue has run what is queued on it: its own
+    /// initialization (`QueueLocalObject` builds it asynchronously) or a transaction nobody waited for. A write of its
+    /// atomic state after the removal fails, and `AccountManagerImpl.syncAtomicStateToFile` traps on that (the crash
+    /// TelegramCoreTests hit under load in HistoryFillReconciliationTests and ReplayRejectionTests). Here a transaction
+    /// that sets the current account, so it writes the atomic state, is still sleeping when close() starts.
+    func testCloseWaitsForTheAccountManagersQueue() {
+        let committed = DispatchSemaphore(value: 0)
+        let _ = self.fixture.accountManager.transaction { transaction -> Void in
+            Thread.sleep(forTimeInterval: 1.0)
+            transaction.setCurrentId(AccountRecordId(rawValue: 7))
+        }.start(completed: {
+            committed.signal()
+        })
+        XCTAssertTrue(self.fixture.close())
+        self.fixture = nil
+        // Without the round trip in close() the commit lands here, after the removal, and traps.
+        XCTAssertEqual(committed.wait(timeout: .now() + 5.0), .success)
+    }
 }

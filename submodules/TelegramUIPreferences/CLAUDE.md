@@ -18,3 +18,9 @@ and its own theme choices live in `PresentationChatBubbleSettings`: `bubbleMode`
   (`BubblelessThemeSettings.swift`). With bubbles they are `theme` / `automaticThemeSwitchSetting` themselves; without,
   the bubble-free choices, so a pick in one mode leaves the other's alone. Accent and message colours, wallpapers and
   the auto-night trigger stay keyed by theme and shared between the modes.
+- **Some chats are bubble-free whatever the setting says** (`chatForcesBubbleFreeMode`, TelegramUI's
+  `ChatBubbleFreeModeOverride.swift`: the bot 8597026276). With Bubble Mode on, `ChatController` builds that chat's
+  presentation data as the mode would: the theme from these settings with `bubbleMode` false, bubble-free corners, the
+  plain page. So code inside a chat must read the mode from the chat's presentation data
+  (`chatBubbleCorners.bubbleMode` of the controller's, the interface state's or an item's), not from
+  `context.sharedContext.currentPresentationData`, or it shows bubbles in that chat.

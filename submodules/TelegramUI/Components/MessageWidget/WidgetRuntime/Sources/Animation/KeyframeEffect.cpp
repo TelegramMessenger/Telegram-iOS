@@ -153,7 +153,7 @@ double iterationStartFrom(double v) {
     return v;
 }
 
-std::shared_ptr<const Easing> easingFrom(JSContext* ctx, const String& text) {
+std::shared_ptr<const Easing> easingFrom(Cx* ctx, const String& text) {
     if (text.length() <= kMaxEasingText) {
         if (std::shared_ptr<const Easing> easing = parseEasing(ctx, text.utf8())) {
             return easing;
@@ -200,25 +200,15 @@ const char* compositeName(Composite c) {
     return "replace";
 }
 
-Value newObject(JSContext* ctx) {
-    Value out = Value::adopt(ctx, JS_NewObject(ctx));
-    if (JS_IsException(out.get())) {
-        throw Thrown{};
-    }
-    return out;
-}
-
 /// An own data property (never a setter on Object.prototype).
-void define(JSContext* ctx, JSValueConst object, const char* name, JSValue value) {
-    if (JS_IsException(value) || JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0) {
-        throw Thrown{};
-    }
+void define(Cx* ctx, const Local& object, const char* name, const Local& value) {
+    ctx->defineData(object, name, value, Writable | Enumerable | Configurable);
 }
 
-JSValue newText(JSContext* ctx, std::string_view text) { return JS_NewStringLen(ctx, text.data(), text.size()); }
-JSValue nullable(JSContext* ctx, std::optional<double> v) { return v ? JS_NewFloat64(ctx, *v) : JS_NULL; }
+Local newText(Cx* ctx, std::string_view text) { return ctx->string(String::fromUTF8(ctx, text)); }
+Local nullable(Cx* ctx, std::optional<double> v) { return v ? ctx->number(*v) : ctx->null(); }
 
-EffectTiming timingFrom(JSContext* ctx, const std::variant<Unrestricted, idl::KeyframeEffectOptions>& options) {
+EffectTiming timingFrom(Cx* ctx, const std::variant<Unrestricted, idl::KeyframeEffectOptions>& options) {
     EffectTiming timing;
     if (const Unrestricted* duration = std::get_if<Unrestricted>(&options)) {
         timing.duration = durationFrom(*duration);
@@ -244,7 +234,7 @@ EffectTiming timingFrom(JSContext* ctx, const std::variant<Unrestricted, idl::Ke
 // conversion to strings) happens first, into JS-heap storage; only then is the copy validated and processed.
 
 struct RawFrame {
-    explicit RawFrame(JSRuntime* rt) : values(JSAllocator<std::pair<SharedText, SharedText>>(rt)) {}
+    explicit RawFrame(MemoryAccount& memory) : values(Allocator<std::pair<SharedText, SharedText>>(memory)) {}
     std::optional<double> offset;
     /// null: absent (linear).
     SharedText easing;
@@ -253,43 +243,34 @@ struct RawFrame {
     Vector<std::pair<SharedText, SharedText>> values;
 };
 
-Value getProperty(JSContext* ctx, JSValueConst object, const char* name) {
-    Value v = Value::adopt(ctx, JS_GetPropertyStr(ctx, object, name));
-    if (JS_IsException(v.get())) {
-        throw Thrown{};
-    }
-    return v;
-}
+Local getProperty(Cx* ctx, const Local& object, const char* name) { return ctx->get(object, name); }
 
 /// A property value as text (ToString), at most kMaxKeyframeValueLength UTF-16 units.
-SharedText valueText(JSContext* ctx, JSValueConst v) {
-    const String s = String::fromJS(ctx, v);
+SharedText valueText(Cx* ctx, const Local& v) {
+    const String s = ctx->toString(v);
     if (s.length() > kMaxKeyframeValueLength) {
         throw TypeError{"keyframe value is too long"};
     }
-    return makeSharedText(JS_GetRuntime(ctx), s.utf8());
+    return makeSharedText(ctx, s.utf8());
 }
 
 /// An easing or composite member as text; an easing longer than any valid one is invalid at once.
-SharedText memberText(JSContext* ctx, JSValueConst v, bool easing) {
-    const String s = String::fromJS(ctx, v);
+SharedText memberText(Cx* ctx, const Local& v, bool easing) {
+    const String s = ctx->toString(v);
     if (easing && s.length() > kMaxEasingText) {
         throw TypeError{"'" + s.utf8Prefix(100, nullptr) + "' is not a valid value for easing"};
     }
     if (!easing && s.length() > 16) {
         throw TypeError{"'" + s.utf8Prefix(100, nullptr) + "' is not a valid composite operation"};
     }
-    return makeSharedText(JS_GetRuntime(ctx), s.utf8());
+    return makeSharedText(ctx, s.utf8());
 }
 
-std::optional<double> offsetFrom(JSContext* ctx, JSValueConst v) {
-    if (JS_IsUndefined(v) || JS_IsNull(v)) {
+std::optional<double> offsetFrom(Cx* ctx, const Local& v) {
+    if (ctx->isNullish(v)) {
         return std::nullopt;
     }
-    double d;
-    if (JS_ToFloat64(ctx, &d, v) < 0) {
-        throw Thrown{};
-    }
+    const double d = ctx->toNumber(v);
     if (!std::isfinite(d)) {
         throw TypeError{"keyframe offset must be a finite number"};
     }
@@ -298,25 +279,9 @@ std::optional<double> offsetFrom(JSContext* ctx, JSValueConst v) {
 
 /// The object's own enumerable string keys that name an animatable property, sorted, as (key, CSS name); at most
 /// kMaxKeyframeProperties.
-std::vector<std::pair<std::string, std::string>> animatableKeys(JSContext* ctx, JSValueConst object) {
-    JSPropertyEnum* names = nullptr;
-    uint32_t count = 0;
-    if (JS_GetOwnPropertyNames(ctx, &names, &count, object, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
-        throw Thrown{};
-    }
-    struct Free {
-        JSContext* ctx;
-        JSPropertyEnum* names;
-        uint32_t count;
-        ~Free() { JS_FreePropertyEnum(ctx, names, count); }
-    } release{ctx, names, count};
+std::vector<std::pair<std::string, std::string>> animatableKeys(Cx* ctx, const Local& object) {
     std::vector<std::pair<std::string, std::string>> keys;
-    for (uint32_t i = 0; i < count; i++) {
-        JSValue text = JS_AtomToString(ctx, names[i].atom);
-        if (JS_IsException(text)) {
-            throw Thrown{};
-        }
-        const String key = String::adopt(ctx, text);
+    for (const String& key : ctx->ownStringKeys(object, true)) {
         if (key.length() > kMaxPropertyKeyLength) {
             continue;
         }
@@ -333,11 +298,11 @@ std::vector<std::pair<std::string, std::string>> animatableKeys(JSContext* ctx, 
 }
 
 /// A member of the property-indexed form that may be a list: its items, or one item.
-std::vector<Value> listOrItem(JSContext* ctx, JSValueConst v, const char* what) {
-    if (JS_IsUndefined(v)) {
+std::vector<Value> listOrItem(Cx* ctx, const Local& v, const char* what) {
+    if (ctx->isUndefined(v)) {
         return {};
     }
-    if (JS_IsObject(v)) {
+    if (ctx->isObject(v)) {
         if (std::optional<std::vector<Value>> items = sequenceValues(ctx, v, what, kMaxKeyframeValues + 1)) {
             if (items->size() > kMaxKeyframeValues) {
                 throw RangeError{"too many keyframe values"};
@@ -345,40 +310,41 @@ std::vector<Value> listOrItem(JSContext* ctx, JSValueConst v, const char* what) 
             return std::move(*items);
         }
     }
-    return {Value::dup(ctx, v)};
+    return {Value(v)};
 }
 
-Vector<RawFrame> readListForm(JSContext* ctx, std::vector<Value> items) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<RawFrame> readListForm(Cx* ctx, std::vector<Value> items) {
+    MemoryAccount& memory = memoryOf(ctx);
     if (items.size() > kMaxKeyframes) {
         throw RangeError{"too many keyframes"};
     }
-    Vector<RawFrame> frames{JSAllocator<RawFrame>(rt)};
+    Vector<RawFrame> frames{Allocator<RawFrame>(memory)};
     for (const Value& item : items) {
-        RawFrame frame(rt);
-        if (!JS_IsUndefined(item.get()) && !JS_IsNull(item.get())) {
-            if (!JS_IsObject(item.get())) {
+        RawFrame frame(memory);
+        const Local object = item;
+        if (!ctx->isNullish(object)) {
+            if (!ctx->isObject(object)) {
                 throw TypeError{"keyframes must be objects"};
             }
             // BaseKeyframe's members, in WebIDL's order.
-            const Value composite = getProperty(ctx, item.get(), "composite");
-            if (!JS_IsUndefined(composite.get())) {
-                frame.composite = memberText(ctx, composite.get(), false);
+            const Local composite = getProperty(ctx, object, "composite");
+            if (!ctx->isUndefined(composite)) {
+                frame.composite = memberText(ctx, composite, false);
                 compositeFrom(*frame.composite, true);
             }
-            const Value easing = getProperty(ctx, item.get(), "easing");
-            if (!JS_IsUndefined(easing.get())) {
-                frame.easing = memberText(ctx, easing.get(), true);
+            const Local easing = getProperty(ctx, object, "easing");
+            if (!ctx->isUndefined(easing)) {
+                frame.easing = memberText(ctx, easing, true);
             }
-            frame.offset = offsetFrom(ctx, getProperty(ctx, item.get(), "offset").get());
-            for (const auto& [key, css] : animatableKeys(ctx, item.get())) {
-                const Value v = getProperty(ctx, item.get(), key.c_str());
+            frame.offset = offsetFrom(ctx, getProperty(ctx, object, "offset"));
+            for (const auto& [key, css] : animatableKeys(ctx, object)) {
+                const Local v = getProperty(ctx, object, key.c_str());
                 // A list value in a keyframe sequence is ignored, as browsers do (WPT
                 // processing-a-keyframes-argument-001); the reference threw.
-                if (JS_IsArray(v.get())) {
+                if (ctx->isArray(v)) {
                     continue;
                 }
-                frame.values.emplace_back(makeSharedText(rt, css), valueText(ctx, v.get()));
+                frame.values.emplace_back(makeSharedText(memory, css), valueText(ctx, v));
             }
         }
         frames.push_back(std::move(frame));
@@ -386,22 +352,22 @@ Vector<RawFrame> readListForm(JSContext* ctx, std::vector<Value> items) {
     return frames;
 }
 
-Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<RawFrame> readIndexedForm(Cx* ctx, const Local& object) {
+    MemoryAccount& memory = memoryOf(ctx);
     // BasePropertyIndexedKeyframe's members, in WebIDL's order.
     std::vector<SharedText> composites;
-    for (const Value& v : listOrItem(ctx, getProperty(ctx, object, "composite").get(), "composite")) {
-        composites.push_back(memberText(ctx, v.get(), false));
+    for (const Value& v : listOrItem(ctx, getProperty(ctx, object, "composite"), "composite")) {
+        composites.push_back(memberText(ctx, v, false));
         compositeFrom(*composites.back(), true);
     }
     std::vector<SharedText> easings;
-    for (const Value& v : listOrItem(ctx, getProperty(ctx, object, "easing").get(), "easing")) {
-        easings.push_back(memberText(ctx, v.get(), true));
+    for (const Value& v : listOrItem(ctx, getProperty(ctx, object, "easing"), "easing")) {
+        easings.push_back(memberText(ctx, v, true));
     }
     std::vector<std::optional<double>> offsets;
-    const Value offsetMember = getProperty(ctx, object, "offset");
-    for (const Value& v : listOrItem(ctx, offsetMember.get(), "offset")) {
-        offsets.push_back(offsetFrom(ctx, v.get()));
+    const Local offsetMember = getProperty(ctx, object, "offset");
+    for (const Value& v : listOrItem(ctx, offsetMember, "offset")) {
+        offsets.push_back(offsetFrom(ctx, v));
     }
 
     struct Entry {
@@ -410,15 +376,15 @@ Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
         SharedText css;
         SharedText value;
     };
-    Vector<Entry> entries{JSAllocator<Entry>(rt)};
+    Vector<Entry> entries{Allocator<Entry>(memory)};
     uint64_t order = 0;
     for (const auto& [key, css] : animatableKeys(ctx, object)) {
-        const Value v = getProperty(ctx, object, key.c_str());
-        std::vector<Value> values = listOrItem(ctx, v.get(), "keyframe values");
-        const SharedText name = makeSharedText(rt, css);
+        const Local v = getProperty(ctx, object, key.c_str());
+        std::vector<Value> values = listOrItem(ctx, v, "keyframe values");
+        const SharedText name = makeSharedText(memory, css);
         const size_t n = values.size();
         for (size_t i = 0; i < n; i++) {
-            entries.push_back(Entry{n == 1 ? 1.0 : double(i) / double(n - 1), order++, name, valueText(ctx, values[i].get())});
+            entries.push_back(Entry{n == 1 ? 1.0 : double(i) / double(n - 1), order++, name, valueText(ctx, values[i])});
         }
     }
     // Frames with the same computed offset merge across properties, in property order (sorted in place: the entries
@@ -426,9 +392,9 @@ Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
         return a.offset != b.offset ? a.offset < b.offset : a.order < b.order;
     });
-    Vector<RawFrame> frames{JSAllocator<RawFrame>(rt)};
+    Vector<RawFrame> frames{Allocator<RawFrame>(memory)};
     for (size_t i = 0; i < entries.size();) {
-        RawFrame frame(rt);
+        RawFrame frame(memory);
         const double offset = entries[i].offset;
         size_t j = i;
         for (; j < entries.size() && entries[j].offset == offset; j++) {
@@ -439,7 +405,7 @@ Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
     }
     if (frames.empty() && (!composites.empty() || !easings.empty() || !offsets.empty())) {
         // Members without a property make one empty frame, as a list of one would.
-        frames.push_back(RawFrame(rt));
+        frames.push_back(RawFrame(memory));
     }
     for (size_t i = 0; i < frames.size() && i < offsets.size(); i++) {
         if (offsets[i]) {
@@ -459,11 +425,11 @@ Vector<RawFrame> readIndexedForm(JSContext* ctx, JSValueConst object) {
 
 /// The keyframes `input` describes (null or undefined: none), validated: offsets in [0, 1] and loosely sorted, easings
 /// and composites valid, computed offsets filled in.
-Vector<Keyframe> processKeyframes(JSContext* ctx, JSValueConst input) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    Vector<RawFrame> raw{JSAllocator<RawFrame>(rt)};
-    if (!JS_IsUndefined(input) && !JS_IsNull(input)) {
-        if (!JS_IsObject(input)) {
+Vector<Keyframe> processKeyframes(Cx* ctx, const Local& input) {
+    MemoryAccount& memory = memoryOf(ctx);
+    Vector<RawFrame> raw{Allocator<RawFrame>(memory)};
+    if (!ctx->isNullish(input)) {
+        if (!ctx->isObject(input)) {
             throw TypeError{"keyframes must be an object or an array"};
         }
         if (std::optional<std::vector<Value>> items = sequenceValues(ctx, input, "keyframes", kMaxKeyframes + 1)) {
@@ -472,7 +438,7 @@ Vector<Keyframe> processKeyframes(JSContext* ctx, JSValueConst input) {
             raw = readIndexedForm(ctx, input);
         }
     }
-    Vector<Keyframe> frames{JSAllocator<Keyframe>(rt)};
+    Vector<Keyframe> frames{Allocator<Keyframe>(memory)};
     std::optional<double> previous;
     for (RawFrame& r : raw) {
         if (r.offset) {
@@ -484,7 +450,7 @@ Vector<Keyframe> processKeyframes(JSContext* ctx, JSValueConst input) {
             }
             previous = r.offset;
         }
-        Keyframe frame(rt);
+        Keyframe frame(memory);
         frame.offset = r.offset;
         if (r.easing) {
             frame.easing = parseEasing(ctx, *r.easing);
@@ -536,17 +502,17 @@ const char* const kPseudoElements[] = {"::before", "::after", "::marker", "::fir
 
 // ── AnimationEffect ──
 
-void AnimationEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const { m_animationObject.mark(rt, mark); }
+void AnimationEffect::trace(Tracer& t) const { m_animationObject.mark(t); }
 
-void AnimationEffect::dispose(JSRuntime* rt) {
+void AnimationEffect::dispose() {
     m_timing.easing.reset();
     // The animation may be gone already (a garbage cycle): only the reference is released.
     m_animation = nullptr;
-    m_animationObject.clear(rt);
+    m_animationObject.clear(*this);
 }
 
-void AnimationEffect::setAnimation(JSContext* ctx, Animation* animation) {
-    m_animationObject.set(JS_GetRuntime(ctx), animation ? animation->newRef(ctx) : JS_UNDEFINED);
+void AnimationEffect::setAnimation(Cx* ctx, Animation* animation) {
+    m_animationObject.set(*this, animation ? animation->object(ctx) : ctx->undefined());
     m_animation = animation;
 }
 
@@ -554,39 +520,39 @@ std::optional<double> AnimationEffect::localTime() const { return m_animation ? 
 
 bool AnimationEffect::playingForwards() const { return !m_animation || m_animation->playbackRate(nullptr) >= 0; }
 
-Value AnimationEffect::getTiming(JSContext* ctx) {
-    Value out = newObject(ctx);
-    define(ctx, out.get(), "delay", JS_NewFloat64(ctx, m_timing.delay));
-    define(ctx, out.get(), "direction", JS_NewString(ctx, directionName(m_timing.direction)));
-    define(ctx, out.get(), "duration", m_timing.duration ? JS_NewFloat64(ctx, *m_timing.duration) : JS_NewString(ctx, "auto"));
-    define(ctx, out.get(), "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
-    define(ctx, out.get(), "endDelay", JS_NewFloat64(ctx, m_timing.endDelay));
-    define(ctx, out.get(), "fill", JS_NewString(ctx, fillName(m_timing.fill)));
-    define(ctx, out.get(), "iterationStart", JS_NewFloat64(ctx, m_timing.iterationStart));
-    define(ctx, out.get(), "iterations", JS_NewFloat64(ctx, m_timing.iterations));
+Value AnimationEffect::getTiming(Cx* ctx) {
+    const Local out = ctx->newObject();
+    define(ctx, out, "delay", ctx->number(m_timing.delay));
+    define(ctx, out, "direction", newText(ctx, directionName(m_timing.direction)));
+    define(ctx, out, "duration", m_timing.duration ? ctx->number(*m_timing.duration) : newText(ctx, "auto"));
+    define(ctx, out, "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
+    define(ctx, out, "endDelay", ctx->number(m_timing.endDelay));
+    define(ctx, out, "fill", newText(ctx, fillName(m_timing.fill)));
+    define(ctx, out, "iterationStart", ctx->number(m_timing.iterationStart));
+    define(ctx, out, "iterations", ctx->number(m_timing.iterations));
     return out;
 }
 
-Value AnimationEffect::getComputedTiming(JSContext* ctx) {
+Value AnimationEffect::getComputedTiming(Cx* ctx) {
     const ComputedTiming computed = computeTiming(m_timing, localTime(), playingForwards());
-    Value out = newObject(ctx);
-    define(ctx, out.get(), "delay", JS_NewFloat64(ctx, m_timing.delay));
-    define(ctx, out.get(), "direction", JS_NewString(ctx, directionName(m_timing.direction)));
-    define(ctx, out.get(), "duration", JS_NewFloat64(ctx, iterationDuration(m_timing)));
-    define(ctx, out.get(), "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
-    define(ctx, out.get(), "endDelay", JS_NewFloat64(ctx, m_timing.endDelay));
-    define(ctx, out.get(), "fill", JS_NewString(ctx, fillName(m_timing.fill == Fill::Auto ? Fill::None : m_timing.fill)));
-    define(ctx, out.get(), "iterationStart", JS_NewFloat64(ctx, m_timing.iterationStart));
-    define(ctx, out.get(), "iterations", JS_NewFloat64(ctx, m_timing.iterations));
-    define(ctx, out.get(), "activeDuration", JS_NewFloat64(ctx, computed.activeDuration));
-    define(ctx, out.get(), "currentIteration", nullable(ctx, computed.currentIteration));
-    define(ctx, out.get(), "endTime", JS_NewFloat64(ctx, computed.endTime));
-    define(ctx, out.get(), "localTime", nullable(ctx, computed.localTime));
-    define(ctx, out.get(), "progress", nullable(ctx, computed.progress));
+    const Local out = ctx->newObject();
+    define(ctx, out, "delay", ctx->number(m_timing.delay));
+    define(ctx, out, "direction", newText(ctx, directionName(m_timing.direction)));
+    define(ctx, out, "duration", ctx->number(iterationDuration(m_timing)));
+    define(ctx, out, "easing", newText(ctx, m_timing.easing ? std::string_view(m_timing.easing->canonical) : "linear"));
+    define(ctx, out, "endDelay", ctx->number(m_timing.endDelay));
+    define(ctx, out, "fill", newText(ctx, fillName(m_timing.fill == Fill::Auto ? Fill::None : m_timing.fill)));
+    define(ctx, out, "iterationStart", ctx->number(m_timing.iterationStart));
+    define(ctx, out, "iterations", ctx->number(m_timing.iterations));
+    define(ctx, out, "activeDuration", ctx->number(computed.activeDuration));
+    define(ctx, out, "currentIteration", nullable(ctx, computed.currentIteration));
+    define(ctx, out, "endTime", ctx->number(computed.endTime));
+    define(ctx, out, "localTime", nullable(ctx, computed.localTime));
+    define(ctx, out, "progress", nullable(ctx, computed.progress));
     return out;
 }
 
-void AnimationEffect::updateTiming(JSContext* ctx, const idl::OptionalEffectTiming& input) {
+void AnimationEffect::updateTiming(Cx* ctx, const idl::OptionalEffectTiming& input) {
     EffectTiming timing = m_timing;
     if (input.delay) timing.delay = *input.delay;
     if (input.endDelay) timing.endDelay = *input.endDelay;
@@ -604,23 +570,23 @@ void AnimationEffect::updateTiming(JSContext* ctx, const idl::OptionalEffectTimi
 
 // ── KeyframeEffect ──
 
-Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std::optional<Value> keyframes,
+Ref<KeyframeEffect> KeyframeEffect::construct(Cx* ctx, Value target, std::optional<Value> keyframes,
                                               std::variant<Unrestricted, idl::KeyframeEffectOptions> options) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    MemoryAccount& memory = memoryOf(ctx);
     if (!keyframes) {
-        if (KeyframeEffect* source = unwrap<KeyframeEffect>(ctx, target.get(), idl::kKeyframeEffect)) {
-            Ref<KeyframeEffect> copy = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, source->m_timing);
+        if (KeyframeEffect* source = unwrap<KeyframeEffect>(ctx, target, idl::kKeyframeEffect)) {
+            Ref<KeyframeEffect> copy = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, memory, source->m_timing);
             copy->m_keyframes = source->m_keyframes;
             copy->m_composite = source->m_composite;
             copy->m_accumulate = source->m_accumulate;
             copy->m_pseudoElement = source->m_pseudoElement;
             if (Element* element = source->targetElement()) {
-                copy->m_target.set(rt, element->newRef(ctx));
+                copy->m_target.set(*copy, element->object(ctx));
             }
             return copy;
         }
     }
-    const OrNull<Element> element = convert<OrNull<Element>>(ctx, target.get(), ArgInfo{"KeyframeEffect", "constructor", 0});
+    Element* const element = ctx->isNullish(target) ? nullptr : convertInterface<Element>(ctx, target, idl::kElement, ArgInfo{"KeyframeEffect", "constructor", 0});
     if (!keyframes) {
         throw TypeError{"Failed to construct 'KeyframeEffect': 2 arguments required, but only 1 present."};
     }
@@ -634,16 +600,16 @@ Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std:
         pseudoElement = o->pseudoElement;
     }
     // `object?`: null and undefined are no keyframes; anything else that is not an object is a TypeError.
-    if (!JS_IsUndefined(keyframes->get()) && !JS_IsNull(keyframes->get()) && !JS_IsObject(keyframes->get())) {
+    if (!ctx->isNullish(*keyframes) && !ctx->isObject(*keyframes)) {
         throw TypeError{"keyframes must be an object or an array"};
     }
-    Vector<Keyframe> frames = processKeyframes(ctx, keyframes->get());
-    Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, std::move(timing));
+    Vector<Keyframe> frames = processKeyframes(ctx, *keyframes);
+    Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, memory, std::move(timing));
     effect->m_keyframes = std::move(frames);
     effect->m_composite = composite.value_or(Composite::Replace);
     effect->m_accumulate = accumulate;
-    if (element.ptr) {
-        effect->m_target.set(rt, element.ptr->newRef(ctx));
+    if (element) {
+        effect->m_target.set(*effect, element->object(ctx));
     }
     if (pseudoElement) {
         effect->setPseudoElement(ctx, std::move(pseudoElement));
@@ -651,64 +617,64 @@ Ref<KeyframeEffect> KeyframeEffect::construct(JSContext* ctx, Value target, std:
     return effect;
 }
 
-Ref<KeyframeEffect> KeyframeEffect::makeForCSS(JSContext* ctx, Element& target, Vector<Keyframe> frames, EffectTiming timing) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, std::move(timing));
+Ref<KeyframeEffect> KeyframeEffect::makeForCSS(Cx* ctx, Element& target, Vector<Keyframe> frames, EffectTiming timing) {
+    MemoryAccount& memory = memoryOf(ctx);
+    Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, memory, std::move(timing));
     effect->m_keyframes = std::move(frames);
-    effect->m_target.set(rt, target.newRef(ctx));
+    effect->m_target.set(*effect, target.object(ctx));
     return effect;
 }
 
-void KeyframeEffect::setForCSS(JSContext* ctx, Vector<Keyframe> frames, EffectTiming timing) {
+void KeyframeEffect::setForCSS(Cx* ctx, Vector<Keyframe> frames, EffectTiming timing) {
     m_keyframes = std::move(frames);
     m_timing = std::move(timing);
     this->changed(ctx);
 }
 
-void KeyframeEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
-    AnimationEffect::trace(rt, mark);
+void KeyframeEffect::trace(Tracer& t) const {
+    m_target.mark(t);
+    AnimationEffect::trace(t);
 }
 
-void KeyframeEffect::dispose(JSRuntime* rt) {
-    m_target.clear(rt);
+void KeyframeEffect::dispose() {
+    m_target.clear(*this);
     m_keyframes.clear();
     m_keyframes.shrink_to_fit();
     m_pseudoElement.reset();
-    AnimationEffect::dispose(rt);
+    AnimationEffect::dispose();
 }
 
 Element* KeyframeEffect::targetElement() const {
-    return JS_IsUndefined(m_target.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_target.value));
+    return m_target.as<Element>(this->heap());
 }
 
-Element* KeyframeEffect::target(JSContext*) const { return targetElement(); }
+Element* KeyframeEffect::target(Cx*) const { return targetElement(); }
 
-void KeyframeEffect::setTarget(JSContext* ctx, OrNull<Element> target) {
+void KeyframeEffect::setTarget(Cx* ctx, OrNull<Element> target) {
     if (target.ptr == this->targetElement()) {
         return;
     }
     // The old target loses these values at the next flush.
     AnimationState::of(ctx).noteTarget(this->targetElement());
-    m_target.set(JS_GetRuntime(ctx), target.ptr ? target.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_target.set(*this, target.ptr ? target.ptr->object(ctx) : ctx->undefined());
     this->changed(ctx);
 }
 
-void KeyframeEffect::changed(JSContext* ctx) {
+void KeyframeEffect::changed(Cx* ctx) {
     AnimationState::of(ctx).noteTarget(this->targetElement());
     if (m_animation) {
         m_animation->effectChanged(ctx);
     }
 }
 
-std::optional<String> KeyframeEffect::pseudoElement(JSContext* ctx) const {
+std::optional<String> KeyframeEffect::pseudoElement(Cx* ctx) const {
     if (!m_pseudoElement) {
         return std::nullopt;
     }
     return String::fromUTF8(ctx, *m_pseudoElement);
 }
 
-void KeyframeEffect::setPseudoElement(JSContext* ctx, std::optional<String> value) {
+void KeyframeEffect::setPseudoElement(Cx* ctx, std::optional<String> value) {
     if (!value) {
         m_pseudoElement.reset();
         this->changed(ctx);
@@ -727,47 +693,47 @@ void KeyframeEffect::setPseudoElement(JSContext* ctx, std::optional<String> valu
     if (!valid) {
         throw DOMError{"SyntaxError", "'" + value->utf8Prefix(100, nullptr) + "' is not a valid pseudo-element selector"};
     }
-    m_pseudoElement = makeSharedText(JS_GetRuntime(ctx), text);
+    m_pseudoElement = makeSharedText(ctx, text);
     AnimationState::of(ctx).noteUnsupportedPseudoElement();
     this->changed(ctx);
 }
 
-String KeyframeEffect::composite(JSContext* ctx) const { return String::fromUTF8(ctx, compositeName(m_composite)); }
+String KeyframeEffect::composite(Cx* ctx) const { return String::fromUTF8(ctx, compositeName(m_composite)); }
 
-void KeyframeEffect::setComposite(JSContext* ctx, String composite) {
+void KeyframeEffect::setComposite(Cx* ctx, String composite) {
     m_composite = compositeFrom(composite.utf8Prefix(16, nullptr), false).value_or(Composite::Replace);
     this->changed(ctx);
 }
 
-String KeyframeEffect::iterationComposite(JSContext* ctx) const {
+String KeyframeEffect::iterationComposite(Cx* ctx) const {
     return String::fromUTF8(ctx, m_accumulate ? "accumulate" : "replace");
 }
 
-void KeyframeEffect::setIterationComposite(JSContext* ctx, String iterationComposite) {
+void KeyframeEffect::setIterationComposite(Cx* ctx, String iterationComposite) {
     m_accumulate = iterationComposite.equalsASCII("accumulate");
     this->changed(ctx);
 }
 
-std::vector<Object> KeyframeEffect::getKeyframes(JSContext* ctx) {
+std::vector<Object> KeyframeEffect::getKeyframes(Cx* ctx) {
     std::vector<Object> out;
     out.reserve(m_keyframes.size());
     for (const Keyframe& frame : m_keyframes) {
-        Value object = newObject(ctx);
-        define(ctx, object.get(), "composite", JS_NewString(ctx, frame.composite ? compositeName(*frame.composite) : "auto"));
-        define(ctx, object.get(), "computedOffset", JS_NewFloat64(ctx, frame.computedOffset));
-        define(ctx, object.get(), "easing", newText(ctx, frame.easing ? std::string_view(frame.easing->canonical) : "linear"));
-        define(ctx, object.get(), "offset", nullable(ctx, frame.offset));
+        const Local object = ctx->newObject();
+        define(ctx, object, "composite", newText(ctx, frame.composite ? compositeName(*frame.composite) : "auto"));
+        define(ctx, object, "computedOffset", ctx->number(frame.computedOffset));
+        define(ctx, object, "easing", newText(ctx, frame.easing ? std::string_view(frame.easing->canonical) : "linear"));
+        define(ctx, object, "offset", nullable(ctx, frame.offset));
         for (const auto& [css, value] : frame.values) {
             const std::string key = keyframePropertyKey(*css);
-            define(ctx, object.get(), key.c_str(), newText(ctx, *value));
+            define(ctx, object, key.c_str(), newText(ctx, *value));
         }
         out.emplace_back(std::move(object));
     }
     return out;
 }
 
-void KeyframeEffect::setKeyframes(JSContext* ctx, std::optional<Object> keyframes) {
-    m_keyframes = processKeyframes(ctx, keyframes ? keyframes->get() : JS_NULL);
+void KeyframeEffect::setKeyframes(Cx* ctx, std::optional<Object> keyframes) {
+    m_keyframes = processKeyframes(ctx, keyframes ? Local(*keyframes) : ctx->null());
     if (m_animation) {
         m_animation->effectChanged(ctx);
     }

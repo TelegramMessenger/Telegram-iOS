@@ -2713,6 +2713,30 @@ func _internal_existingStoryItem(transaction: Transaction, peerId: PeerId, id: I
     return _internal_cachedStoryItemValue(transaction: transaction, peerId: peerId, id: id)
 }
 
+/// A story found missing (answered without it) leaves its peer's active list too, so that a later rewrite of the list
+/// (`setStoryItems` writes every listed story's entry) cannot bring its stale item back (the truth server's stories,
+/// core 175; owner, 2026-11-05: "Drop from list (Recommended)", both paths).
+/// The other listed stories keep their entries as stored: `setStoryItems` writes every listed story's entry from the list's
+/// copy, which may be older than an entry written since (an answer's item, written with `setStory` alone), so the list
+/// is rebuilt from each story's stored entry, the list's own value only where none is stored (the main session's review
+/// of a640b24538). A sibling stored missing leaves the list too: its list copy would write its stale item back.
+func _internal_dropStoryFromActiveList(transaction: Transaction, storyId: StoryId) {
+    let entries = transaction.getStoryItems(peerId: storyId.peerId)
+    guard entries.contains(where: { $0.id == storyId.id }) else {
+        return
+    }
+    let updated = entries.filter { $0.id != storyId.id }.compactMap { entry -> StoryItemsTableEntry? in
+        guard let stored = transaction.getStory(id: StoryId(peerId: storyId.peerId, id: entry.id)) else {
+            return entry
+        }
+        guard case .item = stored.get(Stories.StoredItem.self) else {
+            return nil
+        }
+        return StoryItemsTableEntry(value: stored, id: entry.id, expirationTimestamp: entry.expirationTimestamp, isCloseFriends: entry.isCloseFriends, isLiveStream: entry.isLiveStream)
+    }
+    transaction.setStoryItems(peerId: storyId.peerId, items: updated)
+}
+
 func _internal_parseStoriesById(transaction: Transaction, peerId: PeerId, ids: [Int32], stories: [Api.StoryItem]) -> StoriesByIdResult {
     let grouped = Dictionary(grouping: stories, by: { $0.id })
     var items: [Stories.StoredItem] = []
@@ -2760,9 +2784,17 @@ func _internal_getStoriesById(accountPeerId: PeerId, postbox: Postbox, source: F
     }
     |> mapToSignal { prepared -> Signal<StoryResolutionResult?, NoError> in
         guard let (inputPeer, lease) = prepared else { return .single(nil) }
-        return source.request(Api.functions.stories.getStoriesByID(peer: inputPeer, id: ids), automaticFloodWait: allowFloodWait)
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.stories.Stories?, NoError> in .single(nil) }
+        // Asked again after a transient failure until the server answers (M7b's D4; the owner, A1: both paths): a
+        // story this left out was never asked again. A definite answer ends it, logged.
+        let idCount = ids.count
+        // Ordered among the stories' requests when sent, each retry again (`StoryRefreshContext.sent`).
+        let request = source.request(Api.functions.stories.getStoriesByID(peer: inputPeer, id: ids), automaticFloodWait: allowFloodWait)
+        |> beforeStarted {
+            lease.context.sent(lease.request)
+        }
+        return requestRetryingTransientErrorsEndingOnDefiniteAnswer(request, logTag: "State", describe: {
+            return "\(idCount) stories of \(peerId)"
+        })
         |> take(1)
         |> map { result -> StoryResolutionResult? in
             return result.map { StoryResolutionResult(stories: $0, lease: lease) }
@@ -2910,6 +2942,11 @@ final class StoryRefreshContext {
     private let pending = Atomic<[StoryId: [Entry]]>(value: [:])
 
     func begin(_ request: Request) {
+        let _ = self.inFlight.modify { inFlight in
+            var inFlight = inFlight
+            for id in request.storyIds { inFlight[id, default: 0] += 1 }
+            return inFlight
+        }
         let _ = self.pending.modify { pending in
             var pending = pending
             for id in request.storyIds { pending[id, default: []].append(Entry(id: request.id, snapshot: nil, views: nil)) }
@@ -2933,6 +2970,36 @@ final class StoryRefreshContext {
         return self.pending.with { $0[id] != nil }
     }
 
+    /// `request` goes out to the server now: it becomes the newest of its stories' pending requests, as an answer reflects
+    /// the server when the request reached it, not when its lease began (the truth server's stories, old seed 60;
+    /// owner, 2026-11-05: "Newest request wins (Recommended)"). Its snapshot is kept. A later `take` of it drops the
+    /// requests listed before it, which were sent before it; one taken before drops it only if it was sent before that
+    /// one. Called at every send, a retry's included: a retry that a newer answer dropped meanwhile (its first send was
+    /// older) is listed again, newest, with the story as that answer left it (`written`), so that its own answer, newer
+    /// still, is taken unless another writer came between.
+    func sent(_ request: Request) {
+        let written = self.written.with { $0 }
+        let _ = self.pending.modify { pending in
+            var pending = pending
+            for id in request.storyIds {
+                var requests = pending[id] ?? []
+                if let index = requests.firstIndex(where: { $0.id == request.id }) {
+                    let entry = requests.remove(at: index)
+                    requests.append(entry)
+                } else if let snapshot = written[id] {
+                    requests.append(Entry(id: request.id, snapshot: snapshot, views: nil))
+                } else {
+                    continue
+                }
+                pending[id] = requests
+            }
+            return pending
+        }
+    }
+
+    /// Each story as the newest answer this context took left it (`advance`), for a retry listed again (`sent`).
+    private let written = Atomic<[StoryId: StoryRefreshSnapshot]>(value: [:])
+
     func take(_ snapshots: [Int32: StoryRefreshSnapshot], for request: Request) -> [Int32: Resolution] {
         var accepted: [Int32: Resolution] = [:]
         let _ = self.pending.modify { pending in
@@ -2950,6 +3017,11 @@ final class StoryRefreshContext {
     }
 
     func advance(peerId: PeerId, id: Int32, from previous: StoryRefreshSnapshot, to updated: StoryRefreshSnapshot, views: Stories.Item.Views? = nil) {
+        let _ = self.written.modify { written in
+            var written = written
+            written[StoryId(peerId: peerId, id: id)] = updated
+            return written
+        }
         let _ = self.pending.modify { pending in
             var pending = pending
             let storyId = StoryId(peerId: peerId, id: id)
@@ -2964,6 +3036,11 @@ final class StoryRefreshContext {
     }
 
     func invalidate(peerId: PeerId, ids: [Int32]) {
+        let _ = self.written.modify { written in
+            var written = written
+            for id in ids { written.removeValue(forKey: StoryId(peerId: peerId, id: id)) }
+            return written
+        }
         let _ = self.pending.modify { pending in
             var pending = pending
             for id in ids { pending.removeValue(forKey: StoryId(peerId: peerId, id: id)) }
@@ -2981,7 +3058,31 @@ final class StoryRefreshContext {
             }
             return pending
         }
+        // A story with no request in flight any more (begun and not finished) needs its `written` no more.
+        var idle = Set<StoryId>()
+        let _ = self.inFlight.modify { inFlight in
+            var inFlight = inFlight
+            for id in request.storyIds {
+                let count = (inFlight[id] ?? 1) - 1
+                if count <= 0 {
+                    inFlight.removeValue(forKey: id)
+                    idle.insert(id)
+                } else {
+                    inFlight[id] = count
+                }
+            }
+            return inFlight
+        }
+        if !idle.isEmpty {
+            let _ = self.written.modify { written in
+                return written.filter { !idle.contains($0.key) }
+            }
+        }
     }
+
+    /// The requests in flight for each story, from `begin` to `finish`.
+    private let inFlight = Atomic<[StoryId: Int]>(value: [:])
+
 }
 
 struct StoryRefreshSnapshot: Equatable {
@@ -3027,7 +3128,11 @@ func _internal_refreshStories(account: Account, peerId: PeerId, ids: [Int32], sk
         }
         |> mapToSignal { prepared -> Signal<[InternalStoryUpdate], NoError> in
             guard let inputPeer = prepared, !lifecycle.with({ $0.cancelled }) else { return .complete() }
+            // Ordered among the stories' requests when sent (`StoryRefreshContext.sent`).
             return network.request(Api.functions.stories.getStoriesByID(peer: inputPeer, id: ids))
+            |> beforeStarted {
+                context.sent(request)
+            }
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.stories.Stories?, NoError> in .single(nil) }
             |> take(1)
@@ -3638,7 +3743,7 @@ private func _internal_finishStoryReaction(account: Account, request: StoryReact
 
 func _internal_setStoryReaction(account: Account, peerId: EnginePeer.Id, id: Int32, reaction: MessageReaction.Reaction?, knownPreviousReaction: MessageReaction.Reaction?? = nil) -> Signal<Never, NoError> {
     guard id > 0, reaction != .stars else { return .complete() }
-    return Signal { subscriber in
+    return Signal { [account] subscriber in
         let lifecycle = Atomic<(ended: Bool, accepted: Bool)>(value: (false, false))
         let replayReady = ValuePromise<Bool>(false)
         let sent = Atomic<Bool>(value: false)

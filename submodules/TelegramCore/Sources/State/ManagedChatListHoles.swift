@@ -36,8 +36,11 @@ private final class ManagedChatListHolesState {
     }
 }
 
-func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId) -> Signal<Void, NoError> {
+/// The chat list's holes the views show, filled one at a time, the highest first. With `stateManager` on the core path
+/// (`usesLeanSyncCore`) the holes go to its chat-list machine, which fills them (M4); otherwise they are filled here.
+func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     return Signal { _ in
+        let core = stateManager.flatMap { $0.usesLeanSyncCore ? $0 : nil }
         let state = Atomic(value: ManagedChatListHolesState())
         
         let topRootHoleKey: PostboxViewKey = .allChatListHoles(.root)
@@ -67,6 +70,10 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
                 }
             }
             
+            if let core {
+                core.showChatListHoles(entries)
+                return
+            }
             let (removed, added) = state.with { state in
                 return state.update(entries: entries)
             }
@@ -82,6 +89,7 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
         
         return ActionDisposable {
             disposable.dispose()
+            core?.showChatListHoles([])
             for disposable in state.with({ state -> [Disposable] in
                 state.clearDisposables()
             }) {
@@ -127,12 +135,67 @@ private final class ManagedForumTopicListHolesState {
     }
 }
 
-func managedForumTopicListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId) -> Signal<Void, NoError> {
+/// The wait before a topic-list page that failed is asked again, after its `failures`-th failure in a row: 200 ms per
+/// failure, at most 5 s (the account machine's `retryDelay`, which the chat list's fills back off with on the core path).
+func forumTopicListRetryDelay(failures: Int) -> Double {
+    return min(5.0, 0.2 * Double(failures))
+}
+
+/// One topic-list page, written; a failed one is asked again after `forumTopicListRetryDelay` while its entry is shown
+/// (disposing it ends the retries). A failure ended it for good while the entry stayed tracked, so the list stopped at
+/// that page until the view closed (M5c's L-3).
+private func fillForumTopicListHole(network: Network, postbox: Postbox, accountPeerId: PeerId, entry: ForumTopicListHolesEntry) -> Signal<Never, NoError> {
+    // The counter changes noted before each attempt's request goes out: a topic key changed since takes nothing from the
+    // page.
+    let counterMark = Atomic<Int64?>(value: nil)
+    let page: Signal<Never, LoadMessageHistoryThreadsError> = (postbox.transaction { transaction -> Void in
+        let _ = counterMark.swap(transaction.messageCounterChangeMark())
+    }
+    |> castError(LoadMessageHistoryThreadsError.self)
+    |> mapToSignal { _ -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> in
+        return _internal_requestMessageHistoryThreads(accountPeerId: accountPeerId, postbox: postbox, network: network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
+    })
+    |> mapToSignal { result -> Signal<Never, LoadMessageHistoryThreadsError> in
+        // The stories the page's top messages show are resolved before it is written, as a history fill's are: one no
+        // longer live (nothing else stores it) stayed unresolved until something else asked (the truth server's stories
+        // wait, 2026-11-06; the owner: "This is serious and needs to be resolved").
+        return (postbox.transaction { transaction -> AccumulatedPeers in
+            return AccumulatedPeers(transaction: transaction, chats: result.chats, users: result.users)
+        }
+        |> mapToSignal { peers -> Signal<LoadMessageHistoryThreadsResult, NoError> in
+            return resolveAssociatedStories(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, messages: result.messages, additionalPeers: peers, result: result)
+        }
+        |> mapToSignal { result -> Signal<Void, NoError> in
+            return postbox.transaction { transaction in
+                return applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result], counterWrite: .page, counterMark: counterMark.with { $0 })
+            }
+        })
+        |> castError(LoadMessageHistoryThreadsError.self)
+        |> ignoreValues
+    }
+    return retryingOnError(page, retryDelay: { _, failures in
+        return forumTopicListRetryDelay(failures: failures)
+    })
+    |> `catch` { _ -> Signal<Never, NoError> in
+        // Unreachable: every failure is asked again.
+        return .complete()
+    }
+}
+
+/// On the core path (`stateManager` with the Lean sync core on) the shown holes go to the topic lists' machine, which fills
+/// them (M5c); otherwise each is filled here.
+func managedForumTopicListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     return Signal { _ in
+        let core = stateManager.flatMap { $0.usesLeanSyncCore ? $0 : nil }
         let state = Atomic(value: ManagedForumTopicListHolesState())
         
         let disposable = postbox.forumTopicListHolesView().start(next: { view in
             let entries = Array(view.entries)
+            
+            if let core {
+                core.showTopicListHoles(entries)
+                return
+            }
             
             let (removed, added) = state.with { state in
                 return state.update(entries: entries)
@@ -143,19 +206,13 @@ func managedForumTopicListHoles(network: Network, postbox: Postbox, accountPeerI
             }
             
             for (entry, disposable) in added {
-                disposable.set((_internal_requestMessageHistoryThreads(accountPeerId: accountPeerId, postbox: postbox, network: network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
-                |> mapToSignal { result -> Signal<Never, LoadMessageHistoryThreadsError> in
-                    return postbox.transaction { transaction in
-                        return applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result])
-                    }
-                    |> castError(LoadMessageHistoryThreadsError.self)
-                    |> ignoreValues
-                }).start())
+                disposable.set(fillForumTopicListHole(network: network, postbox: postbox, accountPeerId: accountPeerId, entry: entry).start())
             }
         })
         
         return ActionDisposable {
             disposable.dispose()
+            core?.showTopicListHoles([])
             for disposable in state.with({ state -> [Disposable] in
                 state.clearDisposables()
             }) {

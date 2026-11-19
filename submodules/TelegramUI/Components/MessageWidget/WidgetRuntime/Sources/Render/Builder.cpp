@@ -57,7 +57,7 @@ bool mentionsUserActionPseudo(const std::string& css) {
 
 // litehtml's pseudo-classes of a new element from the user-action state (UserActions): :hover and :active are
 // litehtml's own ids, :focus and :focus-within match through the element's pseudo-class set (css_selector.cpp).
-void syncUserActionState(JSContext* ctx, Element& element, litehtml::element& created) {
+void syncUserActionState(Cx* ctx, Element& element, litehtml::element& created) {
     ElementState* state = DOMState::of(ctx).elementState();
     if (state->hovered(ctx, element)) {
         created.set_pseudo_class(litehtml::_hover_, true);
@@ -178,26 +178,26 @@ void noteLimit(std::vector<std::string>& limits, std::string_view kind) {
 /// An atom as UTF-8, converted once per user (the DOM holds every atom it is asked for while the build runs).
 class AtomNames {
 public:
-    explicit AtomNames(JSContext* ctx) : m_ctx(ctx) {}
+    explicit AtomNames(Cx* ctx) : m_ctx(ctx) {}
 
-    const std::string& name(JSAtom atom) {
+    const std::string& name(AtomId atom) {
         auto found = m_names.find(atom);
         if (found == m_names.end()) {
-            String s = String::fromAtom(m_ctx, atom);
+            String s = m_ctx->atomToString(atom);
             found = m_names.emplace(atom, s.utf8ForParse()).first;
         }
         return found->second;
     }
 
 private:
-    JSContext* m_ctx;
-    std::unordered_map<JSAtom, std::string> m_names;
+    Cx* m_ctx;
+    std::unordered_map<AtomId, std::string> m_names;
 };
 
 /// HTML's dir=auto (fidelity plan, Task 11): the direction of the first character of bidi class L, R or AL among the
 /// element's descendant text, in tree order, skipping bdi, script, style and textarea elements and every element with a
 /// dir of its own (ltr, rtl or auto, in any case); ltr when there is none.
-std::string_view autoDirection(JSContext* ctx, AtomNames& names, DOMState& state, Element& element) {
+std::string_view autoDirection(Cx* ctx, AtomNames& names, DOMState& state, Element& element) {
     // Compared, never copied: a value of any length costs what a short one does (final review C1).
     const auto ownDirection = [&](Element& e) {
         const std::optional<String> dir = e.attributeValue(ctx, state.name(Name::dir));
@@ -214,7 +214,7 @@ std::string_view autoDirection(JSContext* ctx, AtomNames& names, DOMState& state
                       !ownDirection(child);
         } else if (node->type() == NodeType::Text) {
             const String data = static_cast<CharacterData&>(*node).dataString(ctx);
-            const JSStringView view = data.view();
+            const StringView view = data.view();
             for (uint32_t i = 0; i < view.length; i++) {
                 UChar32 c = view.utf16 ? view.utf16[i] : view.latin1[i];
                 if (view.utf16 && U16_IS_LEAD(c) && i + 1 < view.length && U16_IS_TRAIL(view.utf16[i + 1])) {
@@ -244,16 +244,16 @@ std::string_view autoDirection(JSContext* ctx, AtomNames& names, DOMState& state
 
 /// The attribute's qualified name, which litehtml is given (Ruling 4).
 std::string qualifiedAttributeName(AtomNames& names, const Attribute& attribute) {
-    if (attribute.prefix.atom == JS_ATOM_NULL) {
-        return names.name(attribute.localName.atom);
+    if (attribute.prefix.id() == kNullAtom) {
+        return names.name(attribute.localName.id());
     }
-    return names.name(attribute.prefix.atom) + ":" + names.name(attribute.localName.atom);
+    return names.name(attribute.prefix.id()) + ":" + names.name(attribute.localName.id());
 }
 
 /// What the renderer's copy of `element` is (V4 plan, Task 4): profile 1's one decision (MarkupPolicy.h), read by the
 /// build, the patches and the render input alike. An html, head or body is the document's own only when it is the
 /// document element, its head or its body.
-markup::RenderTag tagOf(JSContext* ctx, AtomNames& names, DOMState& state, const Element& element) {
+markup::RenderTag tagOf(Cx* ctx, AtomNames& names, DOMState& state, const Element& element) {
     const std::string& localName = names.name(element.localNameAtom());
     markup::ElementNamespace ns = markup::ElementNamespace::Other;
     if (element.ns() == Namespace::HTML) {
@@ -288,7 +288,7 @@ bool isTextAttribute(std::string_view name) {
 /// the names and values read from `usedBefore` on, and the attribute that would pass it ends the scan (overBudget). A
 /// text attribute's value and a `style`'s strings are counted against profile 1's text budgets from `unitsBefore` on
 /// (V4 plan, Task 7): one that does not fit is left out (textLeftOut).
-RenderAttributes scanAttributes(JSContext* ctx, AtomNames& names, DOMState& state, Element& element,
+RenderAttributes scanAttributes(Cx* ctx, AtomNames& names, DOMState& state, Element& element,
                                 const markup::RenderTag& rendered, size_t usedBefore, TextUnits unitsBefore,
                                 bool keepInput) {
     RenderAttributes out;
@@ -321,7 +321,7 @@ RenderAttributes scanAttributes(JSContext* ctx, AtomNames& names, DOMState& stat
     for (size_t i = 0; i < element.attributeCount(); i++) {
         const Attribute& attribute = element.attributeAt(i);
         const std::string qualified = qualifiedAttributeName(names, attribute);
-        String value = String::adopt(ctx, JS_DupValue(ctx, attribute.value.value));
+        String value = attribute.value;
         if (!markup::attributeMayRender(ns, rendered.tag, qualified)) {
             continue;
         }
@@ -425,7 +425,7 @@ RenderAttributes scanAttributes(JSContext* ctx, AtomNames& names, DOMState& stat
     }
     // An animated element's sampled declarations (V5e plan, Task 6), folded in by litehtml after `style` as the
     // animations origin (VENDOR.md edit 27). Counted as a style attribute is; past the budget the scan ends.
-    if (const JSText* animated = animation::AnimationState::animatedStyleOf(ctx, element)) {
+    if (const HeapText* animated = animation::AnimationState::animatedStyleOf(ctx, element)) {
         const size_t name = std::char_traits<char>::length(litehtml::animated_style_attribute);
         if (usedBefore + out.bytes + name + animated->size() > kMaxRenderBytes) {
             out.overBudget = true;
@@ -439,24 +439,24 @@ RenderAttributes scanAttributes(JSContext* ctx, AtomNames& names, DOMState& stat
 
 class Builder {
 public:
-    Builder(JSContext* ctx, WidgetContainer& container, RenderBuild& build)
-        : m_ctx(ctx), m_rt(JS_GetRuntime(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(build),
-          m_cut(RenderCutState{.nodes = 1}), m_keepInput(container.options().keepRenderInput), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), JSAllocator<const Node*>(m_rt)) {}
+    Builder(Cx* ctx, WidgetContainer& container, RenderBuild& build)
+        : m_ctx(ctx), m_memory(&memoryOf(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(build),
+          m_cut(RenderCutState{.nodes = 1}), m_keepInput(container.options().keepRenderInput), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), Allocator<const Node*>(*m_memory)) {}
 
     /// The dry mode (renderCutDiff): the build's walk over the document, deciding and making nothing; `scratch` takes
     /// what the walk would write to a build.
-    Builder(JSContext* ctx, WidgetContainer& container, RenderBuild& scratch, const RenderBuild& published,
+    Builder(Cx* ctx, WidgetContainer& container, RenderBuild& scratch, const RenderBuild& published,
             const std::unordered_set<const Node*>& wanted, RenderCutDiff& diff, bool all)
-        : m_ctx(ctx), m_rt(JS_GetRuntime(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(scratch),
-          m_cut(RenderCutState{.nodes = 1}), m_keepInput(false), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), JSAllocator<const Node*>(m_rt)), m_dry(true), m_published(&published),
+        : m_ctx(ctx), m_memory(&memoryOf(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(scratch),
+          m_cut(RenderCutState{.nodes = 1}), m_keepInput(false), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), Allocator<const Node*>(*m_memory)), m_dry(true), m_published(&published),
           m_wanted(&wanted), m_diff(&diff), m_all(all) {}
 
     /// The subtree mode (Task 9): one node's subtree, built detached with the published document, within what the rest of
     /// the document uses of the limits.
-    Builder(JSContext* ctx, WidgetContainer& container, const RenderSubtreePlace& place, RenderBuild& staging,
+    Builder(Cx* ctx, WidgetContainer& container, const RenderSubtreePlace& place, RenderBuild& staging,
             const RenderSubtreeTotals& totals, std::vector<litehtml::element::ptr>& roots, bool applyCut)
-        : m_ctx(ctx), m_rt(JS_GetRuntime(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(staging),
-          m_cut(totals), m_keepInput(container.options().keepRenderInput), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), JSAllocator<const Node*>(m_rt)), m_roots(&roots),
+        : m_ctx(ctx), m_memory(&memoryOf(ctx)), m_state(DOMState::of(ctx)), m_container(container), m_build(staging),
+          m_cut(totals), m_keepInput(container.options().keepRenderInput), m_seen(size_t(0), std::hash<const Node*>(), std::equal_to<const Node*>(), Allocator<const Node*>(*m_memory)), m_roots(&roots),
           m_applyCut(applyCut) {
         m_doc = place.document;
         m_baseDepth = place.parentDepth;
@@ -701,7 +701,7 @@ private:
         }
     }
 
-    const std::string& name(JSAtom atom) { return m_names.name(atom); }
+    const std::string& name(AtomId atom) { return m_names.name(atom); }
 
     Step element(Element& element, const RenderCutState& before) {
         const markup::RenderTag rendered = tagOf(m_ctx, m_names, m_state, element);
@@ -1099,14 +1099,14 @@ private:
             m_build.elements.emplace(element.get(), &node);
         }
         auto [entry, inserted] =
-            m_build.nodes.try_emplace(&node, Ref<Node>::retain(m_ctx, &node), std::move(element), m_rt);
+            m_build.nodes.try_emplace(&node, Ref<Node>::retain(m_ctx, &node), std::move(element), *m_memory);
         return entry->second;
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     /// The runtime's counted caps (widget-sandbox v0.3.0): strict or compat.
     const Limits& m_limits = Runtime::from(m_ctx).limits();
-    JSRuntime* m_rt;
+    MemoryAccount* m_memory;
     DOMState& m_state;
     WidgetContainer& m_container;
     RenderBuild& m_build;
@@ -1127,7 +1127,7 @@ private:
     const bool m_keepInput;
     /// The dry mode's: the nodes it decided or recorded; whether it rendered a root; the published build it compares
     /// with, the wanted nodes and its answer; the prototypes of its parents' elements, made with a scratch document.
-    std::unordered_set<const Node*, std::hash<const Node*>, std::equal_to<const Node*>, JSAllocator<const Node*>> m_seen;
+    std::unordered_set<const Node*, std::hash<const Node*>, std::equal_to<const Node*>, Allocator<const Node*>> m_seen;
     bool m_dry = false;
     bool m_rootMade = false;
     const RenderBuild* m_published = nullptr;
@@ -1147,10 +1147,10 @@ private:
 
 } // namespace
 
-RenderBuild::RenderBuild(JSContext* ctx)
-    : nodes(JSAllocator<std::pair<Node* const, RenderEntry>>(JS_GetRuntime(ctx))),
-      elements(JSAllocator<std::pair<const litehtml::element* const, Node*>>(JS_GetRuntime(ctx))),
-      input(JSAllocator<char>(JS_GetRuntime(ctx))) {}
+RenderBuild::RenderBuild(Cx* ctx)
+    : nodes(Allocator<std::pair<Node* const, RenderEntry>>(ctx)),
+      elements(Allocator<std::pair<const litehtml::element* const, Node*>>(ctx)),
+      input(Allocator<char>(ctx)) {}
 
 void RenderBuild::swap(RenderBuild& other) noexcept {
     document.swap(other.document);
@@ -1176,7 +1176,7 @@ void RenderBuild::swap(RenderBuild& other) noexcept {
 }
 
 TextUnits renderTextUnits(const String& s) {
-    const JSStringView view = s.view();
+    const StringView view = s.view();
     TextUnits out;
     out.units = view.length;
     if (view.utf16) {
@@ -1247,7 +1247,7 @@ TextFit renderTextFit(const Limits& limits, TextUnits value, TextUnits others) {
     return TextFit::Fits;
 }
 
-RenderAttributes renderElementAttributes(JSContext* ctx, Element& element, size_t usedBefore, TextUnits unitsBefore,
+RenderAttributes renderElementAttributes(Cx* ctx, Element& element, size_t usedBefore, TextUnits unitsBefore,
                                          bool keepInput, std::string* startTag) {
     AtomNames names(ctx);
     DOMState& state = DOMState::of(ctx);
@@ -1259,12 +1259,12 @@ RenderAttributes renderElementAttributes(JSContext* ctx, Element& element, size_
     return out;
 }
 
-markup::RenderTag renderTagOf(JSContext* ctx, const Element& element) {
+markup::RenderTag renderTagOf(Cx* ctx, const Element& element) {
     AtomNames names(ctx);
     return tagOf(ctx, names, DOMState::of(ctx), element);
 }
 
-bool renderElementIsUnrendered(JSContext* ctx, const Element& element) {
+bool renderElementIsUnrendered(Cx* ctx, const Element& element) {
     return !renderTagOf(ctx, element).rendered;
 }
 
@@ -1272,7 +1272,7 @@ bool renderUtf8AtMost(const String& s, size_t maxBytes, std::string& out) {
     return utf8AtMost(s, maxBytes, out);
 }
 
-void renderCountCssRules(JSContext* ctx, const Limits& limits, const std::string& sheet, size_t& rules, size_t& keyframes) {
+void renderCountCssRules(Cx* ctx, const Limits& limits, const std::string& sheet, size_t& rules, size_t& keyframes) {
     if (!limits.stops || (!limits.cssRules && !limits.cssKeyframes)) {
         return;
     }
@@ -1289,7 +1289,7 @@ void renderCountCssRules(JSContext* ctx, const Limits& limits, const std::string
     }
 }
 
-bool renderStyleSheet(JSContext* ctx, Element& style, size_t room, RenderSheet& sheet) {
+bool renderStyleSheet(Cx* ctx, Element& style, size_t room, RenderSheet& sheet) {
     // Its Text children's length first, so a sheet too long to apply is never copied or converted.
     size_t units = 0;
     for (size_t i = 0; i < style.childCount(); i++) {
@@ -1322,17 +1322,17 @@ std::string renderEscapedText(std::string_view utf8) {
     return out;
 }
 
-void buildDocument(JSContext* ctx, WidgetContainer& container, RenderBuild& build) {
+void buildDocument(Cx* ctx, WidgetContainer& container, RenderBuild& build) {
     Builder(ctx, container, build).run();
 }
 
-bool buildRenderSubtree(JSContext* ctx, WidgetContainer& container, const RenderSubtreePlace& place, Node& node,
+bool buildRenderSubtree(Cx* ctx, WidgetContainer& container, const RenderSubtreePlace& place, Node& node,
                         RenderBuild& staging, RenderSubtreeTotals& totals, std::vector<litehtml::element::ptr>& roots,
                         bool applyCut) {
     return Builder(ctx, container, place, staging, totals, roots, applyCut).runSubtree(node, totals);
 }
 
-bool buildRenderRoot(JSContext* ctx, WidgetContainer& container, litehtml::document& document, RenderBuild& staging,
+bool buildRenderRoot(Cx* ctx, WidgetContainer& container, litehtml::document& document, RenderBuild& staging,
                      RenderSubtreeTotals& totals, litehtml::element::ptr& root) {
     Document& dom = DOMState::of(ctx).document();
     RenderSubtreePlace place;
@@ -1362,9 +1362,9 @@ bool buildRenderRoot(JSContext* ctx, WidgetContainer& container, litehtml::docum
     return true;
 }
 
-RenderCutDiff renderCutDiff(JSContext* ctx, WidgetContainer& container, const RenderBuild& published,
+RenderCutDiff renderCutDiff(Cx* ctx, WidgetContainer& container, const RenderBuild& published,
                             const std::unordered_set<const Node*>& wanted, bool all) {
-    RenderCutDiff diff(JS_GetRuntime(ctx));
+    RenderCutDiff diff(memoryOf(ctx));
     RenderBuild scratch(ctx);
     Builder(ctx, container, scratch, published, wanted, diff, all).runDry();
     return diff;

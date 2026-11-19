@@ -8,6 +8,9 @@ import TelegramPresentationData
 import AccountContext
 import UrlEscaping
 import ActivityIndicator
+import ComponentFlow
+import AlertComponent
+import AlertInputFieldComponent
 
 private class TextField: UITextField, UIScrollViewDelegate {
     let placeholderLabel: ImmediateTextNode
@@ -813,6 +816,236 @@ public func stickerPackEditTitleController(context: AccountContext, forceDark: B
     return controller
 }
 
+
+/// The sticker set title prompt as an `AlertScreen`. Done stays disabled until the title has 3 characters besides
+/// emoji; once pressed it shows progress and the field stops accepting input until the caller dismisses the alert.
+public func stickerPackEditTitleAlertScreen(context: AccountContext, forceDark: Bool = false, title: String, text: String, placeholder: String, actionTitle: String? = nil, value: String?, maxLength: Int, apply: @escaping (String?) -> Void, cancel: @escaping () -> Void) -> AlertScreen {
+    var presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    var presentationDataSignal = context.sharedContext.presentationData
+    if forceDark {
+        presentationData = presentationData.withUpdated(theme: defaultDarkColorPresentationTheme)
+        presentationDataSignal = presentationDataSignal
+        |> map { presentationData in
+            return presentationData.withUpdated(theme: defaultDarkColorPresentationTheme)
+        }
+    }
+    let strings = presentationData.strings
+    
+    let inputState = AlertInputFieldComponent.ExternalState()
+    let isApplying = ValuePromise<Bool>(false)
+    var isApplyingValue = false
+    
+    var applyImpl: (() -> Void)?
+    
+    var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
+    content.append(AnyComponentWithIdentity(
+        id: "title",
+        component: AnyComponent(
+            AlertTitleComponent(title: title)
+        )
+    ))
+    content.append(AnyComponentWithIdentity(
+        id: "text",
+        component: AnyComponent(
+            AlertTextComponent(content: .plain(text))
+        )
+    ))
+    content.append(AnyComponentWithIdentity(
+        id: "input",
+        component: AnyComponent(
+            AlertInputFieldComponent(
+                context: context,
+                initialValue: value,
+                placeholder: placeholder,
+                characterLimit: maxLength,
+                hasClearButton: false,
+                isInitiallyFocused: true,
+                externalState: inputState,
+                shouldChangeText: { _ in
+                    return !isApplyingValue
+                },
+                returnKeyAction: {
+                    applyImpl?()
+                }
+            )
+        )
+    ))
+    
+    let isEnabled = combineLatest(inputState.valueSignal, isApplying.get())
+    |> map { value, isApplying -> Bool in
+        return !isApplying && value.trimmingTrailingSpaces().trimmingEmojis.count >= 3
+    }
+    |> distinctUntilChanged
+    
+    let alertController = AlertScreen(
+        configuration: AlertScreen.Configuration(allowInputInset: true),
+        contentSignal: .single(content),
+        actionsSignal: .single([
+            .init(title: strings.Common_Cancel, action: {
+                cancel()
+            }),
+            .init(title: actionTitle ?? strings.Common_Next, type: .default, action: {
+                applyImpl?()
+            }, autoDismiss: false, isEnabled: isEnabled, progress: isApplying.get())
+        ]),
+        updatedPresentationData: (presentationData, presentationDataSignal)
+    )
+    applyImpl = {
+        if isApplyingValue {
+            return
+        }
+        let newValue = inputState.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard newValue.trimmingTrailingSpaces().trimmingEmojis.count >= 3 else {
+            return
+        }
+        isApplyingValue = true
+        isApplying.set(true)
+        apply(newValue)
+    }
+    
+    return alertController
+}
+
+/// The sticker set link prompt of the sticker import as an `AlertScreen`: the fixed "t.me/addstickers/" part leads the
+/// field, and the text under the title reports the link's availability as it is typed. Create is enabled only for an
+/// available link.
+public func importStickerPackShortNameAlertScreen(context: AccountContext, title: String, text: String, placeholder: String, value: String?, maxLength: Int, apply: @escaping (String?) -> Void) -> AlertScreen {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = presentationData.strings
+    let theme = presentationData.theme
+    
+    enum InfoText {
+        case info
+        case checking
+        case available
+        case taken
+    }
+    
+    let inputState = AlertInputFieldComponent.ExternalState()
+    
+    var applyImpl: (() -> Void)?
+    
+    let infoTextSignal: Signal<InfoText, NoError> = inputState.valueSignal
+    |> distinctUntilChanged
+    |> mapToSignal { value -> Signal<InfoText, NoError> in
+        if value.isEmpty {
+            return .single(.info)
+        }
+        return context.engine.stickers.validateStickerSetShortNameInteractive(shortName: value)
+        |> map { result -> InfoText in
+            switch result {
+            case .checking:
+                return .checking
+            case let .availability(availability):
+                switch availability {
+                case .available:
+                    return .available
+                case .taken:
+                    return .taken
+                case .invalid, .purchaseAvailable:
+                    return .info
+                }
+            case .invalidFormat:
+                return .info
+            }
+        }
+    }
+    |> distinctUntilChanged
+    
+    let contentSignal = (Signal<InfoText, NoError>.single(.info) |> then(infoTextSignal))
+    |> map { infoText -> [AnyComponentWithIdentity<AlertComponentEnvironment>] in
+        var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
+        content.append(AnyComponentWithIdentity(
+            id: "title",
+            component: AnyComponent(
+                AlertTitleComponent(title: title)
+            )
+        ))
+        let textComponent: AlertTextComponent
+        switch infoText {
+        case .info:
+            textComponent = AlertTextComponent(content: .plain(text))
+        case .checking:
+            textComponent = AlertTextComponent(content: .plain(strings.ImportStickerPack_CheckingLink), color: .secondary)
+        case .available:
+            textComponent = AlertTextComponent(content: .attributed(NSAttributedString(string: strings.ImportStickerPack_LinkAvailable, font: Font.regular(15.0), textColor: theme.list.freeTextSuccessColor)))
+        case .taken:
+            textComponent = AlertTextComponent(content: .plain(strings.ImportStickerPack_LinkTaken), color: .destructive)
+        }
+        content.append(AnyComponentWithIdentity(
+            id: "text",
+            component: AnyComponent(textComponent)
+        ))
+        content.append(AnyComponentWithIdentity(
+            id: "input",
+            component: AnyComponent(
+                AlertInputFieldComponent(
+                    context: context,
+                    initialValue: value,
+                    placeholder: placeholder,
+                    leadingIcon: AnyComponentWithIdentity(id: "prefix", component: AnyComponent(
+                        Text(text: "t.me/addstickers/", font: Font.regular(17.0), color: theme.actionSheet.primaryTextColor)
+                    )),
+                    leadingIconSpacing: 0.0,
+                    characterLimit: maxLength,
+                    hasClearButton: true,
+                    keyboardType: .asciiCapable,
+                    autocapitalizationType: .none,
+                    autocorrectionType: .no,
+                    isInitiallyFocused: true,
+                    externalState: inputState,
+                    shouldChangeText: { updatedText in
+                        if updatedText.count > maxLength {
+                            return false
+                        }
+                        for scalar in updatedText.unicodeScalars {
+                            if (scalar >= "a" && scalar <= "z") || (scalar >= "A" && scalar <= "Z") || (scalar >= "0" && scalar <= "9") || scalar == "_" {
+                                continue
+                            }
+                            return false
+                        }
+                        return true
+                    },
+                    returnKeyAction: {
+                        applyImpl?()
+                    }
+                )
+            )
+        ))
+        return content
+    }
+    
+    let isEnabled = (Signal<InfoText, NoError>.single(.info) |> then(infoTextSignal))
+    |> map { infoText -> Bool in
+        if case .available = infoText {
+            return true
+        }
+        return false
+    }
+    |> distinctUntilChanged
+    
+    let alertController = AlertScreen(
+        configuration: AlertScreen.Configuration(allowInputInset: true),
+        contentSignal: contentSignal,
+        actionsSignal: .single([
+            .init(title: strings.Common_Cancel, action: {}),
+            .init(title: strings.ImportStickerPack_Create, type: .default, action: {
+                applyImpl?()
+            }, autoDismiss: false, isEnabled: isEnabled)
+        ]),
+        updatedPresentationData: (presentationData, context.sharedContext.presentationData)
+    )
+    applyImpl = { [weak alertController] in
+        let newValue = inputState.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newValue.isEmpty else {
+            return
+        }
+        alertController?.dismiss()
+        apply(newValue)
+    }
+    
+    return alertController
+}
 
 public func importStickerPackShortNameController(context: AccountContext, title: String, text: String, placeholder: String, value: String?, maxLength: Int, existingAlertController: AlertController?, apply: @escaping (String?) -> Void) -> AlertController {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }

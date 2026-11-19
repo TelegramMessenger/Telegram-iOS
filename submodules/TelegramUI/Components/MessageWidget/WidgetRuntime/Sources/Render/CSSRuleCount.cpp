@@ -56,7 +56,8 @@ std::string_view trimmed(std::string_view text) {
 } // namespace
 
 // validator.ts countCssRules, character for character: a string runs to its closing quote (a backslash taking the
-// next character), a comment to its `*/`, and each `{` opens a block whose kind its prelude decides.
+// next character), a backslash outside one takes the next character too, a comment runs to its `*/`, and each `{` opens a
+// block whose kind its prelude decides.
 CSSRuleCount countCssRules(std::string_view css) {
     CSSRuleCount count;
     std::vector<Block> stack;
@@ -69,6 +70,9 @@ CSSRuleCount countCssRules(std::string_view css) {
                     i++;
                 }
             }
+        } else if (c == '\\') {
+            // An escape (`.a\{b`, `@keyframes k\}`): the next character is no brace (widget-sandbox v0.6.0).
+            i++;
         } else if (c == '/' && i + 1 < css.size() && css[i + 1] == '*') {
             const size_t end = css.find("*/", i + 2);
             i = end == std::string_view::npos ? css.size() : end + 1;

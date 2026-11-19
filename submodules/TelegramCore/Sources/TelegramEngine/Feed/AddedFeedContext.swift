@@ -45,7 +45,7 @@ private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRe
         }
     }
 #else
-    // The feed API is parked (layer 233 has none): an empty page with no read mark, nothing sent.
+    // Parked (TELEGRAM_NEWS_FEED_API off): an empty page with no read mark, nothing sent.
     return .single(AddedFeedPage(entries: [], readMaxPosition: nil))
 #endif
 }
@@ -107,7 +107,7 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
         self.queue = queue
         self.account = account
         self.filterId = filterId
-        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil)
+        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil, didLoadSnapshot: false)
         self.pushState()
 
         let cacheEntryId = addedFeedCacheEntryId(filterId: filterId)
@@ -118,6 +118,8 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
             guard let self else {
                 return
             }
+            // Pushed below with the cached window, or by `loadInitial` without one.
+            self.state.didLoadSnapshot = true
             if let cached, self.state.entries.isEmpty {
                 self.state.entries = cached.entries
                 self.state.readMaxPosition = cached.readMaxPosition
@@ -373,7 +375,7 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
             }
         }))
 #else
-        // The feed API is parked (layer 233 has none): the read mark stays local.
+        // Parked (TELEGRAM_NEWS_FEED_API off): the read mark stays local.
         self.readRequestDisposables.add(applyLocally.start())
 #endif
         self.persist()
@@ -418,6 +420,10 @@ public final class AddedFeedContext {
         /// The read mark the current window opened with (nil after a jump to the newest): the list opens
         /// there, and it stays put while reading.
         public var windowReadMarkPosition: EngineFeedPosition?
+        /// The window stored on the device has been read, with or without posts (the device-built feed: its first
+        /// window). Until then the screen shows nothing rather than a skeleton, so stored posts appear without an
+        /// animation.
+        public var didLoadSnapshot: Bool
     }
 
     private let queue: Queue = .mainQueue()

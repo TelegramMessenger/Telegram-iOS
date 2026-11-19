@@ -14,6 +14,7 @@ import MediaResources
 import WallpaperResources
 
 import AccountContext
+import AlertComponent
 import ContextUI
 import UndoUI
 import PremiumUI
@@ -528,6 +529,18 @@ public protocol ThemeSettingsController {
 private final class ThemeSettingsControllerImpl: ItemListController, ThemeSettingsController {
 }
 
+func themeRemoveConfirmationController(context: AccountContext, presentationData: PresentationData, action: @escaping () -> Void) -> ViewController {
+    return AlertScreen(
+        title: presentationData.strings.Appearance_RemoveThemeAlert_Title,
+        text: presentationData.strings.Appearance_RemoveThemeAlert_Text,
+        actions: [
+            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+            AlertScreen.Action(title: presentationData.strings.Appearance_RemoveTheme, type: .defaultDestructive, action: action)
+        ],
+        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+    )
+}
+
 public func themeSettingsController(context: AccountContext, focusOnItemTag: ThemeSettingsEntryTag? = nil) -> ViewController {
     #if DEBUG
     BuiltinWallpaperData.generate(network: context.account.network)
@@ -814,10 +827,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                 })))
                 items.append(.action(ContextMenuActionItem(text: presentationData.strings.Appearance_RemoveTheme, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { c, f in
                     c?.dismiss(completion: {
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        var items: [ActionSheetItem] = []
-                        items.append(ActionSheetButtonItem(title: presentationData.strings.Appearance_RemoveThemeConfirmation, color: .destructive, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                        presentControllerImpl?(themeRemoveConfirmationController(context: context, presentationData: presentationData, action: {
                             let _ = (cloudThemes.get()
                             |> take(1)
                             |> deliverOnMainQueue).start(next: { themes in
@@ -849,13 +859,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                                 
                                 let _ = deleteThemeInteractively(account: context.account, accountManager: context.sharedContext.accountManager, theme: theme.theme).start()
                             })
-                        }))
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        presentControllerImpl?(actionSheet, nil)
+                        }), nil)
                     })
                 })))
             } else {
@@ -1065,10 +1069,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                     if cloudThemeExists {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Appearance_RemoveTheme, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { c, f in
                             c?.dismiss(completion: {
-                                let actionSheet = ActionSheetController(presentationData: presentationData)
-                                var items: [ActionSheetItem] = []
-                                items.append(ActionSheetButtonItem(title: presentationData.strings.Appearance_RemoveThemeConfirmation, color: .destructive, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
+                                presentControllerImpl?(themeRemoveConfirmationController(context: context, presentationData: presentationData, action: {
                                     let _ = (cloudThemes.get()
                                     |> take(1)
                                     |> deliverOnMainQueue).start(next: { themes in
@@ -1104,13 +1105,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                                         
                                         let _ = deleteThemeInteractively(account: context.account, accountManager: context.sharedContext.accountManager, theme: cloudTheme.theme).start()
                                     })
-                                }))
-                                actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                    })
-                                ])])
-                                presentControllerImpl?(actionSheet, nil)
+                                }), nil)
                             })
                         })))
                     }

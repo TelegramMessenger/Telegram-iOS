@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import Display
 import ComponentFlow
 import AccountContext
+import AlertComponent
 import TelegramPresentationData
 import SwiftSignalKit
 import AnimationCache
@@ -31,6 +32,11 @@ final class ChatListContainerItemNode: ASDisplayNode {
     private let animationRenderer: MultiAnimationRenderer
     private var presentationData: PresentationData
     private let becameEmpty: (ChatListFilter?) -> Void
+    /// Called when the list, in the "Show Unread" mode, has nothing unread.
+    var unreadOnlyBecameEmpty: (() -> Void)?
+    /// Whether the list, in the "Show Unread" mode, has loaded and has nothing unread. Read when the tab becomes current,
+    /// since a preloaded neighbor tab becomes empty before it is current.
+    var isUnreadOnlyEmpty = false
     private let emptyAction: (ChatListFilter?) -> Void
     private let secondaryEmptyAction: () -> Void
     private let openArchiveSettings: () -> Void
@@ -110,17 +116,23 @@ final class ChatListContainerItemNode: ASDisplayNode {
                 if hasArchiveInfo {
                     shimmerNodeOffset = 253.0
                 }
+                strongSelf.isUnreadOnlyEmpty = !isLoadingValue && strongSelf.listNode.isUnreadOnly
                 if isLoadingValue {
                     needsShimmerNode = true
                     needsEmptyNode = false
                     isLoading = isLoadingValue
                 } else {
-                    needsEmptyNode = true
+                    // "Show Unread" ends when there is nothing unread, rather than showing an empty list.
+                    needsEmptyNode = !strongSelf.listNode.isUnreadOnly
                 }
                 if !isLoadingValue {
                     strongSelf.becameEmpty(filter)
+                    if strongSelf.listNode.isUnreadOnly {
+                        strongSelf.unreadOnlyBecameEmpty?()
+                    }
                 }
             case let .notEmpty(_, onlyHasArchiveValue, onlyGeneralThreadValue):
+                strongSelf.isUnreadOnlyEmpty = false
                 needsEmptyNode = onlyHasArchiveValue || onlyGeneralThreadValue
                 hasOnlyArchive = onlyHasArchiveValue
                 hasOnlyGeneralThread = onlyGeneralThreadValue
@@ -409,26 +421,20 @@ final class ChatListContainerItemNode: ASDisplayNode {
                             return
                         }
                         
-                        let actionSheet = ActionSheetController(presentationData: self.presentationData)
-                        actionSheet.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetTextItem(title: self.presentationData.strings.Conversation_ReportSpamGroupConfirmation),
-                                ActionSheetButtonItem(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, color: .destructive, action: { [weak self, weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                    
+                        let alertScreen = AlertScreen(
+                            context: self.context,
+                            text: self.presentationData.strings.Conversation_ReportSpamGroupConfirmation,
+                            actions: [
+                                AlertScreen.Action(title: self.presentationData.strings.Common_Cancel),
+                                AlertScreen.Action(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, type: .defaultDestructive, action: { [weak self] in
                                     if let self {
                                         self.controller?.setInlineChatList(location: nil)
                                         let _ = self.context.engine.peers.removePeerChat(peerId: peerId, reportChatSpam: true).startStandalone()
                                     }
                                 })
-                            ]),
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                })
-                            ])
-                        ])
-                        self.listNode.present?(actionSheet)
+                            ]
+                        )
+                        self.listNode.present?(alertScreen)
                     },
                     dismissAction: { [weak self] in
                         guard let self, case let .forum(peerId) = self.location else {

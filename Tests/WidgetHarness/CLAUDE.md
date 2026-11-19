@@ -68,7 +68,7 @@ One leading dash (`--widget-set` is ignored silently).
 
 | Argument | Values | Default |
 |---|---|---|
-| `-widget-set` | `conformance` (widget-sandbox v0.5.0's `channel.json`, with the reference pictures), `corpus`, `fixture` (`Fixtures/*.html`; `Fixtures/resize/` only by `-widget-posts`) | `conformance` |
+| `-widget-set` | `conformance` (the vendored widget-sandbox's `channel.json`, with the reference pictures), `corpus`, `fixture` (`Fixtures/*.html`; `Fixtures/resize/` only by `-widget-posts`) | `conformance` |
 | `-widget-post` | a part of a widget path; only matching posts | all |
 | `-widget-posts` | whole widget paths, comma-separated: only these posts, in this order (oldest first), e.g. `fixture/tall-box.html,fixture/resize/grow-top.html` | all |
 | `-widget-kill-switch` | `on` (the app config's `ios_killswitch_disable_message_widgets` engaged: every widget a pill) | `off` |
@@ -81,6 +81,7 @@ One leading dash (`--widget-set` is ignored silently).
 | `-harness-can-query` | `on` (every widget message has the server's `can_query`; no bubble shows a network marker since 2026-10-29) | off |
 | `-harness-background-query` | `on` (every widget message also has `background_query`: requests without a tap, as in the private chat with the bot) | off |
 | `-harness-chat` | `bot` (the chat is with a bot, "Harness Bot": with `-harness-side incoming`, a bot's media, which otherwise gets the share button) | a user |
+| `-harness-forwarded` | `on` (every widget message is a forward from "Widget Bot": the bubble's "Forwarded from" header over the widget; only the header is simulated, the widget media is not the forward's copy, `forwardedCopy()`) | off |
 | `-harness-text-size` | Settings ▸ Appearance ▸ Text Size as `PresentationFontSize`'s raw value (0 extra small … 4 extra large, 5 extra large ×2, 6 medium) | the context's |
 
 A hosted (Tier 1) test calls `WidgetHarnessRootViewController.reload(options:)` instead.
@@ -129,14 +130,14 @@ contextMenuEnded fixture/open-link.html
   that long, as the readout's ticks saw it: a query does not return while synthesized fingers play).
 - Changing the format means changing every test that parses it.
 
-## The conformance set (widget-sandbox v0.5.0, `conformance/CLIENTS.md`)
+## The conformance set (widget-sandbox's `conformance/CLIENTS.md`)
 
 The widget-sandbox author's rule: take the widgets from the tag (vendored in `third-party/widget-sandbox`), together
 with `manifest.json`, never from the chat; run and report as CLIENTS.md says. `ConformanceSetTests.testTheAutomaticSet`
-runs the automatic set: every `auto/` test of `manifest.json` in every theme it lists (62 runs), through
+runs the automatic set: every `auto/` test of `manifest.json` in every theme it lists, through
 `MessageWidgetInstance` with the app's pool and wait policy at width 390, on the app's own theme for an incoming bubble
 of the default chat theme (`ConformanceRunner.theme`, `messageWidgetTheme`: CLIENTS.md step 1, "as in production"),
-then the visual set loaded only (51 more runs, ended once the widget has loaded, recorded as `load · loads`; CLIENTS.md:
+then the visual set loaded only (ended once the widget has loaded, recorded as `load · loads`; CLIENTS.md:
 "the report then shows whether each widget loads"), one at a time (`ConformanceRunner.runAll`:
 widgets run together share the pool's two threads, and 10-css-animations' iteration check failed whenever the
 filter-heavy 09 pages ran beside it), each view in the window so it gets its frames, a stand-in chat input focused
@@ -294,7 +295,9 @@ bottom puts newer filler below and scrolls (`scrollTo(messageIndex:)`), then che
 Tier 1 (`Tests/`) for sizes, states and anything readable in process; Tier 2 (`UITests/`) when the touch path is the
 thing under test (the long press against the widget's own recognizer, a tap reaching a widget button). Attach
 screenshots (`XCTAttachment`) in Tier 2, so a run leaves frames to look at. Every Tier 2 test launches the app, a few
-seconds each: both suites are `size = "large"`, as the UI suite outgrew a medium test's 300 s.
+seconds each: both suites are `size = "large"`, as the UI suite outgrew a medium test's 300 s. Both are `exclusive`
+(alone in the full suite, `Make.py test`): beside other tests the UI suite's timed gestures broke and the conformance
+set's 20 s waits ran out.
 
 Several fingers at once, with independent timing (hold one, tap another), go through `performFingers`
 (`UITests/MultiTouch.swift`): XCUIAutomation's private event synthesis (`XCSynthesizedEventRecord` of

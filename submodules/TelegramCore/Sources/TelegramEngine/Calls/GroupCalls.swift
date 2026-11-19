@@ -3117,6 +3117,24 @@ public struct GetAudioBroadcastPartResult {
     }
 }
 
+// `-debugNetworkProfile` (debug builds) shapes broadcast part loads too: they use their stream DC's `Download` directly,
+// which `MultiplexedRequestManager`'s shaping never sees.
+func debugShapedBroadcastResponse<T, E>(_ signal: Signal<T, E>, responseBytes: @escaping (T) -> Int) -> Signal<T, E> {
+#if DEBUG
+    if let shaper = DebugNetworkShaper.shared {
+        return shaper.shapedResponse(signal, responseBytes: responseBytes)
+    }
+#endif
+    return signal
+}
+
+private func broadcastPartBytes(_ result: Api.upload.File) -> Int {
+    if case let .file(fileData) = result {
+        return Int(fileData.bytes.size)
+    }
+    return 0
+}
+
 func _internal_getAudioBroadcastPart(dataSource: AudioBroadcastDataSource, callId: Int64, accessHash: Int64, timestampIdMilliseconds: Int64, durationMilliseconds: Int64) -> Signal<GetAudioBroadcastPartResult, NoError> {
     let scale: Int32
     switch durationMilliseconds {
@@ -3128,7 +3146,9 @@ func _internal_getAudioBroadcastPart(dataSource: AudioBroadcastDataSource, callI
         return .single(GetAudioBroadcastPartResult(status: .notReady, responseTimestamp: Double(timestampIdMilliseconds) / 1000.0))
     }
     
-    return dataSource.download.requestWithAdditionalData(Api.functions.upload.getFile(flags: 0, location: .inputGroupCallStream(.init(flags: 0, call: .inputGroupCall(.init(id: callId, accessHash: accessHash)), timeMs: timestampIdMilliseconds, scale: scale, videoChannel: nil, videoQuality: nil)), offset: 0, limit: 128 * 1024), automaticFloodWait: false, failOnServerErrors: true)
+    return debugShapedBroadcastResponse(dataSource.download.requestWithAdditionalData(Api.functions.upload.getFile(flags: 0, location: .inputGroupCallStream(.init(flags: 0, call: .inputGroupCall(.init(id: callId, accessHash: accessHash)), timeMs: timestampIdMilliseconds, scale: scale, videoChannel: nil, videoQuality: nil)), offset: 0, limit: 128 * 1024), automaticFloodWait: false, failOnServerErrors: true), responseBytes: { result, _ in
+        return broadcastPartBytes(result)
+    })
     |> map { result, responseTimestamp -> GetAudioBroadcastPartResult in
         switch result {
         case let .file(fileData):
@@ -3182,7 +3202,9 @@ func _internal_getVideoBroadcastPart(dataSource: AudioBroadcastDataSource, callI
         return .single(GetAudioBroadcastPartResult(status: .notReady, responseTimestamp: Double(timestampIdMilliseconds) / 1000.0))
     }
 
-    return dataSource.download.requestWithAdditionalData(Api.functions.upload.getFile(flags: 0, location: .inputGroupCallStream(.init(flags: 1 << 0, call: .inputGroupCall(.init(id: callId, accessHash: accessHash)), timeMs: timestampIdMilliseconds, scale: scale, videoChannel: channelId, videoQuality: quality)), offset: 0, limit: 512 * 1024), automaticFloodWait: false, failOnServerErrors: true)
+    return debugShapedBroadcastResponse(dataSource.download.requestWithAdditionalData(Api.functions.upload.getFile(flags: 0, location: .inputGroupCallStream(.init(flags: 1 << 0, call: .inputGroupCall(.init(id: callId, accessHash: accessHash)), timeMs: timestampIdMilliseconds, scale: scale, videoChannel: channelId, videoQuality: quality)), offset: 0, limit: 512 * 1024), automaticFloodWait: false, failOnServerErrors: true), responseBytes: { result, _ in
+        return broadcastPartBytes(result)
+    })
     |> map { result, responseTimestamp -> GetAudioBroadcastPartResult in
         switch result {
         case let .file(fileData):

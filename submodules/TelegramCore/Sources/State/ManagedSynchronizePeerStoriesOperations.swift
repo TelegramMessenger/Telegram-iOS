@@ -5,7 +5,8 @@ internal import TelegramApi
 import MtProtoKit
 
 private final class ManagedSynchronizePeerStoriesOperationsHelper {
-    var operationDisposables: [PeerId: Disposable] = [:]
+    /// The running entry of each peer, by its merged index, and its run.
+    var operationDisposables: [PeerId: (Int32, Disposable)] = [:]
     
     func update(_ entries: [PeerMergedOperationLogEntry]) -> (disposeOperations: [Disposable], beginOperations: [(PeerMergedOperationLogEntry, MetaDisposable)]) {
         var disposeOperations: [Disposable] = []
@@ -17,14 +18,20 @@ private final class ManagedSynchronizePeerStoriesOperationsHelper {
                 continue
             }
             validPeerIds.append(entry.peerId)
-            var replace = true
-            if let _ = self.operationDisposables[entry.peerId] {
+            // An entry already running is not started again (M6's O-3: every view emission started every entry again
+            // and overwrote the old run without disposing it, so each emission sent the request again).
+            var replace = false
+            if let current = self.operationDisposables[entry.peerId] {
+                if current.0 != entry.mergedIndex {
+                    disposeOperations.append(current.1)
+                    replace = true
+                }
             } else {
                 replace = true
             }
             if replace {
                 let disposable = MetaDisposable()
-                self.operationDisposables[entry.peerId] = disposable
+                self.operationDisposables[entry.peerId] = (entry.mergedIndex, disposable)
                 beginOperations.append((entry, disposable))
             }
         }
@@ -33,7 +40,7 @@ private final class ManagedSynchronizePeerStoriesOperationsHelper {
         for (peerId, info) in self.operationDisposables {
             if !validPeerIds.contains(peerId) {
                 removedPeerIds.append(peerId)
-                disposeOperations.append(info)
+                disposeOperations.append(info.1)
             }
         }
         for peerId in removedPeerIds {
@@ -44,7 +51,7 @@ private final class ManagedSynchronizePeerStoriesOperationsHelper {
     }
     
     func reset() -> [Disposable] {
-        let disposables = Array(self.operationDisposables.values)
+        let disposables = Array(self.operationDisposables.values.map(\.1))
         self.operationDisposables.removeAll()
         return disposables
     }
@@ -66,7 +73,17 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tagLocalIndex:
     } |> switchToLatest
 }
 
-func managedSynchronizePeerStoriesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+/// On the core path (the Lean sync core on, in the main app: `mainApp`; the share extension and Siri keep this loop, A5)
+/// the entries go to the outbox's machine, a background pull (M6b); otherwise each runs here.
+func managedSynchronizePeerStoriesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager, mainApp: Bool = true) -> Signal<Void, NoError> {
+    if mainApp && stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .peerStories, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+            guard let entry = entries.first, let operation = entry.contents as? SynchronizePeerStoriesOperation, let peer = transaction.getPeer(entry.peerId) else {
+                return .complete()
+            }
+            return pushStoriesAreSeen(postbox: postbox, network: network, stateManager: stateManager, peer: peer, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let helper = Atomic<ManagedSynchronizePeerStoriesOperationsHelper>(value: ManagedSynchronizePeerStoriesOperationsHelper())
         
@@ -114,8 +131,8 @@ func managedSynchronizePeerStoriesOperations(postbox: Postbox, network: Network,
     }
 }
 
-private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizePeerStoriesOperation) -> Signal<Void, NoError> {
-    return _internal_pollPeerStories(postbox: postbox, network: network, accountPeerId: stateManager.accountPeerId, peerId: peer.id, peerReference: PeerReference(peer), stateManager: stateManager)
+private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizePeerStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    return pollPeerStories(postbox: postbox, network: network, accountPeerId: stateManager.accountPeerId, peerId: peer.id, peerReference: PeerReference(peer), stateManager: stateManager, retryingTransientErrors: true, once: once)
     |> map { _ -> Void in
     }
 }

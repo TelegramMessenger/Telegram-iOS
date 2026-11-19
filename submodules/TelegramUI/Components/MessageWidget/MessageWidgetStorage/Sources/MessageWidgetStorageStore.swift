@@ -7,9 +7,10 @@ import MessageWidget
 
 /// Where a widget's `local` area is written, and how all of an account's are cleared (SDK v1 §5.4).
 public protocol MessageWidgetStorageWriter: AnyObject {
-    /// Writes `area` as `message`'s stored area and records the message in the account's index.
-    func write(_ area: MessageWidgetStoredArea, to message: EngineMessage.Id)
-    /// Empties the stored area of every message the account's index holds, then the index.
+    /// Writes `area` as `owner`'s stored area (a message's, or a bot's profile page's) and records the owner in the
+    /// account's index.
+    func write(_ area: MessageWidgetStoredArea, to owner: MessageWidgetStorageStore.Key.Owner)
+    /// Empties the stored area of every owner the account's indexes hold, then the indexes.
     func clearAll() -> Signal<Never, NoError>
 }
 
@@ -19,21 +20,35 @@ public protocol MessageWidgetStorageWriter: AnyObject {
 /// lasts until the app restarts. A widget made before its write lands reads its last commit. Main thread only.
 public final class MessageWidgetStorageStore {
     public struct Key: Hashable {
+        /// Whose area it is: a message's widget, or a bot's profile page (the bot-profile widget design, §6.3), which
+        /// keeps its own apart from the bot's messages' across Start, re-creation and payload changes.
+        public enum Owner: Hashable {
+            case message(EngineMessage.Id)
+            case botProfile(EnginePeer.Id)
+        }
+
         public let accountPeerId: EnginePeer.Id
-        public let message: EngineMessage.Id
+        public let owner: Owner
         /// False for a widget whose storage stays in memory (a preview, the admin log): its areas are kept apart from
         /// the message's own, because an admin-log id is synthetic and can equal an unrelated real message's.
         public let persists: Bool
 
         public init(accountPeerId: EnginePeer.Id, message: EngineMessage.Id, persists: Bool) {
             self.accountPeerId = accountPeerId
-            self.message = message
+            self.owner = .message(message)
             self.persists = persists
+        }
+
+        /// A bot's profile page: (account, bot), always persisted.
+        public init(accountPeerId: EnginePeer.Id, botProfile botId: EnginePeer.Id) {
+            self.accountPeerId = accountPeerId
+            self.owner = .botProfile(botId)
+            self.persists = true
         }
     }
 
     private struct Areas {
-        /// nil until a commit (or a clear) sets it: the stored attribute is the area then.
+        /// nil until a commit, a clear or a bot's page's preload sets it: the stored attribute is the area then.
         var local: [MessageWidgetStorage.Entry]?
         var session: [MessageWidgetStorage.Entry] = []
     }
@@ -87,6 +102,18 @@ public final class MessageWidgetStorageStore {
         return MessageWidgetStorage(local: areas?.local ?? MessageWidgetStoredArea.decode(from: storedAttributes), session: areas?.session ?? [])
     }
 
+    /// The same, from an area read elsewhere (a bot's profile page's, `MessageWidgetEngineStorageWriter.botProfileArea`),
+    /// which the store keeps from then on: its screen reads it once, and a page made again later (a new payload, a live
+    /// switch) must get the store's, which a Clear Cache has emptied, not that read. A message's attributes are read
+    /// again each time, so its preload is not kept.
+    public func preload(_ key: Key, stored: [MessageWidgetStorage.Entry]) -> MessageWidgetStorage {
+        if let areas = self.areas[key] {
+            return MessageWidgetStorage(local: areas.local ?? stored, session: areas.session)
+        }
+        self.areas[key] = Areas(local: stored)
+        return MessageWidgetStorage(local: stored, session: [])
+    }
+
     /// Keeps a commit; a `local` one is also written through `writer`, once its widget has made no other commit for
     /// `writeDelay`. No writer (a preview, the admin log): memory only.
     public func commit(_ key: Key, _ commit: MessageWidgetInstance.StorageCommit, writer: MessageWidgetStorageWriter?) {
@@ -120,7 +147,7 @@ public final class MessageWidgetStorageStore {
         }
         if let write = self.pending.removeValue(forKey: old) {
             write.cancel()
-            write.writer.write(write.area, to: new.message)
+            write.writer.write(write.area, to: new.owner)
         }
     }
 
@@ -130,7 +157,7 @@ public final class MessageWidgetStorageStore {
             return
         }
         write.cancel()
-        write.writer.write(write.area, to: key.message)
+        write.writer.write(write.area, to: key.owner)
     }
 
     public func flushAll() {
@@ -152,8 +179,9 @@ public final class MessageWidgetStorageStore {
     }
 }
 
-/// The writer of a real account: the message's derived data (`engine.messages.updateLocallyDerivedData`, changing only
-/// the `"widgetStorage"` key) and the account's index (an application-specific preference).
+/// The writer of a real account: a message's derived data (`engine.messages.updateLocallyDerivedData`, changing only
+/// the `"widgetStorage"` key), a bot's profile page's own application-specific preference, and the account's indexes of
+/// both (application-specific preferences).
 public final class MessageWidgetEngineStorageWriter: MessageWidgetStorageWriter {
     private let engine: TelegramEngine
 
@@ -161,7 +189,37 @@ public final class MessageWidgetEngineStorageWriter: MessageWidgetStorageWriter 
         self.engine = engine
     }
 
-    public func write(_ area: MessageWidgetStoredArea, to message: EngineMessage.Id) {
+    /// What a bot's profile page stored, for `MessageWidgetStorageStore.preload(_:stored:)`; empty when nothing was.
+    public static func botProfileArea(engine: TelegramEngine, botId: EnginePeer.Id) -> Signal<[MessageWidgetStorage.Entry], NoError> {
+        return engine.data.get(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.messageWidgetBotProfileStorage(botId: botId)))
+        |> map { entry -> [MessageWidgetStorage.Entry] in
+            return entry?.get(MessageWidgetStoredArea.self)?.storageEntries ?? []
+        }
+    }
+
+    public func write(_ area: MessageWidgetStoredArea, to owner: MessageWidgetStorageStore.Key.Owner) {
+        switch owner {
+        case let .message(message):
+            self.write(area, to: message)
+        case let .botProfile(botId):
+            guard let entry = EnginePreferencesEntry(area) else {
+                return
+            }
+            let _ = self.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.messageWidgetBotProfileStorage(botId: botId), { _ in
+                return entry
+            }).startStandalone()
+            let _ = self.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.messageWidgetBotProfileStorageIndex, { current in
+                var index = current?.get(MessageWidgetBotProfileStorageIndex.self) ?? MessageWidgetBotProfileStorageIndex(botIds: [])
+                let id = botId.toInt64()
+                if !index.botIds.contains(id) {
+                    index.botIds.append(id)
+                }
+                return EnginePreferencesEntry(index)
+            }).startStandalone()
+        }
+    }
+
+    private func write(_ area: MessageWidgetStoredArea, to message: EngineMessage.Id) {
         guard let entry = EngineCodableEntry(area) else {
             return
         }
@@ -196,6 +254,22 @@ public final class MessageWidgetEngineStorageWriter: MessageWidgetStorageWriter 
                     }
                     return data
                 })
+            }
+            return clears.reduce(Signal<Never, NoError>.complete(), { chain, clear in chain |> then(clear) })
+            |> then(engine.preferences.update(id: key, { _ in nil }))
+        }
+        |> then(self.clearBotProfiles())
+    }
+
+    /// Every bot's profile page's area the account's index holds, then the index.
+    private func clearBotProfiles() -> Signal<Never, NoError> {
+        let engine = self.engine
+        let key = ApplicationSpecificPreferencesKeys.messageWidgetBotProfileStorageIndex
+        return engine.data.get(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: key))
+        |> mapToSignal { current -> Signal<Never, NoError> in
+            let ids = current?.get(MessageWidgetBotProfileStorageIndex.self)?.botIds ?? []
+            let clears = ids.map { id -> Signal<Never, NoError> in
+                return engine.preferences.update(id: ApplicationSpecificPreferencesKeys.messageWidgetBotProfileStorage(botId: EnginePeer.Id(id)), { _ in nil })
             }
             return clears.reduce(Signal<Never, NoError>.complete(), { chain, clear in chain |> then(clear) })
             |> then(engine.preferences.update(id: key, { _ in nil }))

@@ -18,6 +18,7 @@ import ChatListUI
 import DeleteChatPeerActionSheetItem
 import UndoUI
 import ComponentDisplayAdapters
+import AlertComponent
 
 private final class SearchNavigationContentNode: ASDisplayNode, PeerInfoPanelNodeNavigationContentNode {
     private struct Params: Equatable {
@@ -313,75 +314,65 @@ public final class PeerInfoChatListPaneNode: ASDisplayNode, PeerInfoPaneNode, AS
                 
                 self.view.window?.endEditing(true)
                 
-                let actionSheet = ActionSheetController(presentationData: self.presentationData)
-                var items: [ActionSheetItem] = []
-                items.append(DeleteChatPeerActionSheetItem(context: self.context, peer: peer, chatPeer: peer, action: .deleteSavedPeer, strings: self.presentationData.strings, nameDisplayOrder: self.presentationData.nameDisplayOrder, balancedLayout: true))
-                items.append(ActionSheetButtonItem(title: self.presentationData.strings.Common_Delete, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
-                    guard let self else {
-                        return
-                    }
-                    
-                    self.chatListNode.updateState({ state in
-                        var state = state
-                        state.pendingRemovalItemIds.insert(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
-                        return state
-                    })
-                    self.parentController?.forEachController({ controller in
-                        if let controller = controller as? UndoOverlayController {
-                            controller.dismissWithCommitActionAndReplacementAnimation()
+                let actions: [AlertScreen.Action] = [
+                    AlertScreen.Action(title: self.presentationData.strings.Common_Delete, type: .destructive, action: { [weak self] in
+                        guard let self else {
+                            return
                         }
-                        return true
-                    })
-                    
-                    if self.chatListNode.entryPeerIds.count == 0 || self.chatListNode.entryPeerIds == [peer.id] {
-                        let _ = context.engine.messages.clearHistoryInteractively(peerId: self.context.account.peerId, threadId: peer.id.toInt64(), type: .forLocalPeer).startStandalone(completed: {
+                        
+                        self.chatListNode.updateState({ state in
+                            var state = state
+                            state.pendingRemovalItemIds.insert(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
+                            return state
                         })
-                        context.engine.peers.updateSavedMessagesViewAsTopics(value: false)
-                        
-                        self.parentController?.dismiss()
-                        
-                        return
-                    }
-                    
-                    let context = self.context
-                    let undoController = UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: self.presentationData.strings.SavedMessages_SubChatDeleted), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
-                        if value == .commit {
-                            let _ = context.engine.messages.clearHistoryInteractively(peerId: context.account.peerId, threadId: peer.id.toInt64(), type: .forLocalPeer).startStandalone(completed: {
-                                guard let self else {
-                                    return
-                                }
-                                self.chatListNode.updateState({ state in
-                                    var state = state
-                                    state.pendingRemovalItemIds.remove(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
-                                    return state
-                                })
-                            })
-                            return true
-                        } else if value == .undo {
-                            if let self {
-                                self.chatListNode.updateState({ state in
-                                    var state = state
-                                    state.pendingRemovalItemIds.remove(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
-                                    return state
-                                })
+                        self.parentController?.forEachController({ controller in
+                            if let controller = controller as? UndoOverlayController {
+                                controller.dismissWithCommitActionAndReplacementAnimation()
                             }
                             return true
-                        }
-                        return false
-                    })
-                    self.parentController?.present(undoController, in: .window(.root))
-                }))
-                
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: items),
-                    ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
                         })
-                    ])
-                ])
-                self.parentController?.present(actionSheet, in: .window(.root))
+                        
+                        if self.chatListNode.entryPeerIds.count == 0 || self.chatListNode.entryPeerIds == [peer.id] {
+                            let _ = context.engine.messages.clearHistoryInteractively(peerId: self.context.account.peerId, threadId: peer.id.toInt64(), type: .forLocalPeer).startStandalone(completed: {
+                            })
+                            context.engine.peers.updateSavedMessagesViewAsTopics(value: false)
+                            
+                            self.parentController?.dismiss()
+                            
+                            return
+                        }
+                        
+                        let context = self.context
+                        let undoController = UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: self.presentationData.strings.SavedMessages_SubChatDeleted), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
+                            if value == .commit {
+                                let _ = context.engine.messages.clearHistoryInteractively(peerId: context.account.peerId, threadId: peer.id.toInt64(), type: .forLocalPeer).startStandalone(completed: {
+                                    guard let self else {
+                                        return
+                                    }
+                                    self.chatListNode.updateState({ state in
+                                        var state = state
+                                        state.pendingRemovalItemIds.remove(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
+                                        return state
+                                    })
+                                })
+                                return true
+                            } else if value == .undo {
+                                if let self {
+                                    self.chatListNode.updateState({ state in
+                                        var state = state
+                                        state.pendingRemovalItemIds.remove(ChatListNodeState.ItemId(peerId: peer.id, threadId: nil))
+                                        return state
+                                    })
+                                }
+                                return true
+                            }
+                            return false
+                        })
+                        self.parentController?.present(undoController, in: .window(.root))
+                    }),
+                    AlertScreen.Action(title: self.presentationData.strings.Common_Cancel)
+                ]
+                self.parentController?.present(deleteChatPeerAlertScreen(context: self.context, peer: peer, chatPeer: peer, action: .deleteSavedPeer, actions: actions), in: .window(.root))
             })
         }
         

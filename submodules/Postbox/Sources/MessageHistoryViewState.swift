@@ -493,6 +493,22 @@ func binaryIndexOrLower(_ inputArr: [MessageHistoryMessageEntry], _ searchItem: 
     return hi
 }
 
+func binaryIndexOrLower(_ inputArr: [MutableMessageHistoryEntry], _ searchItem: HistoryViewAnchor) -> Int {
+    var lo = 0
+    var hi = inputArr.count - 1
+    while lo <= hi {
+        let mid = (lo + hi) / 2
+        if searchItem.internal_isGreater(than: inputArr[mid].index) {
+            lo = mid + 1
+        } else if searchItem.internal_isLower(than: inputArr[mid].index) {
+            hi = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return hi
+}
+
 func binaryIndexOrLower(_ inputArr: [MessageHistoryMessageEntry], _ searchItem: HistoryViewAnchor) -> Int {
     var lo = 0
     var hi = inputArr.count - 1
@@ -1288,6 +1304,7 @@ struct OrderedHistoryViewEntries {
 struct HistoryViewLoadedSample {
     let anchor: HistoryViewAnchor
     let entries: [MessageHistoryMessageEntry]
+    let unrenderedEntries: [MutableMessageHistoryEntry]
     let holesToLower: Bool
     let holesToHigher: Bool
     let hole: SampledHistoryViewHole?
@@ -1847,7 +1864,7 @@ final class HistoryViewLoadedState {
         return updated
     }
     
-    func completeAndSample(postbox: PostboxImpl, clipHoles: Bool) -> HistoryViewLoadedSample {
+    func completeAndSample(postbox: PostboxImpl, clipHoles: Bool, keptMessageIds: Set<MessageId>, renderEntries: Bool = true) -> HistoryViewLoadedSample {
         if !self.spacesWithRemovals.isEmpty {
             var refilledSpaces = self.spacesWithRemovals
             if self.peerIds.count > 1 && self.statistics.contains(.combinedLocation) {
@@ -1875,6 +1892,7 @@ final class HistoryViewLoadedState {
         var holesToLower = false
         var holesToHigher = false
         var result: [MessageHistoryMessageEntry] = []
+        var unrendered: [MutableMessageHistoryEntry] = []
         
         if combinedSpacesAndIndicesByDirection.lowerOrAtAnchor.isEmpty && combinedSpacesAndIndicesByDirection.higherThanAnchor.isEmpty {
             if !clipRanges.isEmpty {
@@ -1894,7 +1912,9 @@ final class HistoryViewLoadedState {
                         entry = self.orderedEntriesBySpace[space]!.higherThanAnchor[index]
                     }
                     
-                    if clipHoles && !clipRanges.isEmpty {
+                    // A kept message (one the chat showed before it made this view anew) is never clipped: a hole
+                    // added under an open chat must not hide what it shows. The hole is still sampled for its fill.
+                    if clipHoles && !clipRanges.isEmpty && !keptMessageIds.contains(entry.index.id) {
                         let entryIndex = entry.index
                         for range in clipRanges {
                             if range.contains(entryIndex) {
@@ -1907,6 +1927,11 @@ final class HistoryViewLoadedState {
                                 continue outer
                             }
                         }
+                    }
+                    
+                    if !renderEntries {
+                        unrendered.append(entry)
+                        continue outer
                     }
                     
                     switch entry {
@@ -1950,7 +1975,7 @@ final class HistoryViewLoadedState {
         }
         
         //assert(Set(result.map({ $0.message.stableId })).count == result.count)
-        return HistoryViewLoadedSample(anchor: self.anchor, entries: result, holesToLower: holesToLower, holesToHigher: holesToHigher, hole: sampledHole)
+        return HistoryViewLoadedSample(anchor: self.anchor, entries: result, unrenderedEntries: unrendered, holesToLower: holesToLower, holesToHigher: holesToHigher, hole: sampledHole)
     }
 }
 
@@ -2267,12 +2292,12 @@ enum HistoryViewState {
         }
     }
     
-    func sample(postbox: PostboxImpl, clipHoles: Bool) -> HistoryViewSample {
+    func sample(postbox: PostboxImpl, clipHoles: Bool, keptMessageIds: Set<MessageId>, renderEntries: Bool = true) -> HistoryViewSample {
         switch self {
         case let .loading(loadingState):
             return .loading(loadingState.checkAndSample(postbox: postbox))
         case let .loaded(loadedState):
-            return .loaded(loadedState.completeAndSample(postbox: postbox, clipHoles: clipHoles))
+            return .loaded(loadedState.completeAndSample(postbox: postbox, clipHoles: clipHoles, keptMessageIds: keptMessageIds, renderEntries: renderEntries))
         }
     }
 }

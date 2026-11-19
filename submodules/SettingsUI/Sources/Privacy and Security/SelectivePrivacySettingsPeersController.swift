@@ -8,6 +8,7 @@ import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import ItemListPeerItem
 import ItemListPeerActionItem
 import AvatarNode
@@ -333,7 +334,8 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
     var dismissImpl: (() -> Void)?
     var presentControllerImpl: ((ViewController, ViewControllerPresentationArguments?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
-    
+    var getControllerImpl: (() -> ViewController?)?
+
     let actionsDisposable = DisposableSet()
     
     let addPeerDisposable = MetaDisposable()
@@ -506,18 +508,17 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
         }))
         presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
     }, openPeer: { peer in
-        guard let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-            return
+        // Not on the main actor.
+        Task { @MainActor in
+            context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { controller in
+                pushControllerImpl?(controller)
+            })
         }
-        pushControllerImpl?(controller)
     }, deleteAll: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-            ActionSheetTextItem(title: presentationData.strings.Privacy_Exceptions_DeleteAllConfirmation),
-            ActionSheetButtonItem(title: presentationData.strings.Privacy_Exceptions_DeleteAll, color: .destructive, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                
+        let alertController = AlertScreen(context: context, text: presentationData.strings.Privacy_Exceptions_DeleteAllConfirmation, actions: [
+            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+            AlertScreen.Action(title: presentationData.strings.Privacy_Exceptions_DeleteAll, type: .defaultDestructive, action: {
                 let applyPeers: Signal<Void, NoError> = peersPromise.get()
                 |> take(1)
                 |> deliverOnMainQueue
@@ -538,12 +539,8 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
                 
                 removePeerDisposable.set(applyPeers.start())
             })
-        ]), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        presentControllerImpl?(actionSheet, nil)
+        ])
+        presentControllerImpl?(alertController, nil)
     }, removePremiumUsers: {
         updateState { state in
             var state = state
@@ -653,6 +650,9 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
         if let navigationController = controller?.navigationController as? NavigationController {
             navigationController.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     return controller
 }

@@ -135,8 +135,13 @@ final class PtsTotalLimitNotificationExtensionTests: StateSyncTestCase {
             state: StateSyncApi.state(pts: 200, qts: 7, date: self.baseDate + 20, seq: 12)
         )))
 
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        if StateSyncFixture.useLeanSyncCore {
+            // The core path's extension pages the slice's rest itself: one poll, done (LeanSyncCoreExtensionTests).
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        } else {
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        }
 
         XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: Int32.max, qts: 5, ptsTotalLimit: 500)

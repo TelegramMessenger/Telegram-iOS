@@ -95,6 +95,56 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 
 @end
 
+// iPhone Duo's unfolded inner screen: the main screen is the 466x678 cover, also while unfolded, and TGScreenSize()
+// follows the app's window onto the inner screen.
+static bool TGCameraControllerIsOnIPhoneDuoInnerScreen(void)
+{
+    if ([UIDevice currentDevice].userInterfaceIdiom != UIUserInterfaceIdiomPhone)
+        return false;
+    CGSize mainScreenSize = [UIScreen mainScreen].bounds.size;
+    if ((int)MIN(mainScreenSize.width, mainScreenSize.height) != 466 || (int)MAX(mainScreenSize.width, mainScreenSize.height) != 678)
+        return false;
+    return (int)TGScreenSize().width != 466;
+}
+
+// An orientation turned by half a turn; its own inverse.
+static UIInterfaceOrientation TGCameraControllerTurnedOverOrientation(UIInterfaceOrientation orientation)
+{
+    switch (orientation)
+    {
+        case UIInterfaceOrientationPortrait:
+            return UIInterfaceOrientationPortraitUpsideDown;
+        case UIInterfaceOrientationPortraitUpsideDown:
+            return UIInterfaceOrientationPortrait;
+        case UIInterfaceOrientationLandscapeLeft:
+            return UIInterfaceOrientationLandscapeRight;
+        case UIInterfaceOrientationLandscapeRight:
+            return UIInterfaceOrientationLandscapeLeft;
+        default:
+            return orientation;
+    }
+}
+
+// The same image, drawn turned by half a turn.
+static UIImage *TGCameraControllerTurnedOverImage(UIImage *image)
+{
+    if (image.CGImage == NULL)
+        return image;
+    UIImageOrientation orientation = image.imageOrientation;
+    switch (image.imageOrientation)
+    {
+        case UIImageOrientationUp: orientation = UIImageOrientationDown; break;
+        case UIImageOrientationDown: orientation = UIImageOrientationUp; break;
+        case UIImageOrientationLeft: orientation = UIImageOrientationRight; break;
+        case UIImageOrientationRight: orientation = UIImageOrientationLeft; break;
+        case UIImageOrientationUpMirrored: orientation = UIImageOrientationDownMirrored; break;
+        case UIImageOrientationDownMirrored: orientation = UIImageOrientationUpMirrored; break;
+        case UIImageOrientationLeftMirrored: orientation = UIImageOrientationRightMirrored; break;
+        case UIImageOrientationRightMirrored: orientation = UIImageOrientationLeftMirrored; break;
+    }
+    return [UIImage imageWithCGImage:image.CGImage scale:image.scale orientation:orientation];
+}
+
 @interface TGCameraController () <UIGestureRecognizerDelegate>
 {
     bool _standalone;
@@ -104,6 +154,10 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     PGCameraVolumeButtonHandler *_buttonHandler;
     
     UIView *_autorotationCorrectionView;
+    bool _correctsLandscapeWindow;
+    CGSize _landscapeWindowScreenSize;
+    // The window is in the inner screen's landscape-right: the camera stands upright in it, on a body upside down.
+    bool _landscapeWindowTurnedOver;
     
     UIView *_backgroundView;
     TGCameraPreviewView *_previewView;
@@ -206,6 +260,13 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     _camera.captureInterrupted = nil;
     _camera.requestedCurrentInterfaceOrientation = nil;
     _camera.deviceAngleSampler.deviceOrientationChanged = nil;
+    if (_correctsLandscapeWindow)
+    {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidChangeStatusBarOrientationNotification object:nil];
+#pragma clang diagnostic pop
+    }
 
     PGCamera *camera = _camera;
     if (_finishedWithResult || _standalone)
@@ -219,19 +280,57 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     [super loadView];
     object_setClass(self.view, [TGFullscreenContainerView class]);
     
-    CGSize screenSize = TGScreenSize();
+    // iPhone Duo: the unfolded screen refuses to turn its landscape window to this portrait-only camera, which, laid out
+    // for the screen's portrait (669x951), then covered the window's left 669pt at its full height. In a landscape
+    // window there it is a portrait camera as tall as the window, centred on the band beside the side strip, and as wide
+    // as its height's layout row takes for a 3:4 photo preview between the panels (376pt: iPhone 8's row, whose video
+    // preview is then 9:16 at the full height); a wider box would show less of the photo than is captured. It stands
+    // upright in the window. The body's portrait is that screen's landscape-left (`screenPortraitDeviceOrientation` in
+    // Display); in landscape-right the body is upside down in the box, so the preview connection, the controls'
+    // orientation and the switch snapshots are turned over there, while the captured media keeps the body's
+    // orientation (`requestedCurrentInterfaceOrientation`).
+    CGSize hostSize = [_context fullscreenBounds].size;
+    if (TGCameraControllerIsOnIPhoneDuoInnerScreen() && hostSize.width > hostSize.height)
+    {
+        UIEdgeInsets safeAreaInset = [_context safeAreaInset];
+        CGRect photoPreviewFrame = [TGCameraController _cameraPreviewFrameForScreenSize:CGSizeMake(hostSize.height, hostSize.height) mode:PGCameraModePhoto];
+        _correctsLandscapeWindow = true;
+        _landscapeWindowScreenSize = CGSizeMake(MIN(floor(photoPreviewFrame.size.height * 3.0f / 4.0f), hostSize.width - safeAreaInset.left - safeAreaInset.right), hostSize.height);
+        // A half turn between the two landscapes keeps the window's size, so nothing lays the camera out again by
+        // itself: the box would stay on the old band, the preview and the controls turned the old way.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(landscapeWindowOrientationChanged:) name:UIApplicationDidChangeStatusBarOrientationNotification object:nil];
+#pragma clang diagnostic pop
+    }
+    
+    CGSize screenSize = [self cameraScreenSize];
     CGRect screenBounds = CGRectMake(0, 0, screenSize.width, screenSize.height);
     
-    if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone)
+    if (_correctsLandscapeWindow)
+        self.view.frame = CGRectMake(0, 0, hostSize.width, hostSize.height);
+    else if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone)
         self.view.frame = screenBounds;
     
     _autorotationCorrectionView = [[UIView alloc] initWithFrame:screenBounds];
-    _autorotationCorrectionView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // A box of its own size in the landscape window, placed by `applyLandscapeWindowCorrection`.
+    if (!_correctsLandscapeWindow)
+        _autorotationCorrectionView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_autorotationCorrectionView];
         
     _backgroundView = [[UIView alloc] initWithFrame:screenBounds];
     _backgroundView.backgroundColor = [UIColor blackColor];
-    [_autorotationCorrectionView addSubview:_backgroundView];
+    if (_correctsLandscapeWindow)
+    {
+        // The whole window, beside the camera and in the side strip (it takes the touches there too).
+        _backgroundView.frame = self.view.bounds;
+        _backgroundView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view insertSubview:_backgroundView belowSubview:_autorotationCorrectionView];
+    }
+    else
+    {
+        [_autorotationCorrectionView addSubview:_backgroundView];
+    }
     
     if (_previewView == nil)
     {
@@ -246,8 +345,17 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     [_autorotationCorrectionView addSubview:_overlayView];
     
     UIInterfaceOrientation interfaceOrientation = [[LegacyComponentsGlobals provider] applicationStatusBarOrientation];
-    
-    if (interfaceOrientation == UIInterfaceOrientationPortrait)
+    if (_correctsLandscapeWindow)
+    {
+        // The body's orientation, which the window's tells on the inner screen until the angle sampler does, in the box.
+        _landscapeWindowTurnedOver = [self landscapeWindowIsUpsideDown];
+        UIInterfaceOrientation bodyOrientation = _landscapeWindowTurnedOver ? UIInterfaceOrientationPortraitUpsideDown : UIInterfaceOrientationPortrait;
+        UIInterfaceOrientation sampledOrientation = [TGCameraController _interfaceOrientationForDeviceOrientation:_camera.deviceAngleSampler.deviceOrientation];
+        if (sampledOrientation != UIInterfaceOrientationUnknown)
+            bodyOrientation = sampledOrientation;
+        interfaceOrientation = [self boxOrientationForBodyOrientation:bodyOrientation];
+    }
+    else if (interfaceOrientation == UIInterfaceOrientationPortrait)
         interfaceOrientation = [TGCameraController _interfaceOrientationForDeviceOrientation:_camera.deviceAngleSampler.deviceOrientation];
     
     __weak TGCameraController *weakSelf = self;
@@ -546,8 +654,9 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
         if (strongSelf == nil)
             return UIInterfaceOrientationUnknown;
         
+        // The controls' orientation is the box's; the media is captured in the body's.
         if (strongSelf->_intent == TGCameraControllerPassportIdIntent)
-            return UIInterfaceOrientationPortrait;
+            return [strongSelf bodyOrientationForBoxOrientation:UIInterfaceOrientationPortrait];
         
         if (mirrored != NULL)
         {
@@ -556,7 +665,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
                 *mirrored = previewView.captureConnection.videoMirrored;
         }
         
-        return [strongSelf->_interfaceView interfaceOrientation];
+        return [strongSelf bodyOrientationForBoxOrientation:[strongSelf->_interfaceView interfaceOrientation]];
     };
     
     _camera.beganModeChange = ^(PGCameraMode mode, void(^commitBlock)(void))
@@ -598,7 +707,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
                  
                 TGDispatchOnMainThread(^
                 {
-                    [strongSelf->_previewView beginTransitionWithSnapshotImage:image animated:true];
+                    [strongSelf->_previewView beginTransitionWithSnapshotImage:[strongSelf snapshotImageInBox:image] animated:true];
                 });
             }];
         }
@@ -613,6 +722,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
         TGDispatchOnMainThread(^
         {
             [strongSelf->_interfaceView setZoomLevel:1.0f displayNeeded:false];
+            [strongSelf updatePreviewConnectionOrientation];
             
             if (!strongSelf->_dismissing)
             {
@@ -677,7 +787,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
             {
                 [UIView transitionWithView:strongSelf->_previewView duration:0.4f options:UIViewAnimationOptionTransitionFlipFromLeft | UIViewAnimationOptionCurveEaseOut animations:^
                 {
-                    [strongSelf->_previewView beginTransitionWithSnapshotImage:image animated:false];
+                    [strongSelf->_previewView beginTransitionWithSnapshotImage:[strongSelf snapshotImageInBox:image] animated:false];
                 } completion:^(__unused BOOL finished)
                 {
                     strongSelf.view.userInteractionEnabled = true;
@@ -700,6 +810,8 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
         
         TGDispatchOnMainThread(^
         {
+            // A new input makes the preview a new connection.
+            [strongSelf updatePreviewConnectionOrientation];
             [strongSelf->_previewView endTransitionAnimated:true];
             [strongSelf->_interfaceView setZoomLevel:1.0f displayNeeded:false];
 
@@ -848,7 +960,14 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     [[[LegacyComponentsGlobals provider] applicationInstance] setIdleTimerDisabled:true];
     
     if (!_camera.isCapturing)
-        [_camera startCaptureForResume:false completion:nil];
+    {
+        __weak TGCameraController *weakSelf = self;
+        [_camera startCaptureForResume:false completion:^
+        {
+            __strong TGCameraController *strongSelf = weakSelf;
+            [strongSelf updatePreviewConnectionOrientation];
+        }];
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -867,6 +986,98 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     
     if ([self shouldCorrectAutorotation])
         [self applyAutorotationCorrectingTransformForOrientation:[[LegacyComponentsGlobals provider] applicationStatusBarOrientation]];
+    else if (_correctsLandscapeWindow)
+        [self applyLandscapeWindowCorrection];
+}
+
+// The size of the portrait screen the camera is laid out for.
+- (CGSize)cameraScreenSize
+{
+    return _correctsLandscapeWindow ? _landscapeWindowScreenSize : TGScreenSize();
+}
+
+// The inner screen's landscape-right: the body upside down.
+- (bool)landscapeWindowIsUpsideDown
+{
+    CGSize hostSize = self.view.bounds.size;
+    return hostSize.width > hostSize.height && [[LegacyComponentsGlobals provider] applicationStatusBarOrientation] == UIInterfaceOrientationLandscapeRight;
+}
+
+- (void)applyLandscapeWindowCorrection
+{
+    CGSize screenSize = [self cameraScreenSize];
+    CGSize hostSize = self.view.bounds.size;
+    UIEdgeInsets safeAreaInset = [_context safeAreaInset];
+    
+    _autorotationCorrectionView.transform = CGAffineTransformIdentity;
+    _autorotationCorrectionView.frame = CGRectMake(0, 0, screenSize.width, screenSize.height);
+    // Centred on the band. If the window has turned to the screen's portrait since, the box only keeps below the status
+    // island: the body is then a quarter turn off the window, as for this camera opened in that portrait.
+    _autorotationCorrectionView.center = CGPointMake(safeAreaInset.left + (hostSize.width - safeAreaInset.left - safeAreaInset.right) / 2.0f, safeAreaInset.top + (hostSize.height - safeAreaInset.top) / 2.0f);
+    
+    bool turnedOver = [self landscapeWindowIsUpsideDown];
+    if (turnedOver != _landscapeWindowTurnedOver)
+    {
+        // The window turned half a turn, with the body. The controls keep the orientation they have while a video is
+        // recorded (`handleDeviceOrientationChangedTo:`), which in the box is unchanged by that turn; otherwise the
+        // body's last orientation is put in the box again, whichever of this and the angle sampler comes first.
+        UIInterfaceOrientation bodyOrientation = [self bodyOrientationForBoxOrientation:[_interfaceView interfaceOrientation]];
+        _landscapeWindowTurnedOver = turnedOver;
+        if (_interfaceView != nil && !_camera.isRecordingVideo && _intent != TGCameraControllerPassportIdIntent)
+        {
+            UIInterfaceOrientation boxOrientation = [self boxOrientationForBodyOrientation:bodyOrientation];
+            [_interfaceView setInterfaceOrientation:boxOrientation animated:false];
+            [_focusControl setInterfaceOrientation:boxOrientation animated:false];
+        }
+    }
+    [self updatePreviewConnectionOrientation];
+}
+
+- (void)landscapeWindowOrientationChanged:(NSNotification *)__unused notification
+{
+    [self.view setNeedsLayout];
+}
+
+// The controls' orientation for the body's, and back: the box's own orientation is the body's, turned over in the inner
+// screen's landscape-right.
+- (UIInterfaceOrientation)boxOrientationForBodyOrientation:(UIInterfaceOrientation)orientation
+{
+    return _landscapeWindowTurnedOver ? TGCameraControllerTurnedOverOrientation(orientation) : orientation;
+}
+
+- (UIInterfaceOrientation)bodyOrientationForBoxOrientation:(UIInterfaceOrientation)orientation
+{
+    return _landscapeWindowTurnedOver ? TGCameraControllerTurnedOverOrientation(orientation) : orientation;
+}
+
+// A frame snapshot, made upright for the body's portrait, as the box shows it.
+- (UIImage *)snapshotImageInBox:(UIImage *)image
+{
+    return _landscapeWindowTurnedOver ? TGCameraControllerTurnedOverImage(image) : image;
+}
+
+// The preview shows the camera as the box stands: upside down to the body in the inner screen's landscape-right. A
+// connection starts in portrait, and a new input makes a new one, so this is applied after each.
+- (void)updatePreviewConnectionOrientation
+{
+    if (!_correctsLandscapeWindow)
+        return;
+    [self setPreviewConnectionOrientation:_landscapeWindowTurnedOver ? AVCaptureVideoOrientationPortraitUpsideDown : AVCaptureVideoOrientationPortrait];
+}
+
+// Before the preview goes back to the attachment tile (or an avatar menu's), which shows it as the connection starts.
+- (void)restorePreviewConnectionOrientation
+{
+    if (!_correctsLandscapeWindow)
+        return;
+    [self setPreviewConnectionOrientation:AVCaptureVideoOrientationPortrait];
+}
+
+- (void)setPreviewConnectionOrientation:(AVCaptureVideoOrientation)orientation
+{
+    AVCaptureConnection *connection = _previewView.captureConnection;
+    if ([connection isVideoOrientationSupported] && connection.videoOrientation != orientation)
+        connection.videoOrientation = orientation;
 }
 
 - (bool)shouldCorrectAutorotation
@@ -1815,7 +2026,8 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
             [strongSelf _dismissTransitionForResultController:strongController];
         };
 
-        CGSize snapshotSize = TGScaleToFill(CGSizeMake(480, 640), CGSizeMake(self.view.frame.size.width, self.view.frame.size.width));
+        CGFloat snapshotWidth = _correctsLandscapeWindow ? [self cameraScreenSize].width : self.view.frame.size.width;
+        CGSize snapshotSize = TGScaleToFill(CGSizeMake(480, 640), CGSizeMake(snapshotWidth, snapshotWidth));
         UIView *snapshotView = [_previewView snapshotViewAfterScreenUpdates:false];
         snapshotView.contentMode = UIViewContentModeScaleAspectFill;
         snapshotView.frame = CGRectMake(_previewView.center.x - snapshotSize.width / 2, _previewView.center.y - snapshotSize.height / 2, snapshotSize.width, snapshotSize.height);
@@ -1877,7 +2089,11 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
                 [strongSelf->_buttonHandler ignoreEventsFor:2.0f andDisable:false];
 
                 strongSelf->_camera.disabled = false;
-                [strongSelf->_camera startCaptureForResume:true completion:nil];
+                [strongSelf->_camera startCaptureForResume:true completion:^
+                {
+                    __strong TGCameraController *resumedSelf = weakSelf;
+                    [resumedSelf updatePreviewConnectionOrientation];
+                }];
 
                 [UIView animateWithDuration:0.3f delay:0.1f options:UIViewAnimationOptionCurveLinear animations:^
                 {
@@ -2039,9 +2255,9 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
             return nil;
         
         strongSelf->_previewView.hidden = true;
-        *referenceFrame = strongSelf->_previewView.frame;
+        *referenceFrame = [strongSelf previewViewFrameInWindow];
         
-        UIImageView *imageView = [[UIImageView alloc] initWithFrame:strongSelf->_previewView.frame];
+        UIImageView *imageView = [[UIImageView alloc] initWithFrame:*referenceFrame];
         imageView.image = image;
         
         return imageView;
@@ -2057,7 +2273,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
         if (referenceFrame != NULL)
         {
             startFrame = *referenceFrame;
-            *referenceFrame = strongSelf->_previewView.frame;
+            *referenceFrame = [strongSelf previewViewFrameInWindow];
         }
         
         [strongSelf transitionBackFromResultControllerWithReferenceFrame:startFrame];
@@ -2227,8 +2443,19 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     } completed:completion];
 }
 
+// The preview's frame for a result controller, which lays out in the window's coordinates.
+- (CGRect)previewViewFrameInWindow
+{
+    if (_correctsLandscapeWindow)
+        return [_autorotationCorrectionView convertRect:_previewView.frame toView:self.view];
+    return _previewView.frame;
+}
+
 - (CGRect)transitionBackFromResultControllerWithReferenceFrame:(CGRect)referenceFrame
 {
+    if (_correctsLandscapeWindow && !CGRectIsEmpty(referenceFrame))
+        referenceFrame = [self.view convertRect:referenceFrame toView:_autorotationCorrectionView];
+    
     _camera.disabled = false;
     
     _buttonHandler.enabled = true;
@@ -2260,7 +2487,18 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 
 - (void)beginTransitionInFromRect:(CGRect)rect
 {
-    [_autorotationCorrectionView insertSubview:_previewView aboveSubview:_backgroundView];
+    if (_correctsLandscapeWindow)
+    {
+        // The background is the window's, below the camera; the rect is in the window's coordinates.
+        [_autorotationCorrectionView insertSubview:_previewView atIndex:0];
+        [self applyLandscapeWindowCorrection];
+        if (!CGRectEqualToRect(rect, CGRectZero))
+            rect = [self.view convertRect:rect toView:_autorotationCorrectionView];
+    }
+    else
+    {
+        [_autorotationCorrectionView insertSubview:_previewView aboveSubview:_backgroundView];
+    }
     
     _previewView.frame = rect;
     
@@ -2276,7 +2514,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     }];
     
     CGRect fromFrame = rect;
-    CGRect toFrame = [TGCameraController _cameraPreviewFrameForScreenSize:TGScreenSize() mode:_camera.cameraMode];
+    CGRect toFrame = [TGCameraController _cameraPreviewFrameForScreenSize:[self cameraScreenSize] mode:_camera.cameraMode];
 
     if (!CGRectEqualToRect(fromFrame, CGRectZero))
     {
@@ -2342,6 +2580,8 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     CGRect referenceFrame = CGRectZero;
     if (self.beginTransitionOut != nil)
         referenceFrame = self.beginTransitionOut();
+    if (_correctsLandscapeWindow && !CGRectIsEmpty(referenceFrame))
+        referenceFrame = [self.view convertRect:referenceFrame toView:_autorotationCorrectionView];
     
     __weak TGCameraController *weakSelf = self;
     [_camera captureNextFrameCompletion:^(UIImage *frameImage) {
@@ -2357,6 +2597,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
             if (strongSelf == nil)
                 return;
             
+            [strongSelf restorePreviewConnectionOrientation];
             if (strongSelf.finishedTransitionOut != nil)
                 strongSelf.finishedTransitionOut();
             
@@ -2393,6 +2634,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
             if (strongSelf == nil)
                 return;
 
+            [strongSelf restorePreviewConnectionOrientation];
             if (strongSelf.finishedTransitionOut != nil)
                 strongSelf.finishedTransitionOut();
 
@@ -2409,6 +2651,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     }
     else
     {
+        [self restorePreviewConnectionOrientation];
         if (self.finishedTransitionOut != nil)
             self.finishedTransitionOut();
         
@@ -2419,6 +2662,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 - (void)_dismissTransitionForResultController:(TGOverlayController *)resultController
 {
     _finishedWithResult = true;
+    [self restorePreviewConnectionOrientation];
     
     //[_context setApplicationStatusBarAlpha:1.0f];
     
@@ -2451,7 +2695,8 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     const CGFloat minVelocity = 4000.0f;
     if (ABS(velocity) < minVelocity)
         velocity = (velocity < 0.0f ? -1.0f : 1.0f) * minVelocity;
-    CGFloat distance = (velocity < FLT_EPSILON ? -1.0f : 1.0f) * self.view.frame.size.height;
+    CGFloat travel = _correctsLandscapeWindow ? [self cameraScreenSize].height : self.view.frame.size.height;
+    CGFloat distance = (velocity < FLT_EPSILON ? -1.0f : 1.0f) * travel;
     CGRect targetFrame = (CGRect){{_previewView.frame.origin.x, distance}, _previewView.frame.size};
     
     [UIView animateWithDuration:ABS(distance / velocity) delay:0.0 options:UIViewAnimationOptionCurveEaseInOut animations:^
@@ -2467,7 +2712,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 
 - (void)_updateDismissTransitionMovementWithDistance:(CGFloat)distance animated:(bool)animated
 {
-    CGRect originalFrame = [TGCameraController _cameraPreviewFrameForScreenSize:TGScreenSize() mode:_camera.cameraMode];
+    CGRect originalFrame = [TGCameraController _cameraPreviewFrameForScreenSize:[self cameraScreenSize] mode:_camera.cameraMode];
     CGRect frame = (CGRect){ { originalFrame.origin.x, originalFrame.origin.y + distance }, originalFrame.size };
     if (animated)
     {
@@ -2515,7 +2760,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 
 - (void)resizePreviewViewForCameraMode:(PGCameraMode)mode
 {
-    CGRect frame = [TGCameraController _cameraPreviewFrameForScreenSize:TGScreenSize() mode:mode];
+    CGRect frame = [TGCameraController _cameraPreviewFrameForScreenSize:[self cameraScreenSize] mode:mode];
     _interfaceView.previewViewFrame = frame;
     [_interfaceView updateForCameraModeChangeAfterResize];
     
@@ -2529,10 +2774,18 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
 
 - (void)handleDeviceOrientationChangedTo:(UIDeviceOrientation)deviceOrientation
 {
+    // The window may have turned with the body (`landscapeWindowOrientationChanged:`): lay out now, so the orientation
+    // below is put in the box the window has.
+    if (_correctsLandscapeWindow)
+    {
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+    }
+    
     if (_camera.isRecordingVideo || _intent == TGCameraControllerPassportIdIntent)
         return;
     
-    UIInterfaceOrientation orientation = [TGCameraController _interfaceOrientationForDeviceOrientation:deviceOrientation];
+    UIInterfaceOrientation orientation = [self boxOrientationForBodyOrientation:[TGCameraController _interfaceOrientationForDeviceOrientation:deviceOrientation]];
     if ([_interfaceView isKindOfClass:[TGCameraMainPhoneView class]])
     {
         [_interfaceView setInterfaceOrientation:orientation animated:true];
@@ -2717,7 +2970,7 @@ static CGPoint TGCameraControllerClampPointToScreenSize(__unused id self, __unus
     {
         case UIGestureRecognizerStateChanged:
         {
-            CGPoint translation = [gestureRecognizer translationInView:self.view];
+            CGPoint translation = [gestureRecognizer translationInView:_correctsLandscapeWindow ? _autorotationCorrectionView : self.view];
           
             CGFloat value = 1.0;
             if (translation.y < 0.0) {

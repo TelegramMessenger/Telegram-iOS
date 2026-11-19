@@ -264,7 +264,8 @@ public struct ChatInputContent: Equatable {
 
         /// Treat a blockquote as NOT entity-expressible, so quote-bearing content is routed onto the rich
         /// (InstantPage) path even though message entities could represent it.
-        /// The default (no options) keeps a flat non-collapsed single-paragraph blockquote entity-expressible.
+        /// The default (no options) keeps a flat blockquote (body paragraphs, no author), collapsed or not,
+        /// entity-expressible.
         public static let quotesRequireRichContent = EntityExpressibleOptions(rawValue: 1 << 0)
     }
 
@@ -302,11 +303,12 @@ public struct ChatInputContent: Equatable {
                 return false
             case let .blockQuote(bq):
                 if !bq.author.isEmpty { return false }
-                // FLAT-ONLY rule: expressible only when the quote is non-collapsed AND every child block is
-                // a plain body paragraph with no list membership (the message-entity blockquote can represent
-                // exactly one level of flat-text quote).
+                // FLAT-ONLY rule: expressible only when every child block is a plain body paragraph with no
+                // list membership (the message-entity blockquote can represent exactly one level of flat-text
+                // quote). Collapsed or not: the entity carries the fold (`.BlockQuote(isCollapsed:)`), so
+                // collapsing a flat quote keeps it on the text route and does not latch the dual-field composer
+                // to the native editor.
                 if options.contains(.quotesRequireRichContent) { return false }
-                guard !bq.collapsed else { return false }
                 if !bq.content.isEntityExpressible() {
                     return false
                 }

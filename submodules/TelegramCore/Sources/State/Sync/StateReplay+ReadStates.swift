@@ -39,9 +39,9 @@ extension ReplayContext {
                     switch currentState {
                     case let .idBased(localMaxIncomingReadId, _, _, localCount, localMarkedUnread):
                         if localReadMarkIsAheadOfServer(localMaxIncomingReadId: localMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnreadValue) {
-                            transaction.setNeedsIncomingReadStateSynchronization(peerId)
-
-                            transaction.resetIncomingReadStates([peerId: [namespace: .idBased(maxIncomingReadId: localMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: localCount, markedUnread: localMarkedUnread)]])
+                            // The local mark is kept and pushed (R-2): a validation queued before the reset was
+                            // cleared by it, and would only have found the server behind again.
+                            resetIncomingReadStates(transaction: transaction, [peerId: [namespace: .idBased(maxIncomingReadId: localMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: localCount, markedUnread: localMarkedUnread)]], pushingLocalMarksOf: [peerId])
 
                             Logger.shared.log("State", "not applying incoming read state for \(peerId): \(localMaxIncomingReadId) > \(maxIncomingReadId)")
                             ignore = true
@@ -77,11 +77,19 @@ extension ReplayContext {
         if ptsMatchesState {
             var updatedStates: [(MessageId.Namespace, PeerReadState)] = transaction.getPeerReadStates(peerId) ?? []
             var foundState = false
+            var keepsLocalMark = false
             for i in 0 ..< updatedStates.count {
                 if updatedStates[i].0 == namespace {
                     switch updatedStates[i].1 {
-                        case let .idBased(currentMaxIncomingReadId, maxOutgoingReadId, maxKnownId, _, markedUnread):
-                            updatedStates[i].1 = .idBased(maxIncomingReadId: max(currentMaxIncomingReadId, maxIncomingReadId), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: count, markedUnread: markedUnread)
+                        case let .idBased(currentMaxIncomingReadId, maxOutgoingReadId, maxKnownId, currentCount, markedUnread):
+                            if localReadMarkIsAheadOfServer(localMaxIncomingReadId: currentMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnread) {
+                                // The local mark, its count and its push are kept (R-2).
+                                updatedStates[i].1 = .idBased(maxIncomingReadId: currentMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: currentCount, markedUnread: markedUnread)
+                                keepsLocalMark = true
+                                Logger.shared.log("State", "not applying incoming read state for \(peerId): \(currentMaxIncomingReadId) > \(maxIncomingReadId)")
+                            } else {
+                                updatedStates[i].1 = .idBased(maxIncomingReadId: max(currentMaxIncomingReadId, maxIncomingReadId), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: count, markedUnread: markedUnread)
+                            }
                             foundState = true
                         case .indexBased:
                             assertionFailure()
@@ -95,7 +103,7 @@ extension ReplayContext {
                 invalidateGroupStats.insert(groupId)
             }
             let stateDict = Dictionary(updatedStates, uniquingKeysWith: { lhs, _ in lhs })
-            transaction.resetIncomingReadStates([peerId: stateDict])
+            resetIncomingReadStates(transaction: transaction, [peerId: stateDict], pushingLocalMarksOf: keepsLocalMark ? [peerId] : [])
         } else {
             transaction.applyIncomingReadMaxId(MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId))
             transaction.setNeedsIncomingReadStateSynchronization(peerId)
@@ -116,30 +124,29 @@ extension ReplayContext {
         }
     }
     
-    func applyResetMessageTagSummary(_ peerId: PeerId, _ tag: MessageTags, _ namespace: MessageId.Namespace, _ count: Int32, _ range: MessageHistoryTagNamespaceCountValidityRange) {
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: tag, namespace: namespace, customTag: nil, count: count, maxId: range.maxId)
-        if count == 0 {
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
-            if tag == .unseenPersonalMessage {
-                let ids = transaction.getMessageIndicesWithTag(peerId: peerId, threadId: nil, namespace: namespace, tag: tag).map({ $0.id })
-                Logger.shared.log("State", "will call markUnseenPersonalMessage for \(ids.count) messages")
-                for id in ids {
-                    markUnseenPersonalMessage(transaction: transaction, id: id, addSynchronizeAction: false)
-                }
-            }
-        }
-    }
-    
     func applyReadMessageContents(_ peerIdAndMessageIds: (PeerId?, Int64?, [Int32]), _ date: Int32?) {
-        let (peerId, _, messageIds) = peerIdAndMessageIds
+        let (peerId, threadId, messageIds) = peerIdAndMessageIds
 
         if let peerId = peerId {
             for id in messageIds {
-                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), consumeDate: date)
+                let messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)
+                if transaction.messageExists(id: messageId) {
+                    markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
+                } else {
+                    // A channel's read of a message that is not stored: no unseen mention, reaction or vote any more
+                    // (a read of contents clears all three), in the chat's key and its topic's.
+                    updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: MessageCounterKind.all, isMember: false)
+                }
             }
         } else {
-            for messageId in transaction.messageIdsForGlobalIds(messageIds) {
+            // The common box's ids name no chat: one that is not stored cannot be attributed (the owner: dropped), so the
+            // counters that could count it are forgotten.
+            let attributed = transaction.messageIdsForGlobalIds(messageIds)
+            for messageId in attributed {
                 markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
+            }
+            if attributed.count < Set(messageIds).count {
+                forgetMessageCountersOfUnattributedIds(transaction: transaction)
             }
         }
     }

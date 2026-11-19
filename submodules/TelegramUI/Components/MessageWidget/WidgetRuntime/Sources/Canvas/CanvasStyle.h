@@ -3,19 +3,22 @@
 // as HTML says the 2D context reads them back.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <optional>
 #include <string>
 
 #include <litehtml/font_description.h>
 
 #include "Sources/Canvas/CanvasOps.h"
-#include "Sources/Support/Values.h"
 
 namespace wr::canvas {
 
 /// A CSS <color> (one component value, whitespace around it allowed); `currentcolor` is opaque black, as for a canvas
 /// whose element has no computed colour here, and light-dark() takes its light branch. nullopt when it is not one.
-std::optional<Color> parseColor(JSContext* ctx, const String& text);
+std::optional<Color> parseColor(Cx* ctx, const String& text);
 /// HTML's "serialization of a color": `#rrggbb` when opaque, else `rgba(r, g, b, a)` with the shortest alpha that maps
 /// back to the same byte.
 std::string serializeColor(const Color& color);
@@ -31,9 +34,9 @@ struct FontValue {
 /// nullopt when `text` is not a font shorthand (the setter then ignores it). A system font keyword (`caption`, `menu`,
 /// …) is refused too, and so is a family list longer than kMaxFamilyBytes.
 inline constexpr size_t kMaxFamilyBytes = 1024;
-std::optional<FontValue> parseFont(JSContext* ctx, const String& text);
+std::optional<FontValue> parseFont(Cx* ctx, const String& text);
 
 /// A CSS <length> (letterSpacing, wordSpacing): its serialization (`2px`, `0.5em`), nullopt when it is not one.
-std::optional<std::string> serializedLength(JSContext* ctx, const String& text);
+std::optional<std::string> serializedLength(Cx* ctx, const String& text);
 
 } // namespace wr::canvas

@@ -18,17 +18,18 @@ Two hosts, chosen once when the controller is created:
 Settings ▸ "Media picker: legacy grid" puts every mode back on `GridNode`. The flag is read in `init`, so each picker
 open uses the then-current value. `mediaPickerGridModeKind` / `mediaPickerGridModeConfiguration` decide per mode:
 
+Zoom (pinch, menu, tap) is on in every mode, so levels 1–31 and the compact-level bar everywhere.
+
 - `.chatAttachment` (`.assets(_, .default)` without `forCollage`: the chat attachment menu, the story-reply attachment
-  menu, an album pushed from it): zoom (pinch, menu, tap) on, so levels 1–31 and the compact-level bar; camera at 3 only.
-- `.story` (`.assets(_, .story)`, `forCollage` too): zoom off, cells `cellAspect` 1.227 (the old
+  menu, an album pushed from it): camera at 3 only.
+- `.story` (`.assets(_, .story)`, `forCollage` too): cells `cellAspect` 1.227 (the old
   `itemWidth * 1.227`), landscape photos aspect-fit over a gradient from their colours (`fitAspect` in the cell state,
   gradients cached by identifier in the host), story drafts prepended.
-- `.other` (avatar, sticker, wallpaper, add image, cover, QR code, poll, rich text, files, passport, `.media`): zoom off.
+- `.other` (avatar, sticker, wallpaper, add image, cover, QR code, poll, rich text, files, passport, `.media`).
 
-With zoom off the grid stays at 3 (portrait) or 5 (landscape) and the camera cell shows at both (`cameraLevels`), as
-the old cutout did. Download rings (`AssetDownloadManager`, iCloud assets fetched before `customSelection`) are drawn
+In `.story` and `.other` the camera cell shows at 3 and 5 (`cameraLevels`), as the old cutout did. Download rings (`AssetDownloadManager`, iCloud assets fetched before `customSelection`) are drawn
 in every mode but `.chatAttachment` as `RadialStatusNode`s in the grid's `overlayView`, one progress subscription per
-visible asset; a tap on a downloading cell cancels it. Checks and pan-to-select follow `gridAllowsSelection`
+visible asset; a tap on a downloading cell cancels it. The rings are hidden during a zoom and at 15 and 31 (the `overlayView` does not follow a zoom transition). Checks and pan-to-select follow `gridAllowsSelection`
 (`.default`, `.files(false)`, `.passport(true)`, `.media`, or `explicitMultipleSelection`, which the story Select
 button turns on at runtime). The avatar preview is MediaGrid's `accessoryView` (one reserved slot right of the camera,
 or first without one); `setAccessoryView` / `updateAccessoryFrame` keep the GridNode path's frame code unchanged.

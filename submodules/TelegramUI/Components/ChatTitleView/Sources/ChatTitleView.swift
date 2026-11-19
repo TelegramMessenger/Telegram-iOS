@@ -189,9 +189,10 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     
     private let context: AccountContext
     
-    /// An agent bot's chat shows its model under the title, and follows the composer's model chip.
-    private var agentSelectionPeerId: EnginePeer.Id?
-    private let agentSelectionDisposable = MetaDisposable()
+    /// An agent bot's chat shows the agent's model under the title, and follows it when it changes.
+    private var isObservingAgentSettings = false
+    private var agentModelName: String?
+    private let agentSettingsDisposable = MetaDisposable()
     
     private var theme: PresentationTheme
     private var strings: PresentationStrings
@@ -634,8 +635,9 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                         let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: titleTheme.rootController.navigationBar.secondaryTextColor)
                                         state = .info(string, .generic)
                                     } else if let _ = user.botInfo, isAgentBotPeer(appConfiguration: self.context.currentAppConfiguration.with({ $0 }), peerId: user.id) {
-                                        self.observeAgentSelection(peerId: user.id)
-                                        let statusText = AgentChatPlaceholderOptions.shared.selection(peerId: user.id).model.fullTitle
+                                        self.observeAgentSettings()
+                                        // Until the agent's settings are known, a bot's usual status.
+                                        let statusText = self.agentModelName ?? self.strings.Bot_GenericBotStatus
                                         let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: titleTheme.rootController.navigationBar.secondaryTextColor)
                                         state = .info(string, .generic)
                                     } else if let _ = user.botInfo {
@@ -769,23 +771,25 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     }
     
     deinit {
-        self.agentSelectionDisposable.dispose()
+        self.agentSettingsDisposable.dispose()
     }
     
-    private func observeAgentSelection(peerId: EnginePeer.Id) {
-        if self.agentSelectionPeerId == peerId {
+    private func observeAgentSettings() {
+        if self.isObservingAgentSettings {
             return
         }
-        self.agentSelectionPeerId = peerId
-        // The signal delivers the current value at once, inside the status update that subscribes; skip it.
-        var isFirst = true
-        self.agentSelectionDisposable.set((AgentChatPlaceholderOptions.shared.selectionSignal(peerId: peerId)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            if isFirst {
-                isFirst = false
+        self.isObservingAgentSettings = true
+        self.agentSettingsDisposable.set((self.context.engine.agent.cachedSettings()
+        |> map { settings -> String? in
+            return settings?.modelName ?? settings?.model
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] modelName in
+            guard let self, self.agentModelName != modelName else {
                 return
             }
-            let _ = self?.updateStatus()
+            self.agentModelName = modelName
+            let _ = self.updateStatus()
         }))
     }
     

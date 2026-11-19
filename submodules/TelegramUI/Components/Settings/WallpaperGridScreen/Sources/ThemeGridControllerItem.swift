@@ -108,6 +108,10 @@ final class ThemeGridControllerItemNode: GridItemNode {
         self.clipsToBounds = true
         
         self.addSubnode(self.wallpaperNode)
+        
+        // VoiceOver: the tile is one button (its wallpaper node's own button is then not a separate, unnamed element).
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
     }
     
     override func didLoad() {
@@ -157,7 +161,44 @@ final class ThemeGridControllerItemNode: GridItemNode {
             textNode.attributedText = NSAttributedString(string: strings.Wallpaper_NoWallpaper, font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)
         }
         
+        let strings = item.context.sharedContext.currentPresentationData.with { $0 }.strings
+        if item.isEmpty {
+            self.accessibilityLabel = strings.Wallpaper_NoWallpaper
+        } else {
+            self.accessibilityLabel = strings.VoiceOver_Wallpaper_WallpaperNumber("\(item.index + 1)").string
+        }
+        self.updateAccessibilityTraits()
+        
         self.setNeedsLayout()
+    }
+    
+    private func updateAccessibilityTraits() {
+        guard let item = self.item else {
+            return
+        }
+        let (editing, selectedIds) = item.interaction.selectionState
+        let isSelected: Bool
+        if editing && item.editable {
+            isSelected = selectedIds.contains(item.wallpaperId)
+        } else {
+            isSelected = item.selected
+        }
+        self.accessibilityTraits = isSelected ? [.button, .selected] : .button
+    }
+    
+    override func accessibilityActivate() -> Bool {
+        guard let item = self.item else {
+            return false
+        }
+        let (editing, selectedIds) = item.interaction.selectionState
+        if editing && item.editable {
+            item.interaction.toggleWallpaperSelection(item.wallpaperId, !selectedIds.contains(item.wallpaperId))
+            return true
+        } else if !item.isEmpty {
+            item.interaction.openWallpaper(item.wallpaper)
+            return true
+        }
+        return false
     }
     
     @objc func tapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -169,6 +210,7 @@ final class ThemeGridControllerItemNode: GridItemNode {
     }
     
     func updateSelectionState(animated: Bool) {
+        self.updateAccessibilityTraits()
         if let item = self.item {
             let (editing, selectedIds) = item.interaction.selectionState
 

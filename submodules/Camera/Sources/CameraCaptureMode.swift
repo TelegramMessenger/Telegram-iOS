@@ -141,6 +141,23 @@ public func cameraPreferredFormat(formats: [CameraFormatDescriptor], mode: Camer
     }
 }
 
+// A zoomed photo mode capture comes back cropped by AVFoundation, and the crop can be a few sensor rows taller than
+// 4:3 (17 Pro Max: 3664x2750 for 3664x2748). The extra rows are at the top of the landscape sensor buffer and hold no
+// image: they decode as zero YUV, i.e. bright green, and turn into a green column at the edge once the photo is
+// rotated. Returns how many rows to drop from the top of a decoded sensor-oriented photo; 0 when it is exact 4:3, or
+// off by more than a few rows (not this artifact, so left alone).
+public func cameraPhotoPaddingRows(width: Int, height: Int) -> Int {
+    guard width > 0, height > 0, width >= height else {
+        return 0
+    }
+    let expectedHeight = width * 3 / 4
+    let excess = height - expectedHeight
+    if excess > 0 && excess <= 4 {
+        return excess
+    }
+    return 0
+}
+
 public func cameraPreferredPhotoDimensions(for format: CameraFormatDescriptor) -> CameraFormatDescriptor.Dimensions? {
     let candidates = format.maxPhotoDimensions.isEmpty ? [format.dimensions] : format.maxPhotoDimensions
     var best: CameraFormatDescriptor.Dimensions?

@@ -9,6 +9,7 @@ import TelegramUIPreferences
 import DeviceAccess
 import AccountContext
 import AlertUI
+import AlertComponent
 import PresentationDataUtils
 import TelegramPermissions
 import TelegramNotices
@@ -345,9 +346,12 @@ public class ContactsController: ViewController {
                         strongSelf.contactsNode.contactListNode.listNode.clearHighlightAnimated(true)
                     default:
                         let presentationData = strongSelf.presentationData
-                        strongSelf.present(textAlertController(context: strongSelf.context, title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_NotNow, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.AccessDenied_Settings, action: {
-                            self?.context.sharedContext.applicationBindings.openSettings()
-                        })]), in: .window(.root))
+                        strongSelf.present(AlertScreen(context: strongSelf.context, title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_NotNow),
+                            AlertScreen.Action(title: presentationData.strings.AccessDenied_Settings, type: .default, action: {
+                                self?.context.sharedContext.applicationBindings.openSettings()
+                            })
+                        ]), in: .window(.root))
                         strongSelf.contactsNode.contactListNode.listNode.clearHighlightAnimated(true)
                 }
             })
@@ -511,7 +515,8 @@ public class ContactsController: ViewController {
     }
     
     func presentSortMenu(sourceView: UIView, gesture: ContextGesture?) {
-        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData, chosen: { [weak self] sortOrder in
+        // Under VoiceOver the list is sorted by name whatever the setting (`loadDisplayNode`).
+        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData, displayedSortOrder: self.validLayout?.inVoiceOver == true ? .natural : nil, chosen: { [weak self] sortOrder in
             self?.sortOrderPromise.set(.single(sortOrder))
         })
         
@@ -534,19 +539,7 @@ public class ContactsController: ViewController {
         guard !peerIds.isEmpty else {
             return
         }
-        let actionSheet = ActionSheetController(presentationData: self.presentationData)
-        var items: [ActionSheetItem] = []
-        
-        let actionTitle: String
-        if peerIds.count > 1 {
-            actionTitle = self.presentationData.strings.ContactList_DeleteConfirmation(Int32(peerIds.count))
-        } else {
-            actionTitle = self.presentationData.strings.ContactList_DeleteConfirmationSingle
-        }
-        
-        items.append(ActionSheetButtonItem(title: actionTitle, color: .destructive, action: { [weak self, weak actionSheet] in
-            actionSheet?.dismissAnimated()
-            
+        let commit: () -> Void = { [weak self] in
             guard let self else {
                 return
             }
@@ -609,16 +602,20 @@ public class ContactsController: ViewController {
                 }
                 return false
             }), in: .current)
-        }))
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+        }
+        
+        let alertScreen = AlertScreen(
+            context: self.context,
+            title: self.presentationData.strings.ContactList_DeleteAlert_Title(Int32(peerIds.count)),
+            text: self.presentationData.strings.ContactList_DeleteAlert_Text(Int32(peerIds.count)),
+            actions: [
+                AlertScreen.Action(title: self.presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: self.presentationData.strings.Common_Delete, type: .defaultDestructive, action: {
+                    commit()
                 })
-            ])
-        ])
-        self.present(actionSheet, in: .window(.root))
+            ]
+        )
+        self.present(alertScreen, in: .window(.root))
     }
     
     @objc func addPressed() {
@@ -645,11 +642,13 @@ public class ContactsController: ViewController {
                                 }
                                 if let peer {
                                     Queue.mainQueue().async {
-                                        if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                            if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {
+                                        // No source: the new-contact screen closes as it completes.
+                                        let context = strongSelf.context
+                                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                                            if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
                                                 navigationController.pushViewController(infoController)
                                             }
-                                        }
+                                        })
                                     }
                                 } else if let stableId, let contactData {
                                     if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {
@@ -665,9 +664,12 @@ public class ContactsController: ViewController {
                 default:
                     let presentationData = strongSelf.presentationData
                     if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController, let topController = navigationController.topViewController as? ViewController {
-                        topController.present(textAlertController(context: strongSelf.context, title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_NotNow, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.AccessDenied_Settings, action: {
-                            self?.context.sharedContext.applicationBindings.openSettings()
-                        })]), in: .window(.root))
+                        topController.present(AlertScreen(context: strongSelf.context, title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_NotNow),
+                            AlertScreen.Action(title: presentationData.strings.AccessDenied_Settings, type: .default, action: {
+                                self?.context.sharedContext.applicationBindings.openSettings()
+                            })
+                        ]), in: .window(.root))
                     }
             }
         })

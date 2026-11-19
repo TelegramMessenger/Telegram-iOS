@@ -231,6 +231,10 @@ private final class AudioPlayerRendererContext {
     var baseRate: Double
     
     let audioLevelPipe: ValuePipe<Float>
+    /// The on-demand analysis tap (the profile's beat analysis): fed every decoded frame while someone listens.
+    let audioFeatureTap: MediaPlayerAudioFeatureTap?
+    /// The tap's start of listening the held audio was handed to.
+    private var audioFeatureTapPrimedActivation = -1
     
     var audioGraph: AUGraph?
     var timePitchAudioUnit: AudioComponentInstance?
@@ -263,7 +267,7 @@ private final class AudioPlayerRendererContext {
         }
     }
     
-    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap?, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
         assert(audioPlayerRendererQueue.isCurrent())
         
         self.audioSession = audioSession
@@ -271,6 +275,7 @@ private final class AudioPlayerRendererContext {
         self.forceAudioToSpeaker = forceAudioToSpeaker
         self.baseRate = baseRate
         self.audioLevelPipe = audioLevelPipe
+        self.audioFeatureTap = audioFeatureTap
         
         self.controlTimebase = controlTimebase
         self.updatedRate = updatedRate
@@ -763,6 +768,33 @@ private final class AudioPlayerRendererContext {
                                     
                                     let pts = CMSampleBufferGetPresentationTimeStamp(frame.sampleBuffer)
                                     let bufferSampleIndex = CMTimeConvertScale(pts, timescale: 44100, method: .roundAwayFromZero).value
+
+                                    // A new start of listening first gets the audio already held and not yet heard (the
+                                    // ring buffer from its tail, then the overflow): without it the analysis waited for
+                                    // the buffer's lead to drain, about 2.5 s on returning to the profile (the live beat
+                                    // review's I1).
+                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, tap.activation != strongSelf.audioFeatureTapPrimedActivation {
+                                        strongSelf.audioFeatureTapPrimedActivation = tap.activation
+                                        // Only the span and its index under the lock the render callback takes; the copy
+                                        // after it: this queue is the only writer, so the span is not overwritten meanwhile
+                                        // (the real-time thread never waits for the copy). The overflow is always drained
+                                        // before a frame is taken.
+                                        var span: (bytes: UnsafeRawPointer?, count: Int) = (nil, 0)
+                                        var tailIndex: Int64 = 0
+                                        strongSelf.bufferContext.with { context in
+                                            span = context.buffer.tailSpan()
+                                            tailIndex = context.bufferMaxChannelSampleIndex - Int64(span.count / (2 * 2))
+                                        }
+                                        if let bytes = span.bytes, span.count > 0 {
+                                            tap.feed(Data(bytes: bytes, count: span.count), sampleIndex: tailIndex, restart: true)
+                                        }
+                                    }
+                                    // The whole frame, once (its overflow is enqueued later), while someone analyses it.
+                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, dataLength > 0 {
+                                        let tapBytes = malloc(dataLength)!
+                                        CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: dataLength, destination: tapBytes)
+                                        tap.feed(Data(bytesNoCopy: tapBytes.assumingMemoryBound(to: UInt8.self), count: dataLength, deallocator: .free), sampleIndex: bufferSampleIndex)
+                                    }
                                     
                                     let bytes = malloc(takeLength)!
                                     CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: takeLength, destination: bytes)
@@ -875,7 +907,7 @@ public final class MediaPlayerAudioRenderer {
     private let audioClock: CMClock
     public let audioTimebase: CMTimebase
     
-    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap? = nil, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
         var audioClock: CMClock?
         CMAudioClockCreate(allocator: nil, clockOut: &audioClock)
         if audioClock == nil {
@@ -892,7 +924,7 @@ public final class MediaPlayerAudioRenderer {
         self.audioTimebase = audioTimebase!
         
         audioPlayerRendererQueue.async {
-            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, updatedRate: updatedRate, audioPaused: audioPaused)
+            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, updatedRate: updatedRate, audioPaused: audioPaused)
             self.contextRef = Unmanaged.passRetained(context)
         }
     }

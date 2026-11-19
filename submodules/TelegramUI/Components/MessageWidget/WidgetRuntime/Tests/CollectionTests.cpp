@@ -88,13 +88,8 @@ namespace {
 
 /// The node in global `name`, or nullptr. Borrowed: the global holds it.
 wr::Node* globalNode(DOMEnv& env, const char* name) {
-    JSContext* ctx = env.ctx();
-    JSValue globalObject = JS_GetGlobalObject(ctx);
-    JSValue value = JS_GetPropertyStr(ctx, globalObject, name);
-    wr::Node* node = wr::nodeOf(ctx, value);
-    JS_FreeValue(ctx, value);
-    JS_FreeValue(ctx, globalObject);
-    return node;
+    wr::Cx* ctx = env.ctx();
+    return wr::nodeOf(ctx, ctx->get(ctx->globalObject(), name));
 }
 
 wr::Document* documentOf(DOMEnv& env, const char* name) {
@@ -153,11 +148,11 @@ WR_TEST(testACachedDocumentCannotBeImpersonated) {
 // ASCII case-insensitively in quirks mode) and adopting into a document.
 WR_TEST(testEveryWriterBumpsTheVersion) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     wr::Atom name = wr::Atom::fromUTF8(ctx, "i");
-    wr::Ref<wr::Element> parent = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
-    wr::Ref<wr::Element> child = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+    wr::Ref<wr::Element> parent = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.id(), wr::kNullAtom, wr::kNullAtom);
+    wr::Ref<wr::Element> child = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.id(), wr::kNullAtom, wr::kNullAtom);
     uint64_t version = document.version();
     parent->insertChildAt(ctx, 0, *child);
     CHECK(document.version() > version);
@@ -226,7 +221,7 @@ WR_TEST(testMatchingRules) {
 
 WR_TEST(testClassNamesInQuirksMode) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     env.eval("var b = document.documentElement.lastChild; var d = document.createElement('div'); d.className = 'Foo bar\\u212A'; b.append(d); var foo = document.getElementsByClassName('foo')");
     CHECK_JS(env, "foo.length === 0 && document.getElementsByClassName('Foo').length === 1");
@@ -258,7 +253,7 @@ WR_TEST(testClassNamesInQuirksMode) {
 // was quadratic under crafted collisions.
 WR_TEST(testClassOrderedSetIsSorted) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     auto joined = [&](const wr::String& s) {
         std::string out;
         for (const wr::TokenRange& t : wr::orderedSetTokens(ctx, s)) {
@@ -276,9 +271,7 @@ WR_TEST(testClassOrderedSetIsSorted) {
     // Many distinct classes sharing a 32-unit prefix (every comparison reads past it), each twice and in an unsorted
     // order: 200,000 tokens, 100,000 kept.
     env.eval("var names = Array.from({length: 100000}, (_, i) => 'p'.repeat(32) + ((i * 7919) % 100000)); var value = names.concat(names).join(' ');");
-    JSValue global = JS_GetGlobalObject(ctx);
-    wr::String value = wr::String::adopt(ctx, JS_GetPropertyStr(ctx, global, "value"));
-    JS_FreeValue(ctx, global);
+    wr::String value = ctx->toString(ctx->get(ctx->globalObject(), "value"));
     wr::Vector<wr::TokenRange> kept = wr::orderedSetTokens(ctx, value);
     CHECK(kept.size() == 100000);
     CHECK_JS(env, "names[0] === 'p'.repeat(32) + '0' && names[1] === 'p'.repeat(32) + '7919'");
@@ -292,7 +285,7 @@ WR_TEST(testClassOrderedSetIsSorted) {
 namespace {
 
 /// What running `code` leaves behind once a full GC has collected everything it dropped (as ElementTests.cpp's
-/// leftoverAfter): counters, not JS_FreeRuntime's assert.
+/// leftoverAfter): counters, not the engine's teardown assert.
 struct Leftover {
     int64_t objects;
     int64_t allocations;
@@ -301,17 +294,15 @@ struct Leftover {
 };
 
 Leftover leftoverAfter(DOMEnv& env, const char* code) {
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
     env.eval(code);
-    JS_RunGC(rt);
-    JSMemoryUsage before;
-    JS_ComputeMemoryUsage(rt, &before);
+    ctx->collectGarbage();
+    const wr::HeapStatistics before = ctx->heapStatistics();
     size_t live = env.runtime().liveObjects();
     env.eval(code);
-    JS_RunGC(rt);
-    JSMemoryUsage after;
-    JS_ComputeMemoryUsage(rt, &after);
-    return {after.obj_count - before.obj_count, after.malloc_count - before.malloc_count, after.malloc_size - before.malloc_size,
+    ctx->collectGarbage();
+    const wr::HeapStatistics after = ctx->heapStatistics();
+    return {after.objects - before.objects, after.allocations - before.allocations, after.bytes - before.bytes,
             int64_t(env.runtime().liveObjects()) - int64_t(live)};
 }
 
@@ -349,22 +340,26 @@ WR_TEST(testCollectionsAreCollected) {
 // A static list (querySelectorAll's, Task 17) holds its nodes: they outlive every other reference, and go with it.
 WR_TEST(testAStaticListHoldsItsNodes) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
-    JSRuntime* rt = env.runtime().jsRuntime();
+    wr::Cx* ctx = env.ctx();
+    wr::Cx* gcCx = env.runtime().context();
     wr::Document& document = wr::globalDocument(ctx);
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     size_t live = env.runtime().liveObjects();
     {
         wr::Atom name = wr::Atom::fromUTF8(ctx, "i");
-        wr::Ref<wr::Element> element = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+        wr::Ref<wr::Element> element = wr::createElementNode(ctx, document, wr::Namespace::HTML, name.id(), wr::kNullAtom, wr::kNullAtom);
         wr::Ref<wr::Text> text = document.createTextNode(ctx, wr::String::fromUTF8(ctx, "kept"));
         wr::Ref<wr::StaticNodeList> list = wr::StaticNodeList::make(ctx, {element.get(), text.get()});
-        env.runtime().setGlobal("staticList", list.release());
+        env.runtime().context()->setGlobal("staticList", list->object(env.runtime().context()), false);
     }
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK_JS(env, "staticList instanceof NodeList && staticList.length === 2 && staticList[0].localName === 'i' && staticList.item(1).data === 'kept' && staticList[2] === undefined");
     CHECK_JS(env, "[...staticList].length === 2 && (document.documentElement.lastChild.append(staticList[0]), staticList.length === 2)");
     env.eval("staticList[0].remove(); staticList = null");
-    JS_RunGC(rt);
-    CHECK_EQ(env.runtime().liveObjects(), live);
+    gcCx->collectGarbage();
+    const size_t after = env.runtime().liveObjects();
+    if (!wr_test::countsMatch(gcCx, after, live)) {
+        std::printf("  live objects: %zu, before: %zu\n", after, live);
+    }
+    CHECK(wr_test::countsMatch(gcCx, after, live));
 }

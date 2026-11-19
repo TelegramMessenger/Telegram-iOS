@@ -26,7 +26,6 @@ swift_library(
         "//submodules/WallpaperResources",
         "//submodules/HexColor",
         "//submodules/MergeLists",
-        "//submodules/ShareController",
         "//submodules/GalleryUI",
         "//submodules/ChatListUI",
         "//submodules/TelegramUI/Components/Settings/WallpaperGalleryScreen",

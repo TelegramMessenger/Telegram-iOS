@@ -50,6 +50,65 @@ private final class ContentContainer: UIView {
     }
 }
 
+/// VoiceOver: what a glass view that opts in (`listsShownContentForAccessibility`, the chat input panel's) lists itself.
+/// UIKit walks a visual effect view's content view as it is, so what the glass holds but does not show is in its order:
+/// the input panel's send button scaled out to 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, the hidden bot
+/// "Start" button. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
+/// rect (a glass chip scrolled out of view must stay reachable): shown views (not hidden, alpha at least 0.01, not
+/// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order (by rows
+/// rather than its strict top-then-left).
+private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
+    var shown: [(view: UIView, frame: CGRect)] = []
+    for view in views {
+        if view.isHidden || view.alpha < 0.01 || view.accessibilityElementsHidden {
+            continue
+        }
+        // In the glass view's coordinates: the content view fills it from its origin, and converting through the
+        // effect view's internals does not give a usable rect while they have no size yet.
+        let frame = view.frame
+        if view.isAccessibilityElement || view.clipsToBounds {
+            if frame.width < 1.0 || frame.height < 1.0 {
+                continue
+            }
+        }
+        shown.append((view, frame))
+    }
+    // Reading order: rows from the top, each from the left (lines starting at one x from the top). A view joins a row
+    // when they overlap vertically by at least half the shorter height, so a field grown to several lines reads between
+    // the buttons aligned to its last line.
+    let byTop = shown.enumerated().sorted(by: { lhs, rhs in
+        if lhs.element.frame.minY != rhs.element.frame.minY {
+            return lhs.element.frame.minY < rhs.element.frame.minY
+        }
+        return lhs.offset < rhs.offset
+    })
+    var rows: [(minY: CGFloat, maxY: CGFloat, items: [(offset: Int, element: (view: UIView, frame: CGRect))])] = []
+    for item in byTop {
+        let frame = item.element.frame
+        if let last = rows.last {
+            let overlap = min(last.maxY, frame.maxY) - max(last.minY, frame.minY)
+            if overlap >= 0.0 && overlap >= 0.5 * min(frame.height, last.maxY - last.minY) {
+                rows[rows.count - 1] = (min(last.minY, frame.minY), max(last.maxY, frame.maxY), last.items + [item])
+                continue
+            }
+        }
+        rows.append((frame.minY, frame.maxY, [item]))
+    }
+    var result: [Any] = []
+    for row in rows {
+        result.append(contentsOf: row.items.sorted(by: { lhs, rhs in
+            if lhs.element.frame.minX != rhs.element.frame.minX {
+                return lhs.element.frame.minX < rhs.element.frame.minX
+            }
+            if lhs.element.frame.minY != rhs.element.frame.minY {
+                return lhs.element.frame.minY < rhs.element.frame.minY
+            }
+            return lhs.offset < rhs.offset
+        }).map { $0.element.view })
+    }
+    return result
+}
+
 public class GlassBackgroundView: UIView {
     public protocol ContentView: UIView {
         var tintMask: UIView { get }
@@ -521,7 +580,8 @@ public class GlassBackgroundView: UIView {
     }
     
     private let foregroundView: UIImageView?
-    private let shadowView: UIImageView?
+    /// The custom glass's shadow image (internal for the tests).
+    let shadowView: UIImageView?
     
     private let maskContainerView: UIView
     public let maskContentView: UIView
@@ -576,16 +636,20 @@ public class GlassBackgroundView: UIView {
         nativeView.frame = CGRect(origin: CGPoint(), size: size)
         let clippingContext = ClippingShapeContext(view: nativeView)
         clippingContext.update(shape: shape, size: size, transition: .immediate)
+        // The new view goes into the window first: the content then moves without leaving the window, so a text field
+        // in it keeps the keyboard.
+        nativeParamsView.insertSubview(nativeView, aboveSubview: previous)
         for subview in previous.contentView.subviews {
             nativeView.contentView.addSubview(subview)
         }
-        nativeParamsView.insertSubview(nativeView, aboveSubview: previous)
         previous.removeFromSuperview()
         self.nativeView = nativeView
         self.nativeViewClippingContext = clippingContext
     }
     
     public private(set) var params: Params?
+    /// The shape the legacy shadow image was drawn for (the clamped radii for a custom one).
+    private var shadowImageShape: Shape?
 
     public static var useCustomGlassImpl: Bool = false
 
@@ -685,6 +749,28 @@ public class GlassBackgroundView: UIView {
     }
     
     @objc private func onHighlightGesture(_ recognizer: GlassHighlightGestureRecognizer) {
+    }
+    
+    /// VoiceOver lists only the content this glass shows, in reading order (`glassAccessibilityElements`), rather than
+    /// UIKit's walk of its content view. Off by default; the chat input panel turns it on for its glass.
+    public var listsShownContentForAccessibility: Bool = false
+
+    override public var accessibilityElements: [Any]? {
+        get {
+            if !self.listsShownContentForAccessibility {
+                return super.accessibilityElements
+            }
+            var views = self.contentView.subviews
+            for subview in self.subviews {
+                if subview === self.shadowView || subview === self.nativeParamsView || subview === self.legacyView || subview === self.foregroundView || subview === self.contentContainer || subview === self.legacyHighlightContainerView {
+                    continue
+                }
+                views.append(subview)
+            }
+            return glassAccessibilityElements(views)
+        } set(value) {
+            super.accessibilityElements = value
+        }
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -818,11 +904,23 @@ public class GlassBackgroundView: UIView {
             self.params = params
             
             if let shadowView = self.shadowView {
+                // The shadow image depends on the shape it draws alone (its 40 pt blur is the costly drawing): a
+                // change of tint, variant or visibility keeps it.
+                let shadowShape: Shape
                 switch shape {
-                case let .roundedRect(cornerRadius):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset)
+                case .roundedRect:
+                    shadowShape = shape
                 case let .customRoundedRect(cornerRadii):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii), shadowInset: shadowInset)
+                    shadowShape = .customRoundedRect(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii))
+                }
+                if shadowShape != self.shadowImageShape || shadowView.image == nil {
+                    self.shadowImageShape = shadowShape
+                    switch shadowShape {
+                    case let .roundedRect(cornerRadius):
+                        shadowView.image = Self.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset)
+                    case let .customRoundedRect(cornerRadii):
+                        shadowView.image = Self.generateLegacyShadowImage(cornerRadii: cornerRadii, shadowInset: shadowInset)
+                    }
                 }
                 transition.setAlpha(view: shadowView, alpha: isVisible ? 1.0 : 0.0)
             }
@@ -1017,6 +1115,20 @@ public final class GlassBackgroundContainerView: UIView {
         
         if subview !== self.nativeParamsView && subview !== self.legacyView {
             assertionFailure()
+        }
+    }
+    
+    /// As `GlassBackgroundView.listsShownContentForAccessibility`.
+    public var listsShownContentForAccessibility: Bool = false
+
+    override public var accessibilityElements: [Any]? {
+        get {
+            if !self.listsShownContentForAccessibility {
+                return super.accessibilityElements
+            }
+            return glassAccessibilityElements(self.contentView.subviews)
+        } set(value) {
+            super.accessibilityElements = value
         }
     }
     

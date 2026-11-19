@@ -48,16 +48,21 @@ public struct ResourceStorePaths {
 }
 
 public struct MediaResourceData: Equatable {
-    public let path: String
+    public let storagePath: String
     public let offset: Int64
     public let size: Int64
     public let complete: Bool
     
     public init(path: String, offset: Int64, size: Int64, complete: Bool) {
-        self.path = path
+        self.storagePath = path
         self.offset = offset
         self.size = size
         self.complete = complete
+    }
+
+    @available(macOS, deprecated, message: "The file may be encrypted: use read(), reader(), lease(fileName:) or export(to:), or storagePath for file management")
+    public var path: String {
+        return self.storagePath
     }
 }
 
@@ -155,8 +160,11 @@ public final class MediaBox {
     
     private var statusContexts: [MediaResourceId: ResourceStatusContext] = [:]
     private var cachedRepresentationContexts: [CachedMediaResourceRepresentationKey: CachedMediaResourceRepresentationContext] = [:]
+    let resourceStorageAccess = MediaBoxResourceAccess()
+    private let purgeJournal: MediaBoxPurgeJournal
     
-    private var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
+    var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
+    public let encryption: MediaBoxEncryption
     private var keepResourceContexts: [MediaResourceId: MediaBoxKeepResourceContext] = [:]
     
     private var wrappedFetchResource = Promise<(MediaResource, Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>, MediaResourceFetchParameters?) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>>()
@@ -191,6 +199,9 @@ public final class MediaBox {
     public init(basePath: String, isMainProcess: Bool) {
         self.basePath = basePath
         self.isMainProcess = isMainProcess
+        self.encryption = MediaBoxEncryption(configuredMarkerPath: basePath + "/" + MediaBoxEncryption.configuredMarkerName)
+        MediaBoxEncryptionRegistry.register(basePath: basePath, encryption: self.encryption)
+        self.purgeJournal = MediaBoxPurgeJournal(directory: basePath + "/.purge-journal")
         
         self.storageBox = StorageBox(logger: StorageBox.Logger(impl: { string in
             postboxLog(string)
@@ -211,14 +222,133 @@ public final class MediaBox {
         let _ = self.ensureDirectoryCreated
         
         if isMainProcess {
+            self.finishPendingPurges()
+            Queue.concurrentBackgroundQueue().async {
+                let _ = MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: basePath, olderThan: Int(Date().timeIntervalSince1970) - 10 * 60)
+            }
             Queue.concurrentBackgroundQueue().after(30.0, { [weak self] in
                 self?.removeStaleEmptyPartialFiles(olderThan: Int(Date().timeIntervalSince1970) - 24 * 60 * 60, completion: { _ in })
             })
         }
     }
     
+    public static var encryptsNewMediaByDefault: Bool = false
+
+    public func protect(directory: String) {
+        MediaBoxEncryptionRegistry.register(basePath: directory, encryption: self.encryption)
+    }
+
+    func hasKeepResourceContext(_ id: MediaResourceId) -> Bool {
+        return self.keepResourceContexts[id] != nil
+    }
+
+    func hasOpenRepresentationContext(resourceId: String) -> Bool {
+        return self.cachedRepresentationContexts.keys.contains(where: { ($0.resourceId ?? $0.representation) == resourceId })
+    }
+
+    public static var migrationDelay: Double = 60.0
+
+    static func recordedEncryptionKeyId(markerPath: String) -> UInt32? {
+        guard let data = FileManager.default.contents(atPath: markerPath), data.count == 4 else {
+            return nil
+        }
+        let bytes = [UInt8](data)
+        return UInt32(bytes[0]) | (UInt32(bytes[1]) << 8) | (UInt32(bytes[2]) << 16) | (UInt32(bytes[3]) << 24)
+    }
+
+    public func configureEncryption(key: MediaBoxEncryptionKey) {
+        let markerPath = self.basePath + "/" + MediaBoxEncryption.configuredMarkerName
+        let recordedKeyId = MediaBox.recordedEncryptionKeyId(markerPath: markerPath)
+        self.encryption.keyProvider = {
+            return key
+        }
+        self.encryption.encryptsWrites = MediaBox.encryptsNewMediaByDefault
+        var replacedKey = false
+        if self.isMainProcess && recordedKeyId != key.id {
+            replacedKey = recordedKeyId != nil
+            let id = key.id
+            let _ = try? Data([UInt8(id & 0xff), UInt8((id >> 8) & 0xff), UInt8((id >> 16) & 0xff), UInt8((id >> 24) & 0xff)]).write(to: URL(fileURLWithPath: markerPath), options: [.atomic])
+        }
+        if self.isMainProcess && MediaBox.encryptsNewMediaByDefault {
+            let basePath = self.basePath
+            if replacedKey {
+                postboxLog("MediaBoxEncryption: \(basePath) has a new key, files sealed with the previous one are removed")
+            }
+            Queue.concurrentBackgroundQueue().after(replacedKey ? 0.0 : MediaBox.migrationDelay, { [weak self] in
+                self?.migrateExistingFilesToEncryption(completion: { result in
+                    postboxLog("MediaBoxEncryption: migration of \(basePath): encrypted \(result.encrypted), already \(result.alreadyEncrypted), deferred \(result.deferred), failed \(result.failed), stale partials removed \(result.removedStalePartials), unreadable removed \(result.removedUnreadable)")
+                })
+            })
+        }
+    }
+
+    public var isEncryptionConfigured: Bool {
+        return self.encryption.isConfigured
+    }
+
+    public var encryptionKeyProvider: (() -> MediaBoxEncryptionKey?)? {
+        get {
+            return self.encryption.keyProvider
+        }
+        set {
+            self.encryption.keyProvider = newValue
+        }
+    }
+    
+    public var encryptWrites: Bool {
+        get {
+            return self.encryption.encryptsWrites
+        }
+        set {
+            self.encryption.encryptsWrites = newValue
+        }
+    }
+    
+    public func contentReader(path: String) -> MediaBoxFileReader.OpenResult {
+        return self.encryption.openReader(path: path)
+    }
+    
+    public func readContent(_ data: MediaResourceData) -> Data? {
+        guard case let .reader(reader) = self.encryption.openReader(path: data.storagePath) else {
+            return nil
+        }
+        if data.offset == 0 && data.size == reader.contentSize {
+            return reader.readAll()
+        }
+        let lowerBound = min(max(0, data.offset), reader.contentSize)
+        let upperBound = min(max(lowerBound, data.offset + data.size), reader.contentSize)
+        if upperBound - lowerBound > Int64(Int.max) {
+            return nil
+        }
+        return reader.readData(offset: lowerBound, count: Int(upperBound - lowerBound))
+    }
+    
     public func setMaxStoreTimes(general: Int32, shortLived: Int32, gigabytesLimit: Int32) {
         self.timeBasedCleanup.setMaxStoreTimes(general: general, shortLived: shortLived, gigabytesLimit: gigabytesLimit)
+    }
+    
+    static func removeEncryptionScratchFilesIfConfiguredBefore(basePath: String, olderThan minTimestamp: Int, listDirectory: (String) -> [String]? = { try? FileManager.default.contentsOfDirectory(atPath: $0) }) -> Bool {
+        var value = stat()
+        if lstat(basePath + "/" + MediaBoxEncryption.configuredMarkerName, &value) != 0 {
+            return false
+        }
+        MediaBox.removeEncryptionScratchFiles(directories: [basePath, basePath + "/cache", basePath + "/short-cache"], olderThan: minTimestamp, listDirectory: listDirectory)
+        return true
+    }
+    
+    static func removeEncryptionScratchFiles(directories: [String], olderThan minTimestamp: Int, listDirectory: (String) -> [String]? = { try? FileManager.default.contentsOfDirectory(atPath: $0) }) {
+        for directory in directories {
+            guard let names = listDirectory(directory) else {
+                continue
+            }
+            for name in names where MediaBoxEncryption.isScratchFileName(name) {
+                let path = directory + "/" + name
+                var value = stat()
+                if lstat(path, &value) == 0, (value.st_mode & S_IFMT) == S_IFREG, value.st_mtimespec.tv_sec < minTimestamp {
+                    unlink(path)
+                }
+            }
+        }
     }
     
     public static func idForFileName(name: String) -> String {
@@ -273,7 +403,12 @@ public final class MediaBox {
         return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(fileNameForId(id))_partial:\(representationId)", complete: "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)")
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationPathForId(_ id: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration) -> String {
+        return self.cachedRepresentationStoragePathForId(id, representationId: representationId, keepDuration: keepDuration)
+    }
+
+    public func cachedRepresentationStoragePathForId(_ id: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration) -> String {
         let cacheString: String
         switch keepDuration {
             case .general:
@@ -284,7 +419,12 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationCompletePath(_ id: MediaResourceId, representation: CachedMediaResourceRepresentation) -> String {
+        return self.cachedRepresentationStoragePath(id, representation: representation)
+    }
+
+    public func cachedRepresentationStoragePath(_ id: MediaResourceId, representation: CachedMediaResourceRepresentation) -> String {
         let cacheString: String
         switch representation.keepDuration {
         case .general:
@@ -295,7 +435,12 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representation.uniqueId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func cachedRepresentationCompletePath(_ id: MediaResourceId, keepDuration: CachedMediaRepresentationKeepDuration, representationId: String) -> String {
+        return self.cachedRepresentationStoragePath(id, keepDuration: keepDuration, representationId: representationId)
+    }
+
+    public func cachedRepresentationStoragePath(_ id: MediaResourceId, keepDuration: CachedMediaRepresentationKeepDuration, representationId: String) -> String {
         let cacheString: String
         switch keepDuration {
         case .general:
@@ -306,89 +451,326 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func shortLivedResourceCachePathPrefix(_ id: MediaResourceId) -> String {
+        return self.shortLivedResourceCacheStoragePathPrefix(id)
+    }
+
+    public func shortLivedResourceCacheStoragePathPrefix(_ id: MediaResourceId) -> String {
         let cacheString = "short-cache"
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id))"
     }
     
+    public func suspendResourceStorage(_ ids: [MediaResourceId]) {
+        let names = Set(ids.map(\.stringRepresentation))
+        self.resourceStorageAccess.suspend(Array(names))
+        self.dataQueue.async {
+            self.cancelResourceContexts(names)
+        }
+    }
+
+    public func trackResourceStorage(_ id: MediaResourceId) {
+        if self.resourceStorageAccess.track(id.stringRepresentation) {
+            self.purgeJournal.add([id.stringRepresentation])
+        }
+    }
+
+    public func purgeResourceStorage(_ ids: [MediaResourceId], scanDirectories: Bool = false, completion: @escaping () -> Void = {}) {
+        let names = Set(ids.map(\.stringRepresentation))
+        if names.isEmpty {
+            completion()
+            return
+        }
+        let generations = self.resourceStorageAccess.invalidate(Array(names))
+        self.purgeJournal.add(names)
+        let basePath = self.basePath
+        let removeFiles: (String, Set<String>, [String]) -> Void = { name, recorded, leftovers in
+            let paths = self.storePathsForId(MediaResourceId(name))
+            unlink(paths.complete)
+            unlink(paths.partial)
+            unlink(paths.partial + ".meta")
+            for path in recorded {
+                unlink(path)
+            }
+            for path in leftovers {
+                unlink(path)
+            }
+        }
+        let finish: (Set<String>) -> Void = { purged in
+            self.purgeJournal.remove(purged, includingAbandoned: scanDirectories, where: { name in
+                guard let generation = generations[name] else { return false }
+                return self.resourceStorageAccess.isPurged(name, generation: generation)
+            })
+            self.notifyRemovedResources(purged.map(MediaResourceId.init))
+            completion()
+        }
+        self.dataQueue.async {
+            self.cancelResourceContexts(names)
+            self.resourceStorageAccess.waitForWriters(generations)
+            var purged = Set<String>()
+            for name in names {
+                guard let generation = generations[name] else { continue }
+                if self.resourceStorageAccess.purge(name, generation: generation, { recorded in removeFiles(name, recorded, []) }) {
+                    purged.insert(name)
+                }
+            }
+            if !scanDirectories {
+                finish(purged)
+                return
+            }
+            DispatchQueue.global(qos: .utility).async {
+                let leftovers = MediaBox.purgeLeftovers(basePath: basePath, names: names)
+                self.dataQueue.async {
+                    var purged = Set<String>()
+                    for name in names {
+                        guard let generation = generations[name] else { continue }
+                        if self.resourceStorageAccess.purge(name, generation: generation, { recorded in removeFiles(name, recorded, leftovers[name] ?? []) }) {
+                            purged.insert(name)
+                        }
+                    }
+                    finish(purged)
+                }
+            }
+        }
+    }
+
+    public func isResourceStorageSuspended(_ id: MediaResourceId) -> Bool {
+        return self.resourceStorageAccess.isSuspended(id.stringRepresentation)
+    }
+
+    private func finishPendingPurges() {
+        let names = self.purgeJournal.abandoned()
+        if !names.isEmpty {
+            self.purgeResourceStorage(names.map(MediaResourceId.init), scanDirectories: true)
+        }
+    }
+
+    private func notifyRemovedResources(_ ids: [MediaResourceId]) {
+        if ids.isEmpty {
+            return
+        }
+        self.statusQueue.async {
+            for id in ids {
+                if let context = self.statusContexts[id] {
+                    context.status = .Remote(progress: 0.0)
+                    for f in context.subscribers.copyItems() {
+                        f(.Remote(progress: 0.0))
+                    }
+                }
+            }
+            self.didRemoveResourcesPipe.putNext(Void())
+        }
+    }
+
+    private func cancelResourceContexts(_ names: Set<String>) {
+        let matching = self.cachedRepresentationContexts.keys.filter { names.contains($0.resourceId ?? $0.representation) }
+        for key in matching {
+            self.cachedRepresentationContexts.removeValue(forKey: key)?.disposable.dispose()
+        }
+        for name in names {
+            let id = MediaResourceId(name)
+            self.fileContexts[id]?.cancelFullRangeFetches()
+            self.fileContexts.removeValue(forKey: id)
+        }
+    }
+
+    private static func purgeLeftovers(basePath: String, names: Set<String>) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        MediaBox.enumerateDirectory(basePath) { entry in
+            var index = entry.startIndex
+            while let dot = entry[index...].firstIndex(of: ".") {
+                let owner = String(entry[entry.startIndex ..< dot])
+                let suffix = entry[entry.index(after: dot)...]
+                if names.contains(owner) && MediaBox.isLinkSuffix(suffix, ownerHasDot: owner.contains(".")) {
+                    result[owner, default: []].append(basePath + "/" + entry)
+                    return
+                }
+                index = entry.index(after: dot)
+            }
+        }
+        for folder in ["cache", "short-cache"] {
+            let directory = basePath + "/" + folder
+            MediaBox.enumerateDirectory(directory) { entry in
+                var index = entry.startIndex
+                while let colon = entry[index...].firstIndex(of: ":") {
+                    var owner = String(entry[entry.startIndex ..< colon])
+                    if !names.contains(owner) && owner.hasSuffix("_partial") {
+                        owner.removeLast("_partial".count)
+                    }
+                    if names.contains(owner) {
+                        result[owner, default: []].append(directory + "/" + entry)
+                        return
+                    }
+                    index = entry.index(after: colon)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func isLinkSuffix(_ suffix: Substring, ownerHasDot: Bool) -> Bool {
+        if suffix.isEmpty {
+            return false
+        }
+        if ownerHasDot {
+            return suffix.count <= 8 && suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        } else {
+            return !suffix.contains("/") && !suffix.contains(where: { $0.isWhitespace })
+        }
+    }
+
+    private static func enumerateDirectory(_ path: String, _ f: (String) -> Void) {
+        guard let directory = opendir(path) else { return }
+        defer { closedir(directory) }
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                return pointer.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != "." && name != ".." {
+                f(name)
+            }
+        }
+    }
+
+    public func resumeResourceStorage(_ id: MediaResourceId) {
+        self.resourceStorageAccess.resume(id.stringRepresentation)
+    }
+
     public func storeResourceData(_ id: MediaResourceId, data: Data, synchronous: Bool = false) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         let begin = {
-            let paths = self.storePathsForId(id)
-            let _ = try? data.write(to: URL(fileURLWithPath: paths.complete), options: [.atomic])
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                if let cipher = self.encryption.writeCipher() {
+                    let _ = self.encryption.writeEncrypted(data: data, to: paths.complete, cipher: cipher, atomic: true)
+                } else {
+                    let _ = try? data.write(to: URL(fileURLWithPath: paths.complete), options: [.atomic])
+                }
+            }
         }
         if synchronous {
-            begin()
+            _ = begin()
         } else {
-            self.dataQueue.async(begin)
+            self.dataQueue.async { _ = begin() }
         }
     }
     
     public func storeResourceData(_ id: MediaResourceId, range: Range<Int64>, data: Data) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         self.dataQueue.async {
-            if let (fileContext, dispose) = self.fileContext(for: id) {
-                fileContext.internalStore(data: data, range: range)
-                dispose()
+            self.resourceStorageAccess.perform(lease) {
+                if let (fileContext, dispose) = self.fileContext(for: id) {
+                    fileContext.internalStore(data: data, range: range)
+                    dispose()
+                }
+            }
+        }
+    }
+
+    public func moveResourceData(_ id: MediaResourceId, fromTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
+        self.dataQueue.async {
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                if let cipher = self.encryption.writeCipher() {
+                    if self.encryption.encryptFile(from: fromTempPath, to: paths.complete, cipher: cipher) {
+                        unlink(fromTempPath)
+                    }
+                } else {
+                    let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+                }
+            }
+        }
+    }
+
+    public func moveResourceData(_ id: MediaResourceId, toTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
+        self.dataQueue.async {
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                if self.encryption.isConfigured && mediaBoxFileHasHeader(path: paths.complete) {
+                    if self.encryption.decryptFile(from: paths.complete, to: toTempPath) {
+                        unlink(paths.complete)
+                    }
+                } else {
+                    let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: paths.complete), to: URL(fileURLWithPath: toTempPath))
+                }
+            }
+        }
+    }
+
+    public func copyResourceData(_ id: MediaResourceId, fromTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
+        self.dataQueue.async {
+            self.resourceStorageAccess.perform(lease) {
+                let _ = self.copyResourceDataNow(id, fromTempPath: fromTempPath)
             }
         }
     }
     
-    public func moveResourceData(_ id: MediaResourceId, fromTempPath: String) {
-        self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+    public func copyResourceData(_ id: MediaResourceId, fromTempPath: String, synchronous: Bool) -> Bool {
+        if !synchronous {
+            self.copyResourceData(id, fromTempPath: fromTempPath)
+            return true
         }
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
+        var copied = false
+        self.resourceStorageAccess.perform(lease) {
+            copied = self.copyResourceDataNow(id, fromTempPath: fromTempPath)
+        }
+        return copied
     }
     
-    public func moveResourceData(_ id: MediaResourceId, toTempPath: String) {
-        self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: paths.complete), to: URL(fileURLWithPath: toTempPath))
+    private func copyResourceDataNow(_ id: MediaResourceId, fromTempPath: String) -> Bool {
+        let paths = self.storePathsForId(id)
+        if let cipher = self.encryption.writeCipher() {
+            return self.encryption.encryptFile(from: fromTempPath, to: paths.complete, cipher: cipher)
+        } else {
+            do {
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+                return true
+            } catch {
+                return false
+            }
         }
     }
-    
-    public func copyResourceData(_ id: MediaResourceId, fromTempPath: String) {
-        self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.copyItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
-        }
-    }
-    
+
     public func moveResourceData(from: MediaResourceId, to: MediaResourceId, synchronous: Bool = false) {
-        if from == to {
-            return
+        if from == to { return }
+        let sourceLease = self.resourceStorageAccess.lease(from.stringRepresentation)
+        let targetLease = self.resourceStorageAccess.lease(to.stringRepresentation)
+        let begin: () -> Void = {
+            self.resourceStorageAccess.perform(sourceLease) {
+                self.resourceStorageAccess.perform(targetLease) {
+                    let pathsFrom = self.storePathsForId(from)
+                    let pathsTo = self.storePathsForId(to)
+                    link(pathsFrom.partial, pathsTo.partial)
+                    link(pathsFrom.complete, pathsTo.complete)
+                    unlink(pathsFrom.partial)
+                    unlink(pathsFrom.complete)
+                }
+            }
         }
-        let begin = {
-            let pathsFrom = self.storePathsForId(from)
-            let pathsTo = self.storePathsForId(to)
-            link(pathsFrom.partial, pathsTo.partial)
-            link(pathsFrom.complete, pathsTo.complete)
-            unlink(pathsFrom.partial)
-            unlink(pathsFrom.complete)
-        }
-        if synchronous {
-            begin()
-        } else {
-            self.dataQueue.async(begin)
-        }
+        if synchronous { begin() } else { self.dataQueue.async(begin) }
     }
-    
+
     public func copyResourceData(from: MediaResourceId, to: MediaResourceId, synchronous: Bool = false) {
-        if from == to {
-            return
+        if from == to { return }
+        let sourceLease = self.resourceStorageAccess.lease(from.stringRepresentation)
+        let targetLease = self.resourceStorageAccess.lease(to.stringRepresentation)
+        let begin: () -> Void = {
+            self.resourceStorageAccess.perform(sourceLease) {
+                self.resourceStorageAccess.perform(targetLease) {
+                    let pathsFrom = self.storePathsForId(from)
+                    let pathsTo = self.storePathsForId(to)
+                    let _ = try? FileManager.default.copyItem(atPath: pathsFrom.partial, toPath: pathsTo.partial)
+                    let _ = try? FileManager.default.copyItem(atPath: pathsFrom.complete, toPath: pathsTo.complete)
+                }
+            }
         }
-        let begin = {
-            let pathsFrom = self.storePathsForId(from)
-            let pathsTo = self.storePathsForId(to)
-            let _ = try? FileManager.default.copyItem(atPath: pathsFrom.partial, toPath: pathsTo.partial)
-            let _ = try? FileManager.default.copyItem(atPath: pathsFrom.complete, toPath: pathsTo.complete)
-        }
-        if synchronous {
-            begin()
-        } else {
-            self.dataQueue.async(begin)
-        }
+        if synchronous { begin() } else { self.dataQueue.async(begin) }
     }
-    
+
     public func resourceStatus(_ resource: MediaResource, approximateSynchronousValue: Bool = false) -> Signal<MediaResourceStatus, NoError> {
         return self.resourceStatus(resource.id, resourceSize: resource.size, approximateSynchronousValue: approximateSynchronousValue)
     }
@@ -481,7 +863,7 @@ public final class MediaBox {
                 let paths = self.storePathsForId(resourceId)
                 if let _ = fileSize(paths.complete) {
                     subscriber.putNext(.single(.Local))
-                } else if let size = fileSize(paths.partial), size == resourceSize {
+                } else if let size = self.encryption.contentSize(paths.partial), size == resourceSize {
                     subscriber.putNext(.single(.Local))
                 } else {
                     subscriber.putNext(.single(.Remote(progress: 0.0)) |> then(signal))
@@ -494,16 +876,31 @@ public final class MediaBox {
         }
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func resourcePath(_ resource: MediaResource) -> String {
+        return self.resourceStoragePath(resource)
+    }
+
+    public func resourceStoragePath(_ resource: MediaResource) -> String {
         let paths = self.storePathsForId(resource.id)
         return paths.complete
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(_ resource: MediaResource, pathExtension: String? = nil) -> String? {
-        return self.completedResourcePath(id: resource.id, pathExtension: pathExtension)
+        return self.completedResourceStoragePath(resource, pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(_ resource: MediaResource, pathExtension: String? = nil) -> String? {
+        return self.completedResourceStoragePath(id: resource.id, pathExtension: pathExtension)
     }
     
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(id: MediaResourceId, pathExtension: String? = nil) -> String? {
+        return self.completedResourceStoragePath(id: id, pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(id: MediaResourceId, pathExtension: String? = nil) -> String? {
         let paths = self.storePathsForId(id)
         if let _ = fileSize(paths.complete) {
             self.timeBasedCleanup.touch(paths: [
@@ -511,9 +908,11 @@ public final class MediaBox {
             ])
             if let pathExtension = pathExtension {
                 let symlinkPath = paths.complete + ".\(pathExtension)"
-                if fileSize(symlinkPath) == nil {
-                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                }
+                guard self.resourceStorageAccess.performNow(id.stringRepresentation, recording: symlinkPath, {
+                    if fileSize(symlinkPath) == nil {
+                        let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                    }
+                }) else { return nil }
                 return symlinkPath
             } else {
                 return paths.complete
@@ -530,18 +929,24 @@ public final class MediaBox {
     public func resourceData(id: MediaResourceId, pathExtension: String? = nil, option: ResourceDataRequestOption = .complete(waitUntilFetchStatus: false), attemptSynchronously: Bool = false) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
+            let lease = pathExtension == nil ? nil : self.resourceStorageAccess.lease(id.stringRepresentation)
             
             let begin: () -> Void = {
                 let paths = self.storePathsForId(id)
                 
-                if let completeSize = fileSize(paths.complete) {
+                if let completeSize = self.encryption.contentSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
                         paths.complete
                     ])
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else {
+                            subscriber.putCompletion()
+                            return
                         }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: completeSize, complete: true))
                         subscriber.putCompletion()
@@ -551,24 +956,32 @@ public final class MediaBox {
                     }
                 } else {
                     if attemptSynchronously, case .complete(false) = option {
-                        subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: fileSize(paths.partial) ?? 0, complete: false))
+                        subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: self.encryption.contentSize(paths.partial) ?? 0, complete: false))
                     }
                     self.dataQueue.async {
                         if let (fileContext, releaseContext) = self.fileContext(for: id) {
                             let waitUntilAfterInitialFetch: Bool
+                            let incremental: Bool
                             switch option {
                                 case let .complete(waitUntilFetchStatus):
                                     waitUntilAfterInitialFetch = waitUntilFetchStatus
+                                    incremental = false
                                 case let .incremental(waitUntilFetchStatus):
                                     waitUntilAfterInitialFetch = waitUntilFetchStatus
+                                    incremental = true
                             }
-                            let dataDisposable = fileContext.data(range: 0 ..< Int64.max, waitUntilAfterInitialFetch: waitUntilAfterInitialFetch, next: { value in
+                            let dataDisposable = fileContext.data(range: 0 ..< Int64.max, incremental: incremental, waitUntilAfterInitialFetch: waitUntilAfterInitialFetch, next: { value in
                                 self.dataQueue.async {
                                     if value.complete {
                                         if let pathExtension = pathExtension {
                                             let symlinkPath = paths.complete + ".\(pathExtension)"
-                                            if fileSize(symlinkPath) == nil {
-                                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                            guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                                if fileSize(symlinkPath) == nil {
+                                                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                                }
+                                            }) else {
+                                                subscriber.putCompletion()
+                                                return
                                             }
                                             subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: value.size, complete: true))
                                         } else {
@@ -600,6 +1013,9 @@ public final class MediaBox {
     
     private func fileContext(for id: MediaResourceId) -> (MediaBoxFileContext, () -> Void)? {
         assert(self.dataQueue.isCurrent())
+        if self.resourceStorageAccess.isSuspended(id.stringRepresentation) {
+            return nil
+        }
         
         let resourceId = id
         
@@ -614,7 +1030,7 @@ public final class MediaBox {
                 paths.partial + ".meta"
             ])
             
-            if let fileContext = MediaBoxFileContextV2Impl(queue: self.dataQueue, manager: self.dataFileManager, storageBox: self.storageBox, resourceId: id.stringRepresentation.data(using: .utf8)!, path: paths.complete, partialPath: paths.partial, metaPath: paths.partial + ".meta") {
+            if let fileContext = MediaBoxFileContextV2Impl(queue: self.dataQueue, manager: self.dataFileManager, storageBox: self.storageBox, resourceId: id.stringRepresentation.data(using: .utf8)!, path: paths.complete, partialPath: paths.partial, metaPath: paths.partial + ".meta", encryption: self.encryption) {
                 context = fileContext
                 self.fileContexts[resourceId] = fileContext
             } else {
@@ -708,7 +1124,12 @@ public final class MediaBox {
             paths.complete
         ])
         
+        let isEncryptionConfigured = self.encryption.isConfigured
+        
         if let file = ManagedFile(queue: nil, path: paths.complete, mode: .read), let completeSize = file.getSize() {
+            if isEncryptionConfigured && completeSize >= MediaBoxFileCipher.headerLength && mediaBoxManagedFileHasHeader(file) {
+                return nil
+            }
             let clippedLowerBound = min(completeSize, max(0, range.lowerBound))
             let clippedUpperBound = min(completeSize, max(0, range.upperBound))
             if clippedLowerBound < clippedUpperBound && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
@@ -719,7 +1140,48 @@ public final class MediaBox {
             }
         } else {
             let tempManager = MediaBoxFileManager(queue: nil)
-            return MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: paths.partial, metaPath: paths.partial + ".meta", range: range)
+            return MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: paths.partial, metaPath: paths.partial + ".meta", range: range, isEncryptionConfigured: isEncryptionConfigured)
+        }
+    }
+    
+    public func internal_readResourceData(id: MediaResourceId, size: Int64, in range: Range<Int64>, into buffer: UnsafeMutableRawPointer, maxCount: Int) -> Int? {
+        if maxCount <= 0 {
+            return 0
+        }
+        let paths = self.storePathsForId(id)
+        
+        self.timeBasedCleanup.touch(paths: [
+            paths.complete
+        ])
+        
+        switch self.encryption.openReader(path: paths.complete) {
+        case let .reader(reader):
+            let completeSize = reader.contentSize
+            let clippedLowerBound = min(completeSize, max(0, range.lowerBound))
+            let clippedUpperBound = min(completeSize, max(0, range.upperBound))
+            if clippedLowerBound < clippedUpperBound && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
+                let count = Int(min(Int64(maxCount), clippedUpperBound - clippedLowerBound))
+                let result = reader.read(buffer, count: count, at: clippedLowerBound)
+                return result >= 0 ? result : nil
+            } else {
+                return nil
+            }
+        case .unavailable:
+            return nil
+        case .missing:
+            let tempManager = MediaBoxFileManager(queue: nil)
+            guard let fileMap = try? MediaBoxFileMap.read(manager: tempManager, path: paths.partial + ".meta"), let clippedRange = fileMap.contains(range) else {
+                return nil
+            }
+            guard case let .reader(reader) = self.encryption.openReader(path: paths.partial) else {
+                return nil
+            }
+            let count = Int(min(Int64(maxCount), clippedRange.upperBound - clippedRange.lowerBound))
+            if count <= 0 {
+                return nil
+            }
+            let result = reader.read(buffer, count: count, at: clippedRange.lowerBound)
+            return result >= 0 ? result : nil
         }
     }
     
@@ -737,11 +1199,12 @@ public final class MediaBox {
     public func resourceData(id: MediaResourceId, size: Int64, in range: Range<Int64>, mode: ResourceDataRangeMode = .complete, notifyAboutIncomplete: Bool = false, attemptSynchronously: Bool = false) -> Signal<(Data, Bool), NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
+            let isEncryptionConfigured = self.encryption.isConfigured
             
             if attemptSynchronously {
                 let paths = self.storePathsForId(id)
                 
-                if let completeSize = fileSize(paths.complete) {
+                if !isEncryptionConfigured, let completeSize = fileSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
                         paths.complete
                     ])
@@ -769,6 +1232,34 @@ public final class MediaBox {
                             return EmptyDisposable
                         }
                     }
+                } else if isEncryptionConfigured, let _ = fileSize(paths.complete) {
+                    self.timeBasedCleanup.touch(paths: [
+                        paths.complete
+                    ])
+                    
+                    if case let .reader(file) = self.encryption.openReader(path: paths.complete) {
+                        let completeSize = file.contentSize
+                        let clippedLowerBound = min(completeSize, max(0, range.lowerBound))
+                        let clippedUpperBound = min(completeSize, max(0, range.upperBound))
+                        if clippedLowerBound < clippedUpperBound && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
+                            let data = file.readData(offset: clippedLowerBound, count: Int(clippedUpperBound - clippedLowerBound))
+                            subscriber.putNext((data, true))
+                        } else {
+                            subscriber.putNext((Data(), isComplete: true))
+                        }
+                        subscriber.putCompletion()
+                        return EmptyDisposable
+                    } else {
+                        let tempManager = MediaBoxFileManager(queue: nil)
+                        let data = withExtendedLifetime(tempManager, {
+                            return MediaBoxPartialFile.extractPartialContent(manager: tempManager, path: paths.partial, metaPath: paths.partial + ".meta", range: range, encryption: self.encryption)
+                        })
+                        if let data = data {
+                            subscriber.putNext((data, true))
+                            subscriber.putCompletion()
+                            return EmptyDisposable
+                        }
+                    }
                 }
             }
             
@@ -778,8 +1269,45 @@ public final class MediaBox {
                     return
                 }
                 
-                let dataDisposable = fileContext.data(range: range, waitUntilAfterInitialFetch: false, next: { result in
-                    if let file = ManagedFile(queue: self.dataQueue, path: result.path, mode: .read), let fileSize = file.getSize() {
+                let dataDisposable = fileContext.data(range: range, incremental: false, waitUntilAfterInitialFetch: false, next: { result in
+                    if !isEncryptionConfigured {
+                        if let file = ManagedFile(queue: self.dataQueue, path: result.storagePath, mode: .read), let fileSize = file.getSize() {
+                            if result.complete {
+                                let clippedLowerBound = min(result.offset, fileSize)
+                                let clippedUpperBound = min(result.offset + result.size, fileSize)
+                                if clippedUpperBound == clippedLowerBound {
+                                    subscriber.putNext((Data(), true))
+                                    subscriber.putCompletion()
+                                } else if clippedUpperBound <= fileSize && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
+                                    let _ = file.seek(position: Int64(clippedLowerBound))
+                                    let resultData = file.readData(count: Int(clippedUpperBound - clippedLowerBound))
+                                    subscriber.putNext((resultData, true))
+                                    subscriber.putCompletion()
+                                } else {
+                                    assertionFailure()
+                                }
+                            } else {
+                                switch mode {
+                                    case .complete, .incremental:
+                                        if notifyAboutIncomplete {
+                                            subscriber.putNext((Data(), false))
+                                        }
+                                    case .partial:
+                                        subscriber.putNext((Data(), false))
+                                }
+                            }
+                        } else {
+                            switch mode {
+                                case .complete, .incremental:
+                                    if notifyAboutIncomplete {
+                                        subscriber.putNext((Data(), false))
+                                    }
+                                case .partial:
+                                    subscriber.putNext((Data(), false))
+                            }
+                        }
+                    } else if case let .reader(file) = self.encryption.openReader(path: result.storagePath) {
+                        let fileSize = file.contentSize
                         if result.complete {
                             let clippedLowerBound = min(result.offset, fileSize)
                             let clippedUpperBound = min(result.offset + result.size, fileSize)
@@ -787,8 +1315,7 @@ public final class MediaBox {
                                 subscriber.putNext((Data(), true))
                                 subscriber.putCompletion()
                             } else if clippedUpperBound <= fileSize && (clippedUpperBound - clippedLowerBound) <= 64 * 1024 * 1024 {
-                                let _ = file.seek(position: Int64(clippedLowerBound))
-                                let resultData = file.readData(count: Int(clippedUpperBound - clippedLowerBound))
+                                let resultData = file.readData(offset: Int64(clippedLowerBound), count: Int(clippedUpperBound - clippedLowerBound))
                                 subscriber.putNext((resultData, true))
                                 subscriber.putCompletion()
                             } else {
@@ -952,64 +1479,153 @@ public final class MediaBox {
     }
     
     public func storeCachedResourceRepresentation(_ resource: MediaResource, representation: CachedMediaResourceRepresentation, data: Data) {
+        let lease = self.resourceStorageAccess.lease(resource.id.stringRepresentation)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration).complete
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+            self.resourceStorageAccess.perform(lease, recording: path) {
+                if let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+                }
+                self.writeRepresentationData(data, to: path)
             }
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
         }
     }
 
     public func storeCachedResourceRepresentation(_ resource: MediaResource, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, data: Data, completion: @escaping (String) -> Void = { _ in }) {
-        self.dataQueue.async {
-            let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representationId, keepDuration: keepDuration).complete
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
-            }
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
-            completion(path)
-        }
+        self.storeCachedResourceRepresentation(resource.id.stringRepresentation, representationId: representationId, keepDuration: keepDuration, data: data, completion: completion)
     }
-    
+
     public func storeCachedResourceRepresentation(_ resourceId: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, data: Data, completion: @escaping (String) -> Void = { _ in }) {
+        let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+            let stored = self.resourceStorageAccess.perform(lease, recording: path) {
+                self.writeRepresentationData(data, to: path)
+                if let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+                }
             }
-            completion(path)
+            completion(stored ? path : "")
         }
     }
-    
+
     public func storeCachedResourceRepresentation(_ resourceId: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, tempFile: TempBoxFile, completion: @escaping (String) -> Void = { _ in }) {
+        let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let _ = try? FileManager.default.moveItem(atPath: tempFile.path, toPath: path)
-            if let fileSize = fileSize(path), fileSize != 0, let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: fileSize)
+            let stored = self.resourceStorageAccess.perform(lease, recording: path) {
+                if let cipher = self.encryption.writeCipher() {
+                    if self.encryption.encryptFile(from: tempFile.path, to: path, cipher: cipher) {
+                        unlink(tempFile.path)
+                    }
+                } else {
+                    let _ = try? FileManager.default.moveItem(atPath: tempFile.path, toPath: path)
+                }
+                if let fileSize = fileSize(path), fileSize != 0, let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: fileSize)
+                }
             }
-            completion(path)
+            if !stored { TempBox.shared.dispose(tempFile) }
+            completion(stored ? path : "")
+        }
+    }
+
+    private func writeRepresentationData(_ data: Data, to path: String) {
+        if let cipher = self.encryption.writeCipher() {
+            let _ = self.encryption.writeEncrypted(data: data, to: path, cipher: cipher, atomic: false)
+        } else {
+            let _ = try? data.write(to: URL(fileURLWithPath: path))
         }
     }
     
+    private func storeRepresentationFile(from temporaryPath: String, to completePath: String) {
+        if let cipher = self.encryption.writeCipher() {
+            let _ = self.encryption.encryptFile(from: temporaryPath, to: completePath, cipher: cipher)
+            unlink(temporaryPath)
+        } else {
+            rename(temporaryPath, completePath)
+        }
+    }
+    
+    private func appendRepresentationData(_ dataPart: Data, to partialPath: String) -> ManagedFile? {
+        if !self.encryption.isConfigured {
+            let file = ManagedFile(queue: self.dataQueue, path: partialPath, mode: .append)
+            let dataCount = dataPart.count
+            dataPart.withUnsafeBytes { rawBytes -> Void in
+                let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                let _ = file?.write(bytes, count: dataCount)
+            }
+            return file
+        }
+        var keystream: MediaBoxFileKeystream?
+        if let size = fileSize(partialPath), size > 0 {
+            switch self.encryption.format(path: partialPath) ?? .plain {
+            case .plain:
+                break
+            case let .encrypted(value):
+                keystream = value
+            case .unverifiable:
+                self.encryption.reportUnverifiableFile(partialPath)
+                return nil
+            case .noKey:
+                return nil
+            }
+        }
+        if keystream == nil, (fileSize(partialPath) ?? 0) == 0, let cipher = self.encryption.writeCipher() {
+            let (header, value) = cipher.makeHeader()
+            let headerFile = ManagedFile(queue: self.dataQueue, path: partialPath, mode: .readwrite)
+            headerFile?.truncate(count: 0)
+            if headerFile?.write(header) == header.count {
+                keystream = value
+            } else {
+                headerFile?.truncate(count: 0)
+            }
+        }
+        let file = ManagedFile(queue: self.dataQueue, path: partialPath, mode: .append)
+        let dataCount = dataPart.count
+        if let keystream = keystream {
+            let contentOffset = max(0, (file?.getSize() ?? 0) - MediaBoxFileCipher.headerLength)
+            var encrypted = dataPart
+            if keystream.apply(&encrypted, at: contentOffset) {
+                let _ = file?.write(encrypted)
+            }
+        } else {
+            dataPart.withUnsafeBytes { rawBytes -> Void in
+                let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                let _ = file?.write(bytes, count: dataCount)
+            }
+        }
+        return file
+    }
+    
+    private static func discardCachedRepresentationResult(_ result: CachedMediaResourceRepresentationResult) {
+        switch result {
+        case let .temporaryPath(path): unlink(path)
+        case let .tempFile(file): TempBox.shared.dispose(file)
+        default: break
+        }
+    }
+
     public func cachedResourceRepresentation(_ resource: MediaResource, representation: CachedMediaResourceRepresentation, pathExtension: String? = nil, complete: Bool, fetch: Bool = true, attemptSynchronously: Bool = false) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
+            let lease = self.resourceStorageAccess.lease(resource.id.stringRepresentation)
             let disposable = MetaDisposable()
             
             let begin: () -> Void = {
+                guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                 let paths = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration)
-                if let size = fileSize(paths.complete) {
+                if let size = self.encryption.contentSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
                         paths.complete
                     ])
                     
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                        }
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
                         subscriber.putCompletion()
                     } else {
@@ -1021,6 +1637,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
+                        guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: resource.id.stringRepresentation, representation: representation.uniqueId)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1033,10 +1650,12 @@ public final class MediaBox {
                         let index = context.dataSubscribers.add(CachedMediaResourceRepresentationSubscriber(update: { data in
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
-                                    let symlinkPath = data.path + ".\(pathExtension)"
-                                    if fileSize(symlinkPath) == nil {
-                                        let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
-                                    }
+                                    let symlinkPath = data.storagePath + ".\(pathExtension)"
+                                    guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                        if fileSize(symlinkPath) == nil {
+                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
+                                        }
+                                    }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
                                 } else {
                                     subscriber.putNext(data)
@@ -1084,55 +1703,56 @@ public final class MediaBox {
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
                                 guard let strongSelf = self else {
+                                    if let next { MediaBox.discardCachedRepresentationResult(next) }
                                     return
                                 }
                                 if let next = next {
                                     var isDone = false
-                                    switch next {
-                                    case let .temporaryPath(temporaryPath):
-                                        rename(temporaryPath, paths.complete)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
+                                    let stored = strongSelf.resourceStorageAccess.perform(lease, recording: paths.partial, and: paths.complete) {
+                                        switch next {
+                                        case let .temporaryPath(temporaryPath):
+                                            strongSelf.storeRepresentationFile(from: temporaryPath, to: paths.complete)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
+                                        case let .tempFile(tempFile):
+                                            strongSelf.storeRepresentationFile(from: tempFile.path, to: paths.complete)
+                                            TempBox.shared.dispose(tempFile)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
+                                        case .reset:
+                                            let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
+                                            file?.truncate(count: 0)
+                                            unlink(paths.complete)
+                                            if let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: 0)
+                                            }
+                                        case let .data(dataPart):
+                                            let file = strongSelf.appendRepresentationData(dataPart, to: paths.partial)
+                                            if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                        case .done:
+                                            link(paths.partial, paths.complete)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
                                         }
-                                        isDone = true
-                                    case let .tempFile(tempFile):
-                                        rename(tempFile.path, paths.complete)
-                                        TempBox.shared.dispose(tempFile)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                        isDone = true
-                                    case .reset:
-                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
-                                        file?.truncate(count: 0)
-                                        unlink(paths.complete)
-                                        if let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: 0)
-                                        }
-                                    case let .data(dataPart):
-                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
-                                        let dataCount = dataPart.count
-                                        dataPart.withUnsafeBytes { rawBytes -> Void in
-                                            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                                            let _ = file?.write(bytes, count: dataCount)
-                                        }
-                                        if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                    case .done:
-                                        link(paths.partial, paths.complete)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                        isDone = true
                                     }
-                                    
+                                    guard stored else {
+                                        MediaBox.discardCachedRepresentationResult(next)
+                                        return
+                                    }
                                     if let strongSelf = self, let currentContext = strongSelf.cachedRepresentationContexts[key], currentContext === context {
                                         if isDone {
                                             currentContext.disposable.dispose()
                                             strongSelf.cachedRepresentationContexts.removeValue(forKey: key)
                                         }
-                                        if let size = fileSize(paths.complete) {
+                                        if let size = strongSelf.encryption.contentSize(paths.complete) {
                                             let data = MediaResourceData(path: paths.complete, offset: 0, size: size, complete: isDone)
                                             currentContext.currentData = data
                                             for subscriber in currentContext.dataSubscribers.copyItems() {
@@ -1140,7 +1760,7 @@ public final class MediaBox {
                                                     subscriber.update(data)
                                                 }
                                             }
-                                        } else if let size = fileSize(paths.partial) {
+                                        } else if let size = strongSelf.encryption.contentSize(paths.partial) {
                                             let data = MediaResourceData(path: paths.partial, offset: 0, size: size, complete: isDone)
                                             currentContext.currentData = data
                                             for subscriber in currentContext.dataSubscribers.copyItems() {
@@ -1182,25 +1802,29 @@ public final class MediaBox {
 
     public func customResourceData(id: String, baseResourceId: String?, pathExtension: String?, complete: Bool, fetch: (() -> Signal<CachedMediaResourceRepresentationResult, NoError>)?, keepDuration: CachedMediaRepresentationKeepDuration, attemptSynchronously: Bool) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
+            let lease = self.resourceStorageAccess.lease(baseResourceId ?? id)
             let disposable = MetaDisposable()
 
             let begin: () -> Void = {
+                guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                 let paths: ResourceStorePaths
                 if let baseResourceId = baseResourceId {
                     paths = self.cachedRepresentationPathsForId(MediaResourceId(baseResourceId).stringRepresentation, representationId: id, keepDuration: keepDuration)
                 } else {
                     paths = self.storePathsForId(MediaResourceId(id))
                 }
-                if let size = fileSize(paths.complete) {
+                if let size = self.encryption.contentSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
                         paths.complete
                     ])
 
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                        }
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
                         subscriber.putCompletion()
                     } else {
@@ -1212,6 +1836,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
+                        guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: baseResourceId, representation: id)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1224,10 +1849,12 @@ public final class MediaBox {
                         let index = context.dataSubscribers.add(CachedMediaResourceRepresentationSubscriber(update: { data in
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
-                                    let symlinkPath = data.path + ".\(pathExtension)"
-                                    if fileSize(symlinkPath) == nil {
-                                        let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
-                                    }
+                                    let symlinkPath = data.storagePath + ".\(pathExtension)"
+                                    guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                        if fileSize(symlinkPath) == nil {
+                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
+                                        }
+                                    }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
                                 } else {
                                     subscriber.putNext(data)
@@ -1270,54 +1897,55 @@ public final class MediaBox {
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
                                 guard let strongSelf = self else {
+                                    MediaBox.discardCachedRepresentationResult(next)
                                     return
                                 }
                                 var isDone = false
-                                switch next {
-                                case let .temporaryPath(temporaryPath):
-                                    rename(temporaryPath, paths.complete)
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                    isDone = true
-                                case let .tempFile(tempFile):
-                                    rename(tempFile.path, paths.complete)
-                                    TempBox.shared.dispose(tempFile)
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                    isDone = true
-                                case .reset:
-                                    let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
-                                    file?.truncate(count: 0)
-                                    unlink(paths.complete)
-                                    if let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: 0)
-                                    }
-                                case let .data(dataPart):
-                                    let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
-                                    let dataCount = dataPart.count
-                                    dataPart.withUnsafeBytes { rawBytes -> Void in
-                                        let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                                        let _ = file?.write(bytes, count: dataCount)
-                                    }
-                                    if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                case .done:
-                                    link(paths.partial, paths.complete)
-                                    isDone = true
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
+                                let stored = strongSelf.resourceStorageAccess.perform(lease, recording: paths.partial, and: paths.complete) {
+                                    switch next {
+                                    case let .temporaryPath(temporaryPath):
+                                        strongSelf.storeRepresentationFile(from: temporaryPath, to: paths.complete)
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                        isDone = true
+                                    case let .tempFile(tempFile):
+                                        strongSelf.storeRepresentationFile(from: tempFile.path, to: paths.complete)
+                                        TempBox.shared.dispose(tempFile)
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                        isDone = true
+                                    case .reset:
+                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
+                                        file?.truncate(count: 0)
+                                        unlink(paths.complete)
+                                        if let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: 0)
+                                        }
+                                    case let .data(dataPart):
+                                        let file = strongSelf.appendRepresentationData(dataPart, to: paths.partial)
+                                        if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                    case .done:
+                                        link(paths.partial, paths.complete)
+                                        isDone = true
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
                                     }
                                 }
-
+                                guard stored else {
+                                    MediaBox.discardCachedRepresentationResult(next)
+                                    return
+                                }
                                 if let strongSelf = self, let currentContext = strongSelf.cachedRepresentationContexts[key], currentContext === context {
                                     if isDone {
                                         currentContext.disposable.dispose()
                                         strongSelf.cachedRepresentationContexts.removeValue(forKey: key)
                                     }
-                                    if let size = fileSize(paths.complete) {
+                                    if let size = strongSelf.encryption.contentSize(paths.complete) {
                                         let data = MediaResourceData(path: paths.complete, offset: 0, size: size, complete: isDone)
                                         currentContext.currentData = data
                                         for subscriber in currentContext.dataSubscribers.copyItems() {
@@ -1325,7 +1953,7 @@ public final class MediaBox {
                                                 subscriber.update(data)
                                             }
                                         }
-                                    } else if let size = fileSize(paths.partial) {
+                                    } else if let size = strongSelf.encryption.contentSize(paths.partial) {
                                         let data = MediaResourceData(path: paths.partial, offset: 0, size: size, complete: isDone)
                                         currentContext.currentData = data
                                         for subscriber in currentContext.dataSubscribers.copyItems() {
@@ -1462,7 +2090,7 @@ public final class MediaBox {
                         return
                     }
                     
-                    storageBox.addEmptyReferencesIfNotReferenced(ids: results.map { name -> (id: Data, size: Int64) in
+                    storageBox.addEmptyReferencesIfNotReferenced(ids: results.filter({ !MediaBoxEncryption.isInternalFileName($0) }).map { name -> (id: Data, size: Int64) in
                         let resourceId = MediaBox.idForFileName(name: name)
                         let paths = self.storePathsForId(MediaResourceId(resourceId))
                         var size: Int64 = 0
@@ -1554,7 +2182,7 @@ public final class MediaBox {
                         return
                     }
                     
-                    storageBox.addEmptyReferencesIfNotReferenced(ids: results.map { name -> (id: Data, size: Int64) in
+                    storageBox.addEmptyReferencesIfNotReferenced(ids: results.filter({ !MediaBoxEncryption.isInternalFileName($0) }).map { name -> (id: Data, size: Int64) in
                         let resourceId = MediaBox.idForFileName(name: name)
                         let paths = self.storePathsForId(MediaResourceId(resourceId))
                         var size: Int64 = 0
@@ -1612,7 +2240,7 @@ public final class MediaBox {
                             
                                 if let value = (try? url.resourceValues(forKeys: Set([.fileSizeKey])))?.fileSize, value != 0 {
                                     fileIds.insert(fileId)
-                                    result.append((id: MediaBox.idForFileName(name: url.lastPathComponent), path: url.lastPathComponent, size: Int64(value)))
+                                    result.append((id: MediaBoxEncryption.isInternalFileName(url.lastPathComponent) ? nil : MediaBox.idForFileName(name: url.lastPathComponent), path: url.lastPathComponent, size: Int64(value)))
                                     //paths.append(url.lastPathComponent)
                                 }
                             }

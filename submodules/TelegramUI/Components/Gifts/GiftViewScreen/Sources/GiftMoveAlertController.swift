@@ -5,10 +5,12 @@ import ComponentFlow
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import PresentationDataUtils
 import TelegramStringFormatting
 import AccountContext
 import AppBundle
 import AlertComponent
+import AlertCheckComponent
 import AvatarComponent
 import MultilineTextComponent
 import MultilineTextWithEntitiesComponent
@@ -317,7 +319,8 @@ private func giftMovePathString(items: [(String, String, Bool)], theme: Presenta
 public func giftMoveToWalletAlertController(
     context: AccountContext,
     address: String,
-    commit: @escaping () -> Void
+    keepOnProfile: Bool,
+    commit: @escaping (_ keepOnProfile: Bool) -> Void
 ) -> ViewController {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
@@ -357,6 +360,13 @@ public func giftMoveToWalletAlertController(
             ], theme: presentationData.theme), topInset: -6.0)
         )
     ))
+    let keepOnProfileState = AlertCheckComponent.ExternalState()
+    content.append(AnyComponentWithIdentity(
+        id: "keepOnProfile",
+        component: AnyComponent(
+            AlertCheckComponent(title: strings.Gift_MoveToWallet_KeepOnProfile, alignment: .default, initialValue: keepOnProfile, externalState: keepOnProfileState)
+        )
+    ))
 
     return AlertScreen(
         context: context,
@@ -365,7 +375,7 @@ public func giftMoveToWalletAlertController(
         actions: [
             .init(title: strings.Common_Cancel),
             .init(title: strings.Gift_MoveToWallet_Move, type: .default, action: {
-                commit()
+                commit(keepOnProfileState.value)
             })
         ]
     )
@@ -494,12 +504,13 @@ public func giftMoveToProfileAlertController(
 public func requestGiftMoveToWallet(
     context: AccountContext,
     reference: StarGiftReference,
-    withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)? = nil,
+    keepOnProfile: Bool,
+    withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)? = nil,
     present: @escaping (ViewController) -> Void,
     completion: @escaping () -> Void
 ) {
     let request: (String?) -> Signal<Void, RequestStarGiftWithdrawalError> = { password in
-        let signal = withdraw?(reference, password) ?? context.engine.payments.withdrawStarGift(reference: reference, keepOnProfile: false, password: password)
+        let signal = withdraw?(reference, keepOnProfile, password) ?? context.engine.payments.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
         return signal
         |> mapError { error -> RequestStarGiftWithdrawalError in
             switch error {
@@ -547,7 +558,10 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
             kind: .gift,
             giftSlug: gift.slug
         )
-        return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount)
+        // The alert's network fee estimate may still be running when Move is tapped.
+        return walletContext.whenIdle {
+            return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount)
+        }
         |> mapToSignal { prepared in
             return walletContext.submitTransfer(prepared, stageUpdated: { stage in
                 if stage == .submitted {
@@ -562,7 +576,56 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
     }
 }
 
+/// "Move to Gifts" for a gift held in the built-in wallet: confirms with the network fee, then deposits the gift to the
+/// user's own profile. `completion` runs once the transfer is submitted.
+public func presentGiftMoveFromWalletToProfile(context: AccountContext, slug: String, controller: ViewController, completion: @escaping () -> Void) {
+    let _ = (combineLatest(
+        context.engine.payments.getUniqueStarGift(slug: slug)
+        |> map { gift -> StarGift.UniqueGift? in
+            return gift
+        }
+        |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
+            return .single(nil)
+        },
+        context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+    )
+    |> deliverOnMainQueue).start(next: { [weak controller] gift, peer in
+        guard let controller, let gift, let peer else {
+            return
+        }
+        let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
+            let navigationController = controller?.navigationController as? NavigationController
+            var didFinish = false
+            let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
+                guard !didFinish else {
+                    return
+                }
+                didFinish = true
+                completion()
+                done()
+            })
+            |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
+                if !didFinish {
+                    didFinish = true
+                    done()
+                }
+                guard let lastController = navigationController?.viewControllers.last as? ViewController else {
+                    return
+                }
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                lastController.present(alertController, in: .window(.root))
+            })
+        })
+        controller.present(alertController, in: .window(.root))
+    })
+}
+
 public func presentGiftMovedToast(context: AccountContext, navigationController: NavigationController, gift: StarGift.UniqueGift, toWallet: Bool) {
+    if toWallet {
+        // The gift shows in the wallet only once it is minted there: refetch until Collectibles has it.
+        context.walletContext?.pollCollectibles(untilGiftSlug: gift.slug)
+    }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     var animationFile: TelegramMediaFile?
     for attribute in gift.attributes {
@@ -586,7 +649,7 @@ public func presentGiftMovedToast(context: AccountContext, navigationController:
             customAction: nil
         ),
         elevatedLayout: false,
-        action: { [weak navigationController] action in
+        action: { [weak navigationController, weak lastController] action in
             guard case .undo = action, let navigationController else {
                 return true
             }
@@ -598,16 +661,11 @@ public func presentGiftMovedToast(context: AccountContext, navigationController:
                     guard let peer, let navigationController else {
                         return
                     }
-                    if let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfileGifts,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) {
-                        navigationController.pushViewController(controller, animated: true)
+                    // A free function, not on the main actor. The source is the screen the toast is on.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfileGifts, source: lastController, push: { controller in
+                            navigationController.pushViewController(controller, animated: true)
+                        })
                     }
                 })
             }

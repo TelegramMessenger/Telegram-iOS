@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import SwiftSignalKit
 import TelegramCore
 
 public enum ChatListControllerLocation: Equatable {
@@ -35,6 +36,30 @@ public protocol ChatListController: ViewController {
     
     func activateEdit()
     func openEmojiStatusSetup()
+
+    // What code outside the chat list reaches the screen for (the stack searches, the story upload, the chat side
+    // list): every chat list screen offers it, so either one is found wherever the other is.
+
+    /// A context-menu preview of the list, not a screen in the navigation stack.
+    var previewing: Bool { get }
+    /// The location shown: an inline forum's while one is open beside the root list, else `location`.
+    var effectiveLocation: ChatListControllerLocation { get }
+    /// The forum list open inline beside the root list, or nil.
+    var inlineChatListLocation: ChatListControllerLocation? { get }
+    func setInlineChatList(location: ChatListControllerLocation?, animated: Bool)
+    /// Opens search in the list's own location (a forum's message search).
+    func activateSearch(query: String?)
+
+    var hasPendingStories: Signal<Bool, NoError> { get }
+    func storyCameraTransitionOut() -> (Stories.PendingTarget?, Bool) -> StoryCameraTransitionOut?
+    func scrollToStories(peerId: EnginePeer.Id?)
+
+    /// The list is a chat's side list (`ChatControllerSideList`).
+    var isSideList: Bool { get }
+    var listContentsReady: Signal<Bool, NoError> { get }
+    var sideListMoreAction: ((UIView, ContextGesture?) -> Void)? { get set }
+    var subChatRemovalConfirmed: ((EnginePeer.Id, Int64) -> Void)? { get set }
+    var subChatRemovalUndone: ((EnginePeer.Id, Int64) -> Void)? { get set }
 }
 
 public protocol CommunityViewScreen: ViewController {

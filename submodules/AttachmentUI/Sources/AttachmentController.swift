@@ -498,6 +498,10 @@ public class AttachmentController: ViewController, MinimizableController {
         private var validLayout: ContainerViewLayout?
         private var modalProgress: CGFloat = 0.0
         fileprivate var isDismissing = false
+        /// The compact open's motion (the slide up, the attach-button morph) is running.
+        private var isAppearing = false
+        /// `minimize()` until the navigation controller marks the controller minimized, which it does after a layout.
+        private var isStartingMinimize = false
 
         private let captionDisposable = MetaDisposable()
         private let mediaSelectionCountDisposable = MetaDisposable()
@@ -950,6 +954,8 @@ public class AttachmentController: ViewController, MinimizableController {
             }
             // The minimized card captures the sheet where it belongs, not half-grown inside the appearance's views.
             self.finishGlassAppearance()
+            self.isStartingMinimize = true
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
             navigationController.minimizeViewController(controller, damping: damping, velocity: initialVelocity, beforeMaximize: { [weak self, weak controller] navigationController, completion in
                 self?.didMaximizeOnce = true
                 controller?.mainController.beforeMaximize(navigationController: navigationController, completion: completion)
@@ -964,6 +970,9 @@ public class AttachmentController: ViewController, MinimizableController {
                 }
                 return minimizedContainer
             }, animated: true)
+            // `isMinimized` holds the corners from here.
+            self.isStartingMinimize = false
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
 
             self.dim.isHidden = true
 
@@ -1210,6 +1219,8 @@ public class AttachmentController: ViewController, MinimizableController {
             }
             
             self.container.suppressesBottomCorners = false
+            // The dismissal holds the corners from here.
+            self.isAppearing = false
             appearanceTransition.containerView.pinToPresentation()
             appearanceTransition.sourceGlassView.isHidden = false
             return (appearanceTransition, elapsed)
@@ -1228,6 +1239,16 @@ public class AttachmentController: ViewController, MinimizableController {
             appearanceTransition.containerView.removeFromSuperview()
             appearanceTransition.sourceGlassView.isHidden = false
             self.isAnimating = false
+            self.isAppearing = false
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
+        }
+
+        /// A full-screen child's corners are square only with the sheet at rest
+        /// (`AttachmentContainer.setHoldsCornersRounded`): they stay rounded while it opens and closes, and while it is
+        /// minimized.
+        fileprivate func updateCornersHeldRounded(transition: ContainedViewLayoutTransition) {
+            let holdsCornersRounded = self.isAppearing || self.isStartingMinimize || self.isDismissing || self.controller?.isMinimized == true
+            self.container.setHoldsCornersRounded(holdsCornersRounded, transition: transition)
         }
         
         /// Ends a running glass appearance at once, as its completion would: for a minimize and a dismissal without
@@ -1328,6 +1349,8 @@ public class AttachmentController: ViewController, MinimizableController {
                         self.container.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((targetFrame.width - self.container.frame.width) / 2.0), y: -clipInnerFrame.minY), size: self.container.frame.size)
                         self.container.view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                         self.container.suppressesBottomCorners = true
+                        self.isAppearing = true
+                        self.updateCornersHeldRounded(transition: .immediate)
                         containerView.contentView.addSubnode(self.container)
 
                         let buttonIcon = controller.attachmentButtonMorphContent(size: sourceButtonFrame.size)
@@ -1357,11 +1380,15 @@ public class AttachmentController: ViewController, MinimizableController {
                     let startPosition = targetPosition.offsetBy(dx: 0.0, dy: layout.size.height)
 
                     self.container.position = startPosition
+                    self.isAppearing = true
+                    self.updateCornersHeldRounded(transition: .immediate)
                     let transition = ContainedViewLayoutTransition.animated(duration: 0.4, curve: .spring)
                     transition.animateView(allowUserInteraction: true, {
                         self.container.position = targetPosition
                     }, completion: { _ in
                         self.isAnimating = false
+                        self.isAppearing = false
+                        self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
                     })
                 }
             }
@@ -1372,6 +1399,10 @@ public class AttachmentController: ViewController, MinimizableController {
                 return
             }
             self.isDismissing = true
+            // What the morph starts from: a full-screen sheet at rest is square.
+            let presentedCornerRadii = self.container.presentedCornerRadii
+            // Quicker than the 0.25s slide, so the corners are round while the sheet is still on screen.
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.15, curve: .easeInOut))
 
             guard let layout = self.validLayout else {
                 return
@@ -1436,7 +1467,7 @@ public class AttachmentController: ViewController, MinimizableController {
                         containerView = ClipContainerView()
                         containerView.frame = initialFrame
 
-                        containerView.update(bounds: CGRect(origin: .zero, size: initialFrame.size), cornerRadii: self.container.sheetCornerRadii, boundsTransition: .immediate, cornersTransition: .immediate)
+                        containerView.update(bounds: CGRect(origin: .zero, size: initialFrame.size), cornerRadii: presentedCornerRadii, boundsTransition: .immediate, cornersTransition: .immediate)
                         self.view.addSubview(containerView)
 
                         localGlassView = GlassBackgroundView()
@@ -1847,6 +1878,7 @@ public class AttachmentController: ViewController, MinimizableController {
                     completion?()
                     self?.dismissedFlag = false
                     self?.node.isDismissing = false
+                    self?.node.updateCornersHeldRounded(transition: .immediate)
                     self?.node.container.removeFromSupernode()
                 })
             }
@@ -1856,6 +1888,7 @@ public class AttachmentController: ViewController, MinimizableController {
             self._dismiss()
             completion?()
             self.node.isDismissing = false
+            self.node.updateCornersHeldRounded(transition: .immediate)
             self.node.container.removeFromSupernode()
         }
     }
@@ -1867,6 +1900,9 @@ public class AttachmentController: ViewController, MinimizableController {
     public var isMinimized: Bool = false {
         didSet {
             self.mainController.isMinimized = self.isMinimized
+            if self.isMinimized != oldValue, self.isNodeLoaded {
+                self.node.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
+            }
         }
     }
 

@@ -7,7 +7,6 @@ import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
-import ShareController
 import UndoUI
 import EmojiStatusComponent
 
@@ -163,7 +162,7 @@ final class GameControllerNode: ViewControllerTracingNode {
                         } else {
                             return .single(.done)
                         }
-                    }), showInChat: nil, externalShare: false, immediateExternalShare: false)), nil)
+                    }), showInChat: nil, externalShare: false)), nil)
                 } else {
                     self.shareWithoutScore()
                 }

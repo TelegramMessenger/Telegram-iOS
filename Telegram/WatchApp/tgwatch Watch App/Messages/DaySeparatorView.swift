@@ -7,11 +7,11 @@ struct DaySeparatorView: View {
         HStack {
             Spacer()
             Text(label.label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.gray.opacity(0.2)))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .glassEffect(in: Capsule())
             Spacer()
         }
         .padding(.vertical, 2)

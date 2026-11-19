@@ -24,6 +24,31 @@ private final class HistoryStateValidationBatch {
 private final class HistoryStateValidationContext {
     var batchReferences: [MessageId: HistoryStateValidationBatch] = [:]
     var batch: HistoryStateValidationBatch?
+    /// A channel's posts whose batch completed: when, and how many batches in a row. A post the next emission still has
+    /// to validate was not settled by it (a failed or impossible confirmation, an answer too old to store), and is asked
+    /// again only after `historyValidationRetryDelay` (M5's decision 0 as approved, the final review's M-3). A post the
+    /// view no longer has to validate is forgotten. (A thread's batches keep their references while the view lives, so
+    /// they are never sent again.)
+    var completed: [MessageId: (at: Double, batches: Int)] = [:]
+
+    func isBackingOff(_ id: MessageId, now: Double) -> Bool {
+        guard let completed = self.completed[id] else {
+            return false
+        }
+        return now < completed.at + historyValidationRetryDelay(batches: completed.batches)
+    }
+
+    func batchCompleted(_ ids: [MessageId], now: Double) {
+        for id in ids {
+            self.completed[id] = (at: now, batches: (self.completed[id]?.batches ?? 0) + 1)
+        }
+    }
+}
+
+/// The wait before a channel post a completed batch left to validate is asked again: 1 s after the first, doubling, at
+/// most 60 s.
+func historyValidationRetryDelay(batches: Int) -> Double {
+    return min(60.0, pow(2.0, Double(max(0, batches - 1))))
 }
 
 private enum HistoryState {
@@ -107,20 +132,50 @@ final class HistoryViewStateValidationContexts {
     private let postbox: Postbox
     private let network: Network
     private let accountPeerId: PeerId
+    /// The state manager when it is on the core path: channel views' batches go to its history machine (M5b).
+    private let stateManager: AccountStateManager?
     
     private var contexts: [Int32: HistoryStateValidationContext] = [:]
+    /// The batches each view last handed to the machine (core path).
+    private var coreValidations: [Int32: [SyncCoreHistoryValidation]] = [:]
     
     private var previousPeerValidationTimestamps: [PeerId: Double] = [:]
     
-    init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId) {
+    init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) {
         self.queue = queue
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
+        self.stateManager = stateManager.flatMap { $0.usesLeanSyncCore ? $0 : nil }
+    }
+    
+    /// On the core path (M5b's decision 3), a channel view's batches go to the history machine instead
+    /// (`showHistoryValidations`), which validates them as fills of the validation source; scheduled and quick-reply
+    /// views stay here. Whether the view was a channel's history, then validated by the machine only.
+    private func showCoreValidations(id: Int32, view: MessageHistoryView?, location: ChatLocationInput?, stateManager: AccountStateManager) -> Bool {
+        var handled = false
+        var batches: [SyncCoreHistoryValidation] = []
+        if let view, !view.namespaces.contains(Namespaces.Message.ScheduledCloud), !view.namespaces.contains(Namespaces.Message.QuickReplyCloud) {
+            handled = true
+            batches = syncCoreHistoryValidationBatches(view: view, location: location, previous: self.coreValidations[id] ?? [])
+        }
+        if (self.coreValidations[id] ?? []) != batches {
+            if batches.isEmpty {
+                self.coreValidations.removeValue(forKey: id)
+            } else {
+                self.coreValidations[id] = batches
+            }
+            stateManager.showHistoryValidations(view: id, batches: batches)
+        }
+        return handled
     }
     
     func updateView(id: Int32, view: MessageHistoryView?, location: ChatLocationInput?) {
         assert(self.queue.isCurrent())
+        
+        if let stateManager = self.stateManager, self.showCoreValidations(id: id, view: view, location: location, stateManager: stateManager) {
+            return
+        }
         
         guard let view else {
             if self.contexts[id] != nil {
@@ -143,7 +198,7 @@ final class HistoryViewStateValidationContexts {
             return
         }
         
-        guard view.tag == nil || view.tag == .tag(MessageTags.unseenPersonalMessage) || view.tag == .tag(MessageTags.unseenReaction) || view.tag == .tag(MessageTags.unseenPollVote) || view.tag == .tag(MessageTags.music) || view.tag == .tag(MessageTags.pinned) else {
+        guard view.tag == nil || view.tag == .tag(MessageTags.music) || view.tag == .tag(MessageTags.pinned) else {
             if self.contexts[id] != nil {
                 self.contexts.removeValue(forKey: id)
             }
@@ -207,11 +262,12 @@ final class HistoryViewStateValidationContexts {
                 }
                 
                 var addedRanges: [[MessageId]] = []
+                let now = CFAbsoluteTimeGetCurrent()
                 for messages in rangesToInvalidate {
                     for id in messages {
                         invalidatedMessageIds.insert(id)
                         
-                        if context.batchReferences[id] != nil {
+                        if context.batchReferences[id] != nil || context.isBackingOff(id, now: now) {
                             addRangeBreak(&addedRanges)
                         } else {
                             addToRange(id, &addedRanges)
@@ -267,6 +323,9 @@ final class HistoryViewStateValidationContexts {
                 for messageId in removeIds {
                     context.batchReferences.removeValue(forKey: messageId)
                 }
+                for messageId in Array(context.completed.keys) where !invalidatedMessageIds.contains(messageId) {
+                    context.completed.removeValue(forKey: messageId)
+                }
             }
         } else if let historyState = historyState, historyState.hasInvalidationIndex {
             var rangesToInvalidate: [[MessageId]] = []
@@ -315,11 +374,12 @@ final class HistoryViewStateValidationContexts {
                 }
                 
                 var addedRanges: [[MessageId]] = []
+                let now = CFAbsoluteTimeGetCurrent()
                 for messages in rangesToInvalidate {
                     for id in messages {
                         invalidatedMessageIds.insert(id)
                         
-                        if context.batchReferences[id] != nil {
+                        if context.batchReferences[id] != nil || context.isBackingOff(id, now: now) {
                             addRangeBreak(&addedRanges)
                         } else {
                             addToRange(id, &addedRanges)
@@ -357,6 +417,7 @@ final class HistoryViewStateValidationContexts {
                                 for messageId in completedMessageIds {
                                     context.batchReferences.removeValue(forKey: messageId)
                                 }
+                                context.batchCompleted(completedMessageIds, now: CFAbsoluteTimeGetCurrent())
                             }
                         }))
                     }
@@ -374,6 +435,9 @@ final class HistoryViewStateValidationContexts {
                 
                 for messageId in removeIds {
                     context.batchReferences.removeValue(forKey: messageId)
+                }
+                for messageId in Array(context.completed.keys) where !invalidatedMessageIds.contains(messageId) {
+                    context.completed.removeValue(forKey: messageId)
                 }
             }
         } else if view.namespaces.contains(Namespaces.Message.ScheduledCloud) {
@@ -544,13 +608,7 @@ private func validateChannelMessagesBatch(postbox: Postbox, network: Network, ac
                 if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
                     let requestSignal: Signal<Api.messages.Messages, MTRpcError>
                     if let tag = tag {
-                        if tag == MessageTags.unseenPersonalMessage {
-                            requestSignal = network.request(Api.functions.messages.getUnreadMentions(flags: 0, peer: inputPeer, topMsgId: nil, offsetId: messageIds[messageIds.count - 1].id + 1, addOffset: 0, limit: Int32(messageIds.count), maxId: messageIds[messageIds.count - 1].id + 1, minId: messageIds[0].id - 1))
-                        } else if tag == MessageTags.unseenReaction {
-                            requestSignal = network.request(Api.functions.messages.getUnreadReactions(flags: 0, peer: inputPeer, topMsgId: nil, savedPeerId: nil, offsetId: messageIds[messageIds.count - 1].id + 1, addOffset: 0, limit: Int32(messageIds.count), maxId: messageIds[messageIds.count - 1].id + 1, minId: messageIds[0].id - 1))
-                        } else if tag == MessageTags.unseenPollVote {
-                            requestSignal = network.request(Api.functions.messages.getUnreadPollVotes(flags: 0, peer: inputPeer, topMsgId: nil, offsetId: messageIds[messageIds.count - 1].id + 1, addOffset: 0, limit: Int32(messageIds.count), maxId: messageIds[messageIds.count - 1].id + 1, minId: messageIds[0].id - 1))
-                        } else if let filter = messageFilterForTagMask(tag) {
+                        if let filter = messageFilterForTagMask(tag) {
                             requestSignal = network.request(Api.functions.messages.search(flags: 0, peer: inputPeer, q: "", fromId: nil, savedPeerId: nil, savedReaction: nil, topMsgId: nil, filter: filter, minDate: 0, maxDate: 0, offsetId: messageIds[messageIds.count - 1].id + 1, addOffset: 0, limit: Int32(messageIds.count), maxId: messageIds[messageIds.count - 1].id + 1, minId: messageIds[0].id - 1, hash: hash))
                         } else {
                             assertionFailure()
@@ -778,13 +836,24 @@ private func validateQuickReplyMessagesBatch(postbox: Postbox, network: Network,
     |> switchToLatest
 }
 
+/// One validation batch's answer, written in one transaction. Like every history fill (D2, `FetchedAnswerAge`,
+/// HistoryFillReconciliation.swift), it stores no answer message deleted since its request went out and none older
+/// than an edit received meanwhile, and an answer too old to store writes nothing (its posts stay below
+/// `invalidatedPts`, so the next view validates them again). A post the answer leaves out is deleted only when
+/// `channels.getMessages` confirms it gone: a failed or impossible confirmation deletes nothing (M5's decision 0, H-v;
+/// it deleted every candidate before).
 private func validateBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, tag: MessageTags?, historyState: HistoryState, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace) -> Signal<Void, NoError> {
-    return signal
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<ValidatedMessages?, NoError> in
-        return .single(nil)
+    return deferred { () -> Signal<(ValidatedMessages?, Double), NoError> in
+        let sentAt = FetchedAnswerAge.now()
+        return signal
+        |> map { result -> (ValidatedMessages?, Double) in
+            return (result, sentAt)
+        }
+        |> `catch` { _ -> Signal<(ValidatedMessages?, Double), NoError> in
+            return .single((nil, sentAt))
+        }
     }
-    |> mapToSignal { result -> Signal<Void, NoError> in
+    |> mapToSignal { result, sentAt -> Signal<Void, NoError> in
         guard let result = result else {
             return .complete()
         }
@@ -856,10 +925,13 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                                         return Set(maybeRemovedMessageIds).subtracting(ids)
                                     }
                                     |> `catch` { _ -> Signal<Set<MessageId>, NoError> in
-                                        return .single(Set(maybeRemovedMessageIds))
+                                        // Unconfirmed: nothing is known to be gone.
+                                        Logger.shared.log("HistoryValidation", "confirming \(maybeRemovedMessageIds.count) posts of \(peerId) failed; deleting none")
+                                        return .single(Set())
                                     }
                                 }
-                                return .single(Set(maybeRemovedMessageIds))
+                                Logger.shared.log("HistoryValidation", "cannot confirm \(maybeRemovedMessageIds.count) posts of \(peerId) (no input channel); deleting none")
+                                return .single(Set())
                             } |> switchToLatest
                         default:
                             actuallyRemovedMessagesSignal = .single(Set(maybeRemovedMessageIds))
@@ -869,8 +941,19 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                 return actuallyRemovedMessagesSignal
                 |> mapToSignal { removedMessageIds -> Signal<Void, NoError> in
                     return postbox.transaction { transaction -> Void in
+                        if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
+                            Logger.shared.log("HistoryValidation", "the answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old, older than the record of recent deletions keeps one; writing none of it")
+                            return
+                        }
+                        let answerNotDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "HistoryValidation", logPrefix: "validation", keepingStored: true)
+                        let answerToStore = fetchedMessagesWithRecentEdits(transaction: transaction, messages: answerNotDeleted, since: sentAt, logTag: "HistoryValidation", logPrefix: "validation")
                         var validMessageIds = Set<MessageId>()
                         for message in storeMessages {
+                            if case let .Id(id) = message.id {
+                                validMessageIds.insert(id)
+                            }
+                        }
+                        for message in answerToStore {
                             if case let .Id(id) = message.id {
                                 validMessageIds.insert(id)
                                 let previousMessage = previous[id] ?? transaction.getMessage(id)
@@ -929,38 +1012,8 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                             }
                         }
                         
-                        if let tag = tag {
-                            for (_, previousMessage) in previous {
-                                if !validMessageIds.contains(previousMessage.id) {
-                                    transaction.updateMessage(previousMessage.id, update: { currentMessage in
-                                        var updatedTags = currentMessage.tags
-                                        updatedTags.remove(tag)
-                                        var storeForwardInfo: StoreMessageForwardInfo?
-                                        if let forwardInfo = currentMessage.forwardInfo {
-                                            storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
-                                        }
-                                        var attributes = currentMessage.attributes
-                                        for i in (0 ..< attributes.count).reversed() {
-                                            switch historyState {
-                                                case .channel:
-                                                    if let _ = attributes[i] as? ChannelMessageStateVersionAttribute {
-                                                        attributes.remove(at: i)
-                                                    }
-                                                default:
-                                                    break
-                                            }
-                                        }
-                                        switch historyState {
-                                            case let .channel(_, channelState):
-                                                attributes.append(ChannelMessageStateVersionAttribute(pts: channelState.pts))
-                                            default:
-                                                break
-                                        }
-                                        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
-                                    })
-                                }
-                            }
-                        }
+                        // A tagged view's left-out posts are untagged only when the confirmation finds them gone or no
+                        // longer tagged, below (M5b's decision 0, V-1: they were all untagged here, confirmed or not).
                     
                         for id in removedMessageIds {
                             if !validMessageIds.contains(id) {
@@ -997,6 +1050,7 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                                 }
                             }
                         }
+
                     }
                 }
             case .notModified:
@@ -1032,13 +1086,20 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
     }
 }
 
+/// A thread's validation batch, under `validateBatch`'s rules (D2, `FetchedAnswerAge`, deleting only what
+/// `channels.getMessages` confirms gone: H-v).
 private func validateReplyThreadBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace) -> Signal<Void, NoError> {
-    return signal
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<ValidatedMessages?, NoError> in
-        return .single(nil)
+    return deferred { () -> Signal<(ValidatedMessages?, Double), NoError> in
+        let sentAt = FetchedAnswerAge.now()
+        return signal
+        |> map { result -> (ValidatedMessages?, Double) in
+            return (result, sentAt)
+        }
+        |> `catch` { _ -> Signal<(ValidatedMessages?, Double), NoError> in
+            return .single((nil, sentAt))
+        }
     }
-    |> mapToSignal { result -> Signal<Void, NoError> in
+    |> mapToSignal { result, sentAt -> Signal<Void, NoError> in
         guard let result = result else {
             return .complete()
         }
@@ -1102,10 +1163,12 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
                             return Set(maybeRemovedMessageIds).subtracting(ids)
                         }
                         |> `catch` { _ -> Signal<Set<MessageId>, NoError> in
-                            return .single(Set(maybeRemovedMessageIds))
+                            Logger.shared.log("HistoryValidation", "confirming \(maybeRemovedMessageIds.count) thread messages of \(peerId) failed; deleting none")
+                            return .single(Set())
                         }
                     }
-                    return .single(Set(maybeRemovedMessageIds))
+                    Logger.shared.log("HistoryValidation", "cannot confirm \(maybeRemovedMessageIds.count) thread messages of \(peerId) (no input channel); deleting none")
+                    return .single(Set())
                 }
                 |> switchToLatest
             }
@@ -1113,8 +1176,19 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
             return actuallyRemovedMessagesSignal
             |> mapToSignal { removedMessageIds -> Signal<Void, NoError> in
                 return postbox.transaction { transaction -> Void in
+                    if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
+                        Logger.shared.log("HistoryValidation", "the thread answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old, older than the record of recent deletions keeps one; writing none of it")
+                        return
+                    }
+                    let answerNotDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "HistoryValidation", logPrefix: "thread validation", keepingStored: true)
+                    let answerToStore = fetchedMessagesWithRecentEdits(transaction: transaction, messages: answerNotDeleted, since: sentAt, logTag: "HistoryValidation", logPrefix: "thread validation")
                     var validMessageIds = Set<MessageId>()
                     for message in storeMessages {
+                        if case let .Id(id) = message.id {
+                            validMessageIds.insert(id)
+                        }
+                    }
+                    for message in answerToStore {
                         if case let .Id(id) = message.id {
                             validMessageIds.insert(id)
                             let previousMessage = previous[id] ?? transaction.getMessage(id)
@@ -1184,5 +1258,474 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
         case .notModified:
             return .complete()
         }
+    }
+}
+
+// MARK: - The core path (M5b's decision 3)
+
+/// A channel view's revalidation batch on the core path: its peer, the thread when the view is a thread's, the view's
+/// tag, and one run of its posts below the channel's `invalidatedPts`, ascending, at most 64 (as the old path cuts them).
+struct SyncCoreHistoryValidation: Hashable {
+    let peerId: PeerId
+    let threadId: Int64?
+    let tag: MessageTags?
+    let ids: [MessageId]
+}
+
+/// The batches a view hands to the machine: the old path's runs (`updateView`'s), with no backoff of its own (the
+/// machine's fills back off, V-5); none for a view the old path does not validate. A `previous` batch any of whose
+/// posts the view still has to validate is kept as it was, and only the posts no kept batch holds are cut into new
+/// ones, as the old path never puts a post already in a batch into another (`batchReferences`). Cut afresh, a run that
+/// grew while scrolling shifted every boundary, and the machine, starting its next want on the key as soon as a batch
+/// committed, sent a re-cut batch asking again for the posts just validated (M5b's M-3).
+private func syncCoreHistoryValidationBatches(view: MessageHistoryView, location: ChatLocationInput?, previous: [SyncCoreHistoryValidation]) -> [SyncCoreHistoryValidation] {
+    if case .customTag = view.tag {
+        return []
+    }
+    if view.isAnchorOnlyWhileLoading {
+        return []
+    }
+    guard view.tag == nil || view.tag == .tag(MessageTags.music) || view.tag == .tag(MessageTags.pinned) else {
+        return []
+    }
+    var historyState: HistoryState?
+    for entry in view.additionalData {
+        if case let .peerChatState(peerId, chatState) = entry {
+            if let chatState = chatState as? ChannelState {
+                historyState = .channel(peerId, chatState)
+            }
+            break
+        }
+    }
+    guard let historyState, case let .channel(channelId, _) = historyState, historyState.hasInvalidationIndex else {
+        return []
+    }
+    var peerId = channelId
+    var threadId: Int64?
+    if let location, let locationPeerId = location.peerId, let locationThreadId = location.threadId {
+        peerId = locationPeerId
+        threadId = locationThreadId
+    }
+    var tag: MessageTags?
+    if case let .tag(value) = view.tag {
+        tag = value
+    }
+    var posts: [(id: MessageId, isValid: Bool)] = []
+    for entry in view.entries {
+        if historyState.matchesPeerId(entry.message.id.peerId) && entry.message.id.namespace == Namespaces.Message.Cloud {
+            if let tag, !entry.message.tags.contains(tag) {
+                continue
+            }
+            posts.append((entry.message.id, historyState.isMessageValid(entry.message)))
+        }
+    }
+    let toValidate = Set(posts.filter { !$0.isValid }.map { $0.id })
+    let kept = previous.filter { batch in
+        return batch.peerId == peerId && batch.threadId == threadId && batch.tag == tag && batch.ids.contains(where: { toValidate.contains($0) })
+    }
+    let inKept = Set(kept.flatMap { $0.ids })
+    var runs: [[MessageId]] = [[]]
+    for post in posts {
+        if !post.isValid && !inKept.contains(post.id) {
+            runs[runs.count - 1].append(post.id)
+        } else if !runs[runs.count - 1].isEmpty {
+            runs.append([])
+        }
+    }
+    var result = kept
+    for run in runs where !run.isEmpty {
+        for ids in slicedForValidationMessages(run) {
+            result.append(SyncCoreHistoryValidation(peerId: peerId, threadId: threadId, tag: tag, ids: ids))
+        }
+    }
+    return result
+}
+
+/// The machine's entry for a batch: keyed by its peer, thread and space (the view's tag), so every view's batch shares
+/// one fill at a time (V-6); asked downward from its highest post to just below its lowest, its count the batch's size;
+/// `implicit`, so the page justifies the whole run and every post it leaves out is confirmed; it confirms, and validates.
+func syncCoreHistoryValidationEntry(_ validation: SyncCoreHistoryValidation, space: UInt64) -> SyncCoreHistoryEntry {
+    let hi = validation.ids.last?.id ?? 0
+    let lo = validation.ids.first?.id ?? 0
+    return SyncCoreHistoryEntry(
+        key: SyncCoreHistoryKey(peer: UInt64(bitPattern: validation.peerId.toInt64()), thread: validation.threadId.map { UInt64(bitPattern: $0) }, space: space),
+        direction: .range(start: UInt64(clamping: Int64(hi)), finish: UInt64(clamping: Int64(lo) - 1)),
+        count: UInt64(validation.ids.count),
+        shape: SyncCoreHistoryShape(aroundInfers: false, sparseAround: false, implicit: true, reconciles: true, validates: true, occupied: false)
+    )
+}
+
+/// A revalidation's page as the machine's later steps take it: the batch, its stored posts when the request went out,
+/// the answer's posts (nil when the server answered `notModified`: the stored ones are current), the channel's pts the
+/// answer carried, when it went out, the gap epoch and Postbox's hole-addition sequence then (V-7), and what the
+/// confirmation found. Touched on the manager's queue only.
+final class SyncCoreHistoryValidationBox {
+    let validation: SyncCoreHistoryValidation
+    let peer: Peer
+    let previous: [MessageId: Message]
+    let storeMessages: [StoreMessage]?
+    let answerIds: Set<MessageId>
+    let channelPts: Int32?
+    let sentAt: Double
+    let gapEpoch: Int
+    let holeSequence: Int64
+    /// What the confirmation found: the posts the server still has (tagged, on a tagged view) with their server copies,
+    /// the posts it returned without the view's tag, and the posts it did not return at all; `gone` is the last two,
+    /// which leave the view.
+    var found = Set<MessageId>()
+    var foundMessages: [StoreMessage] = []
+    var untagged = Set<MessageId>()
+    var absent = Set<MessageId>()
+    var gone: [MessageId] = []
+
+    init(validation: SyncCoreHistoryValidation, peer: Peer, previous: [MessageId: Message], storeMessages: [StoreMessage]?, answerIds: Set<MessageId>, channelPts: Int32?, sentAt: Double, gapEpoch: Int, holeSequence: Int64) {
+        self.validation = validation
+        self.peer = peer
+        self.previous = previous
+        self.storeMessages = storeMessages
+        self.answerIds = answerIds
+        self.channelPts = channelPts
+        self.sentAt = sentAt
+        self.gapEpoch = gapEpoch
+        self.holeSequence = holeSequence
+    }
+}
+
+/// The old path's request for a batch (`validateChannelMessagesBatch`, `validateReplyThreadMessagesBatch`); nil when it
+/// cannot be built (a tag with no search filter).
+private func syncCoreHistoryValidationRequest(network: Network, inputPeer: Api.InputPeer, validation: SyncCoreHistoryValidation, hash: Int64) -> Signal<Api.messages.Messages, MTRpcError>? {
+    let ids = validation.ids
+    guard let first = ids.first, let last = ids.last else {
+        return nil
+    }
+    let limit = Int32(ids.count)
+    if let threadId = validation.threadId {
+        let threadMessageId = Int32(clamping: threadId)
+        if let tag = validation.tag {
+            guard let filter = messageFilterForTagMask(tag) else {
+                return nil
+            }
+            return network.request(Api.functions.messages.search(flags: 1 << 1, peer: inputPeer, q: "", fromId: nil, savedPeerId: nil, savedReaction: nil, topMsgId: threadMessageId, filter: filter, minDate: 0, maxDate: 0, offsetId: last.id + 1, addOffset: 0, limit: limit, maxId: last.id + 1, minId: first.id - 1, hash: hash))
+        }
+        return network.request(Api.functions.messages.getReplies(peer: inputPeer, msgId: threadMessageId, offsetId: last.id, offsetDate: 0, addOffset: -1, limit: limit, maxId: last.id + 1, minId: first.id - 1, hash: hash))
+    }
+    if let tag = validation.tag {
+        if let filter = messageFilterForTagMask(tag) {
+            return network.request(Api.functions.messages.search(flags: 0, peer: inputPeer, q: "", fromId: nil, savedPeerId: nil, savedReaction: nil, topMsgId: nil, filter: filter, minDate: 0, maxDate: 0, offsetId: last.id + 1, addOffset: 0, limit: limit, maxId: last.id + 1, minId: first.id - 1, hash: hash))
+        }
+        return nil
+    }
+    return network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: last.id + 1, offsetDate: 0, addOffset: 0, limit: limit, maxId: last.id + 1, minId: first.id - 1, hash: hash))
+}
+
+/// The answer's posts written as `validateBatch` writes them (D2, the recent edits, an answer's pts on what it holds);
+/// returns the ids it holds.
+private func syncCoreHistoryValidationStoreAnswer(transaction: Transaction, storeMessages: [StoreMessage], channelPts: Int32?, previous: [MessageId: Message], sentAt: Double) -> Set<MessageId> {
+    let answerNotDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "HistoryValidation", logPrefix: "core validation", keepingStored: true)
+    let answerToStore = fetchedMessagesWithRecentEdits(transaction: transaction, messages: answerNotDeleted, since: sentAt, logTag: "HistoryValidation", logPrefix: "core validation")
+    var validMessageIds = Set<MessageId>()
+    for message in storeMessages {
+        if case let .Id(id) = message.id {
+            validMessageIds.insert(id)
+        }
+    }
+    for message in answerToStore {
+        guard case let .Id(id) = message.id else {
+            continue
+        }
+        guard let previousMessage = previous[id] ?? transaction.getMessage(id) else {
+            let _ = transaction.addMessages([message], location: .Random)
+            continue
+        }
+        var updatedTimestamp = message.timestamp
+        inner: for attribute in message.attributes {
+            if let attribute = attribute as? EditedMessageAttribute {
+                updatedTimestamp = attribute.date
+                break inner
+            }
+        }
+        var timestamp = previousMessage.timestamp
+        inner: for attribute in previousMessage.attributes {
+            if let attribute = attribute as? EditedMessageAttribute {
+                timestamp = attribute.date
+                break inner
+            }
+        }
+        transaction.updateMessage(id, update: { currentMessage in
+            if updatedTimestamp != timestamp {
+                var updatedLocalTags = message.localTags
+                if currentMessage.localTags.contains(.OutgoingLiveLocation) {
+                    updatedLocalTags.insert(.OutgoingLiveLocation)
+                }
+                return .update(message.withUpdatedLocalTags(updatedLocalTags))
+            }
+            var storeForwardInfo: StoreMessageForwardInfo?
+            if let forwardInfo = currentMessage.forwardInfo {
+                storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+            }
+            var attributes = currentMessage.attributes
+            if let channelPts {
+                attributes.removeAll(where: { $0 is ChannelMessageStateVersionAttribute })
+                attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
+            }
+            return .update(StoreMessage(id: message.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+        })
+    }
+    return validMessageIds
+}
+
+/// Stamps a stored post as current (the channel's pts on it), and takes `tag` off it when given.
+private func syncCoreHistoryValidationStamp(transaction: Transaction, id: MessageId, pts: Int32, removingTag tag: MessageTags?) {
+    transaction.updateMessage(id, update: { currentMessage in
+        var storeForwardInfo: StoreMessageForwardInfo?
+        if let forwardInfo = currentMessage.forwardInfo {
+            storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+        }
+        var attributes = currentMessage.attributes
+        attributes.removeAll(where: { $0 is ChannelMessageStateVersionAttribute })
+        attributes.append(ChannelMessageStateVersionAttribute(pts: pts))
+        var tags = currentMessage.tags
+        if let tag {
+            tags.remove(tag)
+        }
+        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+    })
+}
+
+extension AccountStateManager.Impl {
+    /// `send` for a revalidation: the old path's request over the batch (its stored posts' hash, so an unchanged run
+    /// answers `notModified`), sent once (the machine backs off, V-5); the answer boxed, its posts the page (all the stored
+    /// ones on `notModified`). A batch none of whose posts is stored any more, or whose request cannot be built, answers
+    /// `unavailable`.
+    func syncCoreHistoryValidationSend(_ host: SyncCoreHost, token: SyncCoreToken, validation: SyncCoreHistoryValidation) {
+        let queue = self.queue
+        let postbox = self.postbox
+        let network = self.network
+        let accountPeerId = self.accountPeerId
+        let resets = self.chatListResetEpoch
+        let gaps = self.historyGapEpochs
+        let ids = validation.ids
+        let describe = "\(validation.peerId) thread \(validation.threadId.map { "\($0)" } ?? "-") tag \(validation.tag.map { "\($0.rawValue)" } ?? "-") \(ids.first?.id ?? 0)...\(ids.last?.id ?? 0)"
+        Logger.shared.log("State", "SyncCoreHost: history validation of \(describe) (\(ids.count))")
+        let signal: Signal<SyncCoreHistoryAnswer, NoError> = postbox.transaction { transaction -> (Peer?, [MessageId: Message], Int64) in
+            var previous: [MessageId: Message] = [:]
+            for id in ids {
+                if let message = transaction.getMessage(id) {
+                    previous[id] = message
+                }
+            }
+            return (transaction.getPeer(validation.peerId), previous, transaction.holeAdditionSequence())
+        }
+        |> mapToSignal { peer, previous, holeSequence -> Signal<SyncCoreHistoryAnswer, NoError> in
+            guard let peer, let inputPeer = apiInputPeer(peer), !previous.isEmpty else {
+                Logger.shared.log("State", "SyncCoreHost: history validation of \(describe): nothing to ask")
+                return .single(.unavailable)
+            }
+            let hash = hashForMessages(ids.compactMap { previous[$0] }, withChannelIds: false)
+            guard let request = syncCoreHistoryValidationRequest(network: network, inputPeer: inputPeer, validation: validation, hash: hash) else {
+                Logger.shared.log("State", "SyncCoreHost: history validation of \(describe): the request cannot be built")
+                return .single(.unavailable)
+            }
+            let sentAt = FetchedAnswerAge.now()
+            let gapEpoch = syncCoreHistoryGapEpoch(peerId: validation.peerId, resets: resets, gaps: gaps)
+            return request
+            |> map { result -> SyncCoreHistoryAnswer in
+                let apiMessages: [Api.Message]
+                var channelPts: Int32?
+                switch result {
+                case let .messages(messagesData):
+                    apiMessages = messagesData.messages
+                case let .messagesSlice(messagesSliceData):
+                    apiMessages = messagesSliceData.messages
+                case let .channelMessages(channelMessagesData):
+                    apiMessages = channelMessagesData.messages
+                    channelPts = channelMessagesData.pts
+                case .messagesNotModified:
+                    let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: nil, answerIds: Set(previous.keys), channelPts: nil, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence)
+                    return .page(content: box, ids: previous.keys.map { UInt64(clamping: Int64($0.id)) }.sorted(), total: nil, offsetIdOffset: nil, inexact: false)
+                }
+                var storeMessages: [StoreMessage] = []
+                for message in apiMessages {
+                    if let storeMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum, namespace: Namespaces.Message.Cloud) {
+                        var attributes = storeMessage.attributes
+                        if let channelPts {
+                            attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
+                        }
+                        storeMessages.append(storeMessage.withUpdatedAttributes(attributes))
+                    }
+                }
+                var answerIds = Set<MessageId>()
+                for message in storeMessages {
+                    if case let .Id(id) = message.id, id.peerId == validation.peerId {
+                        answerIds.insert(id)
+                    }
+                }
+                let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: storeMessages, answerIds: answerIds, channelPts: channelPts, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence)
+                return .page(content: box, ids: answerIds.map { UInt64(clamping: Int64($0.id)) }.sorted(), total: nil, offsetIdOffset: nil, inexact: false)
+            }
+            |> `catch` { error -> Signal<SyncCoreHistoryAnswer, NoError> in
+                Logger.shared.log("State", "SyncCoreHost: history validation of \(describe): \(error.errorCode) \(error.errorDescription ?? "")")
+                return .single(.failed(error: syncCoreHistoryFailure(error)))
+            }
+        }
+        host.historyInFlight(token).set(signal.start(next: { [weak host] answer in
+            queue.async {
+                host?.feedHistory(.answered(token: token, answer: answer))
+            }
+        }))
+    }
+
+    /// `readCandidates` for a revalidation: the batch's stored posts the answer leaves out; those inside the machine's
+    /// range cross back.
+    func syncCoreHistoryValidationReadCandidates(_ host: SyncCoreHost, token: SyncCoreToken, closed: SyncCoreHistoryIdRange, box: SyncCoreHistoryValidationBox) {
+        let leftOut = box.validation.ids.filter { box.previous[$0] != nil && !box.answerIds.contains($0) }
+        let inside = leftOut.map { UInt64(clamping: Int64($0.id)) }.filter { $0 >= closed.lo && $0 <= closed.hi }
+        self.queue.justDispatch { [weak host] in
+            host?.feedHistory(.candidates(token: token, ids: inside))
+        }
+    }
+
+    /// `confirm` for a revalidation: `channels.getMessages` over the batch, sent once; a post it finds (tagged, on a tagged
+    /// view) is kept as found with its server copy, one it returns without the tag as untagged, one it does not return as
+    /// absent; the last two cross back as gone. Its error is classified as a fill's.
+    func syncCoreHistoryValidationConfirm(_ host: SyncCoreHost, token: SyncCoreToken, batch: [UInt64], box: SyncCoreHistoryValidationBox) {
+        let queue = self.queue
+        let accountPeerId = self.accountPeerId
+        let ids = batch.map { MessageId(peerId: box.validation.peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: $0)) }
+        guard let inputChannel = apiInputChannel(box.peer) else {
+            self.queue.justDispatch { [weak host] in
+                host?.feedHistory(.confirmFailed(token: token, error: .definite(code: 0, description: "no input channel")))
+            }
+            return
+        }
+        let tag = box.validation.tag
+        let peerIsForum = box.peer.isForumOrMonoForum
+        let signal = self.network.request(Api.functions.channels.getMessages(channel: inputChannel, id: ids.map({ Api.InputMessage.inputMessageID(.init(id: $0.id)) })))
+        host.historyInFlight(token).set(signal.start(next: { [weak host] result in
+            let apiMessages: [Api.Message]
+            var answered = true
+            var channelPts: Int32?
+            switch result {
+            case let .channelMessages(channelMessagesData):
+                apiMessages = channelMessagesData.messages
+                channelPts = channelMessagesData.pts
+            case let .messages(messagesData):
+                apiMessages = messagesData.messages
+            case let .messagesSlice(messagesSliceData):
+                apiMessages = messagesSliceData.messages
+            case .messagesNotModified:
+                apiMessages = []
+                answered = false
+            }
+            let asked = Set(ids)
+            var found = Set<MessageId>()
+            var foundMessages: [StoreMessage] = []
+            var untagged = Set<MessageId>()
+            for message in apiMessages {
+                if let parsedMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum, namespace: Namespaces.Message.Cloud), case let .Id(id) = parsedMessage.id, asked.contains(id) {
+                    if let tag, !parsedMessage.tags.contains(tag) {
+                        untagged.insert(id)
+                        continue
+                    }
+                    found.insert(id)
+                    var attributes = parsedMessage.attributes
+                    if let channelPts {
+                        attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
+                    }
+                    foundMessages.append(parsedMessage.withUpdatedAttributes(attributes))
+                }
+            }
+            queue.async {
+                // `notModified` tells nothing about the posts: none is found, none gone.
+                if answered {
+                    box.found = found
+                    box.foundMessages = foundMessages
+                    box.untagged = untagged
+                    box.absent = asked.subtracting(found).subtracting(untagged)
+                    box.gone = ids.filter { !found.contains($0) }
+                }
+                host?.feedHistory(.confirmed(token: token, gone: box.gone.map { UInt64(clamping: Int64($0.id)) }))
+            }
+        }, error: { [weak host] error in
+            queue.async {
+                Logger.shared.log("State", "SyncCoreHost: history validation of \(box.validation.peerId): its confirmation of \(ids.count) posts failed with \(error.errorCode) \(error.errorDescription ?? "")")
+                host?.feedHistory(.confirmFailed(token: token, error: syncCoreHistoryFailure(error)))
+            }
+        }))
+    }
+
+    /// `commit` for a revalidation, in one transaction: after a gap written over the channel since the request went out
+    /// (an account or channel reset, or a hole added over the batch's run by any writer: V-7) it writes nothing (`raced`,
+    /// asked again after the backoff); an answer too old to store writes nothing (`stale`). Otherwise the answer's posts
+    /// are written as the old path writes them; the posts the confirmation found still there are written from its copies
+    /// (the same filters) and stamped current (V-4), and on `notModified` every stored post of the batch (V-3, on threads
+    /// too); a post the server no longer has is deleted, and one it returned without a tagged view's tag is untagged (V-1).
+    /// It closes no hole.
+    func syncCoreHistoryValidationCommit(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
+        let queue = self.queue
+        let postbox = self.postbox
+        let resets = self.chatListResetEpoch
+        let gaps = self.historyGapEpochs
+        let peerId = box.validation.peerId
+        let ids = box.validation.ids
+        guard let first = ids.first, let last = ids.last else {
+            host.feedHistory(.committed(token: token, result: .guarded))
+            return
+        }
+        let range = first.id ... last.id
+        let signal = postbox.transaction { transaction -> SyncCoreHistoryCommitResult in
+            if syncCoreHistoryGapEpoch(peerId: peerId, resets: resets, gaps: gaps) != box.gapEpoch || transaction.holeAdded(peerId: peerId, namespace: Namespaces.Message.Cloud, intersecting: range, since: box.holeSequence) {
+                return .raced
+            }
+            if FetchedAnswerAge.isTooOldToStore(answeredAt: box.sentAt) {
+                return .stale
+            }
+            let pts = (transaction.getPeerChatState(peerId) as? ChannelState)?.pts
+            var stamped: [MessageId]
+            if let storeMessages = box.storeMessages {
+                let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: storeMessages, channelPts: box.channelPts, previous: box.previous, sentAt: box.sentAt)
+                // The found posts the page left out, from the confirmation's copies (I-2: a post edited in the gap is
+                // written as the server has it before it is stamped).
+                let foundOutside = box.foundMessages.filter { message in
+                    if case let .Id(id) = message.id {
+                        return !box.answerIds.contains(id)
+                    }
+                    return false
+                }
+                let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: foundOutside, channelPts: nil, previous: box.previous, sentAt: box.sentAt)
+                stamped = Array(box.found.subtracting(box.answerIds))
+            } else {
+                stamped = Array(box.previous.keys)
+            }
+            if let pts {
+                for id in stamped where transaction.messageExists(id: id) {
+                    syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
+                }
+            }
+            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+                // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
+                _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+            }
+            if let tag = box.validation.tag {
+                for id in box.untagged where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+                    syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts ?? 0, removingTag: tag)
+                }
+            }
+            return .applied
+        }
+        host.historyInFlight(token).set(signal.start(next: { [weak host] result in
+            queue.async {
+                switch result {
+                case .raced:
+                    Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): a gap was written since it was sent; writing nothing, asked again after the backoff")
+                case .stale:
+                    Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): the answer is too old to store")
+                default:
+                    Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): \(box.found.count) found, \(box.gone.count) gone")
+                }
+                host?.feedHistory(.committed(token: token, result: result))
+            }
+        }))
     }
 }

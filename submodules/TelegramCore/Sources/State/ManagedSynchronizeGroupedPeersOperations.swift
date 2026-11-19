@@ -5,6 +5,11 @@ internal import TelegramApi
 import MtProtoKit
 
 
+/// The old path's batches run one at a time, in log order: a batch starts only when no earlier one is running (its
+/// entries are removed once it ends, and the view's next emission starts the next batch with every entry queued
+/// meanwhile, oldest first). Two batches running at once could reach the server out of order (an entry answered but
+/// not yet removed when the app was killed is sent again on relaunch; a newer move of the same chat started beside it
+/// could land first), and the older move would win.
 private final class ManagedSynchronizeGroupedPeersOperationsHelper {
     var operationDisposables: [Int32: Disposable] = [:]
     
@@ -12,16 +17,7 @@ private final class ManagedSynchronizeGroupedPeersOperationsHelper {
         var disposeOperations: [Disposable] = []
         var beginOperations: [(PeerMergedOperationLogEntry, MetaDisposable)] = []
         
-        var validMergedIndices = Set<Int32>()
-        for entry in entries {
-            validMergedIndices.insert(entry.mergedIndex)
-            
-            if self.operationDisposables[entry.mergedIndex] == nil {
-                let disposable = MetaDisposable()
-                beginOperations.append((entry, disposable))
-                self.operationDisposables[entry.mergedIndex] = disposable
-            }
-        }
+        let validMergedIndices = Set(entries.map { $0.mergedIndex })
         
         var removeMergedIndices: [Int32] = []
         for (mergedIndex, disposable) in self.operationDisposables {
@@ -33,6 +29,14 @@ private final class ManagedSynchronizeGroupedPeersOperationsHelper {
         
         for mergedIndex in removeMergedIndices {
             self.operationDisposables.removeValue(forKey: mergedIndex)
+        }
+        
+        if self.operationDisposables.isEmpty {
+            for entry in entries.sorted(by: { $0.mergedIndex < $1.mergedIndex }) {
+                let disposable = MetaDisposable()
+                beginOperations.append((entry, disposable))
+                self.operationDisposables[entry.mergedIndex] = disposable
+            }
         }
         
         return (disposeOperations, beginOperations)
@@ -64,7 +68,19 @@ private func withTakenOperations(postbox: Postbox, peerId: PeerId, tag: PeerOper
     |> switchToLatest
 }
 
+/// On the core path (the Lean sync core on) the entries go to the outbox's machine, one global slot sent in order, each
+/// send carrying the queued entries from its own on as one request, as this loop batches them (M6b); otherwise they run
+/// here, also one batch at a time in log order (the helper).
 func managedSynchronizeGroupedPeersOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .groupedPeers, runner: SyncCoreOutboxRunner(pick: .batch(syncCoreOutboxViewLimit), run: { transaction, entries, _, attempt in
+            let operations = entries.compactMap { $0.contents as? SynchronizeGroupedPeersOperation }
+            if operations.isEmpty {
+                return .complete()
+            }
+            return synchronizeGroupedPeers(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, operations: operations, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeGroupedPeers
         
@@ -127,7 +143,7 @@ func managedSynchronizeGroupedPeersOperations(postbox: Postbox, network: Network
     }
 }
 
-private func synchronizeGroupedPeers(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, operations: [SynchronizeGroupedPeersOperation]) -> Signal<Void, NoError> {
+private func synchronizeGroupedPeers(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, operations: [SynchronizeGroupedPeersOperation], once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     if operations.isEmpty {
         return .complete()
     }
@@ -141,7 +157,7 @@ private func synchronizeGroupedPeers(transaction: Transaction, postbox: Postbox,
         return .complete()
     }
     
-    return network.request(Api.functions.folders.editPeerFolders(folderPeers: folderPeers))
+    return requestRetryingTransientErrors(network.request(Api.functions.folders.editPeerFolders(folderPeers: folderPeers)), once: once, logTag: "SynchronizeGroupedPeers", describe: { "folders.editPeerFolders" })
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.Updates?, NoError> in
         return .single(nil)

@@ -30,10 +30,15 @@ final class PhotoCaptureContext: NSObject, AVCapturePhotoCaptureDelegate {
         if let _ = error {
             self.pipe.putNext(.failed)
         } else if self.isEncoded {
-            guard let data = photo.fileDataRepresentation(), let source = CGImageSourceCreateWithData(data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard let data = photo.fileDataRepresentation(), let source = CGImageSourceCreateWithData(data as CFData, nil), var cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
                 Logger.shared.log("Camera", "Photo capture produced no encoded data")
                 self.pipe.putNext(.failed)
                 return
+            }
+            let paddingRows = cameraPhotoPaddingRows(width: cgImage.width, height: cgImage.height)
+            if paddingRows > 0, let cropped = cgImage.cropping(to: CGRect(x: 0, y: paddingRows, width: cgImage.width, height: cgImage.height - paddingRows)) {
+                Logger.shared.log("Camera", "Dropping \(paddingRows) padding rows of a \(cgImage.width)x\(cgImage.height) photo")
+                cgImage = cropped
             }
             let orientation = exifOrientation(for: self.orientation, mirror: self.mirror)
             let ci = CIImage(cgImage: cgImage).oriented(forExifOrientation: orientation)

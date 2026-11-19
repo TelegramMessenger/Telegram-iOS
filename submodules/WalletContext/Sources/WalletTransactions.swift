@@ -27,15 +27,15 @@ struct WalletTransferDestination {
     let address: String
     let bounce: Bool
 
-    init(_ address: String) throws {
+    init(_ address: String, forceBounce: Bool = false) throws {
         guard let info = try? parseTonAddress(value: address), !isTestnetAddress(info.format) else {
             throw WalletContext.WalletError.invalidAddress
         }
         switch info.format {
         case .raw:
-            self.bounce = false
+            self.bounce = forceBounce
         case let .userFriendly(bounceable, _):
-            self.bounce = bounceable
+            self.bounce = forceBounce || bounceable
         }
         guard let normalized = try? convertTonAddress(
             value: address,
@@ -49,6 +49,91 @@ struct WalletTransferDestination {
     func message(amount: SendAmount, body: SendMessageBody) -> SendMessage {
         return SendMessage(destination: self.address, amount: amount, body: body, bounce: self.bounce, stateInit: nil)
     }
+}
+
+/// The one message a Fragment on-chain sale step (buy, list, cancel) sends: `amount` nanotons to the lot's contract, the
+/// server's payload as the body (none for a purchase). Always bounceable, whatever form the server gave the address in,
+/// so a call the contract refuses returns the TON.
+@available(macOS 10.15, *)
+func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data) throws -> SendMessage {
+    guard amount >= 0 else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    let destination = try WalletTransferDestination(address)
+    guard let bounceable = try? convertTonAddress(value: destination.address, format: .userFriendly(bounceable: true, testnet: false)) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let body: SendMessageBody = payload.isEmpty ? .empty : .rawPayload(boc: payload.base64EncodedString())
+    return SendMessage(destination: bounceable, amount: .exact(nanograms: String(amount)), body: body, bounce: true, stateInit: nil)
+}
+
+/// The total of messages whose amounts are all exact, or nil when one is not or the total overflows.
+@available(macOS 10.15, *)
+func walletExactMessagesTotal(_ messages: [SendMessage]) -> UInt64? {
+    var total: UInt64 = 0
+    for message in messages {
+        let nanograms: String
+        switch message.amount {
+        case let .exact(value), let .exactWithMode(value, _):
+            nanograms = value
+        default:
+            return nil
+        }
+        guard let value = UInt64(nanograms) else {
+            return nil
+        }
+        let (sum, overflow) = total.addingReportingOverflow(value)
+        guard !overflow else {
+            return nil
+        }
+        total = sum
+    }
+    return total
+}
+
+@available(macOS 10.15, *)
+func walletGiftContractAmount(_ messages: [StarGiftOnchainOfferTransaction.Message]) throws -> Int64 {
+    guard !messages.isEmpty else { throw WalletContext.WalletError.previewFailed }
+    var amount: Int64 = 0
+    for message in messages {
+        let (total, overflow) = amount.addingReportingOverflow(message.value)
+        guard message.value >= 0, !overflow else { throw WalletContext.WalletError.invalidAmount }
+        amount = total
+    }
+    return amount
+}
+
+@available(macOS 10.15, *)
+func walletStarGiftOfferMessage(_ message: StarGiftOnchainOfferTransaction.Message) throws -> SendMessage {
+    guard message.value >= 0, let mode = UInt8(exactly: message.mode) else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    guard let destination = try? parseTonAddress(value: message.destination), !isTestnetAddress(destination.format) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let bounce: Bool
+    switch destination.format {
+    case .raw:
+        bounce = true
+    case let .userFriendly(bounceable, _):
+        bounce = bounceable
+    }
+    let stateInit: Boc?
+    if let state = message.initState {
+        guard let encoded = buildContractStateInit(code: state.code, data: state.data) else {
+            throw WalletContext.WalletError.previewFailed
+        }
+        stateInit = encoded
+    } else {
+        stateInit = nil
+    }
+    return SendMessage(
+        destination: message.destination,
+        amount: .exactWithMode(nanograms: String(message.value), mode: mode),
+        body: message.body.isEmpty ? .empty : .rawPayload(boc: message.body.base64EncodedString()),
+        bounce: bounce,
+        stateInit: stateInit
+    )
 }
 
 @available(macOS 10.15, *)
@@ -177,7 +262,8 @@ func walletTransactions(
                 WalletContext.Transaction.CollectibleTransfer(collectible: walletCollectible(from: $0))
             },
             status: status,
-            kind: transaction.keyChange ? .keyChange : .transfer
+            kind: transaction.keyChange ? .keyChange : .transfer,
+            onchainGiftAction: transaction.onchainGiftAction
         ))
     }
     return result
@@ -290,12 +376,67 @@ func transactionsWithStreamingOverlay(
     peerByAddress: [String: EnginePeer],
     log: ((String) -> Void)? = nil
 ) -> [WalletContext.Transaction] {
-    return mergeTransactions(existing: [], new: authoritative + streaming, source: "presentation", log: log).map { transaction in
+    let merged = mergeTransactions(existing: [], new: authoritative + streaming, source: "presentation", log: log).map { transaction in
         transactionWithResolvedPeer(
             transaction,
             peerByAddress: peerByAddress
         )
     }
+    return walletTransactionsWithUniquePresentationIds(merged, log: log)
+}
+
+/// A presented list never holds two rows with one `presentationId`: a list keyed by it lays out a slot for each and
+/// shows a view for one, which leaves an empty row. The merge above joins the rows it can tell are one transfer;
+/// whatever still shares an identity is settled here.
+/// - A local row (a pending transfer) gives way to a settled one with its identity: it is the same transfer, confirmed.
+/// - Settled rows that are different transactions each stay, the later ones under their own `id`.
+/// - Anything else that repeats is dropped; the first row stays.
+@available(macOS 10.15, *)
+func walletTransactionsWithUniquePresentationIds(
+    _ transactions: [WalletContext.Transaction],
+    log: ((String) -> Void)? = nil
+) -> [WalletContext.Transaction] {
+    var indicesByPresentationId: [String: [Int]] = [:]
+    for (index, transaction) in transactions.enumerated() {
+        indicesByPresentationId[transaction.presentationId, default: []].append(index)
+    }
+    guard indicesByPresentationId.values.contains(where: { $0.count > 1 }) else {
+        return transactions
+    }
+    func isLocal(_ transaction: WalletContext.Transaction) -> Bool {
+        return transaction.status == .pending || transaction.id.hasPrefix("pending:")
+    }
+    var usedPresentationIds = Set(indicesByPresentationId.keys)
+    var replacements: [Int: WalletContext.Transaction?] = [:]
+    for (presentationId, indices) in indicesByPresentationId.sorted(by: { $0.value[0] < $1.value[0] }) where indices.count > 1 {
+        let settled = indices.filter { !isLocal(transactions[$0]) }
+        let kept = settled.first ?? indices[0]
+        var keptIds: Set<String> = [transactions[kept].id]
+        for index in indices where index != kept {
+            let transaction = transactions[index]
+            if !isLocal(transaction), !keptIds.contains(transaction.id), !usedPresentationIds.contains(transaction.id) {
+                keptIds.insert(transaction.id)
+                usedPresentationIds.insert(transaction.id)
+                replacements[index] = walletTransactionWithPresentationId(transaction, presentationId: transaction.id)
+                log?("event=wallet_transaction_presentation_id_conflict action=renamed presentation_id=\(presentationId) id=\(transaction.id)")
+            } else {
+                replacements[index] = .some(nil)
+                log?("event=wallet_transaction_presentation_id_conflict action=dropped presentation_id=\(presentationId) id=\(transaction.id) retained_id=\(transactions[kept].id)")
+            }
+        }
+    }
+    var result: [WalletContext.Transaction] = []
+    result.reserveCapacity(transactions.count)
+    for (index, transaction) in transactions.enumerated() {
+        if let replacement = replacements[index] {
+            if let replacement {
+                result.append(replacement)
+            }
+        } else {
+            result.append(transaction)
+        }
+    }
+    return result
 }
 
 @available(macOS 10.15, *)
@@ -336,7 +477,8 @@ func transactionWithResolvedPeer(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 
@@ -366,7 +508,8 @@ func walletTransactionWithPresentationId(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 

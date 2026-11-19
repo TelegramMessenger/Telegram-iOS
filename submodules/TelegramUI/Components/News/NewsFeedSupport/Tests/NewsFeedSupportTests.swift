@@ -135,8 +135,13 @@ final class NewsFeedSupportTests: XCTestCase {
 
     // MARK: For you list status
 
+    // Cached posts must appear without the placeholders' fade and the rows' cascade: nothing shows until they are read.
+    func testForYouShowsNothingUntilTheCachedFeedIsRead() {
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, isExhausted: false, hasError: false), .awaitingSnapshot)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: true, isExhausted: false, hasError: false), .awaitingSnapshot)
+    }
+
     func testForYouLoadingShowsPlaceholders() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, isExhausted: false, hasError: false), .placeholders)
         XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: true, isExhausted: false, hasError: false), .placeholders)
         XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, isExhausted: false, hasError: true), .error)
     }
@@ -226,8 +231,7 @@ final class NewsFeedSupportTests: XCTestCase {
         XCTAssertTrue(self.isServerAvailable(self.configuration(.string("false"), dev: 1.0)))
     }
 
-    // Layer 233 as served has no feed API: News stays off, the device-built Added feed included, whatever the app
-    // config says.
+    // With the feed API parked News stays off, the device-built Added feed included, whatever the app config says.
     func testNewsIsOffWhileTheFeedApiIsParked() {
         XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(nil, dev: 1.0), apiIsAvailable: false))
         XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.bool(true), dev: nil), apiIsAvailable: false))

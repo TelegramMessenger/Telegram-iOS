@@ -63,6 +63,16 @@ public enum ListMessageItemSelectionSide {
 public final class ListMessageItem: ListViewItem, ItemListItem {
     let presentationData: ChatPresentationData
     let systemStyle: ItemListSystemStyle
+    /// A file row's colours animate as layer properties (`ListMessageFileItemNode`): its title and description drawn
+    /// white and tinted (`TextNodeTint`), a voice message's play button a circle whose colour animates under a tinted
+    /// icon, the download arrow and progress bar white and tinted, the separators and backgrounds through the transition.
+    /// The host sets the change's transition on the node (`pendingTintTransition`) before updating it. For a theme update
+    /// that must not cross-fade (Profile v2's look switch). Off: the item draws as it always has. Not tinted: a search
+    /// result's caption, date and topic, the selection, the progress bar's shimmer.
+    public var tintsText = false
+    /// With `tintsText`: the theme the host's looks derive from, for what is drawn once and not tinted (the thumbnail's
+    /// placeholder, the play button's colours under album art), so a look switch does not redraw it.
+    public var baseTheme: PresentationTheme?
     let context: AccountContext
     let chatLocation: ChatLocation
     let interaction: ListMessageItemInteraction

@@ -537,6 +537,34 @@ WR_TEST(testAnUnresolvedVarIsInvalidAtComputedTime) {
     CHECK_JS_EQ(env.env(), "getComputedStyle(m).marginLeft", "0px");
 }
 
+/// Twidget edit 203: a custom property whose var() does not resolve is the guaranteed-invalid value, so a var() that reads
+/// it takes its fallback; once a script defines what it was missing, the patch matches the readers again (edit 17) and
+/// they read it, as a fresh build of the same DOM does. Likewise a value past 16,384 tokens after substitution.
+WR_TEST(testAnInvalidCustomPropertyRecoversWhenItsVariableComes) {
+    std::string unit;
+    for (int i = 0; i < 6001; i++) {
+        unit += i ? " 0px" : "0px";
+    }
+    RenderEnv env("<!doctype html><html><head><style>"
+                  ":root{--y:var(--x)}#t{width:var(--y,10px);height:1px}"
+                  ":root{--unit:" + unit + ";--long:var(--unit) var(--unit) var(--unit)}"
+                  "#l{width:calc(var(--long,30px));height:1px}"
+                  "</style></head><body><div id=t></div><div id=l></div>"
+                  "<script>for (const e of document.querySelectorAll('[id]')) window[e.id] = e;</script></body></html>");
+    CHECK_JS_EQ(env.env(), "getComputedStyle(t).width", "10px");
+    // --unit is 12,001 tokens: two of them are past the cap, so --long is invalid and #l takes its fallback.
+    CHECK_JS_EQ(env.env(), "getComputedStyle(l).width", "30px");
+    env.env().eval("document.documentElement.style.setProperty('--x', '50px');"
+                   "document.documentElement.style.setProperty('--unit', '20px')");
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+    env.flush();
+    CHECK_JS_EQ(env.env(), "getComputedStyle(t).width", "50px");
+    // calc(20px 20px 20px) is not a length: invalid at computed-value time, the declaration unset (auto).
+    const std::string patched = env.env().eval("getComputedStyle(t).width + '|' + getComputedStyle(l).width");
+    env.buildAfresh();
+    CHECK_EQ(env.env().eval("getComputedStyle(t).width + '|' + getComputedStyle(l).width"), patched);
+}
+
 /// Spellings as CSSOM writes them: aspect-ratio as declared (16 / 9, not its float over 1), a flex shorthand's omitted
 /// basis as 0%, and grid lines side by side as declared, a span on the side it was written on.
 WR_TEST(testDeclaredSpellingsReadBack) {

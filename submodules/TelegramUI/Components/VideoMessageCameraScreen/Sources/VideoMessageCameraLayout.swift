@@ -60,3 +60,12 @@ func videoMessageCameraPreviewClaimsTouch(point: CGPoint, bounds: CGRect, overIn
     let dy = point.y - bounds.midY
     return dx * dx + dy * dy <= radius * radius
 }
+
+/// The interface orientation the round preview's regular-width placement follows: the window scene's, else the
+/// layout's (the window's orientation it was made for). The screen's first layout, which places the preview the
+/// appear animation flies in to, comes before its view is in a window: falling back to portrait there put the circle
+/// at the top of the screen, over the chat list beside the chat (iPhone Duo's unfolded landscape, iPad), until a later
+/// layout moved it to its place beside the record button (#173).
+func videoMessageCameraInterfaceOrientation(windowScene: UIInterfaceOrientation?, layout: UIInterfaceOrientation?) -> UIInterfaceOrientation {
+    return windowScene ?? layout ?? .portrait
+}

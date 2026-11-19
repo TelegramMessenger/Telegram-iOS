@@ -34,14 +34,18 @@ final class VoiceChatCameraPreviewController: ViewController {
     private let cameraNode: PreviewVideoNode
     private let shareCamera: (ASDisplayNode, Bool) -> Void
     private let switchCamera: () -> Void
-    
+    /// The screen tab's Done presents the in-app capture's picker (ScreenCaptureKit); nil = the
+    /// broadcast extension's picker view over the button, as before iOS 27.
+    fileprivate let presentCaptureKitPicker: (() -> Void)?
+
     private var presentationDataDisposable: Disposable?
-    
-    init(sharedContext: SharedAccountContext, cameraNode: PreviewVideoNode, shareCamera: @escaping (ASDisplayNode, Bool) -> Void, switchCamera: @escaping () -> Void) {
+
+    init(sharedContext: SharedAccountContext, cameraNode: PreviewVideoNode, shareCamera: @escaping (ASDisplayNode, Bool) -> Void, switchCamera: @escaping () -> Void, presentCaptureKitPicker: (() -> Void)? = nil) {
         self.sharedContext = sharedContext
         self.cameraNode = cameraNode
         self.shareCamera = shareCamera
         self.switchCamera = switchCamera
+        self.presentCaptureKitPicker = presentCaptureKitPicker
         
         super.init(navigationBarPresentationData: nil)
         
@@ -78,6 +82,12 @@ final class VoiceChatCameraPreviewController: ViewController {
         self.controllerNode.switchCamera = { [weak self] in
             self?.switchCamera()
             self?.cameraNode.flip(withBackground: false)
+        }
+        if let presentCaptureKitPicker = self.presentCaptureKitPicker {
+            self.controllerNode.presentCaptureKitPicker = { [weak self] in
+                presentCaptureKitPicker()
+                self?.dismiss()
+            }
         }
         self.controllerNode.dismiss = { [weak self] in
             self?.presentingViewController?.dismiss(animated: false, completion: nil)
@@ -144,9 +154,10 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
     
     var shareCamera: ((Bool) -> Void)?
     var switchCamera: (() -> Void)?
+    var presentCaptureKitPicker: (() -> Void)?
     var dismiss: (() -> Void)?
     var cancel: (() -> Void)?
-    
+
     init(controller: VoiceChatCameraPreviewController, sharedContext: SharedAccountContext, cameraNode: PreviewVideoNode) {
         self.controller = controller
         self.sharedContext = sharedContext
@@ -183,7 +194,8 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         self.doneButton = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(backgroundColor: UIColor(rgb: 0xffffff), foregroundColor: UIColor(rgb: 0x4f5352)), font: .bold, height: 48.0, cornerRadius: 24.0)
         self.doneButton.title = self.presentationData.strings.VoiceChat_VideoPreviewContinue
         
-        if #available(iOS 12.0, *) {
+        // With the in-app capture, the screen tab's Done presents its picker (doneButton.pressed).
+        if controller.presentCaptureKitPicker == nil, #available(iOS 12.0, *) {
             let broadcastPickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 50, height: 52.0))
             broadcastPickerView.alpha = 0.02
             broadcastPickerView.isHidden = true
@@ -269,7 +281,11 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         
         self.doneButton.pressed = { [weak self] in
             if let strongSelf = self {
-                strongSelf.shareCamera?(true)
+                if strongSelf.selectedTabIndex == 0, let presentCaptureKitPicker = strongSelf.presentCaptureKitPicker {
+                    presentCaptureKitPicker()
+                } else {
+                    strongSelf.shareCamera?(true)
+                }
             }
         }
         self.cancelButton.addTarget(self, action: #selector(self.cancelPressed), forControlEvents: .touchUpInside)

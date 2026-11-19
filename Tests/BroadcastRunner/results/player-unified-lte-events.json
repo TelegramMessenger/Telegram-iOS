@@ -1,0 +1,67 @@
+{
+ "availabilityDelayMs": 300,
+ "cell": {
+  "events": "notready-burst@8,resync@14,join-missing@18",
+  "profile": "lte",
+  "scenario": "unified"
+ },
+ "durationS": 25,
+ "implementation": "player",
+ "metrics": {
+  "server.bytes.unified_q2": {
+   "median": 5295406.0,
+   "n": 5,
+   "p10": 5259380.0,
+   "p90": 5405395.6
+  },
+  "server.requests.unified_q2.joinMissing": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.unified_q2.notReady": {
+   "median": 20.0,
+   "n": 5,
+   "p10": 20.0,
+   "p90": 20.0
+  },
+  "server.requests.unified_q2.resync": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.unified_q2.success": {
+   "median": 27.0,
+   "n": 5,
+   "p10": 27.0,
+   "p90": 27.6
+  },
+  "video.unified.latencyMedianMs": {
+   "median": 4438.0,
+   "n": 5,
+   "p10": 4102.2,
+   "p90": 4747.2
+  },
+  "video.unified.stallCount": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "video.unified.stallMs": {
+   "median": 169.0,
+   "n": 5,
+   "p10": 159.0,
+   "p90": 176.2
+  },
+  "video.unified.startMs": {
+   "median": 381.0,
+   "n": 5,
+   "p10": 368.0,
+   "p90": 391.6
+  }
+ },
+ "repetitions": 5
+}

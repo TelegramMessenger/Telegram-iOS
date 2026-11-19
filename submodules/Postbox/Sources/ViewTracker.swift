@@ -209,9 +209,11 @@ final class ViewTracker {
         let record = (view, ValuePipe<CombinedView>())
         let index = self.combinedViews.add(record)
         
+        // A topic-list view's hole is tracked at once: a saved-messages index view was not, so its list waited for the
+        // next transaction that changed something (TelegramCore's M5c, L-9).
         if view.views.keys.contains(where: { key in
             switch key {
-            case .messageHistoryThreadIndex:
+            case .messageHistoryThreadIndex, .savedMessagesIndex:
                 return true
             default:
                 return false

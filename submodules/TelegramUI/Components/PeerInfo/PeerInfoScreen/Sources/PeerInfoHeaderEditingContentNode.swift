@@ -6,6 +6,7 @@ import AccountContext
 import Display
 import TelegramCore
 import SwiftSignalKit
+import PeerInfoData
 
 final class PeerInfoHeaderEditingContentNode: ASDisplayNode {
     private let context: AccountContext

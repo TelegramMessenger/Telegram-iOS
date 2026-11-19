@@ -192,9 +192,24 @@ public func parseBytes(_ reader: BufferReader) -> Buffer? {
 
 func parseString(_ reader: BufferReader) -> String? {
     if let buffer = parseBytes(reader) {
-        return String(data: buffer.makeData(), encoding: .utf8) ?? ""
+        let data = buffer.makeData()
+        guard let string = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return restoringDroppedLeadingByteOrderMark(string, decodedFrom: data)
     }
     return nil
+}
+
+/// `decoded` is `data` as Foundation decoded it. A Foundation decoder may drop one leading U+FEFF as a byte order mark
+/// (iOS 26.5's does), but in a TL string it is text: the server counts it in a message's entity offsets, which would all
+/// point one unit early without it. It is put back only when the decoded text is exactly those three bytes short, so
+/// text from a decoder that kept it is returned unchanged. `TLReadString` makes the same check.
+func restoringDroppedLeadingByteOrderMark(_ decoded: String, decodedFrom data: Data) -> String {
+    if data.starts(with: [0xEF, 0xBB, 0xBF]) && decoded.utf8.count == data.count - 3 {
+        return "\u{FEFF}" + decoded
+    }
+    return decoded
 }
 
 public class Buffer: CustomStringConvertible {
@@ -294,6 +309,7 @@ public class Buffer: CustomStringConvertible {
         }
         
         memcpy(self.data?.advanced(by: Int(self._size)), buffer.data, Int(buffer._size))
+        self._size += buffer._size
     }
     
     public func appendInt32(_ value: Int32) {

@@ -247,6 +247,17 @@ extension ChatControllerImpl {
     }
     
     func dismissMediaRecorder(_ action: ChatFinishMediaRecordingAction) {
+        if case .dictate = action {
+            // The recorder keeps running for the input panel's dictation, which stops it.
+            if self.audioRecorderValue != nil {
+                self.dismissAllTooltips()
+                self.recorderDataDisposable.set(nil)
+                self.recorderFeedback = nil
+                self.audioRecorder.set(.single(nil))
+            }
+            return
+        }
+        
         var updatedAction = action
         var isScheduledMessages = false
         if case .scheduledMessages = self.presentationInterfaceState.subject {
@@ -274,7 +285,7 @@ extension ChatControllerImpl {
             self.dismissAllTooltips()
             
             switch updatedAction {
-            case .dismiss:
+            case .dismiss, .dictate:
                 self.recorderDataDisposable.set(nil)
                 self.chatDisplayNode.updateRecordedMediaDeleted(true)
                 self.audioRecorder.set(.single(nil))

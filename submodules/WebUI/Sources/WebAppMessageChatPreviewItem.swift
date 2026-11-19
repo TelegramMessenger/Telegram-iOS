@@ -186,7 +186,13 @@ final class PeerNameColorChatPreviewItemNode: ListViewItemNode {
     deinit {
         self.disposable.dispose()
     }
-    
+
+    // The preview takes no touches, a message's widget included: `ListItemComponentAdaptor` turns the node's
+    // `isUserInteractionEnabled` back on, so it is not enough on its own.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return nil
+    }
+
     func asyncLayout() -> (_ item: PeerNameColorChatPreviewItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
         let currentNodes = self.messageNodes
 

@@ -360,26 +360,48 @@ public final class SparseMessageList {
             let mappedDirection: MessageHistoryViewRelativeHoleDirection = .range(start: MessageId(peerId: anchor.peerId, namespace: anchor.namespace, id: range.upperBound), end: MessageId(peerId: anchor.peerId, namespace: anchor.namespace, id: range.lowerBound - 1))
 
             let account = self.account
-            self.loadHoleDisposable.set((fetchMessageHistoryHole(
-                accountPeerId: self.account.peerId,
-                source: .network(self.account.network),
-                postbox: self.account.postbox,
-                peerInput: .direct(peerId: self.peerId, threadId: nil),
-                namespace: Namespaces.Message.Cloud,
-                direction: mappedDirection,
-                space: .tag(self.messageTag),
-                count: 100
-            )
-            |> mapToSignal { result -> Signal<[Message], NoError> in
+            // On the core path (M5b's decision 4) the fill is the history machine's, for the sparse source: getHistory's
+            // bounds, the guarded commit and one fill per key (S-4). A fill that ends for good frees `loadingHole` (S-2),
+            // and one that closed nothing keeps the placeholders, asked again at the next `loadHole` (S-3).
+            let core = account.stateManager.usesLeanSyncCore
+            let fill: Signal<FetchMessageHistoryHoleResult?, NoError>
+            if core {
+                fill = account.stateManager.fillSparseHole(MessageHistoryHolesViewEntry(hole: .peer(MessageHistoryViewPeerHole(peerId: self.peerId, namespace: Namespaces.Message.Cloud, threadId: nil)), direction: mappedDirection, space: .tag(self.messageTag), count: 100, userId: nil))
+            } else {
+                fill = fetchMessageHistoryHole(
+                    accountPeerId: self.account.peerId,
+                    source: .network(self.account.network),
+                    postbox: self.account.postbox,
+                    peerInput: .direct(peerId: self.peerId, threadId: nil),
+                    namespace: Namespaces.Message.Cloud,
+                    direction: mappedDirection,
+                    space: .tag(self.messageTag),
+                    count: 100
+                )
+            }
+            self.loadHoleDisposable.set((fill
+            |> mapToSignal { result -> Signal<[Message]?, NoError> in
                 guard let result = result else {
-                    return .single([])
+                    return .single(core ? nil : [])
                 }
-                return account.postbox.transaction { transaction -> [Message] in
+                if core && result.removedIndices.isEmpty {
+                    return .single(nil)
+                }
+                return account.postbox.transaction { transaction -> [Message]? in
                     return result.ids.sorted(by: { $0 > $1 }).compactMap(transaction.getMessage)
                 }
             }
             |> deliverOn(self.queue)).start(next: { [weak self] messages in
                 guard let strongSelf = self else {
+                    completion()
+                    return
+                }
+                guard let messages else {
+                    Logger.shared.log("SparseMessageList", "the fill closed nothing; keeping the placeholders")
+                    if strongSelf.loadingHole == loadingHole {
+                        strongSelf.loadingHole = nil
+                        strongSelf.loadingHoleCompletion = nil
+                    }
                     completion()
                     return
                 }
@@ -796,67 +818,105 @@ public final class SparseMessageList {
     }
 }
 
+/// A calendar page's messages, stored as a history fill stores its answer (M5b's decision 0, S-1): none deleted in the
+/// last few minutes (D2), none older than an edit received since the request went out, and nothing when the answer is
+/// older than the record of recent deletions keeps one (`FetchedAnswerAge`). Whether it stored them.
+@discardableResult
+func storeSparseCalendarMessages(transaction: Transaction, messages: [StoreMessage], sentAt: Double) -> Bool {
+    if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
+        Logger.shared.log("SparseMessageCalendar", "the answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old; storing none of its \(messages.count) messages")
+        return false
+    }
+    let notDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: messages, logTag: "SparseMessageCalendar", logPrefix: "calendar page")
+    let current = fetchedMessagesWithRecentEdits(transaction: transaction, messages: notDeleted, since: sentAt, logTag: "SparseMessageCalendar", logPrefix: "calendar page")
+    let _ = transaction.addMessages(current, location: .Random)
+    return true
+}
+
 /// One page of `peer`'s `messages.getSearchResultsCalendar`, with its messages stored. A failed
-/// request ends that peer's paging, as it ended the whole calendar before.
-private func loadSparseCalendarPage(account: Account, peer: Peer, messageTag: MessageTags, offset: Int32) -> Signal<SparseCalendarPagingState.Page, NoError> {
-    let accountPeerId = account.peerId
+/// request ends that peer's paging, as it ended the whole calendar before. An answer too old to store is asked
+/// again (the `attempt`-th time, after `FetchedAnswerAge.staleRestartDelay`), as every other fill makes one again:
+/// its days are read from the store, so taken as it is they stayed blank until the next load (M5b's M-6).
+private func loadSparseCalendarPage(account: Account, peer: Peer, messageTag: MessageTags, offset: Int32, attempt: Int = 0) -> Signal<SparseCalendarPagingState.Page, NoError> {
     let peerId = peer.id
     let emptyPage = SparseCalendarPagingState.Page(peerId: peerId, messagesByDay: [:], nextOffset: nil, bounds: nil)
     guard let inputPeer = apiInputPeer(peer), let messageFilter = messageFilterForTagMask(messageTag) else {
         return .single(emptyPage)
     }
 
-    return account.network.request(Api.functions.messages.getSearchResultsCalendar(flags: 0, peer: inputPeer, savedPeerId: nil, filter: messageFilter, offsetId: offset, offsetDate: 0))
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.messages.SearchResultsCalendar?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<SparseCalendarPagingState.Page, NoError> in
-        guard let result = result else {
-            return .single(emptyPage)
+    let request: Signal<SparseCalendarPagingState.Page, NoError> = deferred {
+        let sentAt = FetchedAnswerAge.now()
+        return account.network.request(Api.functions.messages.getSearchResultsCalendar(flags: 0, peer: inputPeer, savedPeerId: nil, filter: messageFilter, offsetId: offset, offsetDate: 0))
+        |> map(Optional.init)
+        |> `catch` { _ -> Signal<Api.messages.SearchResultsCalendar?, NoError> in
+            return .single(nil)
         }
-        return account.postbox.transaction { transaction -> SparseCalendarPagingState.Page in
-            switch result {
-            case let .searchResultsCalendar(searchResultsCalendarData):
-                var parsedMessages: [StoreMessage] = []
-
-                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: searchResultsCalendarData.chats, users: searchResultsCalendarData.users)
-
-                for message in searchResultsCalendarData.messages {
-                    if let parsedMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum) {
-                        parsedMessages.append(parsedMessage)
-                    }
+        |> mapToSignal { result -> Signal<SparseCalendarPagingState.Page, NoError> in
+            guard let result = result else {
+                return .single(emptyPage)
+            }
+            return sparseCalendarPage(account: account, peer: peer, result: result, sentAt: sentAt)
+            |> mapToSignal { page -> Signal<SparseCalendarPagingState.Page, NoError> in
+                if let page {
+                    return .single(page)
                 }
+                return loadSparseCalendarPage(account: account, peer: peer, messageTag: messageTag, offset: offset, attempt: attempt + 1)
+            }
+        }
+    }
+    if attempt == 0 {
+        return request
+    }
+    return request |> delay(FetchedAnswerAge.staleRestartDelay(attempt), queue: Queue.concurrentDefaultQueue())
+}
 
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                let _ = transaction.addMessages(parsedMessages, location: .Random)
+/// A calendar answer's page, its messages stored; nil when the answer was too old to store them.
+private func sparseCalendarPage(account: Account, peer: Peer, result: Api.messages.SearchResultsCalendar, sentAt: Double) -> Signal<SparseCalendarPagingState.Page?, NoError> {
+    let accountPeerId = account.peerId
+    let peerId = peer.id
+    return account.postbox.transaction { transaction -> SparseCalendarPagingState.Page? in
+        switch result {
+        case let .searchResultsCalendar(searchResultsCalendarData):
+            var parsedMessages: [StoreMessage] = []
 
-                var minMessageId: Int32?
-                var messagesByDay: [Int32: SparseMessageCalendar.Entry] = [:]
-                for period in searchResultsCalendarData.periods {
-                    switch period {
-                    case let .searchResultsCalendarPeriod(searchResultsCalendarPeriodData):
-                        let (date, minMsgId, count) = (searchResultsCalendarPeriodData.date, searchResultsCalendarPeriodData.minMsgId, searchResultsCalendarPeriodData.count)
-                        if let message = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: minMsgId)) {
-                            messagesByDay[date] = SparseMessageCalendar.Entry(message: message, count: Int(count))
-                        }
-                        if let minMessageIdValue = minMessageId {
-                            if minMsgId < minMessageIdValue {
-                                minMessageId = minMsgId
-                            }
-                        } else {
+            let parsedPeers = AccumulatedPeers(transaction: transaction, chats: searchResultsCalendarData.chats, users: searchResultsCalendarData.users)
+
+            for message in searchResultsCalendarData.messages {
+                if let parsedMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum) {
+                    parsedMessages.append(parsedMessage)
+                }
+            }
+
+            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+            if !storeSparseCalendarMessages(transaction: transaction, messages: parsedMessages, sentAt: sentAt) {
+                return nil
+            }
+
+            var minMessageId: Int32?
+            var messagesByDay: [Int32: SparseMessageCalendar.Entry] = [:]
+            for period in searchResultsCalendarData.periods {
+                switch period {
+                case let .searchResultsCalendarPeriod(searchResultsCalendarPeriodData):
+                    let (date, minMsgId, count) = (searchResultsCalendarPeriodData.date, searchResultsCalendarPeriodData.minMsgId, searchResultsCalendarPeriodData.count)
+                    if let message = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: minMsgId)) {
+                        messagesByDay[date] = SparseMessageCalendar.Entry(message: message, count: Int(count))
+                    }
+                    if let minMessageIdValue = minMessageId {
+                        if minMsgId < minMessageIdValue {
                             minMessageId = minMsgId
                         }
+                    } else {
+                        minMessageId = minMsgId
                     }
                 }
-
-                return SparseCalendarPagingState.Page(
-                    peerId: peerId,
-                    messagesByDay: messagesByDay,
-                    nextOffset: minMessageId,
-                    bounds: SparseCalendarPeerBounds(minDate: searchResultsCalendarData.minDate, count: searchResultsCalendarData.count)
-                )
             }
+
+            return SparseCalendarPagingState.Page(
+                peerId: peerId,
+                messagesByDay: messagesByDay,
+                nextOffset: minMessageId,
+                bounds: SparseCalendarPeerBounds(minDate: searchResultsCalendarData.minDate, count: searchResultsCalendarData.count)
+            )
         }
     }
 }

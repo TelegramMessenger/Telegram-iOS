@@ -45,6 +45,42 @@ final class ChatContextResultWidgetTests: XCTestCase {
         XCTAssertNil(replyMarkup)
     }
 
+    func testCaptionInversionSurvivesCacheAndOutgoingMessage() throws {
+        guard case let .botInlineMessageWidget(value) = self.apiWidgetMessage() else {
+            return XCTFail("not a widget")
+        }
+        let apiMessage = Api.BotInlineMessage.botInlineMessageWidget(.init(flags: value.flags | (1 << 5), width: value.width, height: value.height, payload: value.payload, publicData: value.publicData, publicDataHash: value.publicDataHash, chatData: value.chatData, replyMarkup: value.replyMarkup, widgetId: value.widgetId, message: value.message, entities: value.entities))
+        let message = ChatContextResultMessage(apiMessage: apiMessage)
+        guard case let .widget(media, _, _, _) = message else {
+            return XCTFail("not a widget result")
+        }
+        XCTAssertTrue(media.invertMedia)
+        let encoder = PostboxEncoder()
+        message.encode(encoder)
+        let decoded = ChatContextResultMessage(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
+        XCTAssertEqual(decoded, message)
+        let outgoing = _internal_outgoingMessageWithChatContextResult(to: self.peer(Namespaces.Peer.CloudUser), threadId: nil, botId: self.peer(Namespaces.Peer.CloudUser), result: self.result(decoded), replyToMessageId: nil, replyToStoryId: nil, hideVia: false, silentPosting: false, scheduleTime: nil, sendPaidMessageStars: nil, postpone: false, correlationId: nil)
+        guard case let .message(_, attributes, _, _, _, _, _, _, _, _) = try XCTUnwrap(outgoing) else {
+            return XCTFail("not a message")
+        }
+        XCTAssertTrue(attributes.contains { $0 is InvertMediaMessageAttribute })
+        XCTAssertTrue(media.forwardedCopy().invertMedia)
+        XCTAssertTrue(media.withUpdatedState(chatData: .set(Data("updated".utf8)), publicData: .unchanged, publicDataHash: nil).invertMedia)
+    }
+
+    func testLegacyCaptionInversionDecodesIntoWidgetMedia() throws {
+        let encoder = PostboxEncoder()
+        encoder.encodeInt32(6, forKey: "_v")
+        encoder.encodeObject(TelegramMediaWidget(width: 300, height: 0, payload: Data([1, 2, 3])), forKey: "w")
+        encoder.encodeString("Play", forKey: "c")
+        encoder.encodeInt32(1, forKey: "im")
+        guard case let .widget(media, caption, _, _) = ChatContextResultMessage(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData()))) else {
+            return XCTFail("not a widget result")
+        }
+        XCTAssertTrue(media.invertMedia)
+        XCTAssertEqual(caption, "Play")
+    }
+
     func testAWidgetResultRoundTripsThroughPostboxCoding() {
         let message = self.widgetResultMessage()
         let encoder = PostboxEncoder()

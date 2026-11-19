@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import SwiftSignalKit
 import TelegramCore
+import ChatCompanion
 import AsyncDisplayKit
 import Display
 import TelegramNotices
@@ -627,6 +628,9 @@ extension ChatControllerImpl {
                             }
                         }
                         
+                        if case let .builtin(value) = chosenUpdatedReaction, mappedUpdatedReactions.contains(where: { if case .builtin(value) = $0 { return true } else { return false } }) {
+                            self.chatDisplayNode.companionHandle(.reaction(value))
+                        }
                         let _ = updateMessageReactionsInteractively(account: self.context.account, messageIds: [message.id], reactions: mappedUpdatedReactions, isLarge: isLarge, storeAsRecentlyUsed: true).startStandalone()
                     }
                 }

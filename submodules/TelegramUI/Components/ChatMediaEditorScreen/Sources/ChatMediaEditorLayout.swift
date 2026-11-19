@@ -117,14 +117,18 @@ public func chatMediaEditorVideoHeaderFrame(size: CGSize, toolbarMinY: CGFloat, 
     return CGRect(x: 0.0, y: toolbarMinY - 74.0 - captionBaseHeight, width: size.width, height: chatMediaEditorVideoHeaderHeight)
 }
 
-public func chatMediaEditorScrubberFrame(size: CGSize, safeInsets: UIEdgeInsets, headerFrame: CGRect, scrubberHeight: CGFloat, toolbarSide: ChatMediaEditorToolbarSide? = nil) -> CGRect {
+/// The trimmer's frame. In the phone layout it takes the side insets of its header's rows: beside iPhone Duo's side
+/// strip it spans the strip wherever no corner block reaches them, as the toolbar and the counter below it do (#174);
+/// without `reservedCorners` (the cover scrubber, which keeps to the band, and every other device) the safe insets.
+public func chatMediaEditorScrubberFrame(size: CGSize, safeInsets: UIEdgeInsets, headerFrame: CGRect, scrubberHeight: CGFloat, toolbarSide: ChatMediaEditorToolbarSide? = nil, reservedCorners: ContainerViewLayoutCorners = .none) -> CGRect {
     let y = headerFrame.minY + floor((headerFrame.height - scrubberHeight) / 2.0)
     if toolbarSide != nil {
         let width = max(0.0, headerFrame.width - chatMediaEditorVideoScrubberSideInset * 2.0)
         return CGRect(x: headerFrame.minX + chatMediaEditorVideoScrubberSideInset, y: y, width: width, height: scrubberHeight)
     }
-    let width = max(0.0, size.width - safeInsets.left - safeInsets.right - chatMediaEditorVideoScrubberSideInset * 2.0)
-    return CGRect(x: safeInsets.left + chatMediaEditorVideoScrubberSideInset, y: y, width: width, height: scrubberHeight)
+    let sideInsets = bandSideInsets(forBandFrom: headerFrame.minY, to: headerFrame.maxY, containerHeight: size.height, safeInsets: safeInsets, reservedCorners: reservedCorners)
+    let width = max(0.0, size.width - sideInsets.left - sideInsets.right - chatMediaEditorVideoScrubberSideInset * 2.0)
+    return CGRect(x: sideInsets.left + chatMediaEditorVideoScrubberSideInset, y: y, width: width, height: scrubberHeight)
 }
 
 public func chatMediaEditorScrubberFramesCount(trackWidth: CGFloat, mediaSize: CGSize) -> Int {

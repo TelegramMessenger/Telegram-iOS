@@ -290,6 +290,8 @@ public class AdditionalLinkItemNode: ListViewItemNode, ItemListItemNode {
                                         
                     strongSelf.accessibilityLabel = titleAttributedString.string
                     strongSelf.accessibilityValue = subtitleAttributedString.string
+                    // VoiceOver's alternative to dragging an active link by its reorder control.
+                    strongSelf.accessibilityCustomActions = item.username?.isActive == true ? strongSelf.itemListReorderAccessibilityCustomActions(strings: item.presentationData.strings) : nil
                     
                     strongSelf.containerNode.frame = CGRect(origin: CGPoint(), size: layout.contentSize)
                     strongSelf.contextSourceNode.frame = CGRect(origin: CGPoint(), size: layout.contentSize)

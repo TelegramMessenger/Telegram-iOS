@@ -411,6 +411,8 @@ autocorrect-revert; we draw the underlines. Default on (`isSpellCheckingEnabled`
 - Copy writes the private UTI `org.telegram.richtexteditor.fragment` (JSON `Document` fragment), `public.rtf` and
   `public.utf8-plain-text` (always); multi-line plain paste splits into paragraphs. A text rep wins on paste (fragment,
   RTF, plain); `fragment(fromRTF:)` uses Core's `RTFImport`, falling back to `NSAttributedString` only on hard failure.
+  RTF is read as a copied page's (`.blankLinesBetweenBodyParagraphs`) unless the pasteboard also holds one of
+  `hostCopyPasteboardTypes` (the host's own copy, Telegram's `private.telegramtext`): then `.ignored`, as written.
 - Media paste goes to the host, never inline: `paste(_:)` with no text rep calls `onPasteMedia?()`; Paste shows when
   `canPasteMedia?()`. The composer wires both to `handlePastedMedia(perform:)` (shared with the legacy input).
 - `plainTextFragmentTransformer: ((String) -> Document?)?` (host markdown, `docs/richtext-composer.md` §7) runs only

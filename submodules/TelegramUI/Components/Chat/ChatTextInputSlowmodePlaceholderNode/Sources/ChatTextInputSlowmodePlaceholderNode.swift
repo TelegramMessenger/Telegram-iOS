@@ -52,6 +52,16 @@ public final class ChatTextInputSlowmodePlaceholderNode: ASDisplayNode {
         self.timer?.invalidate()
     }
     
+    public func updateTheme(_ theme: PresentationTheme) {
+        if self.theme === theme {
+            return
+        }
+        self.theme = theme
+        self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/SlowmodeFrame"), color: theme.chat.inputPanel.inputPlaceholderColor)
+        self.iconArrowNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/SlowmodeArrow"), color: theme.chat.inputPanel.inputPlaceholderColor)
+        self.update()
+    }
+    
     public func updateState(_ slowmodeState: ChatSlowmodeState) {
         if self.slowmodeState != slowmodeState {
             self.slowmodeState = slowmodeState

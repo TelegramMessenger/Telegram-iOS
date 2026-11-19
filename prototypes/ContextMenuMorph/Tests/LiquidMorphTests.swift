@@ -49,6 +49,262 @@ import ContextMenuMorph
         XCTAssertNil(preview.superview)
     }
 
+    /// A menu closed through the pivot leaves no glass droplet at its source. UIKit collapses the menu into a morph
+    /// view of the pivot's size at the source's centre and keeps it there until the whole morph completes, about
+    /// 0.6 s after the close looks done: a darker spot behind Telegram's coloured profile buttons (2026-11-19). The
+    /// close hides it once it has collapsed, and not before: 0.15 s in it is still the visible, shrinking menu.
+    func testClosedMenuHidesItsCollapsedDroplet() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")
+        let morph = MorphFixture()
+        defer { morph.window.isHidden = true }
+        let collapsing = expectation(description: "The droplet sampled while the menu collapses")
+        let sampled = expectation(description: "The droplet sampled after the close looks done")
+        let closed = expectation(description: "The close completes")
+        var throughPivot = true
+        morph.openThenClose(hidesCollapsedSource: true, onClose: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                let droplets = morph.droplets()
+                // iOS 26.0 has no pivot path: the menu morphs directly into the source.
+                throughPivot = !droplets.isEmpty
+                XCTAssertTrue(droplets.allSatisfy { !Self.isInvisible($0) }, "The collapsing menu must stay visible")
+                collapsing.fulfill()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                let droplets = morph.droplets()
+                if throughPivot {
+                    XCTAssertFalse(droplets.isEmpty, "UIKit keeps the droplet until the morph completes")
+                }
+                XCTAssertTrue(droplets.allSatisfy { Self.isInvisible($0) }, "The collapsed menu must not stay on screen as a droplet")
+                sampled.fulfill()
+            }
+        }, completion: { closed.fulfill() })
+        wait(for: [collapsing, sampled, closed], timeout: 10)
+        try XCTSkipUnless(throughPivot, "This runtime closes without the pivot")
+    }
+
+    /// The collapsing menu is hidden once it is wholly inside its source, instead of shrinking there to a dot. Past the
+    /// source's outline the menu's glass is the merge into the button; inside it, it is a darker disc that shrinks to a
+    /// speck under the button's icon before it reaches the pivot's size (K2, 2026-11-19). It is followed a frame at a
+    /// time, so it may show inside for the frame it got there.
+    func testCollapsingMenuHidesOnceInsideItsSource() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")
+        let morph = MorphFixture()
+        defer { morph.window.isHidden = true }
+        let sampled = expectation(description: "The close sampled every frame")
+        let closed = expectation(description: "The close completes")
+        let sourceRect = morph.source.convert(morph.source.bounds, to: nil)
+        var framesOutside = 0
+        var framesInside = 0
+        var sampler: FrameSampler?
+        morph.openThenClose(hidesCollapsedSource: true, onClose: {
+            sampler = FrameSampler(duration: 0.8, onFrame: {
+                for droplet in morph.droplets() where !droplet.isHidden {
+                    let layer = droplet.layer.presentation() ?? droplet.layer
+                    let rect = layer.convert(layer.bounds, to: nil)
+                    if sourceRect.insetBy(dx: -0.5, dy: -0.5).contains(rect) {
+                        framesInside += 1
+                    } else {
+                        framesOutside += 1
+                    }
+                }
+            }, completion: { sampled.fulfill() })
+        }, completion: { closed.fulfill() })
+        wait(for: [sampled, closed], timeout: 10)
+        withExtendedLifetime(sampler) {}
+        try XCTSkipUnless(framesOutside > 0, "This runtime closes without the pivot")
+        XCTAssertLessThanOrEqual(framesInside, 1, "The menu wholly inside its source must be hidden within a frame")
+    }
+
+    /// A menu closed while it still opens (a quick dismiss) leaves no droplet either. The close takes the opening's
+    /// morph views over and retargets the menu's to the pivot, so the droplet is a view that existed before the close;
+    /// closed within a frame or two of the opening, it never grows larger than the pivot (K2: the spot stayed after a tap
+    /// 0.3 s after the one that opened the menu).
+    func testCloseDuringOpeningHidesItsCollapsedDroplet() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")
+        var throughPivot = false
+        for delay in [0.004, 0.008, 0.012, 0.016, 0.024, 0.1, 0.3, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 2.0] {
+            throughPivot = checkCloseDuringOpening(after: delay) || throughPivot
+        }
+        try XCTSkipUnless(throughPivot, "This runtime closes without the pivot")
+    }
+
+    /// Whether the close went through the pivot (a droplet to check).
+    private func checkCloseDuringOpening(after delay: TimeInterval) -> Bool {
+        let morph = MorphFixture()
+        defer { morph.window.isHidden = true }
+        let sampled = expectation(description: "The droplet sampled after the close looks done")
+        let finished = expectation(description: "Both transitions finish")
+        finished.expectedFulfillmentCount = 2
+        var openAssertion: AnyObject?
+        var menuAssertion: AnyObject?
+        var throughPivot = false
+        var opening = true
+        XCTAssertTrue(morph.transition.animate(from: morph.sourcePreview, to: morph.menuPreview, attachment: morph.attachment, in: morph.host, sourceIdentity: morph.source, alongsideAnimations: {
+            openAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: morph.source)
+        }) {
+            opening = false
+            finished.fulfill()
+        })
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            // As `LensTransitionContainer.animateOut`: a close interrupts the opening until UIKit reports it complete.
+            XCTAssertTrue(morph.transition.animate(from: morph.menuPreview, to: morph.sourcePreview, attachment: morph.attachment, in: morph.host, sourceIdentity: morph.source, interruptingCurrent: opening, hidesCollapsedSource: true, alongsideAnimations: {
+                menuAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: morph.menu)
+            }) {
+                openAssertion = nil
+                menuAssertion = nil
+                finished.fulfill()
+            })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                // The source growing back: the close hides only the menu collapsing into it.
+                let growing = Self.allViews(in: morph.window).filter { NSStringFromClass(type(of: $0)).hasSuffix("MagicMorphView") && !morph.droplets().contains($0) }
+                XCTAssertTrue(growing.allSatisfy { !Self.isInvisible($0) }, "A close \(delay) s into the opening must show the source growing back")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                let droplets = morph.droplets()
+                throughPivot = !droplets.isEmpty
+                XCTAssertTrue(droplets.allSatisfy { Self.isInvisible($0) }, "A close \(delay) s into the opening must not leave the collapsed menu on screen as a droplet")
+                sampled.fulfill()
+            }
+        }
+        wait(for: [sampled, finished], timeout: 10)
+        withExtendedLifetime((openAssertion, menuAssertion)) {}
+        return throughPivot
+    }
+
+    /// A menu reopened after its close hid the droplet: the newer transition takes the morph over, and nothing of it
+    /// stays hidden.
+    func testReopeningAfterTheDropletHidShowsEveryMorphView() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")
+        let morph = MorphFixture()
+        defer { morph.window.isHidden = true }
+        let reopened = expectation(description: "The reopening sampled")
+        let finished = expectation(description: "Both transitions finish")
+        finished.expectedFulfillmentCount = 2
+        var reopenAssertion: AnyObject?
+        var hidden = false
+        morph.openThenClose(hidesCollapsedSource: true, onClose: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                XCTAssertTrue(morph.droplets().allSatisfy { Self.isInvisible($0) }, "The droplet must be hidden before the reopening")
+                hidden = !morph.droplets().isEmpty
+                let reopening = LiquidMorphTransition()
+                XCTAssertTrue(reopening.animate(from: morph.sourcePreview, to: morph.menuPreview, attachment: morph.attachment, in: morph.host, sourceIdentity: morph.source, alongsideAnimations: {
+                    reopenAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: morph.source)
+                }) {
+                    reopenAssertion = nil
+                    finished.fulfill()
+                })
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    let views = Self.allViews(in: morph.window).filter { NSStringFromClass(type(of: $0)).hasSuffix("MagicMorphView") }
+                    XCTAssertFalse(views.isEmpty)
+                    XCTAssertTrue(views.allSatisfy { !Self.isInvisible($0) }, "A morph view the reopening took over must not stay hidden")
+                    reopened.fulfill()
+                }
+            }
+        }, completion: { finished.fulfill() })
+        wait(for: [reopened, finished], timeout: 10)
+        withExtendedLifetime(reopenAssertion) {}
+        try XCTSkipUnless(hidden, "This runtime closes without the pivot")
+    }
+
+    /// A glass button and a glass menu laid out as a profile's More button and its menu.
+    @MainActor private final class MorphFixture {
+        let window: UIWindow
+        let host: UIView
+        let source: UIVisualEffectView
+        let menu: UIVisualEffectView
+        let sourcePreview: UITargetedPreview
+        let menuPreview: UITargetedPreview
+        let attachment: CGPoint
+        let transition = LiquidMorphTransition()
+        private var sourceAssertion: AnyObject?
+        private var menuAssertion: AnyObject?
+
+        init() {
+            let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+            window = UIWindow(windowScene: scene)
+            window.rootViewController = UIViewController()
+            window.makeKeyAndVisible()
+            let root = window.rootViewController!.view!
+            root.backgroundColor = UIColor(red: 0.58, green: 0.36, blue: 0.82, alpha: 1.0)
+            source = UIVisualEffectView(effect: UIGlassEffect())
+            source.frame = CGRect(x: 324, y: 318, width: 54, height: 54)
+            root.addSubview(source)
+            host = UIView(frame: root.bounds)
+            root.addSubview(host)
+            menu = UIVisualEffectView(effect: UIGlassEffect())
+            menu.frame = CGRect(x: 152, y: 318, width: 226, height: 300)
+            host.addSubview(menu)
+            window.layoutIfNeeded()
+            let sourceParameters = UIPreviewParameters()
+            sourceParameters.visiblePath = UIBezierPath(ovalIn: source.bounds)
+            sourcePreview = UITargetedPreview(view: source, parameters: sourceParameters)
+            let menuParameters = UIPreviewParameters()
+            menuParameters.visiblePath = UIBezierPath(roundedRect: menu.bounds, cornerRadius: 30)
+            menuPreview = UITargetedPreview(view: menu, parameters: menuParameters)
+            attachment = CGPoint(x: source.frame.midX, y: source.frame.midY)
+        }
+
+        /// Opens the menu; once it is open, closes it as Telegram does and calls `onClose` right after the close starts.
+        func openThenClose(hidesCollapsedSource: Bool, onClose: @escaping () -> Void, completion: @escaping () -> Void) {
+            XCTAssertTrue(transition.animate(from: sourcePreview, to: menuPreview, attachment: attachment, in: host, sourceIdentity: source, alongsideAnimations: { [self] in
+                sourceAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: source)
+            }) { [self] in
+                XCTAssertTrue(transition.animate(from: menuPreview, to: sourcePreview, attachment: attachment, in: host, sourceIdentity: source, hidesCollapsedSource: hidesCollapsedSource, alongsideAnimations: { [self] in
+                    menuAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: menu)
+                }) { [self] in
+                    sourceAssertion = nil
+                    menuAssertion = nil
+                    completion()
+                })
+                onClose()
+            })
+        }
+
+        /// UIKit's morph views of the pivot's size: the menu collapsed into it.
+        func droplets() -> [UIView] {
+            return LiquidMorphTests.allViews(in: window).filter { NSStringFromClass(type(of: $0)).hasSuffix("MagicMorphView") && max($0.frame.width, $0.frame.height) <= 10.5 }
+        }
+    }
+
+    /// Calls `onFrame` on every display frame for `duration`, then `completion`.
+    private final class FrameSampler: NSObject {
+        private var link: CADisplayLink?
+        private let deadline: CFTimeInterval
+        private let onFrame: () -> Void
+        private let completion: () -> Void
+
+        init(duration: CFTimeInterval, onFrame: @escaping () -> Void, completion: @escaping () -> Void) {
+            self.deadline = CACurrentMediaTime() + duration
+            self.onFrame = onFrame
+            self.completion = completion
+            super.init()
+            let link = CADisplayLink(target: self, selector: #selector(self.tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        @objc private func tick() {
+            guard let link = self.link else { return }
+            if CACurrentMediaTime() > self.deadline {
+                link.invalidate()
+                self.link = nil
+                self.completion()
+                return
+            }
+            self.onFrame()
+        }
+    }
+
+    static func allViews(in view: UIView) -> [UIView] {
+        return [view] + view.subviews.flatMap { allViews(in: $0) }
+    }
+
+    /// Whether `view` draws nothing: hidden, or at alpha 0.
+    static func isInvisible(_ view: UIView) -> Bool {
+        let presentationOpacity = view.layer.presentation()?.opacity ?? view.layer.opacity
+        return view.isHidden || view.alpha == 0.0 || view.layer.opacity == 0.0 || presentationOpacity == 0.0
+    }
+
     func testReopeningDoesNotLeavePreviousReturnVisible() {
         checkOverlappingReturn(useComposite: false)
     }
@@ -110,7 +366,7 @@ import ContextMenuMorph
             oldAssertion = LiquidMorphTransition.sourceVisibilityAssertion(for: transitionSource)
         }) {
             let closingTarget = first
-            XCTAssertTrue(old.animate(from: menu, to: closingTarget, attachment: source.center, in: oldHost, sourceIdentity: source) {
+            XCTAssertTrue(old.animate(from: menu, to: closingTarget, attachment: source.center, in: oldHost, sourceIdentity: source, hidesCollapsedSource: true) {
                 oldAssertion = nil
                 oldHost.removeFromSuperview()
                 oldLease = nil
@@ -403,10 +659,10 @@ import ContextMenuMorph
         }
         XCTAssertTrue(engine.isAnimating)
         XCTAssertEqual(openCompletions, 0, "The opening must still be running when the close is requested")
-        XCTAssertFalse(engine.animate(from: to, to: from, attachment: source.center, in: container, sourceIdentity: source) { XCTFail("Concurrent transition accepted") })
+        XCTAssertFalse(engine.animate(from: to, to: from, attachment: source.center, in: container, sourceIdentity: source, hidesCollapsedSource: true) { XCTFail("Concurrent transition accepted") })
 
         var closeStarted = false
-        XCTAssertTrue(engine.animate(from: to, to: from, attachment: source.center, in: container, sourceIdentity: source, interruptingCurrent: true, alongsideAnimations: {
+        XCTAssertTrue(engine.animate(from: to, to: from, attachment: source.center, in: container, sourceIdentity: source, interruptingCurrent: true, hidesCollapsedSource: true, alongsideAnimations: {
             closeStarted = true
             accessory.alpha = 0
         }) {
@@ -462,7 +718,7 @@ import ContextMenuMorph
             XCTAssertFalse(engine.isAnimating)
             XCTAssertTrue(source.superview === container)
             XCTAssertTrue(menu.superview === container)
-            XCTAssertTrue(engine.animate(from: to, to: from, attachment: source.center, in: container, alongsideAnimations: { accessory.alpha = 0 }) {
+            XCTAssertTrue(engine.animate(from: to, to: from, attachment: source.center, in: container, hidesCollapsedSource: true, alongsideAnimations: { accessory.alpha = 0 }) {
                 XCTAssertEqual(accessory.alpha, 0)
                 XCTAssertEqual(source.frame, originalFrame)
                 XCTAssertTrue(source.superview === container)

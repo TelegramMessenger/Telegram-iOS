@@ -23,7 +23,8 @@ struct StickerPickerView: View {
             .navigationBarBackButtonHidden(true)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Cancel")
                 }
             }
             .environment(store)
@@ -72,8 +73,8 @@ struct StickerPickerView: View {
                     Text("No stickers yet").font(.caption).foregroundStyle(.secondary).padding(.top, 20)
                 }
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
         }
     }
 

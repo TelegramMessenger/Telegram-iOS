@@ -1,0 +1,161 @@
+[
+ {
+  "id": "E1",
+  "title": "Docs: mark what the follow-up plan completed in followups.md, the audit and CLAUDE.md",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  sort now lives only in `ptsUpdates()`/`qtsUpdates()` (`UpdateGroup.swift`).",
+    "new": "  sort now lives only in `ptsUpdates()`/`qtsUpdates()` (`UpdateGroup.swift`). DONE: `<sha-C2>` (follow-up plan C2)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  terms) before seam 7 rewrites the events init.",
+    "new": "  terms) before seam 7 rewrites the events init. DONE: `<sha-C2>` (follow-up plan C2)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- Pin the qts acknowledgement: `shouldKeepOnlinePresence` true plus an applied qts sends exactly one\n  `messages.receivedQueue`.",
+    "new": "- Pin the qts acknowledgement: `shouldKeepOnlinePresence` true plus an applied qts sends exactly one\n  `messages.receivedQueue`. DONE: `<sha-C2>` (follow-up plan C2)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- Q12 test: also assert the barrier is still empty after the FIRST push (today only \"two pushes\n  unblock\").",
+    "new": "- Q12 test: also assert the barrier is still empty after the FIRST push (today only \"two pushes\n  unblock\"). Moot since b7fde4f7b8, which involves no push; covered by\n  `testChannelTooLongInDifferenceResetsChannelAfterTheDifference` and\n  `testUpdateForChannelWithoutStateInDifferenceResetsChannel` (found by the follow-up plan's check)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- C2 test: assert the `channels.getMessages` payload, so \"fetched then dropped\" is not confusable with\n  \"answer not parsed\" (the C2 fix will flip the assertion to \"stored\").",
+    "new": "- C2 test: assert the `channels.getMessages` payload, so \"fetched then dropped\" is not confusable with\n  \"answer not parsed\" (the C2 fix will flip the assertion to \"stored\"). Already done:\n  `ChannelSyncCharacterizationTests.testViewPollStoresFetchedReplyTarget` and its standalone-poll, channel-reset and\n  synchronous-reset variants assert it (found by the follow-up plan's check)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- Flow 3 pins only Q1's isUpdating/significant parts; the Q1 fix adds the dropped-events assertion.",
+    "new": "- Flow 3 pins only Q1's isUpdating/significant parts; the Q1 fix adds the dropped-events assertion. Already done:\n  `DifferenceCharacterizationTests.testDifferenceTooLongAfterASliceDeliversTheSliceEvents` (found by the follow-up\n  plan's check)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  fail on retention unless a test opts out (the Q13 pin and held-request tests).",
+    "new": "  fail on retention unless a test opts out (the Q13 pin and held-request tests). DONE: `<sha-C1>` (follow-up plan C1):\n  `StateSyncTestCase.tearDown` fails a test whose Postbox outlives `close()` unless it sets\n  `retainedPostboxAtCloseReason`."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- `StateSyncFixture.makeStateManager`'s doc still cites `Account.swift:1914-1925`.",
+    "new": "- `StateSyncFixture.makeStateManager`'s doc still cites `Account.swift:1914-1925`. DONE: `<sha-C1>` (follow-up plan C1;\n  the fixture cites symbols now)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  before the batch's notification.",
+    "new": "  before the batch's notification. Pinned as it is today: `<sha-C5>` (follow-up plan C5); the order itself\n  stays stage 4's."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  AUTH_KEY_DUPLICATED with a pending context never clears `isUpdating` (the context's resets retry on a\n  dead key).",
+    "new": "  AUTH_KEY_DUPLICATED with a pending context never clears `isUpdating` (the context's resets retry on a\n  dead key). The test is in: `<sha-C5>` (follow-up plan C5); the AUTH_KEY_DUPLICATED half stays open."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- **G1 tests** cover two of the seven `requestChannelPoll` sites (all seven share the helper) and have\n  no dedup test (an explicitly polled channel plus an unknown-state update gives one request).",
+    "new": "- **G1 tests** cover two of the seven `requestChannelPoll` sites (all seven share the helper) and have\n  no dedup test (an explicitly polled channel plus an unknown-state update gives one request). DONE: `<sha-C3>` (follow-up plan C3) pins\n  the other five sites and the dedup; `<sha-B5>` (B5) made `updatePinnedForumTopics` poll without the\n  container's chats (the peer is now loaded through the snapshot's load-only peers, not `Api.Update.peerIds`) and pins that."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  `seqStart == 0` is treated as a hole: one safe getDifference where the protocol says ignore.",
+    "new": "  `seqStart == 0` is treated as a hole: one safe getDifference where the protocol says ignore. Pinned as\n  holes: `<sha-C4>` (follow-up plan C4); ignoring them as the protocol says stays open."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  `ForumHistoryFillTests` covers forums, not monoforums (same code arm).",
+    "new": "  `ForumHistoryFillTests` covers forums, not monoforums (same code arm). `StoryUpdateEventTests` now names the lost\n  push (`<sha-C6>`, C6) and monoforums have their own fill test (`<sha-C7>`, C7); the Q13-extension test still pins\n  the operator chain (pinning `standalonePollDifference` needs a production hook)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "Decide whether to forward the ids that `applyStoredMessageConfirmation` returns.",
+    "new": "Decide whether to forward the ids that `applyStoredMessageConfirmation` returns. DONE: `<sha-B3>` (follow-up plan B3, owner decision D1): the same events as a received deletion, the pipe once the deleting transaction has committed."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "each stored answer message is rendered twice on the candidate path.",
+    "new": "each stored answer message is rendered twice on the candidate path. The first part DONE (owner decision D2): no history fill (`<sha-A2>`, A2), account reset or chat-list fill (`<sha-B4>`, B4) stores a message deleted in the last 5 minutes, and an answer older than that record is fetched again instead of stored; a stale reset or chat-list fill keeps its confirmation's results and restarts with a growing delay (1 s doubling to 60 s); the `stableVersion` and double-render parts stay open."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "the merged peers keep the min copy (unlikely for private chats and basic groups).",
+    "new": "the merged peers keep the min copy (unlikely for private chats and basic groups). DONE: `<sha-A3>` (follow-up plan A3, owner decision D3; channels and communities too, by decision)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "hold it in a `MetaDisposable` (stage 3).",
+    "new": "hold it in a `MetaDisposable` (stage 3). DONE: `<sha-B2>` (follow-up plan B2)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- **Fill request gives up** after its first error (`maxRetries: 0`, audit Q15): owner's no-give-up rule.",
+    "new": "- **Fill request gives up** after its first error (`maxRetries: 0`, audit Q15): owner's no-give-up rule. DONE: `<sha-A1>` (follow-up plan A1, owner decision D4): a definite answer (a `TL_` parse error included) closes nothing and is logged; a fill stuck on a genuinely transient error retries for the session, and pending fills are disposed at teardown."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "the channel deletion path is not told apart from plain deletion in tests.",
+    "new": "the channel deletion path is not told apart from plain deletion in tests. DONE: `<sha-C9>` (C9, the `.download` path) and `<sha-C8>` (C8, the channel deletion path)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- **Postbox quirk.** `Transaction.getHole(containing:)` does not check the hole's lower bound (returns the next hole up).",
+    "new": "- **Postbox quirk.** `Transaction.getHole(containing:)` does not check the hole's lower bound (returns the next hole up). DONE: `<sha-A4>` (follow-up plan A4); it also found that the index misses a hole ending exactly at the id (its range query excludes the start key), so the wrapper asks it from `id - 1`; the hole index's own `containing` keeps \"the first hole whose upper bound is strictly above the id\", documented and pinned."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "  with a reset test for an archived top-0 dialog; looping without the merge would treat archived dialogs whose top\n  failed to parse as top 0.",
+    "new": "  with a reset test for an archived top-0 dialog; looping without the merge would treat archived dialogs whose top\n  failed to parse as top 0. DONE: `<sha-B1>` (follow-up plan B1)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "the log line formats run even with logging off; a string-typed `pts_total_limit` counts as absent.",
+    "new": "the log line formats run even with logging off; a string-typed `pts_total_limit` counts as absent. The first two DONE: `<sha-D4>` (D4, one helper for both) and `<sha-D5>` (D5); the string-typed `pts_total_limit` stays open."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- `ContactSyncManager.addIsContactUpdates` and its `.updateIsContact` operation (unreachable once the\n  `isContact` chain was cut at `Account.swift`).",
+    "new": "- `ContactSyncManager.addIsContactUpdates` and its `.updateIsContact` operation (unreachable once the\n  `isContact` chain was cut at `Account.swift`). DONE: `<sha-D1>` (follow-up plan D1)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- `HoleFromPreviousState.validateChannelPts` (write-only).",
+    "new": "- `HoleFromPreviousState.validateChannelPts` (write-only). DONE: `<sha-D2>` (follow-up plan D2)."
+   },
+   {
+    "file": "docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md",
+    "old": "- `let channelPts: Int32 = pts` aliases in `Sync/ChannelPolling.swift` (2 sites).",
+    "new": "- `let channelPts: Int32 = pts` aliases in `Sync/ChannelPolling.swift` (2 sites). DONE: `<sha-D3>` (follow-up plan D3)."
+   },
+   {
+    "file": "docs/state-sync-audit-2026-10.md",
+    "old": "flagged under the owner's no-give-up rule (2026-10-15). Low. |",
+    "new": "flagged under the owner's no-give-up rule (2026-10-15). Low. **Fixed** in `<sha-A1>` (2026-10-16): a definite answer (a `TL_` parse error included) closes nothing and is logged; a fill stuck on a genuinely transient error (5xx, flood wait) retries for the session, and pending fills are disposed at teardown. |"
+   },
+   {
+    "file": "docs/state-sync-audit-2026-10.md",
+    "old": "Still open here, now unreachable after stage 1: `ContactSyncManager.addIsContactUpdates` and `.updateIsContact`, `HoleFromPreviousState.validateChannelPts` (write-only), and the `let channelPts: Int32 = pts` aliases in `Sync/ChannelPolling.swift`.",
+    "new": "The three it left, unreachable after it (`ContactSyncManager.addIsContactUpdates` and `.updateIsContact`, `HoleFromPreviousState.validateChannelPts`, write-only, and the `let channelPts: Int32 = pts` aliases in `Sync/ChannelPolling.swift`), were deleted by the follow-up plan: `<sha-D1>`, `<sha-D2>`, `<sha-D3>`."
+   },
+   {
+    "file": "docs/state-sync-audit-2026-10.md",
+    "old": "`validateChannelPts` is kept for now (write-only after group holes; removing it cascades into `setNeedsHoleFromPreviousState` and three call sites).",
+    "new": "`validateChannelPts` was kept by stage 1 (write-only after group holes; removing it cascades into `setNeedsHoleFromPreviousState` and three call sites) and deleted, with its parameter and the three call sites, in `<sha-D2>`."
+   },
+   {
+    "file": "docs/state-sync-audit-2026-10.md",
+    "old": "`ContactSyncManager.addIsContactUpdates` and `.updateIsContact` are kept (outside state sync, now unreachable).",
+    "new": "`ContactSyncManager.addIsContactUpdates` and `.updateIsContact` were kept (outside state sync, unreachable since) and deleted in `<sha-D1>`."
+   },
+   {
+    "file": "CLAUDE.md",
+    "old": "no login needed, `STATE_SYNC_LOG=1` shows TelegramCore's log;",
+    "new": "no login needed, `STATE_SYNC_LOG=1` shows TelegramCore's log; a test whose Postbox is still retained 5 s after `close()` fails (answer what it holds, or set `retainedPostboxAtCloseReason` when it leaves work in flight on purpose);"
+   }
+  ],
+  "newProdFiles": []
+ }
+]

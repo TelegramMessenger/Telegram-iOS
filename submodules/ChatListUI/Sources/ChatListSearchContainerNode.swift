@@ -39,6 +39,7 @@ import SectionTitleContextItem
 import EdgeEffect
 import ComponentFlow
 import ComponentDisplayAdapters
+import AlertComponent
 
 private enum ChatListTokenId: Int32 {
     case archive
@@ -127,7 +128,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     
     public var dismissSearch: (() -> Void)?
     public var dismissSearchImmediately: (() -> Void)?
-    var openAdInfo: ((ASDisplayNode, AdPeer) -> Void)?
+    public var openAdInfo: ((ASDisplayNode, AdPeer) -> Void)?
     
     private let edgeEffectView: EdgeEffectView
     
@@ -140,6 +141,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     
     private let activeActionDisposable = MetaDisposable()
         
+    /// Room under the search field for a row the host keeps there (a forum side list's topic icon tags, in its header):
+    /// the search controller lays the content out under the field alone.
+    public var additionalTopInset: CGFloat = 0.0
+
     private var searchQueryValue: String?
     private let searchQuery = Promise<String?>(nil)
     private var searchOptionsValue: ChatListSearchOptions?
@@ -183,7 +188,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private var recentAppsDisposable: Disposable?
     private var refreshedGlobalPostSearchStateDisposable: Disposable?
     
-    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
+    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, initialTopicIconFileId: Int64? = nil, forumPeer: EnginePeer? = nil, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
         var initialFilter = initialFilter
         if case .chats = initialFilter, case .forum = location {
             initialFilter = .topics
@@ -229,7 +234,15 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         self.backgroundColor = filter.contains(.excludeRecent) ? nil : self.presentationData.theme.chatList.backgroundColor
         
         self.addSubnode(self.paneContainerNode)
-                
+
+        self.forumPeer = forumPeer
+
+        if let initialTopicIconFileId, case .forum = location {
+            // Opened from a topic icon tag (the side list's header): the topics with that icon, before any query.
+            self.searchOptionsValue = self.currentSearchOptions.withUpdatedTopicIconFileId(initialTopicIconFileId)
+            self.searchOptions.set(.single(self.searchOptionsValue))
+        }
+
         let interaction = ChatListSearchInteraction(openPeer: { peer, chatPeer, threadId, value in
             originalOpenPeer(peer, chatPeer, threadId, value)
             if peer.id.namespace != Namespaces.Peer.SecretChat {
@@ -572,11 +585,15 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             }
         }).strict()
         
-        if case let .forum(peerId) = location {
+        if case let .forum(peerId) = location, forumPeer == nil {
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
             |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
-                self?.forumPeer = peer
-                self?.updateSearchOptions(nil)
+                guard let self else {
+                    return
+                }
+                self.forumPeer = peer
+                // Only the forum's token is new: a topic icon the search opened with stays selected.
+                self.updateSearchOptions(self.searchOptionsValue)
             })
         }
         
@@ -629,6 +646,11 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
     
+    /// The side list's topic icon tag selection (its tags are in the list's header): the topics with that icon, or all.
+    public func setTopicIconFileId(_ fileId: Int64?) {
+        self.updateSearchOptions(self.currentSearchOptions.withUpdatedTopicIconFileId(fileId))
+    }
+
     private var currentSearchOptions: ChatListSearchOptions {
         return self.searchOptionsValue ?? ChatListSearchOptions(peer: nil, date: nil, folder: nil)
     }
@@ -859,7 +881,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         let isFirstTime = self.validLayout == nil
         self.validLayout = (layout, navigationBarHeight)
         
-        let topInset = navigationBarHeight
+        let topInset = navigationBarHeight + self.additionalTopInset
         
         transition.updateFrame(node: self.filterContainerNode, frame: self.filterContainerFrame(layout: layout))
         self.updateFilterContainerNode(layout: layout, transition: transition)
@@ -912,11 +934,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                     }
                     |> deliverOnMainQueue).startStandalone(next: { messages in
                         if let strongSelf = self, !messages.isEmpty {
-                            let shareController = strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .messages(messages.sorted(by: { lhs, rhs in
-                                return lhs.index < rhs.index
-                            }).map({ $0._asMessage() })), externalShare: true, immediateExternalShare: true))
                             strongSelf.dismissInput()
-                            strongSelf.present?(shareController, nil)
+                            strongSelf.context.sharedContext.presentExternalShare(context: strongSelf.context, subject: .messages(messages.sorted(by: { lhs, rhs in
+                                return lhs.index < rhs.index
+                            }).map({ $0._asMessage() })), shareAsLink: false)
                         }
                     })
                 }, forwardMessages: { [weak self] in
@@ -1273,7 +1294,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                 })))
             }
             
-            if !message._asMessage().isCopyProtected() {
+            if !message._asMessage().isCopyProtected() && !message.containsSecretMedia {
                 items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, _ in
                     c?.dismiss(completion: { [weak self] in
                         if let strongSelf = self {
@@ -1335,6 +1356,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                         })))
                         
                         if let peer = message.peers[message.id.peerId], peer.isCopyProtectionEnabled {
+                            
+                        } else if message.containsSecretMedia {
                             
                         } else {
                             items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, f in
@@ -1456,8 +1479,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                 self.activeActionDisposable.set((self.context.sharedContext.chatAvailableMessageActions(engine: self.context.engine, accountPeerId: self.context.account.peerId, messageIds: messageIds, messages: messages, peers: peers)
                 |> deliverOnMainQueue).startStrict(next: { [weak self] actions in
                     if let strongSelf = self, !actions.options.isEmpty {
-                        let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                        var items: [ActionSheetItem] = []
+                        var alertActions: [AlertScreen.Action] = []
                         let personalPeerName: String? = nil
                         
                         if actions.options.contains(.deleteGlobally) {
@@ -1467,8 +1489,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                             } else {
                                 globalTitle = strongSelf.presentationData.strings.Conversation_DeleteMessagesForEveryone
                             }
-                            items.append(ActionSheetButtonItem(title: globalTitle, color: .destructive, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            alertActions.append(AlertScreen.Action(title: globalTitle, type: .destructive, action: {
                                 if let strongSelf = self {
                                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forEveryone).startStandalone()
                                     
@@ -1483,8 +1504,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                         }
                         if actions.options.contains(.deleteLocally) {
                             let localOptionText = strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe
-                            items.append(ActionSheetButtonItem(title: localOptionText, color: .destructive, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            alertActions.append(AlertScreen.Action(title: localOptionText, type: .destructive, action: {
                                 if let strongSelf = self {
                                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forLocalPeer).startStandalone()
                                     
@@ -1497,13 +1517,16 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                                 }
                             }))
                         }
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
+                        alertActions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel, type: .generic))
+                        let alertController = AlertScreen(
+                            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                            title: strongSelf.presentationData.strings.Chat_AdminActionSheet_DeleteTitle(Int32(messageIds.count)),
+                            text: "",
+                            actions: alertActions,
+                            updatedPresentationData: (initial: strongSelf.presentationData, signal: .single(strongSelf.presentationData))
+                        )
                         strongSelf.view.endEditing(true)
-                        strongSelf.present?(actionSheet, nil)
+                        strongSelf.present?(alertController, nil)
                     }
                 }))
             }
@@ -1794,119 +1817,5 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
     
     func animatedIn() {
         self.controller.didAppearInContextPreview()
-    }
-}
-
-final class ActionSheetAnimationAndTextItem: ActionSheetItem {
-    public let title: String
-    public let text: String
-    
-    public init(title: String, text: String) {
-        self.title = title
-        self.text = text
-    }
-    
-    public func node(theme: ActionSheetControllerTheme) -> ActionSheetItemNode {
-        let node = ActionSheetAnimationAndTextItemNode(theme: theme)
-        node.setItem(self)
-        return node
-    }
-    
-    public func updateNode(_ node: ActionSheetItemNode) {
-        guard let node = node as? ActionSheetAnimationAndTextItemNode else {
-            assertionFailure()
-            return
-        }
-        
-        node.setItem(self)
-        node.requestLayoutUpdate()
-    }
-}
-
-final class ActionSheetAnimationAndTextItemNode: ActionSheetItemNode {
-    private let defaultFont: UIFont
-    
-    private let theme: ActionSheetControllerTheme
-    
-    private var item: ActionSheetAnimationAndTextItem?
-    
-    private let animationNode: AnimatedStickerNode
-    private let textLabel: ImmediateTextNode
-    private let titleLabel: ImmediateTextNode
-    
-    private let accessibilityArea: AccessibilityAreaNode
-    
-    override public init(theme: ActionSheetControllerTheme) {
-        self.theme = theme
-        self.defaultFont = Font.regular(floor(theme.baseFontSize * 13.0 / 17.0))
-        
-        self.animationNode = DefaultAnimatedStickerNodeImpl()
-        self.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: "ClearDownloadList"), width: 256, height: 256, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
-        self.animationNode.visibility = true
-        
-        self.titleLabel = ImmediateTextNode()
-        self.titleLabel.isUserInteractionEnabled = false
-        self.titleLabel.maximumNumberOfLines = 0
-        self.titleLabel.displaysAsynchronously = false
-        self.titleLabel.truncationType = .end
-        self.titleLabel.isAccessibilityElement = false
-        
-        self.textLabel = ImmediateTextNode()
-        self.textLabel.isUserInteractionEnabled = false
-        self.textLabel.maximumNumberOfLines = 0
-        self.textLabel.displaysAsynchronously = false
-        self.textLabel.truncationType = .end
-        self.textLabel.isAccessibilityElement = false
-        
-        self.accessibilityArea = AccessibilityAreaNode()
-        self.accessibilityArea.accessibilityTraits = .staticText
-        
-        super.init(theme: theme)
-        
-        self.addSubnode(self.animationNode)
-        
-        self.titleLabel.isUserInteractionEnabled = false
-        self.textLabel.isUserInteractionEnabled = false
-        
-        self.addSubnode(self.titleLabel)
-        self.addSubnode(self.textLabel)
-        
-        self.addSubnode(self.accessibilityArea)
-    }
-    
-    func setItem(_ item: ActionSheetAnimationAndTextItem) {
-        self.item = item
-        
-        let defaultTitleFont = Font.semibold(floor(theme.baseFontSize * 17.0 / 17.0))
-        let defaultFont = Font.regular(floor(theme.baseFontSize * 16.0 / 17.0))
-        
-        self.titleLabel.attributedText = NSAttributedString(string: item.title, font: defaultTitleFont, textColor: self.theme.primaryTextColor, paragraphAlignment: .center)
-        self.textLabel.attributedText = NSAttributedString(string: item.text, font: defaultFont, textColor: self.theme.secondaryTextColor, paragraphAlignment: .center)
-        self.accessibilityArea.accessibilityLabel = item.title
-    }
-    
-    public override func updateLayout(constrainedSize: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
-        let topInset: CGFloat = 20.0
-        let textSpacing: CGFloat = 10.0
-        let bottomInset: CGFloat = 16.0
-        let imageInset: CGFloat = 6.0
-        
-        let titleSize = self.titleLabel.updateLayout(CGSize(width: max(1.0, constrainedSize.width - 20.0), height: constrainedSize.height))
-        let textSize = self.textLabel.updateLayout(CGSize(width: max(1.0, constrainedSize.width - 20.0), height: constrainedSize.height))
-        var size = CGSize(width: constrainedSize.width, height: max(57.0, titleSize.height + textSpacing + textSize.height + bottomInset))
-        
-        let imageSize = CGSize(width: 140.0, height: 140.0)
-        size.height += topInset + 160.0 + imageInset
-        
-        self.animationNode.frame = CGRect(origin: CGPoint(x: floor((size.width - imageSize.width) / 2.0), y: topInset), size: imageSize)
-        self.animationNode.updateLayout(size: imageSize)
-       
-        self.titleLabel.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - titleSize.width) / 2.0), y: size.height - titleSize.height - textSize.height - textSpacing - bottomInset), size: titleSize)
-        self.textLabel.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - textSize.width) / 2.0), y: size.height - textSize.height - bottomInset), size: textSize)
-        
-        self.accessibilityArea.frame = CGRect(origin: CGPoint(), size: size)
-        
-        self.updateInternalLayout(size, constrainedSize: constrainedSize)
-        return size
     }
 }

@@ -2,10 +2,11 @@ import Foundation
 import UIKit
 
 /// The sender's third-party verification icon (a bot-verification custom emoji) on a bubble's author line. It sits left
-/// of the name, as the chat header draws it left of the title: a 20pt icon, 4pt before the name.
+/// of the name, as the chat header draws it left of the title. It is the size of the verified check right of the name
+/// (the chat list's 16pt compact check) and keeps the check's 3pt gap from the name, as the forward header's badges do.
 public enum ChatMessageAuthorVerificationIcon {
-    public static let size = CGSize(width: 20.0, height: 20.0)
-    public static let spacing: CGFloat = 4.0
+    public static let size = CGSize(width: 16.0, height: 16.0)
+    public static let spacing: CGFloat = 3.0
 
     /// What the icon takes from the name's line, its spacing included; zero without an icon.
     public static func leadingWidth(iconSize: CGSize?) -> CGFloat {

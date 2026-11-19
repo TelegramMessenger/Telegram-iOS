@@ -23,6 +23,20 @@ func tabBarAccessibleItemIds<Id: Hashable>(ids: [Id], selectedId: Id?, isSearchA
     return ids.filter { $0 == selectedId }
 }
 
+/// A tapped item shows as selected at once, before its tab becomes current (the tab controller waits for the tab to be
+/// ready). That override gives way when the owner's selection changes, to the tapped item or to another (a selected
+/// tab was hidden), and when the item leaves the bar: kept, it holds the lens on a tab that is not current, or where
+/// no item is.
+func tabBarRetainedOverrideSelectedId<Id: Hashable>(override: Id?, previousSelectedId: Id?, selectedId: Id?, ids: [Id]) -> Id? {
+    guard let override else {
+        return nil
+    }
+    if previousSelectedId != selectedId || !ids.contains(override) {
+        return nil
+    }
+    return override
+}
+
 private final class CloseAccessibilityElement: UIAccessibilityElement {
     var activate: (() -> Void)?
     
@@ -883,6 +897,7 @@ public final class TabBarComponent: Component {
             let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.25)
             let _ = alphaTransition
 
+            self.overrideSelectedItemId = tabBarRetainedOverrideSelectedId(override: self.overrideSelectedItemId, previousSelectedId: previousComponent?.selectedId, selectedId: component.selectedId, ids: component.items.map { $0.id })
             self.component = component
             self.state = state
             

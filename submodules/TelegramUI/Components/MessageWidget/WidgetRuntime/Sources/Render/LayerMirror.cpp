@@ -1,6 +1,7 @@
 #include "Sources/Render/LayerMirror.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <new>
@@ -19,6 +20,8 @@ namespace wr {
 /// A render item the mirror has seen paint (its own paint was visited at build).
 struct LayerMirror::ItemInfo {
     std::weak_ptr<litehtml::render_item> item;
+    /// Its element, whose row in LayerMirror::m_byElement holds it: a key, never read.
+    const litehtml::element* element = nullptr;
     /// The context node its own paint sits in: its Box's parent, or its own Context's parent.
     LayerId context = 0;
     LayerId box = 0;
@@ -39,9 +42,9 @@ struct LayerMirror::ItemInfo {
     LayerId clipper = 0;
     /// Its runs are split by a nested inline context (an inline table's cells).
     bool runsSplit = false;
-    /// An inline element in its line opens a context of its own (a paint group): that context's run moves with the text
-    /// before it, and nothing reports the move (an inline item has no box of its own), so re-capturing this inline
-    /// context's runs does not place it.
+    /// An inline element in its line opens a context of its own (a paint group, or a positioned inline's stacking
+    /// context): that context moves with the text before it, and nothing reports the move (an inline item has no box of
+    /// its own), so re-capturing this inline context's runs does not place it.
     bool subContexts = false;
 };
 
@@ -124,6 +127,45 @@ litehtml::pointF ownOrigin(const render_item& item, pixel_t x, pixel_t y) {
     out.x = x.value() + item.pos_const().x.value();
     out.y = y.value() + item.pos_const().y.value();
     return out;
+}
+
+// Whether two clip chains are the same, the clippers' ids included.
+bool sameClips(const std::vector<MirrorClip>& a, const std::vector<MirrorClip>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (size_t k = 0; k < a.size(); k++) {
+        const litehtml::border_radiuses& x = a[k].radius;
+        const litehtml::border_radiuses& y = b[k].radius;
+        if (a[k].clipper != b[k].clipper || a[k].key != b[k].key || !(a[k].box == b[k].box) ||
+            x.top_left_x != y.top_left_x || x.top_left_y != y.top_left_y || x.top_right_x != y.top_right_x ||
+            x.top_right_y != y.top_right_y || x.bottom_right_x != y.bottom_right_x || x.bottom_right_y != y.bottom_right_y ||
+            x.bottom_left_x != y.bottom_left_x || x.bottom_left_y != y.bottom_left_y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether two clip chains are the same to the last bit: pixel_t's == allows litehtml's epsilon, and a resize below it still
+// moves a clip (twidget edit 20 reports it exactly).
+bool identicalClips(const std::vector<MirrorClip>& a, const std::vector<MirrorClip>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    const auto values = [](const MirrorClip& c) {
+        const litehtml::border_radiuses& r = c.radius;
+        return std::array<float, 12>{c.box.x.value(),        c.box.y.value(),        c.box.width.value(),
+                                     c.box.height.value(),   r.top_left_x.value(),   r.top_left_y.value(),
+                                     r.top_right_x.value(),  r.top_right_y.value(),  r.bottom_right_x.value(),
+                                     r.bottom_right_y.value(), r.bottom_left_x.value(), r.bottom_left_y.value()};
+    };
+    for (size_t k = 0; k < a.size(); k++) {
+        if (a[k].clipper != b[k].clipper || a[k].key != b[k].key || values(a[k]) != values(b[k])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 litehtml::pointF minus(const litehtml::pointF& a, const litehtml::pointF& b) {
@@ -233,9 +275,10 @@ public:
     // Build: the root context, frozen.
     std::shared_ptr<MirrorNode> root;
     // Runs: the runs found, relative to `runOrigin` (the inline context's content origin, where the replay paints), and
-    // the piece each starts with (NodeInfo::first).
+    // the piece each starts with (NodeInfo::first); every item painted in them, in order.
     std::vector<std::shared_ptr<Layer>> runs;
     std::vector<const render_item*> runFirsts;
+    std::vector<std::shared_ptr<render_item>> runItems;
     litehtml::pointF runOrigin;
     // Params: the group found.
     std::shared_ptr<MirrorGroup> group;
@@ -295,6 +338,17 @@ public:
                 node.clips = chain(m_contexts.size() - 1);
             }
         } else {
+            // A positioned inline element's stacking context, painted in its stacking context's positioned pass: the
+            // inline context its line is in, its nearest render ancestor that is one (ItemInfo::subContexts), entered now
+            // when a negative z-index paints it before that line.
+            if (kind == litehtml::paint_context::stacking && item->src_el()->is_inline() && !isInlineBox(*item)) {
+                for (auto at = item->parent(); at; at = at->parent()) {
+                    if (isInlineContext(at.get())) {
+                        itemInfo(at).subContexts = true;
+                        break;
+                    }
+                }
+            }
             // The item's own paint came just before: it is this context's own Box, and it fixes the origin.
             if (!m_pending || m_pending->item != item) {
                 lost = true;
@@ -421,6 +475,7 @@ public:
                 runs.push_back(m_run);
                 runFirsts.push_back(item.get());
             }
+            runItems.push_back(item);
             captureInto(m_container, *m_run, runOrigin, paint);
             return;
         }
@@ -647,6 +702,7 @@ private:
         if (!slot) {
             slot = std::make_unique<ItemInfo>();
             slot->item = item;
+            slot->element = item->src_el().get();
             // Its element's items, as the walk saw them: a table row's is not in the element's own list.
             m.m_byElement[item->src_el().get()].push_back(item.get());
         }
@@ -738,6 +794,8 @@ private:
         frame.run = node.get();
         frame.runContext = context;
         auto& owner = m.m_items[context];
+        // The context's own paint came first (itemInfo), so this finds its entry with its item set: collect() reads a
+        // report's item only through that (Update::collect).
         if (!owner) {
             owner = std::make_unique<ItemInfo>();
         }
@@ -864,7 +922,7 @@ public:
             inconsistent("an update the mirror cannot place");
         }
         // The lines whose runs could not be replayed (recaptureRuns), placed again whole, last: every update before
-        // this one (a group's, a move's) reaches their old nodes before they go. Each outermost once.
+        // this one (a group's, a move's) reaches their old nodes, which this keeps or removes. Each outermost once.
         if (!m_lateAgain.empty()) {
             std::unordered_set<const render_item*> listed;
             for (const auto& root : m_lateAgain) {
@@ -1015,20 +1073,71 @@ private:
         return true;
     }
 
-    // Where a node of (pass, z, order) goes among `context`'s children: before the first that sorts after it.
-    std::pair<size_t, LayerId> placement(LayerId context, MirrorPass pass, int zindex, uint64_t order) const {
+    // Where a node of (pass, z, order) goes among `context`'s children: before the first that sorts after it, `skip` (a
+    // kept node placed again) not counted, nor the nodes of `waiting` (kept nodes still to be placed again, which stand
+    // where they were): then at the place right after the node it follows.
+    std::pair<size_t, LayerId> placement(LayerId context, MirrorPass pass, int zindex, uint64_t order, LayerId skip = 0,
+                                         const std::unordered_set<LayerId>* waiting = nullptr) const {
         const MirrorNode& parent = current(context);
         size_t index = 0;
+        size_t past = 0;
+        LayerId after = 0;
         for (; index < parent.children.size(); index++) {
             const MirrorNode& child = *parent.children[index];
+            if (child.id == skip || (waiting && waiting->count(child.id))) {
+                continue;
+            }
             const uint64_t childOrder = m.m_nodes.at(child.id)->order;
             const auto a = std::make_tuple(int(child.pass), child.zindex, childOrder);
             const auto b = std::make_tuple(int(pass), zindex, order);
             if (a > b) {
                 break;
             }
+            after = child.id;
+            past = index + 1;
         }
-        return std::make_pair(index, index == 0 ? LayerId(0) : parent.children[index - 1]->id);
+        return std::make_pair(waiting ? past : index, after);
+    }
+
+    // The node before `id` among its parent's children (0: it is the first).
+    LayerId predecessor(LayerId id) const {
+        const auto& children = current(m.m_nodes.at(id)->parent).children;
+        for (size_t k = 0; k < children.size(); k++) {
+            if (children[k]->id == id) {
+                return k == 0 ? LayerId(0) : children[k - 1]->id;
+            }
+        }
+        inconsistent("a node is not among its parent's children");
+    }
+
+    // Where a node goes among `parent`'s children right after `after` (0: first).
+    size_t indexAfter(LayerId parent, LayerId after) const {
+        if (!after) {
+            return 0;
+        }
+        const auto& children = current(parent).children;
+        for (size_t k = 0; k < children.size(); k++) {
+            if (children[k]->id == after) {
+                return k + 1;
+            }
+        }
+        inconsistent("a node's predecessor is not among its parent's children");
+    }
+
+    // Whether a node of `ids` is under `id`.
+    bool holdsAny(LayerId id, const std::unordered_set<LayerId>& ids) const {
+        std::vector<LayerId> stack{id};
+        while (!stack.empty()) {
+            const LayerId at = stack.back();
+            stack.pop_back();
+            for (const auto& child : current(at).children) {
+                if (ids.count(child->id)) {
+                    return true;
+                }
+                stack.push_back(child->id);
+            }
+        }
+        return false;
     }
 
     void detachChild(LayerId id) {
@@ -1091,6 +1200,14 @@ private:
             if (found->box || found->own || !found->runs.empty()) {
                 inconsistent("a replaced text piece has nodes of its own");
             }
+            // It leaves its element's row too (an item made in its place may take its address), and an emptied row goes.
+            if (auto row = m.m_byElement.find(found->element); row != m.m_byElement.end()) {
+                auto& items = row->second;
+                items.erase(std::remove(items.begin(), items.end(), item), items.end());
+                if (items.empty()) {
+                    m.m_byElement.erase(row);
+                }
+            }
             m.m_items.erase(item);
         }
         for (const auto& weak : m.m_added) {
@@ -1112,21 +1229,22 @@ private:
             // (a paint group) has none, its run being that context's: it is placed again whole, with the line it sits in
             // (run()). Text in what paints nothing draws nothing either way.
             const ItemInfo* found = info(text);
-            if (!found) {
+            std::shared_ptr<render_item> locked = found ? found->item.lock() : nullptr;
+            if (!locked) {
                 continue;
             }
-            const render_item* context = isInlineContext(text) ? text : found->runOf;
+            const render_item* context = isInlineContext(locked.get()) ? text : found->runOf;
             if (!context) {
-                if (std::shared_ptr<render_item> locked = found->item.lock()) {
-                    m_placeAgain.push_back(std::move(locked));
-                }
+                m_placeAgain.push_back(std::move(locked));
                 continue;
             }
             m_runs.add(context);
             m_textContexts.insert(context);
         }
+        // As above, a report's item is read only through its entry, never through the key (svgsAgain).
         for (const auto& [item, what] : m.m_geometry) {
-            if (!info(item) || replaced(item)) {
+            const std::shared_ptr<render_item> live = replaced(item) ? nullptr : locked(item);
+            if (!live) {
                 continue;
             }
             if (what & litehtml::render_observer::moved) {
@@ -1139,28 +1257,28 @@ private:
             }
             if (what & litehtml::render_observer::reflowed) {
                 m_runs.add(item);
-                if (item->src_el()->css().get_display() == litehtml::display_list_item) {
+                if (live->src_el()->css().get_display() == litehtml::display_list_item) {
                     m_boxes.add(item);   // its marker follows its first line
                 }
             }
             // A fieldset draws around its legend.
-            if (const auto parent = item->parent(); parent && parent->src_el()->tag() == litehtml::_fieldset_) {
+            if (const auto parent = live->parent(); parent && parent->src_el()->tag() == litehtml::_fieldset_) {
                 m_boxes.add(parent.get());
             }
             // A table row paints its cells' backgrounds (draw_background): a cell that moved or resized (a column another
             // row widened) changes the row's own paint, though the row itself did not change.
             if (what & (litehtml::render_observer::moved | litehtml::render_observer::resized)) {
-                if (const auto parent = item->parent();
+                if (const auto parent = live->parent();
                     parent && dynamic_cast<const litehtml::render_item_table_row*>(parent.get()) != nullptr) {
                     m_boxes.add(parent.get());
                 }
             }
         }
         m_moved = m_movedSet.list;
-        m_clippers = m_clipperSet.list;
         for (const auto& [el, order] : m.m_restyled) {
             restyled(el, order);
         }
+        m_clippers = m_clipperSet.list;
         if (m_svgRestyled) {
             svgsAgain(m_freshItems);
         }
@@ -1214,8 +1332,19 @@ private:
             const litehtml::element* at = stack.back();
             stack.pop_back();
             body = body || at->is_body();
-            svg = svg || dynamic_cast<const litehtml::el_svg*>(at) != nullptr;
+            svg = svg || dynamic_cast<const litehtml::el_svg*>(at) != nullptr ||
+                  litehtml::document::drawn_by_id(*at);
             paintedBy(*at);
+            // Corners anywhere in the subtree (twidget edit 104; the fork tells the restyle's top): a clipper's are what
+            // it clips, chained again (a chain that comes out the same is left alone, reclip), and a backdrop's are its
+            // group's parameters, computed again though no op may name what paints nothing.
+            at->for_each_render_item([this](const std::shared_ptr<render_item>& item) {
+                m_clipperSet.add(item.get());
+                const ItemInfo* found = info(item.get());
+                if (found && found->own && current(found->own).group && current(found->own).group->backdrop) {
+                    m_groupItems.add(item.get());
+                }
+            });
             for (const auto& child : at->children()) {
                 stack.push_back(child.get());
             }
@@ -1224,20 +1353,33 @@ private:
         if (body && m.m_document->root_render()) {
             m_boxes.add(m.m_document->root_render().get());
         }
-        // An <svg>, what one holds or what holds one: every <svg> is captured again, once a publish (collect()).
+        // An <svg>, what one holds or what holds one, and what a <use> or a url(#…) can draw from anywhere by id
+        // (SVG-named, bearing an id: the element, above it or below it; litehtml::document::drawn_by_id): every <svg>
+        // is captured again, once a publish (collect()).
         if (m.m_document->has_svg() && !m_svgRestyled) {
             for (auto parent = el->parent(); parent && !svg; parent = parent->parent()) {
-                svg = dynamic_cast<const litehtml::el_svg*>(parent.get()) != nullptr;
+                svg = dynamic_cast<const litehtml::el_svg*>(parent.get()) != nullptr ||
+                      litehtml::document::drawn_by_id(*parent);
             }
             m_svgRestyled = svg;
         }
         if (order) {
-            for (const render_item* item : painting(*el)) {
-                m_paintOrder.push_back(item);
+            // A ::before's and an ::after's rules are their element's (twidget edit 98): the mark covers them too.
+            std::vector<const litehtml::element*> marked{el};
+            for (const auto& child : el->children()) {
+                if (child->tag() == litehtml::__tag_before_ || child->tag() == litehtml::__tag_after_) {
+                    marked.push_back(child.get());
+                }
             }
-            // Rendered but never painted (invisible): the change may show it.
-            if (painting(*el).empty()) {
-                el->for_each_render_item([this](const std::shared_ptr<render_item>& item) { m_placeAgain.push_back(item); });
+            for (const litehtml::element* at : marked) {
+                const std::vector<const render_item*> items = painting(*at);
+                for (const render_item* item : items) {
+                    m_paintOrder.push_back(item);
+                }
+                // Rendered but never painted (invisible): the change may show it.
+                if (items.empty()) {
+                    at->for_each_render_item([this](const std::shared_ptr<render_item>& item) { m_placeAgain.push_back(item); });
+                }
             }
         }
     }
@@ -1287,11 +1429,12 @@ private:
         }
     }
 
-    // Removes the nodes of `old` (each item's Box, own Context and runs) and of the runs of `runsOf`, and builds again
-    // the nodes of every item under `roots` and those runs, from a build walk that captures nothing else, each placed in
-    // its context by the placement rule. Inline contexts outside `roots` whose lines a removed or built item paints in
-    // have their runs built again too, and one whose line holds an inline paint group is built again whole. What it
-    // builds joins m_freshItems.
+    // Builds again the nodes of every item under `roots` and the runs of `runsOf`, from a build walk that captures
+    // nothing else: a node of an item it keeps takes the id of the old node that stood for it (keepAt), the other new
+    // ones are placed in their context by the placement rule, and the old nodes of `old` (each item's Box, own Context
+    // and runs) and of those runs that nothing kept go. Inline contexts outside `roots` whose lines a removed or built
+    // item paints in have their runs built again too, and one whose line holds an inline paint group is built again
+    // whole. What it builds joins m_freshItems.
     bool replace(std::unordered_set<const render_item*> old, std::vector<std::shared_ptr<render_item>> roots,
                  std::unordered_set<const render_item*> runsOf) {
         std::unordered_set<const render_item*> fresh;
@@ -1354,50 +1497,6 @@ private:
         const bool rootReplaced =
             m_rootGone || std::any_of(roots.begin(), roots.end(), [](const auto& root) { return !root->parent(); });
         m_rootGone = false;
-        // The old nodes go, the outermost of them.
-        std::unordered_set<LayerId> going;
-        for (const render_item* item : old) {
-            if (const ItemInfo* at = info(item)) {
-                for (LayerId id : {at->box, at->own}) {
-                    if (id) {
-                        going.insert(id);
-                    }
-                }
-                going.insert(at->runs.begin(), at->runs.end());
-            }
-        }
-        for (const render_item* context : runsOf) {
-            if (const ItemInfo* at = info(context)) {
-                going.insert(at->runs.begin(), at->runs.end());
-            }
-        }
-        if (rootReplaced) {
-            going.erase(m.m_root);
-        }
-        std::vector<LayerId> outermost;
-        for (LayerId id : going) {
-            if (!m.m_nodes.count(id)) {
-                continue;
-            }
-            bool inside = false;
-            for (LayerId at = node(id).parent; at && !inside && m.m_nodes.count(at); at = node(at).parent) {
-                inside = going.count(at) != 0;
-            }
-            if (!inside) {
-                outermost.push_back(id);
-            }
-        }
-        std::sort(outermost.begin(), outermost.end());
-        for (LayerId id : outermost) {
-            removeNode(id);
-        }
-        for (const render_item* item : old) {
-            m.m_items.erase(item);
-        }
-        for (auto& [el, items] : m.m_byElement) {
-            items.erase(std::remove_if(items.begin(), items.end(), [&old](const render_item* item) { return old.count(item) != 0; }),
-                        items.end());
-        }
         // The walk: a build's, into a mirror of its own, capturing only what is built again.
         LayerMirror scratch(m.m_keyOf, m.m_nextId);
         scratch.m_document = m.m_document;
@@ -1432,10 +1531,54 @@ private:
             }
             hosts[id] = real->own;
         }
-        // The clippers not built again keep their ids.
+        // An item the re-placement keeps (the same render item, alive: never one the fork replaced, whose address a new
+        // item may have taken) keeps the nodes that stood for it: its Box, its own Context (whose kind changes with its
+        // group: a float's or a positioned item's that becomes a paint group), an inline context's runs by their index.
+        // Matched by the item, never by its element.
+        const auto keptItem = [&](const render_item* item, const ItemInfo& walked) -> const ItemInfo* {
+            const ItemInfo* was = info(item);
+            const std::shared_ptr<render_item> live = walked.item.lock();
+            return was && live && !m_oldItems.count(item) && was->item.lock() == live ? was : nullptr;
+        };
+        std::unordered_map<LayerId, LayerId> keep;
+        for (const auto& [item, at] : scratch.m_items) {
+            if (!fresh.count(item) && !runsOf.count(item)) {
+                continue;
+            }
+            const ItemInfo* was = keptItem(item, *at);
+            if (!was) {
+                continue;
+            }
+            const auto kept = [&](LayerId walked, LayerId stood) {
+                if (walked && stood && scratch.m_nodes.count(walked) && m.m_nodes.count(stood) &&
+                    scratch.m_nodes.at(walked)->node->kind == current(stood).kind) {
+                    keep[walked] = stood;
+                }
+            };
+            if (fresh.count(item)) {
+                kept(at->box, was->box);
+                if (hosts.find(at->own) == hosts.end()) {
+                    kept(at->own, was->own);
+                }
+            }
+            for (size_t k = 0; k < at->runs.size() && k < was->runs.size(); k++) {
+                kept(at->runs[k], was->runs[k]);
+            }
+        }
+        std::unordered_set<LayerId> keptIds;
+        for (const auto& [walked, stood] : keep) {
+            keptIds.insert(stood);
+        }
+        // The clippers not built again keep their ids, and so do the kept items'.
         std::unordered_map<LayerId, LayerId> clippers;
         for (const auto& [item, at] : scratch.m_items) {
-            if (fresh.count(item) || !at->clipper) {
+            if (!at->clipper) {
+                continue;
+            }
+            if (fresh.count(item)) {
+                if (const ItemInfo* was = keptItem(item, *at); was && was->clipper) {
+                    clippers[at->clipper] = was->clipper;
+                }
                 continue;
             }
             ItemInfo* real = info(item);
@@ -1447,8 +1590,109 @@ private:
             }
             clippers[at->clipper] = real->clipper;
         }
-        // The nodes built again join the tables; those under a host context are placed below.
+        // The old nodes no kept one stands for go, the outermost of them: one under a kept node alone (the kept one
+        // moves), and one that holds a kept node once that has moved out, after the placing below.
+        std::unordered_set<LayerId> going;
+        for (const render_item* item : old) {
+            if (const ItemInfo* at = info(item)) {
+                for (LayerId id : {at->box, at->own}) {
+                    if (id) {
+                        going.insert(id);
+                    }
+                }
+                going.insert(at->runs.begin(), at->runs.end());
+            }
+        }
+        for (const render_item* context : runsOf) {
+            if (const ItemInfo* at = info(context)) {
+                going.insert(at->runs.begin(), at->runs.end());
+            }
+        }
+        // A kept item built again (one a link moved under a new subtree or to a new place: twidget edits 106, 109, 110)
+        // keeps the nodes the walk matched; the others it had go (an inline context that lost runs, a Box it no longer
+        // paints), all of them when the walk did not capture it (it paints nothing now: `visibility: hidden`), which the
+        // mirror then holds no more than a build would.
+        std::unordered_set<const render_item*> unwalked;
+        for (const render_item* item : fresh) {
+            const ItemInfo* was = info(item);
+            if (!was || m_oldItems.count(item)) {
+                continue;
+            }
+            auto walked = scratch.m_items.find(item);
+            if (walked != scratch.m_items.end() && !keptItem(item, *walked->second)) {
+                continue;
+            }
+            const bool hosts_own = walked != scratch.m_items.end() && hosts.count(walked->second->own);
+            for (LayerId id : {was->box, hosts_own ? LayerId(0) : was->own}) {
+                if (id) {
+                    going.insert(id);
+                }
+            }
+            going.insert(was->runs.begin(), was->runs.end());
+            if (walked == scratch.m_items.end()) {
+                unwalked.insert(item);
+            }
+        }
+        if (rootReplaced) {
+            going.erase(m.m_root);
+        }
+        for (LayerId id : keptIds) {
+            going.erase(id);
+        }
+        std::vector<LayerId> outermost;
+        for (LayerId id : going) {
+            if (!m.m_nodes.count(id)) {
+                continue;
+            }
+            bool inside = false;
+            for (LayerId at = node(id).parent; at && m.m_nodes.count(at) && !keptIds.count(at); at = node(at).parent) {
+                if (going.count(at)) {
+                    inside = true;
+                    break;
+                }
+            }
+            if (!inside) {
+                outermost.push_back(id);
+            }
+        }
+        std::sort(outermost.begin(), outermost.end());
+        std::vector<LayerId> later;
+        for (LayerId id : outermost) {
+            if (holdsAny(id, keptIds)) {
+                later.push_back(id);
+            } else {
+                removeNode(id);
+            }
+        }
+        for (const render_item* item : old) {
+            m.m_items.erase(item);
+        }
+        for (const render_item* item : unwalked) {
+            m.m_items.erase(item);
+        }
+        for (auto row = m.m_byElement.begin(); row != m.m_byElement.end();) {
+            auto& items = row->second;
+            items.erase(std::remove_if(items.begin(), items.end(),
+                                       [&](const render_item* item) { return old.count(item) != 0 || unwalked.count(item) != 0; }),
+                        items.end());
+            row = items.empty() ? m.m_byElement.erase(row) : std::next(row);
+        }
+        // The walk's objects are not published yet: each takes the id it keeps.
+        const auto finalId = [&keep](LayerId id) {
+            auto it = keep.find(id);
+            return it != keep.end() ? it->second : id;
+        };
+        const auto mapped = [&](LayerId id) {
+            auto host = hosts.find(id);
+            return host != hosts.end() ? host->second : finalId(id);
+        };
+        for (const auto& [walked, stood] : keep) {
+            std::const_pointer_cast<MirrorNode>(scratch.m_nodes.at(walked)->node)->id = stood;
+        }
+        // The nodes built again join the tables; those under a host context are placed below, a kept one where it was.
         std::vector<LayerId> tops;
+        std::unordered_map<LayerId, std::shared_ptr<MirrorNode>> built;
+        std::unordered_map<LayerId, LayerId> keptHost;
         for (auto& [id, at] : scratch.m_nodes) {
             const MirrorNode& n = *at->node;
             if (!fresh.count(at->item) && !(n.kind == MirrorNode::Kind::Inline && runsOf.count(at->item))) {
@@ -1462,35 +1706,62 @@ private:
                     clip.clipper = it->second;
                 }
             }
-            auto moved = std::make_unique<NodeInfo>(*at);
-            if (auto host = hosts.find(at->parent); host != hosts.end()) {
-                moved->parent = host->second;
-                tops.push_back(id);
+            const LayerId to = finalId(id);
+            built[to] = std::const_pointer_cast<MirrorNode>(at->node);
+            const bool top = hosts.count(at->parent) != 0;
+            if (keptIds.count(to)) {
+                node(to).first = at->first;
+                if (top) {
+                    keptHost[to] = hosts.at(at->parent);
+                }
+            } else {
+                auto moved = std::make_unique<NodeInfo>(*at);
+                moved->parent = mapped(at->parent);
+                m.m_nodes[to] = std::move(moved);
             }
-            m.m_nodes[id] = std::move(moved);
+            if (top) {
+                tops.push_back(to);
+            }
         }
         for (const auto& [item, at] : scratch.m_items) {
             if (fresh.count(item)) {
                 auto copy = std::make_unique<ItemInfo>(*at);
-                if (auto host = hosts.find(copy->context); host != hosts.end()) {
-                    copy->context = host->second;
+                copy->context = mapped(copy->context);
+                copy->own = mapped(copy->own);   // the new root item's Context is the mirror's root
+                copy->box = finalId(copy->box);
+                for (LayerId& run : copy->runs) {
+                    run = finalId(run);
                 }
-                if (auto host = hosts.find(copy->own); host != hosts.end()) {
-                    copy->own = host->second;   // the new root item's Context is the mirror's root
+                if (auto it = clippers.find(copy->clipper); it != clippers.end()) {
+                    copy->clipper = it->second;
                 }
                 m.m_items[item] = std::move(copy);
             } else if (runsOf.count(item)) {
                 if (ItemInfo* real = info(item)) {
                     real->runs = at->runs;
+                    for (LayerId& run : real->runs) {
+                        run = finalId(run);
+                    }
                     real->subContexts = at->subContexts;
                     real->runsSplit = at->runsSplit;
                 }
+            } else if (at->runOf && runsOf.count(at->runOf) && !info(item)) {
+                // A piece of a line built again that a text replacement added: it joins the tables as a build's would.
+                auto copy = std::make_unique<ItemInfo>(*at);
+                copy->context = mapped(copy->context);
+                m.m_items[item] = std::move(copy);
+                m.m_byElement[item->src_el().get()].push_back(item);
             }
         }
+        // Each item built here listed with its element once: a kept one (a link moved it, twidget edits 106, 109, 110) is
+        // there already.
         for (const auto& [el, items] : scratch.m_byElement) {
             for (const render_item* item : items) {
                 if (fresh.count(item)) {
-                    m.m_byElement[el].push_back(item);
+                    auto& row = m.m_byElement[el];
+                    if (std::find(row.begin(), row.end(), item) == row.end()) {
+                        row.push_back(item);
+                    }
                 }
             }
         }
@@ -1518,15 +1789,30 @@ private:
                 at->order = it->second;
             }
         }
-        std::sort(tops.begin(), tops.end());
+        // The top nodes in the order they paint in (pass, z-index, tree order), each placed past the kept ones still to
+        // be placed, which stand where they were: an item a link moved (twidget edit 110) brings several kept ones into
+        // one context at once (its Box, its descendants' Boxes, a generated item's Context, its runs).
+        std::sort(tops.begin(), tops.end(), [&](LayerId a, LayerId b) {
+            const MirrorNode& x = *built.at(a);
+            const MirrorNode& y = *built.at(b);
+            return std::make_tuple(int(x.pass), x.zindex, node(a).order, a) <
+                   std::make_tuple(int(y.pass), y.zindex, node(b).order, b);
+        });
+        std::unordered_set<LayerId> waiting;
         for (LayerId id : tops) {
-            NodeInfo& at = node(id);
-            const auto [index, after] = placement(at.parent, at.node->pass, at.node->zindex, at.order);
-            auto object = std::const_pointer_cast<MirrorNode>(at.node);
-            MirrorNode& parent = edit(at.parent);
-            parent.children.insert(parent.children.begin() + ptrdiff_t(index), object);
-            m_work[id] = object;
-            inserted(id, at.parent, after);
+            if (keptIds.count(id)) {
+                waiting.insert(id);
+            }
+        }
+        for (LayerId id : tops) {
+            waiting.erase(id);
+            const MirrorNode& walked = *built.at(id);
+            const LayerId host = keptIds.count(id) ? keptHost.at(id) : node(id).parent;
+            const auto [index, after] = placement(host, walked.pass, walked.zindex, node(id).order, id, &waiting);
+            place(id, host, index, after, built, keptIds);
+        }
+        for (LayerId id : later) {
+            removeNode(id);
         }
         // What the walk built is current: no replay re-captures it.
         m_runsDone.insert(runsOf.begin(), runsOf.end());
@@ -1545,24 +1831,100 @@ private:
         return true;
     }
 
-    // A <use> or a url(#…) paint draws by id from anywhere in the document (litehtml's svg_element_by_id): every <svg>'s
-    // Box but those of `built` is captured again.
-    void svgsAgain(const std::unordered_set<const render_item*>& built) {
-        for (const auto& [item, at] : m.m_items) {
-            if (at->box && !built.count(item) && dynamic_cast<const litehtml::el_svg*>(item->src_el().get())) {
-                m_boxes.add(item);
-            }
+    // Puts a node a re-placement built under `parent` (at `index`, after `after`), then what it holds after it in the
+    // walk's order: a new node by Insert (its children follow as their own Inserts, as LayerOp::Insert says, each at its
+    // place in the walk's list), a kept one where keepAt says.
+    void place(LayerId id, LayerId parent, size_t index, LayerId after,
+               const std::unordered_map<LayerId, std::shared_ptr<MirrorNode>>& built, const std::unordered_set<LayerId>& kept,
+               bool exact = false) {
+        auto found = built.find(id);
+        if (found == built.end()) {
+            inconsistent("a re-placement's node holds one it did not build");
+        }
+        const std::shared_ptr<MirrorNode> walked = found->second;
+        const std::vector<std::shared_ptr<const MirrorNode>> children = walked->children;
+        const bool fresh = !kept.count(id);
+        if (!fresh) {
+            keepAt(id, parent, after, *walked, exact ? std::optional<size_t>(index) : std::nullopt);
+        } else {
+            walked->children.clear();
+            MirrorNode& to = edit(parent);
+            to.children.insert(to.children.begin() + ptrdiff_t(index), walked);
+            m_work[id] = walked;
+            m_inserted.insert(id);
+            node(id).parent = parent;
+            emit(LayerOp::Insert, id, parent, after);
+        }
+        LayerId previous = 0;
+        size_t at = 0;
+        for (const auto& child : children) {
+            place(child->id, id, fresh ? at : indexAfter(id, previous), previous, built, kept, fresh);
+            previous = child->id;
+            at++;
         }
     }
 
-    // Insert for `id` and its subtree, as LayerOp::Insert says: its children follow as their own Inserts.
-    void inserted(LayerId id, LayerId parent, LayerId after) {
-        emit(LayerOp::Insert, id, parent, after);
-        m_inserted.insert(id);
-        LayerId previous = 0;
-        for (const auto& child : current(id).children) {
-            inserted(child->id, id, previous);
-            previous = child->id;
+    // A kept node placed again: Move when its parent, its place or its pass or z changed (to `index` when the caller
+    // knows it: a new parent's children are placed in order), then Frame, Clip, Content and Group (a Context's group
+    // parameters, and its kind, which changes with them) for what changed about it, from what the walk built; with
+    // nothing changed it keeps its object.
+    void keepAt(LayerId id, LayerId parent, LayerId after, const MirrorNode& walked, std::optional<size_t> index) {
+        const bool samePass = current(id).pass == walked.pass && current(id).zindex == walked.zindex;
+        if (node(id).parent != parent || predecessor(id) != after || !samePass) {
+            auto it = m_work.find(id);
+            const std::shared_ptr<const MirrorNode> object = it != m_work.end() ? it->second : node(id).node;
+            detachChild(id);
+            MirrorNode& to = edit(parent);
+            to.children.insert(to.children.begin() + ptrdiff_t(index ? *index : indexAfter(parent, after)), object);
+            node(id).parent = parent;
+            emit(LayerOp::Move, id, parent, after);
+        }
+        const MirrorNode& now = current(id);
+        const bool frame = now.origin.x != walked.origin.x || now.origin.y != walked.origin.y;
+        const bool clip = !sameClips(now.clips, walked.clips) || now.escapes != walked.escapes;
+        const bool content = bool(now.content) != bool(walked.content) ||
+                             (now.content && !sameContent(*now.content, *walked.content));
+        const bool group = !sameMirrorGroup(now.group.get(), walked.group.get()) || now.context != walked.context;
+        if (!frame && !clip && !content && !group && samePass) {
+            return;
+        }
+        MirrorNode& changed = edit(id);
+        changed.origin = walked.origin;
+        changed.pass = walked.pass;
+        changed.zindex = walked.zindex;
+        changed.clips = walked.clips;
+        changed.escapes = walked.escapes;
+        changed.content = walked.content;
+        changed.group = walked.group;
+        changed.context = walked.context;
+        if (frame) {
+            emit(LayerOp::Frame, id);
+        }
+        if (clip) {
+            emit(LayerOp::Clip, id);
+        }
+        if (content) {
+            emit(LayerOp::Content, id);
+        }
+        if (group) {
+            emit(LayerOp::Group, id);
+        }
+    }
+
+    // A <use> or a url(#…) paint draws by id from anywhere in the document (litehtml's svg_element_by_id): every <svg>'s
+    // Box but those of `built` is captured again. A re-placement's old items keep their entries until replace() erases
+    // them, but litehtml destroyed them when it reported the change (Replaced::old holds pointers only): only the item an
+    // entry still holds is read, never the key (issue #247: a ::before's or an ::after's element goes with its item, and
+    // the cast read a freed element).
+    void svgsAgain(const std::unordered_set<const render_item*>& built) {
+        for (const auto& [item, at] : m.m_items) {
+            if (!at->box || built.count(item)) {
+                continue;
+            }
+            const std::shared_ptr<render_item> live = at->item.lock();
+            if (live && dynamic_cast<const litehtml::el_svg*>(live->src_el().get())) {
+                m_boxes.add(item);
+            }
         }
     }
 
@@ -1622,10 +1984,12 @@ private:
             inconsistent("a restyled item is gone");
         }
         // draw_children draws a paint group through draw_group; a table draws its cells, captions and rows itself and
-        // never so, and the root is one only for a clip path (document::draw).
+        // never so, and the root is one only for a clip path (document::draw): the root is placed again, which keeps its
+        // Context (the tree's) and the nodes of every item, and takes its group from the walk.
         const auto parent = locked->parent();
         if (!parent) {
-            inconsistent("a restyled item has no parent");
+            m_placeAgain.push_back(locked);
+            return true;
         }
         const bool wasGroup = isGroupNode(found->own);
         const bool isGroup = locked->src_el()->css().is_paint_group() && !isTableInternal(parent.get());
@@ -1674,7 +2038,7 @@ private:
         return isGroupNode(found->own) ? leaveGroup(item, *found) : becomeGroup(item, *found, locked);
     }
 
-    // The subtrees paintOrder and restyled() could not place in place, which replace() removes and builds again: the
+    // The subtrees paintOrder and restyled() could not place in place, which replace() builds again: the
     // outermost of them, none under what the fork replaced, appended to `roots`, and every item under them to `under`.
     void placedAgain(std::vector<std::shared_ptr<render_item>>& roots, std::unordered_set<const render_item*>& under) const {
         std::unordered_set<const render_item*> listed;
@@ -1959,6 +2323,19 @@ private:
             return true;
         }
         const LayerId context = node(found->runs.front()).parent;
+        // A piece a text replacement added has no entry yet (a build's walk gives every item it sees paint one): it paints
+        // in these runs.
+        for (const auto& piece : walker.runItems) {
+            if (!info(piece.get())) {
+                auto entry = std::make_unique<ItemInfo>();
+                entry->item = piece;
+                entry->element = piece->src_el().get();
+                entry->runOf = item;
+                entry->context = context;
+                m.m_items[piece.get()] = std::move(entry);
+                m.m_byElement[piece->src_el().get()].push_back(piece.get());
+            }
+        }
         const litehtml::pointF origin = contentOrigin(*locked, context);
         for (size_t k = 0; k < found->runs.size(); k++) {
             MirrorNode& run = edit(found->runs[k]);
@@ -2088,7 +2465,7 @@ private:
         return true;
     }
 
-    // Recomputes a node's clips from the render tree; Clip.
+    // Recomputes a node's clips from the render tree; Clip, when they changed.
     bool reclip(LayerId id) {
         const NodeInfo& at = node(id);
         const MirrorNode& n = current(id);
@@ -2100,12 +2477,15 @@ private:
         if (!chainFor(from, at.parent, clips)) {
             return false;
         }
+        if (identicalClips(n.clips, clips)) {
+            return true;
+        }
         edit(id).clips = std::move(clips);
         emit(LayerOp::Clip, id);
         return true;
     }
 
-    // A clipper resized: every node of its subtree whose clips hold it gets them again.
+    // A clipper resized or restyled: every node of its subtree whose clips hold it gets them again.
     bool clipped(const render_item* item) {
         const ItemInfo* found = info(item);
         if (!found || !found->clipper) {
@@ -2386,6 +2766,21 @@ LayerMirror::LayerMirror(KeyOf keyOf, LayerId& nextId) : m_keyOf(std::move(keyOf
 
 LayerMirror::~LayerMirror() {
     detach();
+}
+
+LayerMirror::TableSizes LayerMirror::tableSizesForTesting() const {
+    TableSizes sizes;
+    sizes.items = m_items.size();
+    sizes.rows = m_byElement.size();
+    for (const auto& [el, items] : m_byElement) {
+        sizes.rowEntries += items.size();
+        sizes.emptyRows += items.empty();
+        for (const litehtml::render_item* item : items) {
+            auto it = m_items.find(item);
+            sizes.strayEntries += it == m_items.end() || !it->second || it->second->element != el;
+        }
+    }
+    return sizes;
 }
 
 void LayerMirror::detach() {

@@ -74,20 +74,34 @@ final class DifferenceCharacterizationTests: StateSyncTestCase {
         XCTAssertEqual(self.notifiedMessageIds(), [[self.messageId(user, 101), self.messageId(user, 102)]])
     }
 
-    /// Flow 2. With no inner state the first poll bootstraps through updates.getState, stores it and polls
-    /// again from it in the same cycle. How soon is not pinned: the 10 s wait would pass a backoff under 10 s.
+    /// Flow 2. With no inner state the first poll bootstraps through updates.getState and polls again from it in the
+    /// same cycle. The old path stores it alone; the core path runs the first launch as an account reset that installs
+    /// it with the first page (M8a). How soon is not pinned: the 10 s wait would pass a backoff under 10 s.
     func testNoInnerStateBootstrapsWithGetState() {
+        let state = StateSyncApi.state(pts: 300, qts: 7, date: self.baseDate, seq: 20)
         self.fixture.seedAccount(state: nil)
         self.makeStateManager()
-        self.server.on(Name.getState, .result(StateSyncApi.state(pts: 300, qts: 7, date: self.baseDate, seq: 20)))
+        self.server.on(Name.getState, .result(state))
+        if StateSyncFixture.useLeanSyncCore {
+            // M8b: the batch's two pages, the root's and the archive's, and the folders.
+            self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
+            self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
+            self.server.on(Name.getDialogFilters, .result(StateSyncApi.dialogFilters()))
+        }
         self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)))
         self.fixture.resetStateManager()
 
         self.isUpdating.wait { $0 == [true, false] }
         self.drainOperationQueue()
 
-        XCTAssertEqual(self.server.requestNames, [Name.getState, Name.getDifference])
-        self.assertGetDifference(1, pts: 300, date: self.baseDate, qts: 7)
+        let names = self.server.requestNames
+        if StateSyncFixture.useLeanSyncCore {
+            XCTAssertEqual(names, [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters, Name.getDifference], "log: \(names)")
+            self.assertGetDifference(4, pts: 300, date: self.baseDate, qts: 7)
+        } else {
+            XCTAssertEqual(names, [Name.getState, Name.getDifference])
+            self.assertGetDifference(1, pts: 300, date: self.baseDate, qts: 7)
+        }
         XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 300, qts: 7, date: self.baseDate + 5, seq: 20))
     }
 
@@ -528,13 +542,20 @@ final class NotificationExtensionPollCharacterizationTests: StateSyncTestCase {
             state: StateSyncApi.state(pts: 200, qts: 7, date: self.baseDate + 20, seq: 12)
         )))
 
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        if StateSyncFixture.useLeanSyncCore {
+            // The core path's extension pages the slice's rest itself: one poll, done (LeanSyncCoreExtensionTests).
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        } else {
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        }
 
         XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: Int32.max, qts: 5)
         self.assertGetDifference(1, pts: 150, date: Int32.max, qts: 6)
-        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 200, qts: 7, date: self.baseDate, seq: 12))
+        // The extension keeps the stored seq as well as the date (the truth server's drafts, B; owner, 2026-11-05: its
+        // recommended fix, taken under the standing instruction): its date-max difference carries no update without pts.
+        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 200, qts: 7, date: self.baseDate, seq: 10))
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 102)))
         XCTAssertEqual(self.notifiedMessageIds(), [])

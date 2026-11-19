@@ -34,6 +34,15 @@ open class CallStatusBarNode: ASDisplayNode {
     open func update(size: CGSize) {
         
     }
+    
+    /// VoiceOver: the bar's tap is recognized by the hosting `StatusBar`, not by this node.
+    override open func accessibilityActivate() -> Bool {
+        if let statusBar = self.supernode as? StatusBar, statusBar.callStatusBarNode === self, let inCallNavigate = statusBar.inCallNavigate {
+            inCallNavigate()
+            return true
+        }
+        return false
+    }
 }
 
 private final class StatusBarView: UITracingLayerView {

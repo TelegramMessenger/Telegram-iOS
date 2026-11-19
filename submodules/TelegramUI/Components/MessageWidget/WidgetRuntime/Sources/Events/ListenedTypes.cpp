@@ -2,23 +2,25 @@
 
 #include <new>
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/Callbacks.h"
 #include "Sources/Support/Errors.h"
-#include "Sources/Support/Values.h"
 
 namespace wr {
 
 namespace {
 
 /// The UTF-8 text of `type`. An atom's string is made without running script, so a failure can only be a stop (out of
-/// memory, QuickJS's or the C++ string's): Aborted, after the runtime latched it.
-std::string textOf(JSContext* ctx, JSAtom type) {
+/// memory, the engine's or the C++ string's): Aborted, after the runtime latched it.
+std::string textOf(Cx* ctx, AtomId type) {
     try {
-        return String::fromAtom(ctx, type).utf8();
+        return ctx->atomToString(type).utf8();
     } catch (const Thrown&) {
-        Value failure = Value::adopt(ctx, JS_GetException(ctx));
-        throwIfFatal(ctx, failure.get());
+        Local failure = ctx->takeException();
+        Runtime::from(ctx).throwIfFatal(ctx, failure);
         Runtime::from(ctx).stop(StopReason::Internal);
         throw Aborted{};
     } catch (const std::bad_alloc&) {
@@ -29,36 +31,23 @@ std::string textOf(JSContext* ctx, JSAtom type) {
 
 } // namespace
 
-ListenedTypes::ListenedTypes(JSRuntime* rt)
-    : m_rt(rt), m_order(JSAllocator<JSAtom>(rt)), m_set(0, std::hash<JSAtom>(), std::equal_to<JSAtom>(), JSAllocator<JSAtom>(rt)) {}
+ListenedTypes::ListenedTypes(MemoryAccount& memory)
+    : m_order(Allocator<Atom>(memory)), m_set(0, std::hash<AtomId>(), std::equal_to<AtomId>(), Allocator<AtomId>(memory)) {}
 
-ListenedTypes::~ListenedTypes() {
-    for (JSAtom a : m_order) {
-        JS_FreeAtomRT(m_rt, a);
-    }
-}
-
-void ListenedTypes::note(JSContext* ctx, JSAtom type) {
+void ListenedTypes::note(Cx* ctx, AtomId type) {
     if (m_set.count(type)) {
         return;
     }
-    JSAtom held = JS_DupAtom(ctx, type);
-    try {
-        m_order.push_back(held);
-    } catch (...) {
-        JS_FreeAtom(ctx, held);
-        throw;
-    }
+    m_order.push_back(ctx->atom(type));
     try {
         m_set.insert(type);
     } catch (...) {
         m_order.pop_back();
-        JS_FreeAtom(ctx, held);
         throw;
     }
 }
 
-std::vector<std::string> ListenedTypes::takeIfChanged(JSContext* ctx) {
+std::vector<std::string> ListenedTypes::takeIfChanged(Cx* ctx) {
     std::vector<std::string> out;
     if (!this->changed()) {
         return out;
@@ -66,7 +55,7 @@ std::vector<std::string> ListenedTypes::takeIfChanged(JSContext* ctx) {
     try {
         out.reserve(m_order.size() - m_taken);
         for (size_t i = m_taken; i < m_order.size(); i++) {
-            out.push_back(textOf(ctx, m_order[i]));
+            out.push_back(textOf(ctx, m_order[i].id()));
         }
     } catch (const std::bad_alloc&) {
         // The list's own allocation: the stop the header promises, latched first.

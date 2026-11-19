@@ -387,6 +387,9 @@ litehtml::rendered_width litehtml::render_item_table::_render(pixel_t x, pixel_t
         }
     }
 
+    // Telegram (VENDOR.md edit 111): a kept grid is laid out again; its offset starts at a fresh grid's 0, which the
+    // block below sets only while the top captions have height.
+    m_grid->top_captions_height(0_px);
     if(top_captions != 0_px)
     {
         // Add border height to get the top of cells
@@ -479,6 +482,52 @@ std::shared_ptr<litehtml::render_item> litehtml::render_item_table::init()
     m_grid->finish();
     m_cells_taken += m_grid->cells_taken(); // Telegram (VENDOR.md edit 74)
 
+    read_border_spacing();
+
+    src_el()->add_render(shared_from_this());
+
+    return shared_from_this();
+}
+
+// Telegram (VENDOR.md edit 100): init's walk again, on a kept table whose rows a link changed.
+void litehtml::render_item_table::regrid(const std::unordered_set<const render_item*>& fresh_rows)
+{
+    m_grid = std::make_unique<table_grid>();
+
+    go_inside_table      table_selector;
+    table_rows_selector  row_selector;
+    table_cells_selector cell_selector;
+
+    elements_iterator row_iter(false, &table_selector, &row_selector);
+
+    row_iter.process(shared_from_this(), [&](std::shared_ptr<render_item>& row, iterator_item_type /*item_type*/) {
+        m_grid->begin_row(row);
+        const bool fresh = fresh_rows.count(row.get()) != 0;
+
+        elements_iterator cell_iter(true, &table_selector, &cell_selector);
+        cell_iter.process(row, [&](std::shared_ptr<render_item>& cell, iterator_item_type item_type) {
+            if(item_type != iterator_item_type_end_parent)
+            {
+                if(fresh)
+                    cell = cell->init();
+                m_grid->add_cell(cell);
+            }
+        });
+    });
+
+    for(auto& el : m_children)
+    {
+        if(el->src_el()->css().get_display() == display_table_caption)
+            m_grid->captions().push_back(el);
+    }
+
+    m_grid->finish();
+    m_cells_taken = m_grid->cells_taken();
+    mark_layout_dirty();
+}
+
+void litehtml::render_item_table::read_border_spacing()
+{
     if(src_el()->css().get_border_collapse() == border_collapse_separate)
     {
         auto          fm   = css().get_font_metrics();
@@ -490,10 +539,35 @@ std::shared_ptr<litehtml::render_item> litehtml::render_item_table::init()
         m_border_spacing_x = 0_px;
         m_border_spacing_y = 0_px;
     }
+}
 
-    src_el()->add_render(shared_from_this());
+void litehtml::render_item_table::restart_percent_cells()
+{
+    if(!m_grid)
+        return;
+    const auto percent = [](const css_length& length) { return length.units() == css_units_percentage; };
+    for(int row = 0; row < m_grid->rows_count(); row++)
+    {
+        for(int col = 0; col < m_grid->cols_count(); col++)
+        {
+            const table_cell* cell = m_grid->cell(col, row);
+            if(!cell || !cell->el)
+                continue;
+            const css_margins& padding = cell->el->src_el()->css().get_padding();
+            if(percent(padding.left) || percent(padding.right) || percent(padding.top) || percent(padding.bottom))
+            {
+                cell->el->read_outlines();
+                cell->el->mark_layout_dirty();
+            }
+        }
+    }
+}
 
-    return shared_from_this();
+void litehtml::render_item_table::read_grid()
+{
+    if(m_grid)
+        m_grid->read_cells();
+    read_border_spacing();
 }
 
 void litehtml::render_item_table::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,

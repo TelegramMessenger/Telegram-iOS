@@ -12,7 +12,7 @@ public func newsResolvedEntries(_ entries: [EngineFeedEntry], availableMessageId
         if ids.count == entry.messageIds.count {
             return entry
         }
-        return EngineFeedEntry(position: entry.position, messageIds: ids, groupingKey: entry.groupingKey)
+        return EngineFeedEntry(position: entry.position, messageIds: ids, groupingKey: entry.groupingKey, recommendations: entry.recommendations)
     }
 }
 

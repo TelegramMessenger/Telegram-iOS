@@ -14,6 +14,7 @@ import MediaGridPhotoLibrary
 import MediaEditor
 import RadialStatusNode
 import MediaAssetsContext
+import TelegramStringFormatting
 
 enum MediaPickerGridExtraItem {
     case draft(MediaEditorDraft)
@@ -508,6 +509,7 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
     private let cameraContainerView: MediaPickerMediaGridCameraView
     private let interaction: MediaPickerInteraction
     private let getTheme: () -> PresentationTheme
+    private let getPresentationData: () -> PresentationData
     private let mode: MediaPickerGridModeConfiguration
     private let draftLabel: String
     private let enableAnimations: Bool
@@ -556,13 +558,14 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
     var contentUnderBarChanged: (() -> Void)?
     private(set) var isContentUnderBar = false
 
-    init(interaction: MediaPickerInteraction, mode: MediaPickerGridModeConfiguration, isSelectable: Bool, draftLabel: String, enableAnimations: Bool, getTheme: @escaping () -> PresentationTheme, selectionPanBegan: @escaping () -> Void) {
+    init(interaction: MediaPickerInteraction, mode: MediaPickerGridModeConfiguration, isSelectable: Bool, draftLabel: String, enableAnimations: Bool, getTheme: @escaping () -> PresentationTheme, getPresentationData: @escaping () -> PresentationData, selectionPanBegan: @escaping () -> Void) {
         self.interaction = interaction
         self.mode = mode
         self.isSelectable = isSelectable
         self.draftLabel = draftLabel
         self.enableAnimations = enableAnimations
         self.getTheme = getTheme
+        self.getPresentationData = getPresentationData
         self.selectionPanBegan = selectionPanBegan
 
         let containerView = MediaPickerMediaGridContainerView()
@@ -860,6 +863,9 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
             }
             return self.selectionNumbers[identifier] != nil
         }
+        gridView.accessibilityItem = { [weak self] index in
+            return self?.accessibilityItem(at: index)
+        }
         gridView.onSelectionPan = { [weak self] index, selected in
             self?.selectionPanned(index: index, selected: selected)
         }
@@ -897,6 +903,7 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
                 self?.zoomingStarted?()
             }
             self?.updateOverlays()
+            self?.updateDownloadOverlaysVisibility()
         }
         gridView.onTargetLevelChanged = { [weak self, weak gridView] _ in
             guard let self, let gridView, self.gridView === gridView else {
@@ -1340,6 +1347,69 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
         return dataSource.extra(at: index)?.selectableItem
     }
 
+    /// VoiceOver: a cell reads its kind (the chat's words for media), then a video's duration and the date; a picked one
+    /// is `.selected`. While the picker selects, activation picks or unpicks it (the check's tap), as the legacy picker
+    /// does under VoiceOver, and "Open" opens it as a tap on the cell does; otherwise activation is that tap.
+    private func accessibilityItem(at index: Int) -> MediaGridView.AccessibilityItem? {
+        guard let content = self.content(at: index) else {
+            return nil
+        }
+        let presentationData = self.getPresentationData()
+        let strings = presentationData.strings
+        var label = strings.Message_Photo
+        var values: [String] = []
+        switch content {
+        case let .asset(asset):
+            let info = self.itemInfo(for: asset).asset
+            if info.isGif {
+                label = strings.Message_Animation
+            } else if info.isVideo {
+                label = strings.Message_Video
+                values.append(stringForDuration(Int32(clamping: Int(info.duration))))
+            } else if info.isLivePhoto {
+                label = strings.Message_LivePhoto
+            }
+            if let date = asset.creationDate {
+                values.append(stringForMediumDate(timestamp: Int32(clamping: Int(date.timeIntervalSince1970)), strings: strings, dateTimeFormat: presentationData.dateTimeFormat, withTime: false))
+            }
+        case let .extra(extra):
+            if case .draft = extra {
+                label = self.draftLabel
+            }
+        }
+        let open: () -> Bool = { [weak self] in
+            guard let self, let frame = self.gridView?.frameForItem(at: index) else {
+                return false
+            }
+            self.tapped(index: index, point: CGPoint(x: frame.midX, y: frame.midY))
+            return true
+        }
+        let value = values.isEmpty ? nil : values.joined(separator: ", ")
+        guard self.isSelectable, self.interaction.selectionState != nil, let item = self.selectableItem(at: index) else {
+            return MediaGridView.AccessibilityItem(label: label, value: value, activate: open)
+        }
+        var traits: UIAccessibilityTraits = .button
+        if self.selectionNumbers[item.uniqueIdentifier] != nil {
+            traits.insert(.selected)
+        }
+        return MediaGridView.AccessibilityItem(
+            label: label,
+            value: value,
+            traits: traits,
+            customActions: [UIAccessibilityCustomAction(name: strings.Conversation_LinkDialogOpen, actionHandler: { _ in
+                return open()
+            })],
+            activate: { [weak self] in
+                guard let self else {
+                    return false
+                }
+                let isSelected = self.selectionNumbers[item.uniqueIdentifier] != nil
+                let _ = self.interaction.toggleSelection(item, !isSelected, false)
+                return true
+            }
+        )
+    }
+
     private func selectionPanned(index: Int, selected: Bool) {
         guard self.isSelectable, let item = self.selectableItem(at: index) else {
             return
@@ -1492,6 +1562,23 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
                 overlay.view.frame = frame
             }
         }
+        self.updateDownloadOverlaysVisibility()
+    }
+
+    // Download rings sit in the grid's `overlayView`, which a zoom transition does not move, and are larger than a cell
+    // at 15 and 31: hidden during a zoom and at the compact levels, as the spoiler overlays are.
+    private var downloadOverlaysHidden: Bool {
+        guard let gridView = self.gridView else {
+            return true
+        }
+        return gridView.isZooming || !gridView.level.isInteractive
+    }
+
+    private func updateDownloadOverlaysVisibility() {
+        let isHidden = self.downloadOverlaysHidden
+        for (_, overlay) in self.downloadOverlays where overlay.view.isHidden != isHidden {
+            overlay.view.isHidden = isHidden
+        }
     }
 
     private func downloadStatusChanged(identifier: String, status: AssetDownloadStatus) {
@@ -1507,6 +1594,7 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
             } else {
                 overlay = RadialStatusNode(backgroundNodeColor: UIColor(rgb: 0x000000, alpha: 0.6))
                 overlay.isUserInteractionEnabled = false
+                overlay.view.isHidden = self.downloadOverlaysHidden
                 self.downloadOverlays[identifier] = overlay
                 self.gridView?.overlayView.addSubview(overlay.view)
             }

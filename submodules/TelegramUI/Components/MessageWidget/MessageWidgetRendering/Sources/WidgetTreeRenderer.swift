@@ -9,6 +9,8 @@ import WidgetRuntimeIOS
 public final class WidgetTreeRenderer {
     public static let minimumHeight: CGFloat = 50.0
     public static let maximumHeight: CGFloat = 600.0
+    /// A profile page's ceiling (widget-sandbox bot-profile, profile.json tables.surfaces: 4000, provisional).
+    public static let pageMaximumHeight: CGFloat = 4000.0
     static let maximumImagePixels: CGFloat = 4096.0 * 4096.0
     static let changeHistoryLimit = 64
 
@@ -16,6 +18,11 @@ public final class WidgetTreeRenderer {
     public private(set) var generation: UInt64 = 0
     private var tree: WRTree?
     /// Whether a tree was published (a widget made stopped draws its badge alone).
+    /// The tree's text dump (`-[WRTree dump]`); nil without a tree. The transports' equality gate compares it.
+    public var treeDump: String? {
+        return self.tree?.dump
+    }
+
     public var hasTree: Bool {
         return self.tree != nil
     }
@@ -25,19 +32,22 @@ public final class WidgetTreeRenderer {
     private var height: CGFloat = 0.0
     /// The most `documentSize` is tall: `maximumHeight`, or a bubble's fixed height under it.
     private var heightLimit: CGFloat
+    /// The place's ceiling: a bubble's 600, a page's 4000.
+    private let ceiling: CGFloat
     private var badge: String?
     private var changes: [(generation: UInt64, rects: [CGRect]?)] = []
 
     /// `maximumHeight`: the most the document may be tall, clamped to minimumHeight...maximumHeight (a bubble with a
     /// fixed height passes it, so its stopped badge stays inside the clip).
-    public init(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight) {
+    public init(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, ceiling: CGFloat = WidgetTreeRenderer.maximumHeight) {
         self.width = width
-        self.heightLimit = min(max(maximumHeight, WidgetTreeRenderer.minimumHeight), WidgetTreeRenderer.maximumHeight)
+        self.ceiling = ceiling
+        self.heightLimit = min(max(maximumHeight, WidgetTreeRenderer.minimumHeight), ceiling)
     }
 
     /// A new most the document may be tall (an edit changed the bubble's fixed height), clamped like the initializer's.
     public func setMaximumHeight(_ maximumHeight: CGFloat) {
-        let limit = min(max(maximumHeight, WidgetTreeRenderer.minimumHeight), WidgetTreeRenderer.maximumHeight)
+        let limit = min(max(maximumHeight, WidgetTreeRenderer.minimumHeight), self.ceiling)
         guard limit.isFinite, abs(limit - self.heightLimit) >= 0.01 else {
             return
         }
@@ -59,6 +69,19 @@ public final class WidgetTreeRenderer {
         self.tree = tree
         self.height = height
         self.note(rects)
+    }
+
+    /// The tree it holds, published again: the runtime extension's "unchanged" message (`rects` nil: everything, as after
+    /// a paint stop), as the in-process core hands the renderer the session's same tree each task. `drawsEffects` false
+    /// drops the held tree's effects, as the session drops its own tree's at a paint stop.
+    public func republish(changed rects: [CGRect]?, contentSize: CGSize, drawsEffects: Bool) {
+        guard let tree = self.tree else {
+            return
+        }
+        if !drawsEffects && tree.drawsEffects {
+            tree.dropEffects()
+        }
+        self.publish(tree, changed: rects, contentSize: contentSize)
     }
 
     /// The width laid out at. A frozen widget keeps its last tree, drawn at its own layout and clipped to the new width.

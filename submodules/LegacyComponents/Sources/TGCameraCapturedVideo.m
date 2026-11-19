@@ -111,6 +111,8 @@
         } else {
             NSURL *videoUrl = [TGCameraCapturedVideo videoURLForAsset:_originalAsset];
             if ([[NSFileManager defaultManager] fileExistsAtPath:videoUrl.path isDirectory:nil]) {
+                // A reused conversion may back a new send: keep the stale converted media cleanup from removing it.
+                [[NSFileManager defaultManager] setAttributes:@{ NSFileModificationDate: [NSDate date] } ofItemAtPath:videoUrl.path error:nil];
                 _cachedAVAsset = [AVURLAsset assetWithURL:videoUrl];
                 return [SSignal single:_cachedAVAsset];
             } else {

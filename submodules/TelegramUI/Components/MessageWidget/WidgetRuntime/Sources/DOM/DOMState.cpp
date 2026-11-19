@@ -49,7 +49,7 @@ static const char* const kKnownHTMLElements[] = {
 
 // :checked: a checkbox or radio input with the checked attribute (its default checkedness), or an option with the
 // selected attribute (its default selectedness).
-bool ElementState::checked(JSContext* ctx, Element& element) {
+bool ElementState::checked(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     if (element.hasHTMLName(state.name(Name::option))) {
         return element.hasAttributeAtom(ctx, state.name(Name::selected));
@@ -70,12 +70,12 @@ static bool isFormControlWithDisabled(DOMState& state, Element& element) {
     return false;
 }
 
-bool ElementState::disabled(JSContext* ctx, Element& element) {
+bool ElementState::disabled(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     return isFormControlWithDisabled(state, element) && element.hasAttributeAtom(ctx, state.name(Name::disabled));
 }
 
-bool ElementState::placeholderShown(JSContext* ctx, Element& element) {
+bool ElementState::placeholderShown(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     if (!element.hasHTMLName(state.name(Name::input)) && !element.hasHTMLName(state.name(Name::textarea))) {
         return false;
@@ -90,51 +90,46 @@ bool ElementState::placeholderShown(JSContext* ctx, Element& element) {
     return element.childCount() == 0;
 }
 
-DOMState::DOMState(JSContext* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(ctx)) {
+DOMState::DOMState(Cx* ctx) : m_ctx(ctx), m_listenedTypes(memoryOf(ctx)) {
     for (size_t i = 0; i < size_t(Name::Count); i++) {
-        m_names[i] = JS_NewAtom(ctx, kNameStrings[i]);
+        m_names[i] = Atom::fromUTF8(ctx, kNameStrings[i]);
     }
     for (const auto& [name, iface] : kHTMLInterfaces) {
-        JSAtom a = JS_NewAtom(ctx, name);
-        m_htmlInterfaces[a] = iface;
-        m_heldAtoms.push_back(a);
+        Atom a = Atom::fromUTF8(ctx, name);
+        m_htmlInterfaces[a.id()] = iface;
+        m_heldAtoms.push_back(std::move(a));
     }
     for (const char* name : kKnownHTMLElements) {
-        JSAtom a = JS_NewAtom(ctx, name);
-        m_knownHTML[a] = true;
-        m_heldAtoms.push_back(a);
+        Atom a = Atom::fromUTF8(ctx, name);
+        m_knownHTML[a.id()] = true;
+        m_heldAtoms.push_back(std::move(a));
     }
     static const char* const kVoidElements[] = {"area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img",
                                                  "input", "keygen", "link", "meta", "param", "source", "track", "wbr"};
     static const char* const kRawTextElements[] = {"style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext"};
     for (const char* name : kVoidElements) {
-        JSAtom atom = JS_NewAtom(ctx, name);
-        m_heldAtoms.push_back(atom);
-        m_voidElements.insert(atom);
+        Atom atom = Atom::fromUTF8(ctx, name);
+        m_voidElements.insert(atom.id());
+        m_heldAtoms.push_back(std::move(atom));
     }
     for (const char* name : kRawTextElements) {
-        JSAtom atom = JS_NewAtom(ctx, name);
-        m_heldAtoms.push_back(atom);
-        m_rawTextElements.insert(atom);
+        Atom atom = Atom::fromUTF8(ctx, name);
+        m_rawTextElements.insert(atom.id());
+        m_heldAtoms.push_back(std::move(atom));
     }
 }
 
 DOMState::~DOMState() {
-    JS_FreeValue(m_ctx, m_documentValue);
-    for (JSAtom a : m_names) {
-        JS_FreeAtom(m_ctx, a);
-    }
-    for (JSAtom a : m_heldAtoms) {
-        JS_FreeAtom(m_ctx, a);
-    }
+    m_documentValue.clear(Runtime::from(m_ctx).heap());
+    // The atoms go with the members.
 }
 
-int DOMState::htmlInterface(JSAtom localName) const {
+int DOMState::htmlInterface(AtomId localName) const {
     auto it = m_htmlInterfaces.find(localName);
     return it == m_htmlInterfaces.end() ? -1 : int(it->second);
 }
 
-bool DOMState::isKnownHTMLElement(JSAtom localName) const {
+bool DOMState::isKnownHTMLElement(AtomId localName) const {
     return m_knownHTML.count(localName) != 0;
 }
 
@@ -145,13 +140,12 @@ Document& DOMState::document() const {
     return *m_document;
 }
 
-void DOMState::setDocument(JSContext* ctx, Document& document) {
-    JS_FreeValue(ctx, m_documentValue);
-    m_documentValue = JS_DupValue(ctx, document.object());
+void DOMState::setDocument(Cx* ctx, Document& document) {
+    m_documentValue.set(Runtime::from(ctx).heap(), document.object(ctx));
     m_document = &document;
 }
 
-void installDOM(JSContext* ctx, Ref<Document> document) {
+void installDOM(Cx* ctx, Ref<Document> document) {
     Runtime& runtime = Runtime::from(ctx);
     if (!runtime.extension(ExtensionSlot::DOM)) {
         runtime.setExtension(ExtensionSlot::DOM, std::make_unique<DOMState>(ctx));

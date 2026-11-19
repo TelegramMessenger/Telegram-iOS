@@ -4,166 +4,25 @@ import QuartzCore
 import UIKit
 
 /// One message widget, main's half (spec 2026-10-15 D2): the registry-facing API, the view, and the state the widget's
-/// core last reported. Main never calls into the core: every change is one task of the core's (`MessageWidgetCore`),
-/// which ends in a `WidgetSnapshot` that main applies in task order. Bridge calls and layout changes reach the host on
+/// core last reported. Main never calls into the core: every change is one task (`WidgetCoreTask`) its transport runs
+/// (`WidgetCoreTransport`; in the app's process, `InProcessWidgetCoreTransport`), which ends in a `WidgetSnapshot` that
+/// main applies in task order. Bridge calls and layout changes reach the host on
 /// the main queue after their snapshot is applied, so a host reacting to them never re-enters a widget mid-apply.
 /// Every task runs on the widget's queue in `MessageWidgetPool`; main waits for it within the turn's cap
 /// (spec D3), and a snapshot that arrives later is applied, in order, from the handshake's mailbox.
-/// SDK v1 §2.8 (V2b plan, Task 4): a widget's stored areas as the client keeps them, [key, value] in insertion order.
-public struct MessageWidgetStorage: Equatable {
-    public struct Entry: Equatable {
-        public var key: String
-        public var value: String
-
-        public init(key: String, value: String) {
-            self.key = key
-            self.value = value
-        }
-    }
-
-    public var local: [Entry]
-    public var session: [Entry]
-
-    public init(local: [Entry], session: [Entry]) {
-        self.local = local
-        self.session = session
-    }
-
-    public static let empty = MessageWidgetStorage(local: [], session: [])
-}
-
-public enum MessageWidgetStorageArea: String {
-    case local
-    case session
-}
-
 public final class MessageWidgetInstance {
-    /// SDK v1 §2.3 and §2.4 (WidgetTheme): the chat's colour scheme, its palette (theme key → #rrggbb), the client's
-    /// button tokens and its text tokens. Two themes are equal when all four are, so a palette or text-size change in
-    /// the same scheme is a change.
-    public struct Theme: Equatable {
-        public enum ColorScheme: Equatable {
-            case light
-            case dark
-        }
-
-        /// §2.4's tokens; a token left nil keeps the UA stylesheet's default.
-        public struct ButtonTokens: Equatable {
-            public var bg: String?
-            public var text: String?
-            public var radius: String?
-            public var font: String?
-            public var padding: String?
-            public var height: String?
-            public var pressedOpacity: Double?
-            public var disabledOpacity: Double?
-
-            public init(bg: String? = nil, text: String? = nil, radius: String? = nil, font: String? = nil, padding: String? = nil, height: String? = nil, pressedOpacity: Double? = nil, disabledOpacity: Double? = nil) {
-                self.bg = bg
-                self.text = text
-                self.radius = radius
-                self.font = font
-                self.padding = padding
-                self.height = height
-                self.pressedOpacity = pressedOpacity
-                self.disabledOpacity = disabledOpacity
-            }
-
-            /// As WRSession takes them.
-            var dictionary: [String: Any] {
-                var out: [String: Any] = [:]
-                out["bg"] = self.bg
-                out["text"] = self.text
-                out["radius"] = self.radius
-                out["font"] = self.font
-                out["padding"] = self.padding
-                out["height"] = self.height
-                out["pressedOpacity"] = self.pressedOpacity
-                out["disabledOpacity"] = self.disabledOpacity
-                return out
-            }
-        }
-
-        /// §2.4's text tokens (v0.1.1): the chat's message text. A token left nil is the reference value (15 px, 1.35,
-        /// `8px 12px`); the runtime checks each against its grammar.
-        public struct TextTokens: Equatable {
-            /// CSS px (points), 8–64: the Text Size setting.
-            public var fontSize: Double?
-            /// Unitless, 1–3.
-            public var lineHeight: Double?
-            /// The body's margin: one to four lengths in px, em or rem.
-            public var padding: String?
-
-            public init(fontSize: Double? = nil, lineHeight: Double? = nil, padding: String? = nil) {
-                self.fontSize = fontSize
-                self.lineHeight = lineHeight
-                self.padding = padding
-            }
-
-            /// As WRSession takes them.
-            var dictionary: [String: Any] {
-                var out: [String: Any] = [:]
-                out["fontSize"] = self.fontSize
-                out["lineHeight"] = self.lineHeight
-                out["padding"] = self.padding
-                return out
-            }
-        }
-
-        public var colorScheme: ColorScheme
-        public var params: [String: String]
-        public var button: ButtonTokens
-        public var text: TextTokens
-
-        public init(colorScheme: ColorScheme, params: [String: String] = [:], button: ButtonTokens = ButtonTokens(), text: TextTokens = TextTokens()) {
-            self.colorScheme = colorScheme
-            self.params = params
-            self.button = button
-            self.text = text
-        }
-
-        /// The scheme alone: the framework's defaults for every colour and token.
-        public static let light = Theme(colorScheme: .light)
-        public static let dark = Theme(colorScheme: .dark)
-
-        var isDark: Bool {
-            return self.colorScheme == .dark
-        }
-    }
-
-    /// §3.2: the whole content of a storage area a task changed, as the widget left it at the task's end.
-    public struct StorageCommit: Equatable {
-        public let area: MessageWidgetStorageArea
-        public let entries: [MessageWidgetStorage.Entry]
-
-        public init(area: MessageWidgetStorageArea, entries: [MessageWidgetStorage.Entry]) {
-            self.area = area
-            self.entries = entries
-        }
-    }
-
-    /// SDK v1 §2.5: a link the runtime checked and the press allowed. The host must confirm either before it opens.
-    /// §2.6: a haptic the runtime let through its rate limit: `impact` with a style, `notification` with a type, or
-    /// `selection` with none.
-    /// widget-sandbox v0.2 (sdk-v1 §2.13–§2.15): a request the runtime's gate admitted, to answer with
-    /// `completeRequest(id:outcome:)` exactly once (`wallet`, v0.5.0: it asks for the user's wallet card); a text to copy,
-    /// after a tap; whether the widget watches its shared state. v0.5.0 (§2.18): a wallet call the gate admitted, answered
-    /// the same way.
-    public enum BridgeCall: Equatable {
-        case openLink(String)
-        case openTelegramLink(String)
-        case haptic(kind: String, value: String?)
-        case request(id: Int64, data: Data, wallet: Bool)
-        case wallet(id: Int64, call: MessageWidgetWalletCall)
-        case copyText(String)
-        case watchPublicData(Bool)
-    }
-
+    public typealias Theme = MessageWidgetTheme
+    public typealias StorageCommit = MessageWidgetStorageCommit
+    public typealias BridgeCall = MessageWidgetBridgeCall
+    typealias StorageCommitSink = MessageWidgetStorageCommitSink
     /// The longest URL `openLink` hands the host, in UTF-8 bytes; a longer one is refused.
-    public static let maximumLinkLength = 4096
+    public static let maximumLinkLength = MessageWidgetBridgeCall.maximumLinkLength
     /// A widget whose boot has not finished is the offered width × this (spec D5): a fixed default, so the relayout
     /// when the boot lands moves the chat by the difference only.
     public static let placeholderHeight: CGFloat = 160.0
+    /// The most main waits for a query's answer (`documentElementAttribute`, `stressStats`) from a widget whose core runs
+    /// in the runtime extension: never as long as the extension takes to launch, or a hang.
+    static let extensionQueryTimeout: TimeInterval = 2.0
     /// A timer, wake or frame task whose steps spend more than this of the widget thread's CPU, less the boot's own steps
     /// within their exemption (`WidgetSnapshot.bootCpuMilliseconds`), demotes its widget: from then on its timer and
     /// frame tasks are not waited for (spec D6; the CPU-clock limits design).
@@ -182,6 +41,9 @@ public final class MessageWidgetInstance {
     public private(set) var lastError: String?
     /// The runtime could not be created or the widget did not start: the host draws the block as code instead.
     public private(set) var failedToStart = false
+    /// The engine its core was asked to run (the app's or, in the extension, QuickJS), for the log: stop reports name it
+    /// (the replaceable-engine design's §9).
+    private(set) var engine: MessageWidgetEngineKind = .quickJS
     public var onLayoutChange: (() -> Void)?
     public var onBridge: ((BridgeCall) -> Void)?
     /// SDK v1 §5.4: each storage commit, on main at its task's end, in commit order and before that task's bridge
@@ -196,11 +58,6 @@ public final class MessageWidgetInstance {
         }
     }
 
-    /// Holds `onStorageCommit` for the core, which outlives the instance until its last task ends. Main thread only.
-    final class StorageCommitSink {
-        var callback: ((StorageCommit) -> Void)?
-    }
-
     private let storageCommitSink: StorageCommitSink
     /// The first stop of a widget that booted (SDK v1 §5.7's count), on main as its snapshot is applied; never for one
     /// that started stopped.
@@ -208,7 +65,8 @@ public final class MessageWidgetInstance {
     /// Made stopped by the restart policy: it never ran, and shows the stopped badge only.
     public let startedStopped: Bool
 
-    private let core: MessageWidgetCore
+    /// Runs the widget's core: every task, query and the teardown go through it.
+    private let transport: WidgetCoreTransport
     /// Queues the core's tasks on the widget's queue in the pool, waits within the turn's cap, and hands
     /// their snapshots to `apply` in task order (spec D3).
     private let handshake: WidgetHandshake<WidgetSnapshot>
@@ -231,12 +89,21 @@ public final class MessageWidgetInstance {
     private var offeredWidth: CGFloat = 0.0
     private var filled = false
     private var bootQueued = false
+    /// While `layoutPainted` runs: when its waits end (`CACurrentMediaTime`).
+    private var paintedDeadline: CFTimeInterval?
     private var destroyed = false
+
+    /// Tests only: whether the widget was destroyed.
+    var isDestroyedForTesting: Bool {
+        return self.destroyed
+    }
     /// Set while `layout` or `fill` runs: a size applied then is the call's answer, not a change to report.
     private var inLayoutCall = false
     /// The maximum height the core has: the boot's, then the last change `layout` handed over.
     private var requestedMaximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight
     private var requestedContentSafeArea: MessageWidgetContentSafeArea = .none
+    private var requestedSafeArea: MessageWidgetSafeArea = .none
+    private var requestedViewportHeight: CGFloat = 0.0
     private var appliedSequence = 0
     /// The tile draws main asked for, and the newest one applied: a draw is pending while they differ.
     private var drawRequested = 0
@@ -297,19 +164,26 @@ public final class MessageWidgetInstance {
     /// bot's state it starts with, which `setState` changes.
     /// `limits`: widget-sandbox v0.3.0's counted caps, strict for every widget the app shows (compat: the stress kit's
     /// measuring runs). `cpuLimits`: its runtime limits, the product's for every widget the app shows.
-    public init?(source: String, theme: Theme, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), state: MessageWidgetState = .empty, startsStopped: Bool = false, pool: MessageWidgetPool = .shared, waitPolicy: MessageWidgetWaitPolicy = .standard, turn: MessageWidgetTurn = .shared, scale: CGFloat = UIScreen.main.scale, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product) {
-        let timers = MessageWidgetTimers()
+    public convenience init?(source: String, theme: Theme, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), state: MessageWidgetState = .empty, startsStopped: Bool = false, pool: MessageWidgetPool = .shared, waitPolicy: MessageWidgetWaitPolicy = .standard, turn: MessageWidgetTurn = .shared, scale: CGFloat = UIScreen.main.scale, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product) {
+        // Where it runs, then on which engine (isolation first: the extension always runs QuickJS).
+        let engine = MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
+        let setup = WidgetCoreSetup(source: source, stoppedLabel: stoppedLabel, maxMessageLength: maxMessageLength, locale: locale, storage: storage, context: context, startsStopped: startsStopped, scale: scale, limits: limits, cpuLimits: cpuLimits, engine: engine)
+        self.init(transport: MessageWidgetIsolation.transport(setup: setup), theme: theme, state: state, startsStopped: startsStopped, pool: pool, waitPolicy: waitPolicy, turn: turn, scale: scale)
+        self.engine = engine
+    }
+
+    /// The widget on `transport`; the storage commits the transport posts to its sink reach `onStorageCommit`.
+    init?(transport: WidgetCoreTransport, theme: Theme, state: MessageWidgetState = .empty, startsStopped: Bool = false, pool: MessageWidgetPool = .shared, waitPolicy: MessageWidgetWaitPolicy = .standard, turn: MessageWidgetTurn = .shared, scale: CGFloat = UIScreen.main.scale) {
         self.startedStopped = startsStopped
-        let storageCommitSink = StorageCommitSink()
-        self.storageCommitSink = storageCommitSink
+        self.storageCommitSink = transport.commitSink
         self.state = state
-        self.core = MessageWidgetCore(source: source, stoppedLabel: stoppedLabel, maxMessageLength: maxMessageLength, locale: locale, storage: storage, context: context, startsStopped: startsStopped, commitSink: storageCommitSink, timers: timers, scale: scale, limits: limits, cpuLimits: cpuLimits)
+        self.transport = transport
         self.handshake = WidgetHandshake(queue: pool.makeQueue(), policy: waitPolicy, turn: turn)
         self.theme = theme
         self.tileScale = scale
         self.visible = MessageWidgetApplicationState.shared.isActive
-        timers.fire = { [weak self] key, body in
-            self?.timerFired(key: key, body)
+        transport.onWakeDue = { [weak self] key, token in
+            self?.wakeDue(key: key, token: token)
         }
         self.handshake.apply = { [weak self] snapshot in
             self?.apply(snapshot)
@@ -324,9 +198,9 @@ public final class MessageWidgetInstance {
 
     deinit {
         // Not destroyed (a test's instance going out of scope): the core still leaves after its last task.
-        let core = self.core
+        let transport = self.transport
         self.handshake.queue.close {
-            core.teardown()
+            transport.teardown()
         }
         self.displayLink?.invalidate()
         if let applicationObserver = self.applicationObserver {
@@ -348,6 +222,11 @@ public final class MessageWidgetInstance {
     /// when no caption is below it. Read by the next `layout`: the first boots with it, so the first height has the band;
     /// a later one hands a change to the running widget, waited for like a width. An equal value is nothing.
     public var contentSafeArea: MessageWidgetContentSafeArea = .none
+    /// widget-sandbox bot-profile (sdk-v1 §2.17, §2.19): a page's device edges under its chrome, and its whole area edge
+    /// to edge (`--tg-viewport-height`). As `contentSafeArea`: read by the next `layout`, the first boots with them, a later
+    /// one hands a change to the running widget, waited for like a width; an equal value is nothing. A bubble leaves them.
+    public var safeArea: MessageWidgetSafeArea = .none
+    public var viewportHeight: CGFloat = 0.0
 
     /// The widget's size at most `width` wide (spec D5). The first call boots the widget, a new width relays it out;
     /// either is waited for within the turn's cap. Until it finishes the answer is the placeholder (no
@@ -364,18 +243,25 @@ public final class MessageWidgetInstance {
         if self.bootQueued, abs(self.maximumHeight - self.requestedMaximumHeight) >= 0.01 {
             self.requestedMaximumHeight = self.maximumHeight
             let maximumHeight = self.maximumHeight
-            self.perform(.layout, wait: true, key: "maximumHeight") { core in
-                core.setMaximumHeight(maximumHeight)
-            }
+            self.perform(.setMaximumHeight(maximumHeight), wait: true, key: "maximumHeight")
         }
         if self.bootQueued, self.deadReason == nil, self.contentSafeArea != self.requestedContentSafeArea {
             // sdk-v1 §5.12: only with the bubble's layout (a caption edited, "edited"), never per frame: an equal value is
             // nothing, and a frozen widget takes none.
             self.requestedContentSafeArea = self.contentSafeArea
             let area = self.contentSafeArea
-            self.perform(.layout, wait: true, key: "contentSafeArea") { core in
-                core.setContentSafeArea(area)
-            }
+            self.perform(.setContentSafeArea(area), wait: true, key: "contentSafeArea")
+        }
+        if self.bootQueued, self.deadReason == nil, self.safeArea != self.requestedSafeArea {
+            // Only with the screen's layout (a rotation, a window resized), never per frame.
+            self.requestedSafeArea = self.safeArea
+            let area = self.safeArea
+            self.perform(.setSafeArea(area), wait: true, key: "safeArea")
+        }
+        if self.bootQueued, self.deadReason == nil, abs(self.viewportHeight - self.requestedViewportHeight) >= 0.01 {
+            self.requestedViewportHeight = self.viewportHeight
+            let height = self.viewportHeight
+            self.perform(.setViewportHeight(height), wait: true, key: "viewportHeight")
         }
         if !self.bootQueued {
             self.offeredWidth = width
@@ -387,9 +273,7 @@ public final class MessageWidgetInstance {
             self.filled = false
             if abs(width - self.requestedWidth) > 0.5 {
                 self.requestedWidth = width
-                self.perform(.layout, wait: true, key: "width") { core in
-                    core.setWidth(width, fill: false)
-                }
+                self.perform(.setWidth(width, fill: false), wait: true, key: "width")
             }
         }
         return self.answer(within: width)
@@ -409,9 +293,26 @@ public final class MessageWidgetInstance {
         self.filled = true
         if abs(width - self.requestedWidth) > 0.5 {
             self.requestedWidth = width
-            self.perform(.layout, wait: true, key: "width") { core in
-                core.setWidth(width, fill: true)
-            }
+            self.perform(.setWidth(width, fill: true), wait: true, key: "width")
+        }
+        return self.answer(within: width)
+    }
+
+    /// `layout(width:)`, then the tiles' draw, both waited for past the turn's cap until `timeout` has passed in all, so
+    /// the widget's picture is on its view when this returns: a bot's profile page opens on its widget painted (the
+    /// user's call of 2026-11-17, the one exception to "only the size waits"). Main blocks that long at most; what is not
+    /// done by then goes on as `layout` leaves it (the placeholder or the previous size, the draw applied when it lands).
+    public func layoutPainted(width: CGFloat, timeout: TimeInterval) -> CGSize {
+        dispatchPrecondition(condition: .onQueue(.main))
+        self.paintedDeadline = CACurrentMediaTime() + max(0.0, timeout)
+        defer {
+            self.paintedDeadline = nil
+        }
+        _ = self.layout(width: width)
+        // The boot's or the width's snapshot queued its draw unwaited; this one waits, and its result is applied after
+        // that one's (the handshake applies in task order, and a draw still queued is replaced by it).
+        if self.bootQueued, !self.destroyed, self.deadReason == nil, self.drawApplied < self.drawRequested {
+            self.requestDraw(wait: true)
         }
         return self.answer(within: width)
     }
@@ -452,9 +353,7 @@ public final class MessageWidgetInstance {
         guard self.bootQueued, !self.destroyed else {
             return
         }
-        self.perform(.theme, wait: true) { core in
-            core.setTheme(theme)
-        }
+        self.perform(.setTheme(theme), wait: true)
     }
 
     /// The bot's state changed (sdk-v1 §2.13): the widget gets chatDataChanged and publicDataChanged for what changed, and
@@ -468,9 +367,7 @@ public final class MessageWidgetInstance {
         guard self.bootQueued, !self.destroyed else {
             return
         }
-        self.perform(.state, wait: true) { core in
-            core.setState(state)
-        }
+        self.perform(.setState(state), wait: true)
     }
 
     /// The client's outcome for the widget's request or wallet call `id` (`BridgeCall.request`, `.wallet`; sdk-v1 §2.14,
@@ -481,9 +378,7 @@ public final class MessageWidgetInstance {
         guard self.bootQueued, !self.destroyed else {
             return
         }
-        self.perform(.state, wait: false) { core in
-            core.completeRequest(id: id, outcome: outcome)
-        }
+        self.perform(.completeRequest(id: id, outcome: outcome), wait: false)
     }
 
     /// The bubble's visibility. The widget is visible only while this is true, its view is in a window and the app
@@ -497,9 +392,7 @@ public final class MessageWidgetInstance {
         guard self.bootQueued, !self.destroyed else {
             return
         }
-        self.perform(.theme, wait: true) { core in
-            core.setReducedMotion(reduced)
-        }
+        self.perform(.setReducedMotion(reduced), wait: true)
     }
 
     public func setVisible(_ visible: Bool) {
@@ -519,9 +412,9 @@ public final class MessageWidgetInstance {
         self.displayLink?.invalidate()
         self.displayLink = nil
         self.publicDataPollingMayHaveChanged()
-        let core = self.core
+        let transport = self.transport
         self.handshake.queue.close {
-            core.teardown()
+            transport.teardown()
         }
     }
 
@@ -543,7 +436,7 @@ public final class MessageWidgetInstance {
 
     // MARK: internal (view, tests)
 
-    /// A touch is waited for (spec D6); its task carries the tap's permission (`MessageWidgetCore.touch`).
+    /// A touch is waited for (spec D6); its task carries the tap's permission, and its snapshot the press.
     /// A press's down answers what the press is to the widget (SDK v1 §5.5); `.unanswered` when the down has not run
     /// within the wait.
     @discardableResult
@@ -556,11 +449,8 @@ public final class MessageWidgetInstance {
         if self.extracted && action != 3 && action != 4 {
             return .none
         }
-        var press: MessageWidgetPress = .none
-        let finished = self.perform(.touch, wait: true) { core in
-            press = core.touch(action: action, at: point, pointer: pointer, primary: primary, mouse: mouse, button: button)
-        }
-        return finished ? press : .unanswered
+        let touch = WidgetCoreTouch(action: action, point: point, pointer: pointer, primary: primary, mouse: mouse, button: button)
+        return self.perform(.touch(touch), wait: true)?.press ?? .unanswered
     }
 
     /// The bubble was lifted into its context menu, or put back (`MessageWidgetView.setExtracted`).
@@ -582,9 +472,7 @@ public final class MessageWidgetInstance {
             return
         }
         let visibleHeight = self.maximumHeight
-        self.perform(.selection, wait: false, key: "selection") { core in
-            core.exportSelection(visibleHeight: visibleHeight)
-        }
+        self.perform(.exportSelection(visibleHeight: visibleHeight), wait: false, key: "selection")
     }
 
     private func updateSelectableText(_ text: MessageWidgetSelectableText?) {
@@ -612,9 +500,7 @@ public final class MessageWidgetInstance {
         }
         self.visible = visible
         if self.bootQueued {
-            self.perform(.visibility, wait: false, key: "visibility") { core in
-                core.setVisible(visible)
-            }
+            self.perform(.setVisible(visible), wait: false, key: "visibility")
         }
         self.updateDisplayLink()
         self.publicDataPollingMayHaveChanged()
@@ -634,11 +520,7 @@ public final class MessageWidgetInstance {
     }
 
     func evaluateForTesting(_ code: String) -> String? {
-        var result: String?
-        let finished = self.perform(.event, wait: true, policy: .unbounded) { core in
-            result = core.evaluate(code)
-        }
-        return finished ? result : nil
+        return self.perform(.evaluate(code), wait: true, policy: .unbounded)?.evaluation
     }
 
     /// The live document's `<html>` attribute `name`, read where the widget's work runs, after every task queued before
@@ -646,14 +528,14 @@ public final class MessageWidgetInstance {
     /// the widget is destroyed. Main thread; waits for its turn on the widget's queue.
     public func documentElementAttribute(_ name: String) -> String? {
         dispatchPrecondition(condition: .onQueue(.main))
-        return self.onCore { $0.documentElementAttribute(name) } ?? nil
+        return self.onTransport { $0.documentElementAttribute(name) } ?? nil
     }
 
     /// The widget's document, `rect` (CSS px) drawn at `scale` by its renderer, where the widget's work runs (the
     /// conformance runner's 2× crops). nil before the first render or once the widget is destroyed. Main thread.
     public func documentImage(rect: CGRect, scale: CGFloat) -> CGImage? {
         dispatchPrecondition(condition: .onQueue(.main))
-        return self.onCore { $0.renderer?.image(rect: rect, scale: scale) } ?? nil
+        return self.onTransport { $0.documentImage(rect: rect, scale: scale) } ?? nil
     }
 
     /// Tests only: `body` on the core, as a task of its own after every task queued before it (no snapshot); nil once the
@@ -661,26 +543,64 @@ public final class MessageWidgetInstance {
     /// The stress kit's statistics (widget-sandbox v0.3.0, packages/stress), read on the widget's queue after what it
     /// runs now; nil once the widget has no session (stopped, destroyed). Development tooling: it waits for the queue.
     public func stressStats() -> MessageWidgetStressStats? {
-        return self.onCore { $0.stressStats() } ?? nil
+        return self.onTransport { $0.stressStats() } ?? nil
+    }
+
+    /// Tests only: the widget's core runs in the runtime extension.
+    var runsInExtensionForTesting: Bool {
+        return self.transport is ExtensionWidgetCoreTransport
+    }
+
+    /// A query's answer, written on the widget's queue and read on main (possibly after main stopped waiting).
+    private final class QueryResult<T> {
+        private let lock = NSLock()
+        private var value: T?
+
+        func set(_ value: T) {
+            self.lock.lock()
+            self.value = value
+            self.lock.unlock()
+        }
+
+        func get() -> T? {
+            self.lock.lock()
+            defer {
+                self.lock.unlock()
+            }
+            return self.value
+        }
     }
 
     func onCoreForTesting<T>(_ body: @escaping (MessageWidgetCore) -> T) -> T? {
-        return self.onCore(body)
+        // Only the in-process transport has a core in this process.
+        guard let core = (self.transport as? InProcessWidgetCoreTransport)?.core else {
+            return nil
+        }
+        return self.onTransport { _ in body(core) }
     }
 
-    private func onCore<T>(_ body: @escaping (MessageWidgetCore) -> T) -> T? {
-        let core = self.core
-        var result: T?
+    /// `body` on the transport, as a task of its own after every task queued before it (no snapshot); nil once the
+    /// widget is destroyed. Main waits for it.
+    private func onTransport<T>(_ body: @escaping (WidgetCoreTransport) -> T) -> T? {
+        let transport = self.transport
+        let box = QueryResult<T>()
         let done = DispatchSemaphore(value: 0)
         let queued = self.handshake.queue.enqueue {
-            result = body(core)
+            box.set(body(transport))
             done.signal()
         }
         guard queued else {
             return nil
         }
-        done.wait()
-        return result
+        if transport is ExtensionWidgetCoreTransport {
+            // The extension may be launching or hung: main waits a bounded time, never as long as it takes.
+            guard done.wait(timeout: .now() + MessageWidgetInstance.extensionQueryTimeout) == .success else {
+                return nil
+            }
+        } else {
+            done.wait()
+        }
+        return box.get()
     }
 
     /// Tests only (planning ruling 6, spec D9's stuck widget): holds the next task the instance queues. The task
@@ -729,35 +649,46 @@ public final class MessageWidgetInstance {
         let reducedMotion = self.reducedMotion
         let state = self.state
         let contentSafeArea = self.contentSafeArea
+        let safeArea = self.safeArea, viewportHeight = self.viewportHeight
         self.requestedMaximumHeight = maximumHeight
         self.requestedContentSafeArea = contentSafeArea
-        self.perform(.boot, wait: true) { core in
-            core.setState(state)
-            core.boot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, reducedMotion: reducedMotion, contentSafeArea: contentSafeArea)
-        }
+        self.requestedSafeArea = safeArea
+        self.requestedViewportHeight = viewportHeight
+        self.perform(.boot(WidgetCoreBoot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, reducedMotion: reducedMotion, contentSafeArea: contentSafeArea, state: state, safeArea: safeArea, viewportHeight: viewportHeight)), wait: true)
     }
 
-    /// Runs one task of the core (spec D2: main never calls into it) and applies its snapshot. True when the snapshot
-    /// was applied before this returned.
+    /// Runs one task of the core through the transport (spec D2: main never calls into it) and applies its snapshot. The
+    /// task's snapshot when it was applied before this returned; nil when it goes on (applied later, in order) or the
+    /// widget is destroyed.
     @discardableResult
-    private func perform(_ kind: WidgetSnapshot.Kind, wait: Bool, key: String? = nil, policy: MessageWidgetWaitPolicy? = nil, _ work: @escaping (MessageWidgetCore) -> Void) -> Bool {
+    private func perform(_ task: WidgetCoreTask, wait: Bool, key: String? = nil, policy: MessageWidgetWaitPolicy? = nil) -> WidgetSnapshot? {
         guard !self.destroyed else {
-            return false
+            return nil
+        }
+        let kind = task.kind
+        // Inside `layoutPainted`: a waited task ends by its deadline, not at the turn's cap (the handshake's cap counts
+        // the turn's waits so far, so it is set past them by what is left).
+        var policy = policy
+        if wait, policy == nil, let deadline = self.paintedDeadline {
+            policy = MessageWidgetWaitPolicy(cap: self.handshake.turn.timeWaited + max(0.0, deadline - CACurrentMediaTime()))
         }
         if wait {
             self.queuedForTesting[kind, default: (waited: 0, unwaited: 0)].waited += 1
         } else {
             self.queuedForTesting[kind, default: (waited: 0, unwaited: 0)].unwaited += 1
         }
-        let core = self.core
+        let transport = self.transport
         let gate = self.pendingGate
         self.pendingGate = nil
-        return self.handshake.run(wait: wait, key: key, policy: policy) {
+        // Written on the widget's queue; read here only once the handshake applied the snapshot (it waited for the task).
+        var executed: WidgetSnapshot?
+        let applied = self.handshake.run(wait: wait, key: key, policy: policy) {
             gate?.pass()
-            return core.run(kind) {
-                work(core)
-            }
+            let snapshot = transport.execute(task)
+            executed = snapshot
+            return snapshot
         }
+        return applied ? executed : nil
     }
 
     /// Main: one task's snapshot, in task order (spec D4).
@@ -790,6 +721,9 @@ public final class MessageWidgetInstance {
         case let .frozen(reason):
             if self.deadReason == nil {
                 self.deadReason = reason
+                if !self.startedStopped {
+                    MessageWidgetIsolationLog.log("widget stopped (\(self.engine.rawValue)): \(reason.prefix(200))")
+                }
                 self.updateSelectableText(nil)
                 self.frameRequested = false
                 self.viewStorage?.setDead()
@@ -800,6 +734,10 @@ public final class MessageWidgetInstance {
         case .failedToStart:
             if !self.failedToStart {
                 self.failedToStart = true
+                // The extension path logs its own failed starts (ExtensionWidgetCoreTransport).
+                if !(self.transport is ExtensionWidgetCoreTransport) {
+                    MessageWidgetIsolationLog.log("widget failed to start (\(self.engine.rawValue))")
+                }
                 changed = true
             }
         }
@@ -847,14 +785,12 @@ public final class MessageWidgetInstance {
         }
     }
 
-    /// Queues the tiles' drawing after the tasks queued so far, never waited for. A draw still waiting is replaced in its
-    /// place, and draws everything changed by the time it runs.
-    private func requestDraw() {
+    /// Queues the tiles' drawing after the tasks queued so far, never waited for but by `layoutPainted`. A draw still
+    /// waiting is replaced in its place, and draws everything changed by the time it runs.
+    private func requestDraw(wait: Bool = false) {
         self.drawRequested += 1
         let request = self.drawRequested
-        self.perform(.draw, wait: false, key: "draw") { core in
-            core.draw(request: request)
-        }
+        self.perform(.draw(request: request), wait: wait, key: "draw")
     }
 
     /// Tests only: a tile draw main asked for has not been applied yet.
@@ -876,13 +812,11 @@ public final class MessageWidgetInstance {
         self.viewStorage?.apply(self.currentFrame)
     }
 
-    /// Main: an engine timer, or the hidden widget's 1 Hz wake, fired. Queued as a task, and waited for while the widget
-    /// is visible and not demoted (spec D6); `key` replaces a fire of the same timer still waiting. A destroyed widget's
-    /// fire queues nothing (`perform`).
-    private func timerFired(key: String, _ body: @escaping () -> Void) {
-        self.perform(key == "wake" ? .wake : .timer, wait: self.visible && !self.demoted && !self.extracted, key: key) { _ in
-            body()
-        }
+    /// Main: a wake the core asked for is due (`WidgetCoreTransport.onWakeDue`; the hidden widget's are at most 1 Hz).
+    /// Queued as a task, and waited for while the widget is visible and not demoted (spec D6); `key` replaces a fire of the
+    /// same key still waiting. A destroyed widget's fire queues nothing (`perform`).
+    private func wakeDue(key: String, token: Int) {
+        self.perform(.wake(key: key, token: token), wait: self.visible && !self.demoted && !self.extracted, key: key)
     }
 
     // MARK: frames
@@ -933,9 +867,7 @@ public final class MessageWidgetInstance {
         self.frameRequested = false
         self.frameInFlight = true
         let time = CACurrentMediaTime() * 1000.0
-        self.perform(.frame, wait: self.visible && !self.demoted && !self.extracted, key: "frame") { core in
-            core.frame(time: time)
-        }
+        self.perform(.frame(time: time), wait: self.visible && !self.demoted && !self.extracted, key: "frame")
         self.updateDisplayLink()
     }
 }

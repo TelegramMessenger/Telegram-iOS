@@ -42,7 +42,7 @@ final class WalletCollectiblesGridView: UIView {
             fatalError("init(coder:) has not been implemented")
         }
 
-        func updateGiftTile(context: AccountContext, theme: PresentationTheme, item: WalletContext.Collectible, media: WalletGiftStickerMedia?, side: CGFloat) {
+        func updateGiftTile(context: AccountContext, theme: PresentationTheme, item: WalletContext.Collectible, media: WalletGiftStickerMedia?, listedPrice: Int64?, side: CGFloat) {
             self.giftTile.frame = CGRect(x: 0, y: 0, width: side, height: side)
             let uniqueGift = item.nft?.gift ?? media?.uniqueGift
             var style = media?.style
@@ -73,8 +73,15 @@ final class WalletCollectiblesGridView: UIView {
             let slugNumber = item.giftSlug?.split(separator: "-").last.map(String.init)
             let number = [item.nft?.gift.map { String($0.number) }, item.name.contains("#") ? suffix : nil, slugNumber]
                 .compactMap { $0 }.first { !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }
-            let ribbon = number.map { GiftItemComponent.Ribbon(text: "#\($0)", font: .monospaced,
-                color: style.map { .custom($0.outerColor, $0.innerColor) } ?? .blue) }
+            let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+            let ribbon: GiftItemComponent.Ribbon?
+            if listedPrice != nil {
+                // As on a profile tile: a listed gift carries the green Sale ribbon instead of its number.
+                ribbon = GiftItemComponent.Ribbon(text: strings.PeerInfo_Gifts_Sale, font: .larger, color: .green)
+            } else {
+                ribbon = number.map { GiftItemComponent.Ribbon(text: "#\($0)", font: .monospaced,
+                    color: style.map { .custom($0.outerColor, $0.innerColor) } ?? .blue) }
+            }
             self.stickerReady = uniqueGift != nil || self.decorationModel != nil
             let subject: GiftItemComponent.Subject = uniqueGift.map { .uniqueGift(gift: $0, price: nil) }
                 ?? .preview(attributes: self.decorationAttributes, rarity: nil)
@@ -82,9 +89,12 @@ final class WalletCollectiblesGridView: UIView {
                 transition: .immediate,
                 component: AnyComponent(GiftItemComponent(
                     context: context, theme: theme,
-                    strings: context.sharedContext.currentPresentationData.with { $0 }.strings,
+                    strings: strings,
                     subject: subject,
-                    ribbon: ribbon, mode: .grid, cornerRadius: 16, allowAnimations: true
+                    ribbon: ribbon,
+                    resellPrice: (listedPrice ?? 0) > 0 ? listedPrice : nil,
+                    resellPriceCurrency: .ton,
+                    mode: .grid, cornerRadius: 16, allowAnimations: true
                 )),
                 environment: {},
                 containerSize: CGSize(width: side, height: side)
@@ -132,6 +142,9 @@ final class WalletCollectiblesGridView: UIView {
     private var giftStyles: [String: WalletContext.CardGiftStyle] = [:]
     private static let cornerRadius: CGFloat = 16
     private var viewport = CGRect.zero
+    /// Gifts listed for sale on-chain, with their TON price (the Sale ribbon). They can be card stickers too: the card
+    /// shows what the user owns, and a lot on sale is still theirs.
+    private var listedPrices: [String: Int64] = [:]
     var visibleGifts: [WalletContext.Collectible] {
         self.items.filter { $0.kind == .gift && self.itemViews[$0.address] != nil }
     }
@@ -145,7 +158,7 @@ final class WalletCollectiblesGridView: UIView {
             let lifted = self.lifted.contains(id)
             if let item = self.items.first(where: { $0.address == id }), item.kind == .gift,
                let context = self.context, let theme = self.theme {
-                view.updateGiftTile(context: context, theme: theme, item: item, media: media[id], side: self.itemSide)
+                view.updateGiftTile(context: context, theme: theme, item: item, media: media[id], listedPrice: self.listedPrices[id], side: self.itemSide)
                 view.setModelSilhouette(occupied.contains(id) || lifted, image: media[id]?.first?.art,
                     frame: self.stickerModelFrame(address: id, side: self.itemSide))
             }
@@ -210,10 +223,11 @@ final class WalletCollectiblesGridView: UIView {
     private var itemSide: CGFloat = 0.0
     private let spacing: CGFloat = 10.0
 
-    func update(context: AccountContext, theme: PresentationTheme, items: [WalletContext.Collectible], width: CGFloat, visibleBounds: CGRect, transition: ComponentTransition, openCollectible: @escaping (WalletContext.Collectible) -> Void) -> CGSize {
+    func update(context: AccountContext, theme: PresentationTheme, items: [WalletContext.Collectible], listedPrices: [String: Int64] = [:], width: CGFloat, visibleBounds: CGRect, transition: ComponentTransition, openCollectible: @escaping (WalletContext.Collectible) -> Void) -> CGSize {
         self.context = context
         self.theme = theme
         self.items = items
+        self.listedPrices = listedPrices
         self.openCollectible = openCollectible
         self.itemSide = floorToScreenPixels(max(0.0, width - self.spacing * 2.0) / 3.0)
         self.updateVisibleBounds(visibleBounds, transition: transition)

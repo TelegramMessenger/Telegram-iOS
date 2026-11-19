@@ -29,10 +29,8 @@ private func FFMpegFileReader_readPacketCallback(userData: UnsafeMutableRawPoint
         
         var bufferOffset = 0
         let doRead: (Range<Int64>) -> Void = { range in
-            //TODO:improve thread safe read if incomplete
-            if let (file, readSize) = resource.mediaBox.internal_resourceData(id: resource.resource.id, size: resource.resourceSize, in: range) {
-                let effectiveReadSize = max(0, min(Int(readCount) - bufferOffset, readSize))
-                let count = file.read(buffer.advanced(by: bufferOffset), effectiveReadSize)
+            let maxCount = max(0, Int(readCount) - bufferOffset)
+            if maxCount > 0, let count = resource.mediaBox.internal_readResourceData(id: resource.resource.id, size: resource.resourceSize, in: range, into: buffer.advanced(by: bufferOffset), maxCount: maxCount) {
                 bufferOffset += count
                 resource.readingPosition += Int64(count)
             }
@@ -76,14 +74,19 @@ private func FFMpegFileReader_seekCallback(userData: UnsafeMutableRawPointer?, o
         case let .resource(resource):
             return resource.size
         }
-    } else {
-        switch context.source {
-        case let .file(file):
-            let _ = file.seek(position: offset)
-        case let .resource(resource):
-            resource.readingPosition = offset
+    }
+    switch context.source {
+    case let .file(file):
+        guard let size = file.getSize(), let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: file.position(), size: size), file.seek(position: target) else {
+            return -Int64(EINVAL)
         }
-        return offset
+        return target
+    case let .resource(resource):
+        guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: resource.readingPosition, size: resource.size) else {
+            return -Int64(EINVAL)
+        }
+        resource.readingPosition = target
+        return target
     }
 }
 
@@ -490,14 +493,8 @@ public final class FFMpegFileReader {
                     let pts = CMTimeMake(value: packetPts, timescale: stream.info.timeScale)
                     let dts = CMTimeMake(value: packet.dts, timescale: stream.info.timeScale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * stream.info.timeBase, timescale: stream.info.timeScale)
-                    } else {
-                        duration = CMTimeConvertScale(CMTimeMakeWithSeconds(1.0 / stream.info.fps.seconds, preferredTimescale: stream.info.timeScale), timescale: stream.info.timeScale, method: .quickTime)
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: CMTimeMake(value: stream.info.timeBase, timescale: stream.info.timeScale))
+                        ?? CMTimeConvertScale(CMTimeMakeWithSeconds(1.0 / stream.info.fps.seconds, preferredTimescale: stream.info.timeScale), timescale: stream.info.timeScale, method: .quickTime)
                     
                     let frame = MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
                     return frame

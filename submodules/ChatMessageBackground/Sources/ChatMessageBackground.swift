@@ -557,13 +557,35 @@ public func bubbleMaskForType(_ type: ChatMessageBackgroundType, graphics: Princ
     return image
 }
 
+/// A bubble background of one colour, in place of the wallpaper's: `ChatMessageBubbleBackdrop.solidFill`.
+private final class SolidBubbleBackgroundNode: ASDisplayNode, WallpaperBubbleBackgroundNode {
+    var implicitContentUpdate: Bool = true
+
+    init(color: UIColor) {
+        super.init()
+
+        self.isLayerBacked = true
+        self.backgroundColor = color
+    }
+
+    func reloadBindings() {
+    }
+}
+
 public final class ChatMessageBubbleBackdrop: ASDisplayNode {
     public private(set) var backgroundContent: WallpaperBubbleBackgroundNode?
+
+    /// One colour the bubble is painted in instead of the wallpaper's bubble background (its gradient, the wallpaper
+    /// behind a translucent fill): the content's `ChatMessageBubbleContentProperties.bubbleFill`, sdk-v1 §5.1's rule
+    /// for a message widget in a gradient bubble. Applied by the next `setType`; nil, the wallpaper's.
+    public var solidFill: UIColor?
     
     private var currentType: ChatMessageBackgroundType?
     private var currentMaskMode: Bool?
     /// The wallpaper's `hasBubbleBackground` answer `backgroundContent` was built for.
     private var contentDrawsBubble: Bool?
+    /// The `solidFill` `backgroundContent` was built for.
+    private var contentSolidFill: UIColor?
     private var theme: ChatPresentationThemeData?
     private var essentialGraphics: PrincipalThemeEssentialGraphics?
     private weak var backgroundNode: WallpaperBackgroundNode?
@@ -702,14 +724,27 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
         case .outgoing:
             drawsBubble = backgroundNode?.hasBubbleBackground(for: .outgoing) ?? false
         }
-        if !typeUpdated && self.contentDrawsBubble == drawsBubble {
+        let solidFill = self.solidFill
+        if !typeUpdated && self.contentDrawsBubble == drawsBubble && self.contentSolidFill == solidFill {
             return
         }
         self.contentDrawsBubble = drawsBubble
+        self.contentSolidFill = solidFill
 
         if let backgroundContent = self.backgroundContent {
             self.backgroundContent = nil
             backgroundContent.removeFromSupernode()
+        }
+
+        if let solidFill, type != .none {
+            // In mask mode the bubble's mask shapes it, and `ChatMessageBackground` draws no image over it when the
+            // wallpaper draws the bubble (a gradient fill's images are knocked out anyway); without mask mode (a plain
+            // colour wallpaper) the knocked-out image frames it, as it frames the gradient.
+            let backgroundContent = SolidBubbleBackgroundNode(color: solidFill)
+            backgroundContent.frame = self.bounds
+            self.backgroundContent = backgroundContent
+            self.insertSubnode(backgroundContent, at: 0)
+            return
         }
 
         switch type {

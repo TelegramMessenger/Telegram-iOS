@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import UIKit
 import Display
 import TelegramPresentationData
+import CoreList
 
 public enum PeerInfoPaneKey: Int32 {
     case botPreview
@@ -117,11 +118,31 @@ public protocol PeerInfoPaneNode: ASDisplayNode {
     func updateHiddenMedia()
     func updateSelectedMessages(animated: Bool)
     func ensureMessageIsVisible(id: EngineMessage.Id)
+
+    /// The tab's scrolling on CoreList's engine, if it has one (the profile page links to it: a pinned tab dragged
+    /// down past its top moves the page, render-server motion plan 2). Nil: the tab keeps every drag.
+    var scrollEngine: PhysicsScrollEngine? { get }
 }
 
 public extension PeerInfoPaneNode {
     var navigationContentNode: PeerInfoPanelNodeNavigationContentNode? {
         return nil
+    }
+    var scrollEngine: PhysicsScrollEngine? {
+        return nil
+    }
+    /// The tab's content springs back onto its top on its own (on CoreList's engine: `isSpringingBackOntoMinEdge`).
+    /// Today's profile screen hands a touch there to its own scroll view, so that a pinned tab can be dragged back down,
+    /// as it does for a `UIScrollView` decelerating above its top (`PeerInfoScreen.hitTest`).
+    var isSpringingBackOntoTop: Bool {
+        return self.scrollEngine?.isSpringingBackOntoMinEdge ?? false
+    }
+    /// Today's profile screen: a drag down that begins with the tab at its top is the page's (on CoreList's engine:
+    /// `yieldsDownwardDragsAtMinEdge`), so the pinned tabs come back down in one gesture.
+    func setYieldsDownwardDragsAtTop(_ value: Bool) {
+        if let engine = self.scrollEngine, engine.yieldsDownwardDragsAtMinEdge != value {
+            engine.yieldsDownwardDragsAtMinEdge = value
+        }
     }
     var externalDataUpdated: ((ContainedViewLayoutTransition) -> Void)? {
         get {

@@ -80,16 +80,10 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
         
         return { [weak self] item, layoutConstants, preparePosition, _, constrainedSize, _ in
             var selectedMedia: TelegramMediaMap?
-            var activeLiveBroadcastingTimeout: Int32?
+            let activeLiveBroadcastingTimeout = activeLiveLocationBroadcastingTimeout(message: item.message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970))
             for media in item.message.media {
                 if let telegramMap = media as? TelegramMediaMap {
                     selectedMedia = telegramMap
-                    if let liveBroadcastingTimeout = telegramMap.liveBroadcastingTimeout {
-                        let timestamp = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-                        if item.message.timestamp != scheduleWhenOnlineTimestamp && (liveBroadcastingTimeout == liveLocationIndefinitePeriod || item.message.timestamp + liveBroadcastingTimeout > timestamp) {
-                            activeLiveBroadcastingTimeout = liveBroadcastingTimeout
-                        }
-                    }
                 } else if let poll = media as? TelegramMediaPoll, let telegramMap = poll.attachedMedia as? TelegramMediaMap {
                     selectedMedia = telegramMap
                 }
@@ -222,9 +216,7 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
                     } else if let attribute = attribute as? ViewCountMessageAttribute {
                         viewCount = attribute.count
                     } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
-                        if let channel = item.message.peers[item.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                            dateReplies = Int(attribute.count)
-                        }
+                        dateReplies = chatMessageDateReplyCount(message: item.message, attribute: attribute)
                     } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                         starsCount = attribute.stars.value
                     }

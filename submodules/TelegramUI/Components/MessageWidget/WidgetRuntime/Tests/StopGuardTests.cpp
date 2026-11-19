@@ -18,30 +18,22 @@ namespace {
 
 /// A global's int32 value (-1 when it is not a number), read without running script.
 int32_t globalInt(wr::Runtime& runtime, const char* name) {
-    JSContext* ctx = runtime.context();
-    JS_SetMemoryLimit(runtime.jsRuntime(), wr::Runtime::Options().memoryLimitBytes);
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    wr::Value value = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), name));
-    int32_t n = -1;
-    if (JS_IsNumber(value.get())) {
-        JS_ToInt32(ctx, &n, value.get());
-    }
-    return n;
+    wr::Cx* ctx = runtime.context();
+    runtime.setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
+    const wr::Local value = ctx->get(ctx->globalObject(), name);
+    return ctx->isNumber(value) ? int32_t(ctx->toInt64(value)) : -1;
 }
 
 } // namespace
 
-WR_TEST(testTheMemoryLimitStillStops) {
+WR_QUICKJS_ONLY(testTheMemoryLimitStillStops) {
     HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + (8 << 20));
+    env.runtime().setMemoryLimitForTesting(env.runtime().memoryUsedForTesting() + (8 << 20));
     CHECK_EQ(env.eval("const a = []; for (;;) a.push(new Float64Array(1 << 16)); 1"), std::string("ABORTED"));
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
 }
 
-WR_TEST(testTheStopStaysUncatchable) {
+WR_QUICKJS_ONLY(testTheStopStaysUncatchable) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     HostEnv env;

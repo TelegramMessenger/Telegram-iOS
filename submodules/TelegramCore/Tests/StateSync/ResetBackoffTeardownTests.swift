@@ -45,7 +45,8 @@ final class ResetBackoffTeardownTests: StateSyncTestCase {
             peerInputActivityManager: nil,
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: false,
-            gapWaitTimeout: StateSyncFixture.gapWaitTimeout
+            gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
+            useLeanSyncCore: StateSyncFixture.useLeanSyncCore
         )
         manager?.reset()
 

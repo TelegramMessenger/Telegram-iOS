@@ -322,7 +322,8 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         } else {
             title = self.presentationData.strings.Contacts_Title
             let sortButton = NavigationBarComponent.Button(id: "sort",
-                content: .text(title: self.presentationData.strings.Contacts_Sort, isBold: false),
+                content: .icon(imageName: "Navigation/Sort"),
+                overflow: NavigationBarComponent.OverflowInfo(title: self.presentationData.strings.Contacts_Sort, iconName: nil, priority: nil),
                 action: { [weak self] sourceView in
                     guard let self else {
                         return

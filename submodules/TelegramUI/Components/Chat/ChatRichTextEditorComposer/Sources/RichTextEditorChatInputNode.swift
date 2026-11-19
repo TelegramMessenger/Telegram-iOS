@@ -37,6 +37,19 @@ private final class HostChecklistCheckboxView: UIView, RichTextChecklistMarkerVi
     }
 }
 
+/// Format ▸ Quote in the native composer toggles, as the legacy field's does (`chatTextInputAddFormattingAttribute`):
+/// text already in a quote leaves it one level. The canvas editor's `wrapInBlockQuote` nests a quote in a quote by
+/// design (the article editor decides wrap or unwrap itself), so it gets the canvas's own toggle; the engine
+/// editor's `wrapInBlockQuote` already toggles (design §8.1). Calling the canvas's wrap here built a nested quote
+/// whenever quoted text was quoted again (issue #199).
+func composerToggleBlockQuote(_ editor: any RichTextEditor) {
+    if let canvasEditor = editor as? RichTextEditorView {
+        canvasEditor.toggleBlockQuote()
+    } else {
+        editor.wrapInBlockQuote()
+    }
+}
+
 /// `ChatRichTextInputNode` backend composing the TextKit-2 `RichTextEditorView`.
 @available(iOS 13.0, *)
 public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInputNode {
@@ -227,6 +240,8 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
             translate: self.strings.Conversation_ContextMenuTranslate,
             share: self.strings.Conversation_ContextMenuShare
         )
+        // Telegram's own copies paste as written. The engine editor's RTF paste never goes through RTFImport.
+        (self.editorView as? RichTextEditorView)?.hostCopyPasteboardTypes = richTextEditorHostCopyPasteboardTypes
         // The composer sits over the input panel's own background — clear the editor's document "page"
         // background (`.systemBackground`, opaque white in light mode) so the panel shows through. `nil`
         // (no background) rather than `.clear`: same transparency, but signals "unset" and avoids an
@@ -346,6 +361,8 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         }
         self.editorView.onResignedFirstResponder = { [weak self] in
             self?.storedDelegate?.chatInputTextNodeDidFinishEditing()
+            // Neither editor is a UITextView: the window learns of the end of editing from this (#219).
+            NotificationCenter.default.post(name: windowTextInputDidEndEditingNotification, object: nil)
         }
 
         // Custom-emoji rendering. The editor hosts each inline emoji via this provider, asking by the
@@ -921,7 +938,7 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         case .underline: self.editorView.toggleUnderline()
         case .monospace: self.editorView.toggleInlineCode()
         case .spoiler: self.editorView.toggleSpoiler()
-        case .quote: self.editorView.wrapInBlockQuote()
+        case .quote: composerToggleBlockQuote(self.editorView)
         case .pullQuote: self.editorView.makePullQuote()
         case .code: self.editorView.makeCodeBlock()
         case .date:

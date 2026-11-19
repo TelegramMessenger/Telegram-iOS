@@ -73,6 +73,19 @@ final class NewsFeedListView: UIView {
     var onVisibleRowsChanged: (() -> Void)?
     var onScrollingEnded: (() -> Void)?
     var onWillBeginDragging: (() -> Void)?
+    /// The list's read metrics, fed with its post rows whenever they move. Released with the list, or when it is
+    /// detached: its reads then end.
+    var readMetrics: NewsReadMetrics? {
+        didSet {
+            self.readMetrics?.rows = { [weak self] in
+                guard let self else {
+                    return ([], CGRect())
+                }
+                return (self.readMetricsRows(), self.viewport)
+            }
+            self.readMetrics?.update()
+        }
+    }
     /// After a programmatic scroll (which fires no visible-window callback): re-read rows with settled geometry.
     var onProgrammaticScroll: (() -> Void)?
 
@@ -98,6 +111,12 @@ final class NewsFeedListView: UIView {
             }
             self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
             self.onVisibleRowsChanged?()
+            if let readMetrics = self.readMetrics {
+                if self.isDragging || self.coreList.isScrollDecelerating {
+                    readMetrics.reportUserActivity()
+                }
+                readMetrics.update()
+            }
             self.layoutSkeleton()
             self.applyCascade()
             // Rows loaded or rebased.
@@ -119,6 +138,7 @@ final class NewsFeedListView: UIView {
         }
         self.coreList.willBeginDragging = { [weak self] in
             self?.isDragging = true
+            self?.readMetrics?.reportUserActivity()
             // Scrolling closes an open swipe (spec §5).
             self?.closeSwipedRows(animated: true)
             self?.onWillBeginDragging?()
@@ -149,6 +169,8 @@ final class NewsFeedListView: UIView {
         }
         self.applyCascade()
         self.updateFreshGlows()
+        // A pass that loads rows without moving the window (the first one, a size change) fires no scroll callback.
+        self.readMetrics?.update()
     }
 
     // MARK: New-posts glow (spec §4.2)
@@ -434,6 +456,7 @@ final class NewsFeedListView: UIView {
         self.onScrollingEnded = nil
         self.onWillBeginDragging = nil
         self.onProgrammaticScroll = nil
+        self.readMetrics = nil
         self.isUserInteractionEnabled = false
     }
 
@@ -560,6 +583,21 @@ final class NewsFeedListView: UIView {
         var result = Set<AnyHashable>()
         for row in self.visibleRowFrames() where row.index < self.items.count && row.frame.intersects(viewport) {
             result.insert(self.items[row.index].identity)
+        }
+        return result
+    }
+
+    /// The post rows loaded now, for the read metrics.
+    private func readMetricsRows() -> [NewsReadMetricsRow] {
+        guard let range = self.coreList.loadedIndexRange else {
+            return []
+        }
+        var result: [NewsReadMetricsRow] = []
+        for index in range.first ... range.last {
+            guard let view = self.coreList.loadedItemView(at: index), let subject = self.postRow(view)?.readMetricsSubject else {
+                continue
+            }
+            result.append(NewsReadMetricsRow(messageId: subject.messageId, frame: self.coreList.presentedFrame(of: view), showsWholePost: subject.showsWholePost))
         }
         return result
     }

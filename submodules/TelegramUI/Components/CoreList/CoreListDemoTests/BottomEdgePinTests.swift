@@ -629,6 +629,40 @@ final class BottomEdgePinTests: XCTestCase {
                        "the pin no longer holds its row on the edge")
     }
 
+    /// The chat's scroll-to-bottom button while a reply taller than the viewport streams below its pinned prompt. A
+    /// jump to the newest edge holds nothing and so keeps the pin (above): the pass after it put the prompt back on the
+    /// edge, a whole reply away from where the user asked to be. Releasing the pin first, as the button does, leaves the
+    /// list on the newest edge, and the reply goes on growing there.
+    func testReleasingThePinLetsAJumpToTheNewestEdgeStay() throws {
+        let fixture = self.fixture(replyHeight: 600)
+        self.armPin(fixture)
+        XCTAssertTrue(fixture.listView.holdsPinnedRowAtBottomEdge, "precondition: the pin is armed")
+        XCTAssertEqual(try XCTUnwrap(fixture.settledScreenY(identity: pinnedId)) + 60, 400, accuracy: 1e-6,
+                       "precondition: the prompt is on the edge")
+
+        fixture.listView.releaseBottomEdgePin()
+        XCTAssertFalse(fixture.listView.holdsPinnedRowAtBottomEdge)
+        fixture.listView.applyChanges(
+            scrollTo: CoreListScrollTarget(index: 0, hold: CoreListScrollHold(edge: .topInset, yieldsToNewestEdge: true) { _, _ in 0 }) { _, _ in 1000 },
+            transition: .easeInOut(duration: 0))
+        let replyY = try XCTUnwrap(fixture.settledScreenY(identity: replyId))
+        XCTAssertEqual(replyY, 0, accuracy: 1e-6, "precondition: the jump landed on the newest edge")
+
+        var items = fixture.listView.items
+        items.append(IdentifiableFixedHeightItem(id: UUID(), height: 50))
+        fixture.listView.applyChanges(items: items, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try XCTUnwrap(fixture.settledScreenY(identity: replyId)), replyY, accuracy: 1e-6,
+                       "a later pass took the list back to the prompt")
+
+        // The reply streams on: it grows from the newest edge, which stays where the user asked to be.
+        items = fixture.listView.items
+        items[0] = ContentResizableItem(id: replyId, contentHeight: 700)
+        fixture.listView.applyChanges(items: items, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try XCTUnwrap(fixture.settledScreenY(identity: replyId)), 0, accuracy: 1e-6,
+                       "the growing reply moved the list off the newest edge")
+        XCTAssertFalse(fixture.listView.holdsPinnedRowAtBottomEdge, "growth armed the pin again")
+    }
+
     // MARK: - Inset compensation against the EFFECTIVE edge
 
     /// The anchor keeps its distance from the effective top edge, not the raw one. While the pin is

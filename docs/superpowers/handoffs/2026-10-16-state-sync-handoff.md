@@ -79,8 +79,10 @@ Repository-wide constraints that apply here (CLAUDE.md has the full text):
   include this branch's; the plans, specs and the history stay here. Local master was later rebased (outside this
   branch's sessions) onto origin's `8118594d36`, the squash becoming `40b47bc99a`, unpushed. **Pushed** on 2026-10-26
   (owner: "Squash to master and push"): origin/master `bf0a4a9253` merged in (`a2c2a85c50`), the branch was squashed
-  again onto `bf0a4a9253`, without the 158 plan and spec files it added (the same six scripts kept), and that commit
-  was pushed, replacing `40b47bc99a`.
+  again onto `bf0a4a9253`, without the 158 plan and spec files it added (the same six scripts kept), and pushed as
+  `c8ebf559d6`, which replaces `40b47bc99a`; merged back here (`a6f40f30b3`, no file changed). Local master was then
+  reset to origin/master (`aadeae8ad8`, another session's commit on top of the squash; nothing of local master's was
+  lost, every commit there being on origin by content), so `40b47bc99a` is gone from it.
 - **HEAD:** the docs commit that records the second truth-server round (section 6k). The last production-code changes
   are `f862115ee2` (an around fill asks `min_id` 0) and `1ef6b0874b` (the chat-list fill's hole), both after the first
   squash and on master since the pushed one; before them `921221c323` and `6d12b53a1d` (an edit made while a fetch was

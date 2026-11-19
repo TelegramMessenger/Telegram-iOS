@@ -17,6 +17,7 @@ import ContextUI
 import StarsParticleEffect
 import StoryLiveChatMessageComponent
 import AdminUserActionsSheet
+import AlertComponent
 
 final class StoryContentLiveChatComponent: Component {
     final class External {
@@ -301,28 +302,23 @@ final class StoryContentLiveChatComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: component.strings.Chat_DeleteMessagesConfirmation(1), color: .destructive, action: { [weak self, weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        
+            let alertController = AlertScreen(
+                title: presentationData.strings.LiveStream_DeleteMessageConfirmation_Title,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                         guard let self, let component = self.component, let call = component.call as? PresentationGroupCallImpl else {
                             return
                         }
                         call.deleteMessage(id: id, reportSpam: false)
                     })
-                ]),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])
-            ])
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
             
             component.controller()?.view.endEditing(true)
-            component.controller()?.present(actionSheet, in: .window(.root))
+            component.controller()?.present(alertController, in: .window(.root))
         }
         
         private func displayDeleteMessageAndBan(id: GroupCallMessagesContext.Message.Id) {

@@ -59,19 +59,19 @@ func messageWidgetBot(_ message: EngineMessage) -> EnginePeer? {
     return bot(message.author) ?? bot(message.forwardInfo?.author.flatMap(EnginePeer.init))
 }
 
-/// The bubbles' wallet calls, held outside any bubble: a payment that went out must reach the bot even when the bubble
-/// shows another message or the chat closes, so the bot's query is never cancelled with them; an answer that comes back
-/// after the widget went reaches nothing (the instance ignores it). One wallet window at a time in the app: a call while
-/// one is up is declined. Main thread only.
-final class MessageWidgetWalletCalls {
-    static let shared = MessageWidgetWalletCalls()
+/// The widgets' wallet calls (the bubbles' and a bot's profile page's), held outside any bubble or page: a payment that
+/// went out must reach the bot even when the bubble shows another message or the screen closes, so the bot's query is
+/// never cancelled with them; an answer that comes back after the widget went reaches nothing (the instance ignores it).
+/// One wallet window at a time in the app: a call while one is up is declined. Main thread only.
+public final class MessageWidgetWalletCalls {
+    public static let shared = MessageWidgetWalletCalls()
 
     private var windowIsUp = false
     private let queries = DisposableSet()
 
     /// `perform`: the wallet's part (`MessageWidgetWallet.perform` bound to the request); `query`: the bot's query
     /// (`MessageWidgetNetwork.requestAnswer` bound to the message). `completion` once, on main.
-    func handle(
+    public func handle(
         call: MessageWidgetWalletCall,
         hasBot: Bool,
         perform: (@escaping (Result<MessageWidgetWallet.Outcome, WalletContext.WidgetWalletFailure>) -> Void) -> Void,
@@ -211,7 +211,7 @@ enum MessageWidgetWalletWindow {
         request.context.sharedContext.presentGlobalController(alert, nil)
     }
 
-    static func perform(_ request: MessageWidgetWallet.Request, completion: @escaping (Result<MessageWidgetWallet.Outcome, WalletContext.WidgetWalletFailure>) -> Void) {
+    public static func perform(_ request: MessageWidgetWallet.Request, completion: @escaping (Result<MessageWidgetWallet.Outcome, WalletContext.WidgetWalletFailure>) -> Void) {
         guard let walletContext = request.context.walletContext, case let .user(user) = request.bot else {
             completion(.failure(.failed))
             return
@@ -242,7 +242,9 @@ enum MessageWidgetWalletWindow {
         }
         switch request.call {
         case let .sendTransaction(json, _):
-            let _ = (walletContext.prepareWidgetTransaction(json: json, requester: requester)
+            let _ = (walletContext.whenIdle {
+                return walletContext.prepareWidgetTransaction(json: json, requester: requester)
+            }
             |> deliverOnMainQueue).start(next: { prepared in
                 let screen = MessageWidgetWalletWindowLifetime.attach(end: {
                     walletContext.discardWidgetTransaction(prepared)
@@ -274,7 +276,9 @@ enum MessageWidgetWalletWindow {
                 fail(failure)
             })
         case let .signData(json, _):
-            let _ = (walletContext.prepareWidgetSignData(json: json, requester: requester)
+            let _ = (walletContext.whenIdle {
+                return walletContext.prepareWidgetSignData(json: json, requester: requester)
+            }
             |> deliverOnMainQueue).start(next: { prepared in
                 let screen = MessageWidgetWalletWindowLifetime.attach(end: {
                     finish(.failure(.rejected))

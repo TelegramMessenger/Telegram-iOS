@@ -100,7 +100,7 @@ struct MessageWindow: Equatable {
             id: existing.id, date: existing.date, editDate: existing.editDate,
             isOutgoing: existing.isOutgoing, senderId: existing.senderId,
             content: newContent, sendingState: existing.sendingState,
-            replyTo: existing.replyTo
+            replyTo: existing.replyTo, hasSelfDestructType: existing.hasSelfDestructType
         )
     }
 
@@ -120,7 +120,8 @@ struct MessageWindow: Equatable {
                 id: existing.id, date: existing.date, editDate: existing.editDate,
                 isOutgoing: existing.isOutgoing, senderId: existing.senderId,
                 content: .messagePoll(rebuilt),
-                sendingState: existing.sendingState, replyTo: existing.replyTo
+                sendingState: existing.sendingState, replyTo: existing.replyTo,
+                hasSelfDestructType: existing.hasSelfDestructType
             )
             return
         }

@@ -16,6 +16,23 @@ namespace wr {
 
 namespace {
 
+/// upstream's box-neutral.ts: an inline-style property whose change keeps the shim's cached box answers (offset, client
+/// and scroll metrics), as it moves no box.
+bool isBoxNeutral(std::string_view name) {
+    static constexpr std::string_view kNeutral[] = {
+        "transform", "translate", "rotate", "scale", "opacity", "will-change", "filter", "backdrop-filter",
+        "-webkit-backdrop-filter", "color", "background", "background-color", "background-image", "box-shadow",
+        "transition", "transition-property", "transition-duration", "transition-delay", "transition-timing-function",
+        "pointer-events", "cursor", "visibility",
+    };
+    for (std::string_view neutral : kNeutral) {
+        if (name == neutral) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// IDL/css-properties.txt, sorted bytewise (IDL/generate-css-properties.py writes it).
 constexpr std::string_view kSupportedProperties[] = {
 #include "Sources/DOM/CSSProperties.inc"
@@ -188,7 +205,7 @@ bool CSSStyleDeclaration::isSupported(std::string_view name) {
     return std::binary_search(std::begin(kSupportedProperties), std::end(kSupportedProperties), name);
 }
 
-std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::parse(JSContext* ctx, std::string_view text) {
+std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::parse(Cx* ctx, std::string_view text) {
     std::vector<Declaration> found;
     // Each kept name's place in `found`, so a parse is O(n log n) in its declarations whatever their names (an ordered
     // map: a hash table's buckets can be flooded with names chosen offline, as libc++'s string hash has no seed); a
@@ -240,7 +257,7 @@ std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::parse(JSConte
     return found;
 }
 
-std::string CSSStyleDeclaration::serialize(JSContext* ctx, const std::vector<Declaration>& declarations) {
+std::string CSSStyleDeclaration::serialize(Cx* ctx, const std::vector<Declaration>& declarations) {
     std::string out;
     for (const Declaration& d : declarations) {
         if (!out.empty()) {
@@ -257,7 +274,7 @@ std::string CSSStyleDeclaration::serialize(JSContext* ctx, const std::vector<Dec
     return out;
 }
 
-std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::declarations(JSContext* ctx) {
+std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::declarations(Cx* ctx) {
     std::optional<String> text = m_element->attributeValue(ctx, DOMState::of(ctx).name(Name::style));
     if (!text) {
         return {};
@@ -265,7 +282,7 @@ std::vector<CSSStyleDeclaration::Declaration> CSSStyleDeclaration::declarations(
     return parse(ctx, text->utf8ForParse());
 }
 
-void CSSStyleDeclaration::write(JSContext* ctx, const std::vector<Declaration>& declarations, bool quietly) {
+void CSSStyleDeclaration::write(Cx* ctx, const std::vector<Declaration>& declarations, bool quietly) {
     const std::string text = serialize(ctx, declarations);
     std::optional<Runtime::QuietOps> quiet;
     if (quietly) {
@@ -274,12 +291,12 @@ void CSSStyleDeclaration::write(JSContext* ctx, const std::vector<Declaration>& 
     m_element->setAttributeValue(ctx, DOMState::of(ctx).name(Name::style), String::fromUTF8(ctx, text));
 }
 
-bool CSSStyleDeclaration::styleSentBefore(JSContext* ctx) {
-    const int index = m_element->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, DOMState::of(ctx).name(Name::style));
+bool CSSStyleDeclaration::styleSentBefore(Cx* ctx) {
+    const int index = m_element->findByNamespace(ctx, Namespace::None, kNullAtom, DOMState::of(ctx).name(Name::style));
     return index >= 0 && m_element->attributeAt(size_t(index)).addedBatch != Runtime::from(ctx).batchSerial();
 }
 
-void CSSStyleDeclaration::countPropertyChange(JSContext* ctx, const std::string& name) {
+void CSSStyleDeclaration::countPropertyChange(Cx* ctx, const std::string& name) {
     Runtime& runtime = Runtime::from(ctx);
     const uint64_t batch = runtime.batchSerial();
     if (m_opsBatch != batch) {
@@ -291,11 +308,11 @@ void CSSStyleDeclaration::countPropertyChange(JSContext* ctx, const std::string&
         return;
     }
     if (m_opsCounted.insert(std::hash<std::string>{}(name)).second) {
-        runtime.addOps(1);
+        runtime.addOps(1, isBoxNeutral(name));
     }
 }
 
-void CSSStyleDeclaration::set(JSContext* ctx, std::string name, const String& value, bool important) {
+void CSSStyleDeclaration::set(Cx* ctx, std::string name, const String& value, bool important) {
     std::string text = trimmed(withoutComments(value.utf8ForParse()));
     if (text.empty() || !isValidValue(text)) {
         return;
@@ -318,7 +335,7 @@ void CSSStyleDeclaration::set(JSContext* ctx, std::string name, const String& va
     this->write(ctx, list, perProperty);
 }
 
-std::string CSSStyleDeclaration::remove(JSContext* ctx, const std::string& name) {
+std::string CSSStyleDeclaration::remove(Cx* ctx, const std::string& name) {
     std::vector<Declaration> list = this->declarations(ctx);
     std::string removed;
     auto it = std::remove_if(list.begin(), list.end(), [&](const Declaration& d) {
@@ -348,33 +365,36 @@ namespace {
 
 } // namespace
 
-std::optional<std::string> CSSStyleDeclaration::computedValue(JSContext* ctx, const std::string& name) {
-    RenderTree* render = layoutForQuery(ctx);
+std::optional<std::string> CSSStyleDeclaration::computedValue(Cx* ctx, const std::string& name) {
+    // upstream's questions: the whole declaration of the element or its pseudo-element, or one custom property.
+    const bool custom = name.starts_with("--");
+    RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *m_element, custom ? QueryKind::CustomProperty : QueryKind::ComputedStyle,
+                                                          uint64_t(m_pseudo) ^ (custom ? std::hash<std::string>{}(name) << 2 : 0)));
     return render ? render->computedStyleValue(*m_element, name, m_pseudo) : std::nullopt;
 }
 
-String CSSStyleDeclaration::cssText(JSContext* ctx) {
+String CSSStyleDeclaration::cssText(Cx* ctx) {
     if (m_computed) {
         return String();
     }
     return String::fromUTF8(ctx, serialize(ctx, this->declarations(ctx)));
 }
 
-void CSSStyleDeclaration::setCssText(JSContext* ctx, LegacyNullToEmptyString text) {
+void CSSStyleDeclaration::setCssText(Cx* ctx, LegacyNullToEmptyString text) {
     if (m_computed) {
         throwReadOnly();
     }
     this->write(ctx, parse(ctx, text.utf8ForParse()));
 }
 
-uint32_t CSSStyleDeclaration::length(JSContext* ctx) {
+uint32_t CSSStyleDeclaration::length(Cx* ctx) {
     if (m_computed) {
         return this->computedValue(ctx, "display") ? uint32_t(computedPropertyNames().size()) : 0;
     }
     return uint32_t(this->declarations(ctx).size());
 }
 
-String CSSStyleDeclaration::item(JSContext* ctx, uint32_t index) {
+String CSSStyleDeclaration::item(Cx* ctx, uint32_t index) {
     if (m_computed) {
         return index < this->length(ctx) ? String::fromUTF8(ctx, computedPropertyNames()[index]) : String();
     }
@@ -382,11 +402,11 @@ String CSSStyleDeclaration::item(JSContext* ctx, uint32_t index) {
     return index < list.size() ? String::fromUTF8(ctx, list[index].name) : String();
 }
 
-JSValue CSSStyleDeclaration::indexedValue(JSContext* ctx, uint32_t index) {
-    return this->item(ctx, index).toJS(ctx);
+Value CSSStyleDeclaration::indexedValue(Cx* ctx, uint32_t index) {
+    return ctx->string(this->item(ctx, index));
 }
 
-String CSSStyleDeclaration::getPropertyValue(JSContext* ctx, String property) {
+String CSSStyleDeclaration::getPropertyValue(Cx* ctx, String property) {
     const std::string name = keyFor(property.utf8ForParse());
     if (m_computed) {
         std::optional<std::string> value = this->computedValue(ctx, name);
@@ -400,7 +420,7 @@ String CSSStyleDeclaration::getPropertyValue(JSContext* ctx, String property) {
     return String();
 }
 
-String CSSStyleDeclaration::getPropertyPriority(JSContext* ctx, String property) {
+String CSSStyleDeclaration::getPropertyPriority(Cx* ctx, String property) {
     if (m_computed) {
         return String();
     }
@@ -413,7 +433,7 @@ String CSSStyleDeclaration::getPropertyPriority(JSContext* ctx, String property)
     return String();
 }
 
-void CSSStyleDeclaration::setProperty(JSContext* ctx, String property, LegacyNullToEmptyString value, LegacyNullToEmptyString priority) {
+void CSSStyleDeclaration::setProperty(Cx* ctx, String property, LegacyNullToEmptyString value, LegacyNullToEmptyString priority) {
     if (m_computed) {
         throwReadOnly();
     }
@@ -433,7 +453,7 @@ void CSSStyleDeclaration::setProperty(JSContext* ctx, String property, LegacyNul
     this->set(ctx, std::move(name), value, !p.empty());
 }
 
-String CSSStyleDeclaration::removeProperty(JSContext* ctx, String property) {
+String CSSStyleDeclaration::removeProperty(Cx* ctx, String property) {
     if (m_computed) {
         throwReadOnly();
     }
@@ -441,24 +461,24 @@ String CSSStyleDeclaration::removeProperty(JSContext* ctx, String property) {
     return String::fromUTF8(ctx, this->remove(ctx, name));
 }
 
-String CSSStyleDeclaration::cssFloat(JSContext* ctx) {
+String CSSStyleDeclaration::cssFloat(Cx* ctx) {
     return this->getPropertyValue(ctx, String::fromUTF8(ctx, "float"));
 }
 
-void CSSStyleDeclaration::setCssFloat(JSContext* ctx, LegacyNullToEmptyString value) {
+void CSSStyleDeclaration::setCssFloat(Cx* ctx, LegacyNullToEmptyString value) {
     this->setProperty(ctx, String::fromUTF8(ctx, "float"), std::move(value), LegacyNullToEmptyString());
 }
 
-String CSSStyleDeclaration::propertyValue(JSContext* ctx, JSAtom property) {
-    return this->getPropertyValue(ctx, String::fromAtom(ctx, property));
+String CSSStyleDeclaration::propertyValue(Cx* ctx, AtomId property) {
+    return this->getPropertyValue(ctx, ctx->atomToString(property));
 }
 
-void CSSStyleDeclaration::setPropertyValue(JSContext* ctx, JSAtom property, LegacyNullToEmptyString value) {
+void CSSStyleDeclaration::setPropertyValue(Cx* ctx, AtomId property, LegacyNullToEmptyString value) {
     // CSSOM: the attribute's setter is setProperty(property, value) with no priority.
-    this->setProperty(ctx, String::fromAtom(ctx, property), std::move(value), LegacyNullToEmptyString());
+    this->setProperty(ctx, ctx->atomToString(property), std::move(value), LegacyNullToEmptyString());
 }
 
-Ref<CSSStyleDeclaration> Window::getComputedStyle(JSContext* ctx, Element* element, std::optional<String> pseudoElt) {
+Ref<CSSStyleDeclaration> Window::getComputedStyle(Cx* ctx, Element* element, std::optional<String> pseudoElt) {
     const PseudoElement pseudo = pseudoElt ? pseudoElementNamed(pseudoElt->utf8ForParse()) : PseudoElement::None;
     return create<CSSStyleDeclaration>(ctx, idl::kCSSStyleDeclaration, ctx, *element, CSSStyleDeclaration::Computed{pseudo});
 }

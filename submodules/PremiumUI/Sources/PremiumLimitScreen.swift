@@ -526,7 +526,7 @@ public class PremiumLimitDisplayComponent: Component {
                     progressTransition.setFrame(layer: self.activeBackground, frame: CGRect(origin: CGPoint(x: -activityPosition, y: 0.0), size: CGSize(width: containerFrame.width * 1.35, height: lineHeight)))
                 }
                 if self.activeBackground.animation(forKey: "movement") == nil {
-                    self.activeBackground.position = CGPoint(x: -self.activeContainer.frame.width * 0.35, y: lineHeight / 2.0)
+                    self.activeBackground.position = CGPoint(x: -self.activeContainer.frame.width * 0.35, y: 0.0)
                 }
             }
             
@@ -838,7 +838,7 @@ private final class LimitSheetContent: CombinedComponent {
         let linkButton = Child(SolidRoundedButtonComponent.self)
         let button = Child(ButtonComponent.self)
         let peerShortcut = Child(Button.self)
-        let statsButton = Child(Button.self)
+        let statsButton = Child(GlassBarButtonComponent.self)
         
         let orLeftLine = Child(Rectangle.self)
         let orRightLine = Child(Rectangle.self)
@@ -1203,25 +1203,29 @@ private final class LimitSheetContent: CombinedComponent {
                 if let _ = link, let openStats = component.openStats {
                     let _ = openStats
                     let statsButton = statsButton.update(
-                        component: Button(
-                            content: AnyComponent(
+                        component: GlassBarButtonComponent(
+                            size: CGSize(width: 44.0, height: 44.0),
+                            backgroundColor: nil,
+                            isDark: theme.overallDarkAppearance,
+                            state: .glass,
+                            component: AnyComponentWithIdentity(id: "stats", component: AnyComponent(
                                 BundleIconComponent(
                                     name: "Premium/Stats",
-                                    tintColor: environment.theme.list.itemAccentColor
+                                    tintColor: theme.chat.inputPanel.panelControlColor
                                 )
-                            ),
-                            action: {
+                            )),
+                            action: { _ in
                                 component.dismiss()
                                 Queue.mainQueue().after(0.35) {
                                     openStats()
                                 }
                             }
-                        ).minSize(CGSize(width: 44.0, height: 44.0)),
-                        availableSize: context.availableSize,
+                        ),
+                        availableSize: CGSize(width: 44.0, height: 44.0),
                         transition: .immediate
                     )
                     context.add(statsButton
-                        .position(CGPoint(x: 31.0, y: 28.0))
+                        .position(CGPoint(x: context.availableSize.width - 16.0 - statsButton.size.width / 2.0, y: 16.0 + statsButton.size.height / 2.0))
                     )
                 }
                 
@@ -1688,7 +1692,7 @@ private final class LimitSheetContent: CombinedComponent {
                     additionalContentHeight += giftText.size.height + 50.0
                 }
             
-                contentSize = CGSize(width: context.availableSize.width, height: buttonFrame.maxY + additionalContentHeight + 5.0 + environment.safeInsets.bottom)
+                contentSize = CGSize(width: context.availableSize.width, height: buttonFrame.maxY + additionalContentHeight + bottomInsets.bottom)
             } else {
                 var height: CGFloat = 351.0
                 if isPremiumDisabled {

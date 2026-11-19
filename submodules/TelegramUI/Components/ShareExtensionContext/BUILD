@@ -47,6 +47,8 @@ swift_library(
         "//submodules/TelegramUI/Components/ContextMenuScreen",
         "//submodules/TelegramUI/Components/ContextControllerImpl",
         "//submodules/TelegramUI/Components/NavigationBarNode",
+        "//submodules/TelegramUI/Components/AlertComponent",
+        "//submodules/ComponentFlow",
     ],
     visibility = [
         "//visibility:public",

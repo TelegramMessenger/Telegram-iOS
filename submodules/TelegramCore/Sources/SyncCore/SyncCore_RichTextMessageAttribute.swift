@@ -60,6 +60,15 @@ public class RichTextMessageAttribute: MessageAttribute, Equatable {
 
 extension RichTextMessageAttribute {
     convenience init(apiRichMessage: Api.RichMessage) {
+        self.init(instantPage: Self.parseRichMessage(apiRichMessage, isStreamingDraft: false).page, fullInstantPage: nil)
+    }
+
+    static func parseStreamingDraft(_ apiRichMessage: Api.RichMessage) -> (RichTextMessageAttribute, [TypingDraftBlockGroup]) {
+        let parsed = Self.parseRichMessage(apiRichMessage, isStreamingDraft: true)
+        return (RichTextMessageAttribute(instantPage: parsed.page, fullInstantPage: nil), parsed.groups)
+    }
+
+    private static func parseRichMessage(_ apiRichMessage: Api.RichMessage, isStreamingDraft: Bool) -> (page: InstantPage, groups: [TypingDraftBlockGroup]) {
         switch apiRichMessage {
         case let .richMessage(richMessage):
             var media: [MediaId: Media] = [:]
@@ -75,8 +84,21 @@ extension RichTextMessageAttribute {
             }
             let isRtl = (richMessage.flags & (1 << 0)) != 0
             let isPartial = (richMessage.flags & (1 << 1)) != 0
-            let instantPage = InstantPage(blocks: richMessage.blocks.map({ InstantPageBlock(apiBlock: $0) }), rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil)
-            self.init(instantPage: instantPage, fullInstantPage: nil)
+            var noAnimatePaths = Set<[Int]>()
+            #if TELEGRAM_PAGE_BLOCK_GROUP_API
+            var groups: [TypingDraftBlockGroup] = []
+            let blocks = InstantPageBlock.blocks(apiBlocks: richMessage.blocks, path: [], noAnimatePaths: &noAnimatePaths) { group, range in
+                if isStreamingDraft {
+                    groups.append(TypingDraftBlockGroup(id: group.id, noAnimate: (group.flags & (1 << 1)) != 0, blockRange: range))
+                }
+            }
+            #else
+            // `pageBlockGroup` is parked: a draft carries no groups.
+            let groups: [TypingDraftBlockGroup] = []
+            let blocks = InstantPageBlock.blocks(apiBlocks: richMessage.blocks, path: [], noAnimatePaths: &noAnimatePaths)
+            #endif
+            let instantPage = InstantPage(blocks: blocks, rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil, noAnimatePaths: noAnimatePaths)
+            return (instantPage, groups)
         }
     }
 

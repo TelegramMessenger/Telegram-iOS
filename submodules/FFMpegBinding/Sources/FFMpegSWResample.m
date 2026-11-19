@@ -142,7 +142,7 @@
     int numFrames = swr_convert(_context,
                                 outbuf,
                                 (int)outSamples,
-                                (const uint8_t **)frameImpl->data,
+                                (const uint8_t **)frameImpl->extended_data,
                                 frameImpl->nb_samples);
     if (numFrames <= 0) {
         return nil;

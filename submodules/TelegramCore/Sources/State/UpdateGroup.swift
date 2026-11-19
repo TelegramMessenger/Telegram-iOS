@@ -58,6 +58,24 @@ enum UpdateGroup {
     }
 }
 
+extension UpdateGroup {
+    /// The group without the updates `predicate` picks; its sequence fields, chats and users kept.
+    func withoutUpdates(where predicate: (Api.Update) -> Bool) -> UpdateGroup {
+        switch self {
+        case let .withPts(updates, users, chats):
+            return .withPts(updates: updates.filter { !predicate($0) }, users: users, chats: chats)
+        case let .withQts(updates, users, chats):
+            return .withQts(updates: updates.filter { !predicate($0) }, users: users, chats: chats)
+        case let .withSeq(updates, seqRange, date, users, chats):
+            return .withSeq(updates: updates.filter { !predicate($0) }, seqRange: seqRange, date: date, users: users, chats: chats)
+        case let .withDate(updates, date, users, chats):
+            return .withDate(updates: updates.filter { !predicate($0) }, date: date, users: users, chats: chats)
+        case .reset, .updatePts, .updateChannelPts, .ensurePeerHasLocalState:
+            return self
+        }
+    }
+}
+
 /// The pts span of a common-box update that carries one.
 func apiUpdatePtsRange(_ update: Api.Update) -> SequenceSpan? {
     switch update {

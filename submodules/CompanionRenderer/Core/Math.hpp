@@ -22,6 +22,11 @@ inline Vec4 slerp(Vec4 a,Vec4 b,float t) {
     if(d<0.9995f) { float angle=std::acos(std::clamp(d,-1.f,1.f)); x=std::sin((1-t)*angle)/std::sin(angle); y=std::sin(t*angle)/std::sin(angle); }
     return normalize(Vec4{a.x*x+b.x*y,a.y*x+b.y*y,a.z*x+b.z*y,a.w*x+b.w*y});
 }
+inline Vec4 operator*(Vec4 a,Vec4 b) {
+    return {a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
+}
+inline Vec4 conjugate(Vec4 q) { return {-q.x,-q.y,-q.z,q.w}; }
+inline Vec4 axisAngle(Vec3 axis,float angle) { axis=normalize(axis);float s=std::sin(angle*.5f);return {axis.x*s,axis.y*s,axis.z*s,std::cos(angle*.5f)}; }
 struct Mat4 {
     float m[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     float& at(int r,int c) { return m[c*4+r]; }
@@ -29,6 +34,16 @@ struct Mat4 {
 };
 inline Mat4 operator*(const Mat4& a,const Mat4& b) {
     Mat4 r; for(int c=0;c<4;c++) for(int i=0;i<4;i++) { r.at(i,c)=0; for(int k=0;k<4;k++) r.at(i,c)+=a.at(i,k)*b.at(k,c); } return r;
+}
+// The rotation of a matrix whose axes are orthogonal, perhaps scaled.
+inline Vec4 rotationOf(const Mat4& a) {
+    Vec3 x=normalize(Vec3{a.m[0],a.m[1],a.m[2]}),y=normalize(Vec3{a.m[4],a.m[5],a.m[6]}),z=normalize(Vec3{a.m[8],a.m[9],a.m[10]});
+    float t=x.x+y.y+z.z;Vec4 q;
+    if(t>0){float s=std::sqrt(t+1)*2;q={(y.z-z.y)/s,(z.x-x.z)/s,(x.y-y.x)/s,.25f*s};}
+    else if(x.x>y.y && x.x>z.z){float s=std::sqrt(1+x.x-y.y-z.z)*2;q={.25f*s,(y.x+x.y)/s,(z.x+x.z)/s,(y.z-z.y)/s};}
+    else if(y.y>z.z){float s=std::sqrt(1+y.y-x.x-z.z)*2;q={(y.x+x.y)/s,.25f*s,(z.y+y.z)/s,(z.x-x.z)/s};}
+    else{float s=std::sqrt(1+z.z-x.x-y.y)*2;q={(z.x+x.z)/s,(z.y+y.z)/s,.25f*s,(x.y-y.x)/s};}
+    return normalize(q);
 }
 inline Vec3 point(const Mat4& a,Vec3 v) {
     return {a.m[0]*v.x+a.m[4]*v.y+a.m[8]*v.z+a.m[12],a.m[1]*v.x+a.m[5]*v.y+a.m[9]*v.z+a.m[13],a.m[2]*v.x+a.m[6]*v.y+a.m[10]*v.z+a.m[14]};

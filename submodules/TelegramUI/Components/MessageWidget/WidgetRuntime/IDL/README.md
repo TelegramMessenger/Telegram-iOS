@@ -172,7 +172,9 @@ both files grow with the milestones. Copy text verbatim; every change from the s
   `x`/`y`/`width`/`height` are read-only (its setters are not bound), `toJSON` is `object toJSON()` without
   `[Default]`; `DOMRectList` keeps `length` and its indexed `item`. `Element` gains `getClientRects`,
   `getBoundingClientRect`, the client sizes and the scroll sizes and offsets (nothing scrolls: `scrollTop` and
-  `scrollLeft` read 0 and ignore writes; no `scroll()`, `scrollTo()`, `scrollBy()` or `scrollIntoView()`);
+  `scrollLeft` read 0 and their writes change nothing; `scroll()`, `scrollTo()` and `scrollBy()` (widget-sandbox v0.6.0,
+  `optional any` arguments) change nothing either, each write or call counting one operation of the batch; no
+  `scrollIntoView()`);
   `HTMLElement` the offset members; `Document` `elementFromPoint` (no `elementsFromPoint`, `caretPositionFromPoint`);
   `Window` `innerWidth` and `innerHeight` (`long`, the layout width and the document's height: a widget has no
   viewport; no `scrollX`, `outerWidth`, `devicePixelRatio`, `screen`).

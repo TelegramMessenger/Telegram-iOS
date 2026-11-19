@@ -72,13 +72,15 @@ class MessageWidgetTestCase: XCTestCase {
 
     /// Runs main's run loop until `condition` holds, for at most `timeout` seconds; whether it held.
     @discardableResult
-    func pump(until condition: () -> Bool, timeout: TimeInterval = 10.0) -> Bool {
+    /// `interval`: between checks. A check that evaluates script is a step its JS quota charges, so a test under a tiny
+    /// quota polls slowly or its own checks keep the widget throttled.
+    func pump(until condition: () -> Bool, timeout: TimeInterval = 10.0, interval: TimeInterval = 0.005) -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
         while !condition() {
             if Date() >= deadline {
                 return false
             }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: interval))
         }
         return true
     }
@@ -156,7 +158,17 @@ class MessageWidgetTestCase: XCTestCase {
         }
     }
 
-    /// A script statement spinning `ms` milliseconds on `performance.now()`.
+    /// Until the test ends, widgets made in the app run QuickJS. For a test whose widget runs away without calling a
+    /// binding (`for (;;) {}`, a builtin in a loop): JSC never stops one (WidgetRuntime/Tests/JSC/Expectations.md), so
+    /// on the app's default engine its task would hold a pool thread, and the test, for good.
+    func runsOnQuickJS() {
+        MessageWidgetEngine.debugOverride = .quickJS
+        self.addTeardownBlock {
+            MessageWidgetEngine.debugOverride = .server
+        }
+    }
+
+    /// A script statement spinning `ms` milliseconds on `performance.now()` (a binding: every engine stops it at its slice).
     static func spin(_ ms: Int) -> String {
         return "{ const t0 = performance.now(); while (performance.now() - t0 < \(ms)) {} }"
     }

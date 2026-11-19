@@ -9,7 +9,7 @@ import TextFormat
 import TelegramPresentationData
 import ItemListUI
 import ViewControllerComponent
-import SheetComponent
+import ResizableSheetComponent
 import MultilineTextComponent
 import ListSectionComponent
 import ListActionItemComponent
@@ -274,13 +274,17 @@ private final class ProviderListPageComponent: CombinedComponent {
                 contentSize.height += 120.0
             }
 
+            // The page ends in the section's footer text, which needs more room above the sheet's edge than a button.
             let bottomInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 26.0, sideInset: 16.0)
-            contentSize.height += bottomInsets.bottom
+            contentSize.height += bottomInsets.bottom + 24.0
 
             return contentSize
         }
     }
 }
+
+/// The key field, found to focus it as its page opens.
+private let apiKeyInputTag = NSObject()
 
 private final class ApiKeyPageComponent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -348,7 +352,6 @@ private final class ApiKeyPageComponent: CombinedComponent {
         let keySection = Child(ListSectionComponent.self)
         let button = Child(ButtonComponent.self)
 
-        let textInputTag = NSObject()
 
         return { context in
             let environment = context.environment[EnvironmentType.self]
@@ -459,7 +462,7 @@ private final class ApiKeyPageComponent: CombinedComponent {
                             isSecureTextEntry: true,
                             updated: component.keyUpdated,
                             onReturn: component.connect,
-                            tag: textInputTag
+                            tag: apiKeyInputTag
                         )))
                     ],
                     isModal: true
@@ -509,20 +512,22 @@ private final class ApiKeyPageComponent: CombinedComponent {
             )
             contentSize.height += button.size.height
 
-            if environment.inputHeight > 0.0 {
-                contentSize.height += 8.0
-            } else {
-                contentSize.height += bottomInsets.bottom
-            }
-            contentSize.height += environment.inputHeight
+            // The sheet stands on the keyboard, which this page always has up. The room under the button does not follow
+            // the keyboard: the page keeps its height when the keyboard comes, a few frames into the push, so the
+            // push is not restarted on the keyboard's curve.
+            contentSize.height += 16.0
 
             if !state.didActivateInput {
                 state.didActivateInput = true
-                Queue.mainQueue().after(0.45, {
-                    if let controller = environment.controller() as? AgentConnectScreen, let textView = controller.node.hostView.findTaggedView(tag: textInputTag) as? ListTextFieldItemComponent.View {
+                // The keyboard comes up with the page: the sheet stands on it, so the two animations go together.
+                // Focused once the push has started: focusing updates the field at once, and in the push's own
+                // transaction that cut the push short. A timer fires on a later runloop pass.
+                Queue.mainQueue().after(0.02) {
+                    // Not after a quick back: the key page is leaving then.
+                    if let controller = environment.controller() as? AgentConnectScreen, controller.isKeyPageActive, let textView = controller.node.hostView.findTaggedView(tag: apiKeyInputTag) as? ListTextFieldItemComponent.View {
                         textView.activateInput()
                     }
-                })
+                }
             }
 
             return contentSize
@@ -643,7 +648,19 @@ private final class SheetContent: CombinedComponent {
             self.updated(transition: .easeInOut(duration: 0.2))
 
             let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
-            self.connectDisposable.set((self.settingsContext.connect(provider: provider.id, key: key)
+            let settingsContext = self.settingsContext
+            self.connectDisposable.set((settingsContext.connect(provider: provider.id, key: key)
+            |> mapToSignal { settings -> Signal<EngineAgentSettings, EngineAgentError> in
+                // A provider just added becomes the active one. The key is connected either way: a failed switch
+                // leaves the previous provider active.
+                if settings.activeProvider == provider.id {
+                    return .single(settings)
+                }
+                return settingsContext.setActiveProvider(provider.id)
+                |> `catch` { _ -> Signal<EngineAgentSettings, EngineAgentError> in
+                    return .single(settings)
+                }
+            }
             |> deliverOnMainQueue).startStrict(next: { _ in
                 complete(provider)
             }, error: { [weak self] error in
@@ -681,6 +698,12 @@ private final class SheetContent: CombinedComponent {
             let controller = environment.controller
 
             let pop: () -> Void = { [weak state] in
+                // The keyboard goes at once, not with the key page sliding away; the sheet stands on it and comes down
+                // with it.
+                if let controller = controller() as? AgentConnectScreen {
+                    controller.isKeyPageActive = false
+                    controller.view.endEditing(true)
+                }
                 state?.pop()
                 update(.spring(duration: 0.45))
             }
@@ -690,6 +713,7 @@ private final class SheetContent: CombinedComponent {
                 context: accountContext,
                 providers: state.providers,
                 select: { [weak state] provider in
+                    (controller() as? AgentConnectScreen)?.isKeyPageActive = true
                     state?.select(provider)
                     update(.spring(duration: 0.45))
                 }
@@ -726,6 +750,9 @@ private final class SheetContent: CombinedComponent {
                 component: NavigationStackComponent(
                     items: items,
                     clipContent: false,
+                    // Until the keyboard comes the sheet keeps the provider list's height, so the shorter key page
+                    // does not drop it while the push runs; it takes the key page's height as it rises on the keyboard.
+                    keepsFirstItemHeight: environment.inputHeight.isZero,
                     requestPop: {
                         pop()
                     }
@@ -806,10 +833,11 @@ private final class SheetContainerComponent: CombinedComponent {
     }
 
     static var body: Body {
-        let sheet = Child(SheetComponent<EnvironmentType>.self)
+        let sheet = Child(ResizableSheetComponent<EnvironmentType>.self)
         let animateOut = StoredActionSlot(Action<Void>.self)
 
-        let sheetExternalState = SheetComponent<EnvironmentType>.ExternalState()
+        // The sheet stands on the keyboard by itself; the pages leave the keyboard's height out of their own.
+        let sheetExternalState = ResizableSheetComponent<EnvironmentType>.ExternalState()
 
         return { context in
             let environment = context.environment[EnvironmentType.self]
@@ -831,7 +859,7 @@ private final class SheetContainerComponent: CombinedComponent {
             }
 
             let sheet = sheet.update(
-                component: SheetComponent<EnvironmentType>(
+                component: ResizableSheetComponent<EnvironmentType>(
                     content: AnyComponent<EnvironmentType>(SheetContent(
                         context: context.component.context,
                         settingsContext: context.component.settingsContext,
@@ -845,21 +873,25 @@ private final class SheetContainerComponent: CombinedComponent {
                             state?.updated(transition: transition)
                         }
                     )),
-                    style: .glass,
+                    hasTopEdgeEffect: false,
+                    hasBottomEdgeEffect: false,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
-                    followContentSizeChanges: true,
                     clipsContent: true,
                     externalState: sheetExternalState,
                     animateOut: animateOut
                 ),
                 environment: {
                     environment
-                    SheetComponentEnvironment(
+                    ResizableSheetComponentEnvironment(
+                        theme: environment.theme,
+                        statusBarHeight: environment.statusBarHeight,
+                        safeInsets: environment.safeInsets,
+                        inputHeight: environment.inputHeight,
                         metrics: environment.metrics,
                         deviceMetrics: environment.deviceMetrics,
                         isDisplaying: environment.value.isVisible,
                         isCentered: environment.presentsFloatingPanels,
-                        hasInputHeight: !environment.inputHeight.isZero,
+                        screenSize: context.availableSize,
                         regularMetricsSize: CGSize(width: 430.0, height: 900.0),
                         dismiss: { animated in
                             dismiss(animated)
@@ -901,6 +933,9 @@ private final class SheetContainerComponent: CombinedComponent {
 /// Connects an AI provider's API key to the agent: the provider list, then the key page. The key is held only by the
 /// text field while the sheet is open; it is never logged or stored.
 public final class AgentConnectScreen: ViewControllerComponentContainer {
+    /// The key page is shown (not leaving): its field takes the keyboard when it opens.
+    fileprivate var isKeyPageActive = false
+
     public init(
         context: AccountContext,
         settingsContext: AgentSettingsContext,
@@ -938,7 +973,7 @@ public final class AgentConnectScreen: ViewControllerComponentContainer {
     }
 
     public func dismissAnimated() {
-        if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
+        if let view = self.node.hostView.findTaggedView(tag: ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
         }
     }

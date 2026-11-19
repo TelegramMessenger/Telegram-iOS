@@ -101,7 +101,8 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
      existing kinds). Reading other properties of `obj` is safe. The auto-init tag
      in `JSProperty.u.init.realm_and_id` grew from two bits to three (the four upstream kinds used all of two).
    - Why: a widget gets ~80 DOM interface objects on its global without building any until used; scripts see
-     ordinary data properties (`getOwnPropertyDescriptor`, `in`, enumeration), unlike an accessor.
+     ordinary data properties (`getOwnPropertyDescriptor`, `in`, enumeration), unlike an accessor. Used by the
+     widget runtime's QuickJS backend, `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/Sources/Engine/QuickJS/QuickJSEngine.cpp` and `QuickJSInterfaces.cpp`.
    - Pinned by `tests/quickjs_host_test.c` (`:QuickJSHostTests`), `test_host_autoinit`.
 
 4. **Class prototypes on first use** (2026-10-16, spec section 6.2).
@@ -111,15 +112,19 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
      Contract: the function must not ask for the prototype of the class it is making (re-entry, no guard); the
      parent's is the intended pattern.
    - Why: a DOM wrapper of a class whose interface no script has touched yet gets its prototype (and the parent
-     chain) built then, so creating a context builds no DOM prototypes at all.
+     chain) built then, so creating a context builds no DOM prototypes at all. Used by the backend's
+     `QuickJSEngine.cpp` (`QuickJSCx::classProtoInit`'s registration).
    - Pinned by `tests/quickjs_host_test.c`, `test_class_proto_on_first_use`.
 
 5. **String access for the DOM** (2026-10-16, spec sections 4 and 6).
    - What: `JS_GetStringLength`, `JS_FlattenString`, `JS_GetStringView` (the latin1 or UTF-16 characters of a flat
      string, no copy), `JS_SubString` (UTF-16 offsets, clamped), `JS_ConcatStrings2` (non-consuming).
-   - Why: the DOM keeps text, attribute values and names as QuickJS strings (so they count toward the widget's
-     memory and cost nothing to hand back to script) and needs UTF-16 offsets (`substringData`, `splitText`) and
-     allocation-free reads (selector matching, serialization) that the public API did not offer.
+   - Why: the widget runtime's QuickJS backend reads a QuickJS string's latin1 or UTF-16 characters without a copy
+     where it takes a string into the runtime's own storage (`wr::String`: `submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/Sources/Engine/QuickJS/QuickJSValues.cpp`,
+     `JS_FlattenString` and `JS_GetStringView`) and where the generated glue reads a string argument (`Glue.h`,
+     `QuickJSEngine.cpp`). The DOM keeps its strings in the runtime's own storage, not as QuickJS strings, so
+     `JS_GetStringLength`, `JS_SubString` and `JS_ConcatStrings2` have no caller in the runtime; the test below
+     still pins them.
    - Pinned by `tests/quickjs_host_test.c`, `test_string_access`.
 6. **A host-class global object** (2026-10-17, the native runtime's `Window`, M1b plan Ruling 1).
    - What: `JS_SetGlobalObjectClass(rt, class_id)`. `JS_AddIntrinsicBasicObjects` makes `ctx->global_obj` an object
@@ -129,7 +134,7 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
      unregistered class aborts.
    - Why: WebIDL's global object is a platform object (`Window`). `JS_SetOpaque` refuses built-in classes, so a plain
      global could not carry the Window payload, and every brand check on `window`, or on an undefined `this`, would
-     fail.
+     fail. Used by the backend's `QuickJSEngine.cpp`, when the interface table has a `[Global]` interface.
    - Pinned by `tests/quickjs_host_test.c`, `test_global_object_class`. It checks that the global's class, opaque,
      `gc_mark` and finalizer work, that the intrinsics work on such a global, and that 0 restores a plain one.
 7. **Host time and randomness** (2026-10-17, the native runtime's deterministic mode, spec section 8, M1b plan
@@ -143,7 +148,8 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
        every existing Map and Set, and XOR with a constant keeps every bucket collision, so nothing observable
        depends on it.
    - Why: in the native runtime's test mode a whole widget run (time, randomness) must repeat exactly. The
-     runtime gives `Date` the host's clock and seeds `Math.random` from its options (`wr::Runtime::create`).
+     runtime gives `Date` the host's clock and seeds `Math.random` from its options (`wr::Runtime::create`), through
+     the backend's `QuickJSEngine.cpp` (the clock is `EngineHooks::wallClockMs`) and `QuickJSCx::setRandomSeed`.
    - Pinned by `tests/quickjs_host_test.c`, `test_wall_clock_and_random_seed`.
 8. **An uncatchable error through a Promise executor** (2026-10-17, the native runtime's stop latch, M1b plan Global
    Constraints "Stops are final"; Task 5 fix round 1, ruling R2). **Upstream's since the TelegramMessenger/quickjs
@@ -180,8 +186,10 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
      - Contract: there is no context. It runs inside the allocation, from the middle of any engine operation (a GC, a
        parse, building an error), so it must not allocate, run JS, throw or call into QuickJS.
      - Unset (the default; NULL removes it) the allocator is upstream's: the field is read only on the refusal path.
-   - Why: the native runtime's hook latches its Memory stop at the refusal itself (`wr::Runtime::memoryLimitRefused`),
-     so the stop reads Memory whatever the engine throws then, and its interrupt handler says stop at the next poll.
+   - Why: the native runtime's hook latches its Memory stop at the refusal itself (the backend's
+     `QuickJSCx::memoryLimitRefused`, set in `QuickJSEngine.cpp`, calls `EngineHooks::memoryLimitHit`, which is
+     `wr::Runtime`'s), so the stop reads Memory whatever the engine throws then, and its interrupt handler says stop at
+     the next poll.
      Upstream makes the out-of-memory error uncatchable and builds it with the limit lifted (above), but only until the
      host takes it; the latch makes the stop final (change 10) and says why the widget stopped.
    - Pinned by `tests/quickjs_host_test.c`, `test_memory_limit_func`: each refusal at the limit (malloc, calloc, a
@@ -214,7 +222,8 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
       memory-limit hook (change 9). Unset (the default, and every runtime that never calls it) both lines are upstream's.
     - Why: upstream's state ends when the host takes the exception; the host's stop is for good (its CPU limits, its
       memory, a count cap, an internal failure), and from then on nothing may run on, whatever a script throws next. A
-      script's own `throw null` before any stop is unchanged: nothing reads `null` as a stop.
+      script's own `throw null` before any stop is unchanged: nothing reads `null` as a stop. Called by the backend's
+      `QuickJSCx::setStopped` (`QuickJSCx.h`), which `wr::Runtime::stop` calls.
     - Pinned by `tests/quickjs_host_test.c`, `test_stopped`: unset, a thrown `null`, a plain object and a number are
       caught and their finally runs, a promise reaction's `null` rejects and an async function's catch runs after its
       await; set, none of the four scripts' catch or finally runs, nor around the interrupt's error, and an async

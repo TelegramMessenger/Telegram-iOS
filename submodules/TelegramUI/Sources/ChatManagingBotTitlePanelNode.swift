@@ -353,8 +353,11 @@ final class ChatManagingBotTitlePanelNode: ChatTitleAccessoryPanelNode {
                                     guard let navigationController = chatController.navigationController as? NavigationController else {
                                         return
                                     }
-                                    if let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                        navigationController.pushViewController(controller)
+                                    let context = self.context
+                                    Task { @MainActor [weak chatController, weak navigationController] in
+                                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: chatController, push: { controller in
+                                            navigationController?.pushViewController(controller)
+                                        })
                                     }
                                 })
                             default:

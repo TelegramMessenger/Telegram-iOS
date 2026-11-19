@@ -23,12 +23,12 @@ std::string lowered(std::string s) {
 
 // V4 plan, Task 2: the answers are the profile policy's verdicts (CSSPolicy.h), so CSS.supports and the renderer's copy
 // can never disagree. The policy's walk is bounded by componentValues' caps.
-bool supportsDeclaration(JSContext* ctx, std::string_view property, std::span<const litehtml::css_token> value) {
+bool supportsDeclaration(Cx* ctx, std::string_view property, std::span<const litehtml::css_token> value) {
     const policy::Judged judged = policy::declaration(property, value);
     return policy::supported(judged.verdict);
 }
 
-bool supportsDeclarationText(JSContext* ctx, const String& property, const String& value) {
+bool supportsDeclarationText(Cx* ctx, const String& property, const String& value) {
     bool cut = false;
     std::string name = property.utf8Prefix(256, &cut);
     if (cut) {
@@ -44,7 +44,7 @@ bool supportsDeclarationText(JSContext* ctx, const String& property, const Strin
     return supportsDeclaration(ctx, name, *tokens);
 }
 
-bool supportsCondition(JSContext* ctx, const String& conditionText) {
+bool supportsCondition(Cx* ctx, const String& conditionText) {
     std::optional<litehtml::css_token_vector> tokens = componentValues(ctx, conditionText);
     if (!tokens) {
         return false;

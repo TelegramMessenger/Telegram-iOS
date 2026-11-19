@@ -30,6 +30,76 @@ public struct EngineFeedPosition: Codable, Hashable, Comparable, CustomStringCon
     }
 }
 
+public struct EngineFeedRecommendation: Codable, Hashable {
+    public let messageId: EngineMessage.Id
+    public let id: Int64?
+    public let rank: Int32
+
+    public init(messageId: EngineMessage.Id, id: Int64?, rank: Int32) {
+        self.messageId = messageId
+        self.id = id
+        self.rank = rank
+    }
+}
+
+public enum EngineFeedRecommendationRole: String, Codable {
+    case preview
+    case opened
+    case neighbour
+}
+
+public struct EngineFeedAttribution: Equatable {
+    public let recommendation: EngineFeedRecommendation
+    public let role: EngineFeedRecommendationRole
+
+    public init(recommendation: EngineFeedRecommendation, role: EngineFeedRecommendationRole) {
+        self.recommendation = recommendation
+        self.role = role
+    }
+}
+
+/// A recommended post's channel opened from News: until the user enters that channel some other way, opens another
+/// recommendation, or comes back after more than `backgroundLimit` in the background, its reads carry the
+/// recommendation, as `opened` for the post and `neighbour` for the channel's other posts.
+public struct EngineFeedRecommendationVisit: Equatable {
+    public static let backgroundLimit: Double = 5.0 * 60.0
+
+    public let peerId: EnginePeer.Id
+    /// The recommended post: an album's messages all count as the post.
+    public let messageIds: [EngineMessage.Id]
+    public let recommendation: EngineFeedRecommendation
+
+    public init(peerId: EnginePeer.Id, messageIds: [EngineMessage.Id], recommendation: EngineFeedRecommendation) {
+        self.peerId = peerId
+        self.messageIds = messageIds
+        self.recommendation = recommendation
+    }
+
+    /// A read's attribution: nil outside the visit's channel.
+    public func attribution(for messageId: EngineMessage.Id) -> EngineFeedAttribution? {
+        guard messageId.peerId == self.peerId else {
+            return nil
+        }
+        return EngineFeedAttribution(recommendation: self.recommendation, role: self.messageIds.contains(messageId) ? .opened : .neighbour)
+    }
+
+    /// Whether the visit is still on after the app spent `duration` seconds in the background.
+    public static func survivesBackground(duration: Double) -> Bool {
+        return duration <= EngineFeedRecommendationVisit.backgroundLimit
+    }
+}
+
+public enum EngineFeedSurface: String, Codable {
+    case channel
+    case discussion
+    case feed
+    case channelRecommendation = "channel_rec"
+    case search
+    case chat
+    case story
+    case saved
+}
+
 /// One feed row: a post, or an album as one entry. The messages live in Postbox; this holds references.
 public struct EngineFeedEntry: Codable, Hashable {
     /// The position of the entry's newest message.
@@ -37,11 +107,13 @@ public struct EngineFeedEntry: Codable, Hashable {
     /// Ascending.
     public let messageIds: [EngineMessage.Id]
     public let groupingKey: Int64?
+    public let recommendations: [EngineFeedRecommendation]?
 
-    public init(position: EngineFeedPosition, messageIds: [EngineMessage.Id], groupingKey: Int64?) {
+    public init(position: EngineFeedPosition, messageIds: [EngineMessage.Id], groupingKey: Int64?, recommendations: [EngineFeedRecommendation]? = nil) {
         self.position = position
         self.messageIds = messageIds
         self.groupingKey = groupingKey
+        self.recommendations = recommendations
     }
 
     public var peerId: EnginePeer.Id {

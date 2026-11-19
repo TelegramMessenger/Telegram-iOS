@@ -47,4 +47,18 @@ final class SeqContainerEdgeTests: StateSyncTestCase {
         self.assertGetDifference(1, pts: 100, date: self.baseDate + 1, qts: 5)
         XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 100, qts: 5, date: self.baseDate + 3, seq: 11))
     }
+
+    /// A stored seq of -1 (the server never sends one): `-1 == 1 - 1` fails, so the container 1...1 is a hole and one
+    /// getDifference stores the server's seq. The core path crosses the field as its 32 bits; taken as that large
+    /// number, every container would be already applied and dropped without a poll (the M2b review's I1).
+    func testANegativeLocalSeqMakesAContainerAHole() {
+        self.seedUserChat(200)
+        self.launchIdle(state: self.state(pts: 100, seq: -1))
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 3, seq: 11)))
+
+        self.pushHoleAndSettle(StateSyncApi.updatesCombined([StateSyncApi.updateUserTyping(userId: 200)], date: self.baseDate + 2, seqStart: 1, seq: 1))
+
+        XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getDifference])
+        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 100, qts: 5, date: self.baseDate + 3, seq: 11))
+    }
 }

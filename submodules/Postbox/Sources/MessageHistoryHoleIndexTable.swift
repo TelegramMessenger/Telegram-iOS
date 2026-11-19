@@ -327,6 +327,25 @@ final class MessageHistoryHoleIndexTable: Table {
         return result
     }
     
+    /// The chats (and namespaces) with a hole in `space`, from a scan of every key.
+    func peerNamespaces(space: MessageHistoryHoleSpace) -> Set<PeerIdAndNamespace> {
+        let tagValue: UInt32
+        switch space {
+        case .everywhere:
+            tagValue = 0
+        case let .tag(tag):
+            tagValue = tag.rawValue
+        }
+        var result = Set<PeerIdAndNamespace>()
+        self.valueBox.scan(self.table, keys: { key in
+            if key.length == 8 + 4 + 4 + 4 && key.getUInt32(8 + 4) == tagValue {
+                result.insert(PeerIdAndNamespace(peerId: PeerId(key.getInt64(0)), namespace: key.getInt32(8)))
+            }
+            return true
+        })
+        return result
+    }
+
     func add(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         self.ensureInitialized(peerId: peerId)
         

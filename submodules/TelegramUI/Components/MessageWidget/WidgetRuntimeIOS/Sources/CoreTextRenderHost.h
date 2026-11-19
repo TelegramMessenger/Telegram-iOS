@@ -49,7 +49,9 @@ private:
 
 class CoreTextRenderHost final : public RenderHost {
 public:
-    CoreTextRenderHost();
+    /// `maxDecodedImageBytes`: the decoded images this host may hold at once (the app's 24 MiB, or a runtime extension
+    /// widget's share).
+    explicit CoreTextRenderHost(uint64_t maxDecodedImageBytes = kMaxDecodedImageBytes);
     ~CoreTextRenderHost() override;
 
     std::shared_ptr<const HostFont> createFont(const litehtml::font_description& description,
@@ -66,16 +68,24 @@ public:
     bool pathContains(const litehtml::vector_path& path, double x, double y) override;
     /// An IOSCanvasBitmap (CanvasBitmap.h).
     std::unique_ptr<HostCanvas> createCanvas(int width, int height) override;
+    /// The layer-tree codec's: an IOSHostImage's CGImage drawn at its own size into BGRA8 premultiplied (device RGB, as
+    /// the painter's tiles and the canvas bitmaps are), and an IOSHostImage made from such pixels, counted as decoded.
+    bool copyPixels(const HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const override;
+    std::shared_ptr<const HostImage> makeImage(const uint8_t* pixels, int width, int height) override;
 
     /// The pixel bytes of the decoded images one session holds at once: today's ImageStore figure
     /// (LHContainer.mm's kMaxDataImageBytes), which bounded the whole process; here it bounds each widget. An image
     /// whose raster would pass what is left is refused before it is drawn.
     static constexpr uint64_t kMaxDecodedImageBytes = uint64_t(24) << 20;
+    /// A widget's share in the runtime extension: a decoded image is held there twice (the host's and the encoder's
+    /// pixels, once sent), and once more while a publish crosses XPC.
+    static constexpr uint64_t kExtensionDecodedImageBytes = uint64_t(4) << 20;
 
 private:
     std::unique_ptr<LHHostContainer> m_container;
     /// The pixel bytes of the images this host decoded that are still alive (a published tree can outlive the host).
     std::shared_ptr<std::atomic<uint64_t>> m_decodedBytes = std::make_shared<std::atomic<uint64_t>>(0);
+    uint64_t m_maxDecodedImageBytes;
 };
 
 } // namespace wr::ios

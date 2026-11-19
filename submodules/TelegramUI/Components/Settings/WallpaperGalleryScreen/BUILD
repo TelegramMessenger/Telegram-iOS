@@ -25,7 +25,6 @@ swift_library(
         "//submodules/WallpaperResources",
         "//submodules/HexColor",
         "//submodules/MergeLists",
-        "//submodules/ShareController",
         "//submodules/GalleryUI",
         "//submodules/CounterControllerTitleView",
         "//submodules/LegacyMediaPickerUI",

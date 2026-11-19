@@ -19,11 +19,28 @@ public enum MessageWidgetMessageKind: String {
     case copy
     /// An inline result in the list, before it is sent.
     case preview
+    /// widget-sandbox bot-profile: the bot's profile page before Start (the server sends no flags) and after it.
+    case profilePrestart = "profile-prestart"
+    case profile
+
+    /// The bot's profile page (sdk-v1 §2.19), which no message carries: its cases run on a page, never as a post.
+    public var isProfile: Bool {
+        switch self {
+        case .profilePrestart, .profile:
+            return true
+        default:
+            return false
+        }
+    }
 
     /// The context of such a message seen by `viewer` (every kind passes it but a preview, which knows nothing about the
     /// user; the runtime strips it further where the widget may not see it).
     public func context(viewer: MessageWidgetViewer?) -> MessageWidgetContext {
         switch self {
+        case .profilePrestart:
+            return MessageWidgetContext(isCopy: false, canQuery: false, backgroundQuery: false, chatType: nil, viewer: viewer, surface: .profile)
+        case .profile:
+            return MessageWidgetContext(isCopy: false, canQuery: true, backgroundQuery: true, chatType: nil, viewer: viewer, surface: .profile)
         case .private:
             return MessageWidgetContext(isCopy: false, canQuery: true, backgroundQuery: true, chatType: .private, viewer: viewer)
         case .group:

@@ -4,13 +4,17 @@ import UIKit
 /// calls `beginPass` with its message's stable id, and a different id destroys everything.
 /// Within a message, a widget is keyed by its block's structural path plus its source and its message's context
 /// (widget-sandbox v0.2: fixed for a widget's life), so an edited source or another context gets a fresh runtime and two
-/// widget blocks get two. The bot's state is not in the key: a pass hands a new state to the running widget. Main
-/// thread only.
+/// widget blocks get two. The bot's state is not in the key: a pass hands a new state to the running widget. Where widgets
+/// run is (`MessageWidgetIsolation.placement`), and on which engine (`MessageWidgetEngine`), so a pass after either switch
+/// changed boots each affected widget again once under the new placement or engine and ends the old one. Main thread
+/// only.
 public final class MessageWidgetRegistry {
     public struct Key: Hashable {
         public let path: [Int]
         public let source: String
         public let context: MessageWidgetContext
+        public let placement: MessageWidgetIsolation.Placement
+        public let engine: MessageWidgetEngineKind
     }
 
     public typealias Factory = (_ source: String, _ theme: MessageWidgetInstance.Theme, _ stoppedLabel: String, _ maxMessageLength: Int, _ locale: String, _ storage: MessageWidgetStorage, _ context: MessageWidgetContext, _ state: MessageWidgetState, _ startsStopped: Bool) -> MessageWidgetInstance?
@@ -80,7 +84,14 @@ public final class MessageWidgetRegistry {
         }
     }
 
+    /// Where the widgets of the current pass run: read once at its start, so a pass, and the lookups between passes, see
+    /// one placement.
+    private var placement: MessageWidgetIsolation.Placement = MessageWidgetIsolation.placement
+    private var engine: MessageWidgetEngineKind = MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
+
     public func beginPass(ownerId: AnyHashable, theme: MessageWidgetInstance.Theme) {
+        self.placement = MessageWidgetIsolation.placement
+        self.engine = MessageWidgetEngine.engine(for: self.placement)
         if self.ownerId != ownerId {
             self.destroyAll()
             self.ownerId = ownerId
@@ -229,7 +240,7 @@ public final class MessageWidgetRegistry {
 
     /// The key of the block at `path` with `source` in this pass's context.
     private func key(path: [Int], source: String) -> Key {
-        return Key(path: path, source: source, context: self.context)
+        return Key(path: path, source: source, context: self.context, placement: self.placement, engine: self.engine)
     }
 
     public func setVisible(_ visible: Bool) {

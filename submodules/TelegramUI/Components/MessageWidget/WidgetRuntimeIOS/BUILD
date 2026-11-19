@@ -24,6 +24,8 @@ objc_library(
     deps = [
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntime",
         "//third-party/twidget:LiteHTML",
+        # WRPolicy: the SDK policy's checks, run by the app on what the runtime extension sends.
+        "//third-party/widget-sandbox:SdkPolicy",
     ],
     visibility = ["//visibility:public"],
 )
@@ -45,6 +47,9 @@ objc_library(
     data = [
         "//third-party/widget-sandbox:IntlCases",
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:IntlCasesSupport",
+        # The layer-tree codec's documents (LayerTreeCodecIOSTests): the client fixtures and the corpus.
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+        "//third-party/widget-sandbox:WidgetCorpus",
     ],
     sdk_frameworks = ["XCTest"],
     deps = [":WidgetRuntimeIOS"],
@@ -77,3 +82,30 @@ ios_unit_test(
         ":WidgetRuntimeIOSTestsLib",
     ],
 )
+
+# The JSC matrix (the replaceable-engine design's §10, M3): the same tests, WRSessionJSCTests (every session case on JSC)
+# among them, on each installed iOS from JSC's floor (18.6, D16) up; WidgetRuntimeIOSTests is 26.5's. Manual: run each
+# with `Make.py test --target`. 27.1's simulator runtime runs only the iPhone Duo.
+WIDGET_RUNTIME_JSC_MATRIX = [
+    ("18.6", "iPhone 16"),
+    ("26.0", "iPhone 17"),
+    ("27.0", "iPhone 18 Pro"),
+    ("27.1", "iPhone Duo"),
+]
+
+[ios_test_runner(
+    name = "WidgetRuntimeIOSTestRunner_iOS" + version.replace(".", "_"),
+    device_type = device,
+    os_version = version,
+) for (version, device) in WIDGET_RUNTIME_JSC_MATRIX]
+
+[ios_unit_test(
+    name = "WidgetRuntimeIOSTests_iOS" + version.replace(".", "_"),
+    minimum_os_version = "15.0",
+    runner = ":WidgetRuntimeIOSTestRunner_iOS" + version.replace(".", "_"),
+    tags = ["manual"],
+    deps = [
+        ":WidgetRuntimeIOSSwiftTestsLib",
+        ":WidgetRuntimeIOSTestsLib",
+    ],
+) for (version, _device) in WIDGET_RUNTIME_JSC_MATRIX]

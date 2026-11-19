@@ -33,22 +33,22 @@ public:
     UserActions& operator=(const UserActions&) = delete;
 
     // Profile 1 has no focus (V4 plan, Task 8; RB §8.1): nothing is ever focused.
-    bool focused(JSContext*, Element&) override { return false; }
-    bool focusWithin(JSContext*, Element&) override { return false; }
-    bool focusVisible(JSContext*, Element&) override { return false; }
-    bool hovered(JSContext* ctx, Element& element) override;
-    bool active(JSContext* ctx, Element& element) override;
+    bool focused(Cx*, Element&) override { return false; }
+    bool focusWithin(Cx*, Element&) override { return false; }
+    bool focusVisible(Cx*, Element&) override { return false; }
+    bool hovered(Cx* ctx, Element& element) override;
+    bool active(Cx* ctx, Element& element) override;
 
     /// The element under the primary pointer's down.
-    void setHover(JSContext* ctx, Element* hover);
+    void setHover(Cx* ctx, Element* hover);
     /// Press `press` (HostState::beginPress's number) went down on `element` (nullptr: on no element), or ended.
-    void addActive(JSContext* ctx, Element* element, uint64_t press);
-    void removeActive(JSContext* ctx, uint64_t press);
+    void addActive(Cx* ctx, Element* element, uint64_t press);
+    void removeActive(Cx* ctx, uint64_t press);
     /// Drops every reference (the host state's destructor, while the context lives).
     void clear();
     /// A node left the main document (RenderTree's mutation listener): the hover and press inside it go, which changes
     /// `oldParent`'s inclusive ancestors' state.
-    void nodeRemoved(JSContext* ctx, Node& node, Node& oldParent);
+    void nodeRemoved(Cx* ctx, Node& node, Node& oldParent);
     /// While a label's activation clicks its control (so a click it made never activates a label again).
     bool labelActivating() const { return m_labelActivating; }
     struct LabelScope {
@@ -70,14 +70,14 @@ private:
 
 /// tabIndex's default: 0 for HTML's focusable kinds (a[href], button, input but hidden, select, textarea, a details'
 /// summary), -1 for the rest (an attribute that parses wins).
-int32_t tabIndexOf(JSContext* ctx, Element& element);
+int32_t tabIndexOf(Cx* ctx, Element& element);
 
 /// DOM dispatch's activation hooks, for an HTML element (HTMLElement forwards to these).
-bool hasActivationBehavior(JSContext* ctx, HTMLElement& element);
-void legacyPreActivation(JSContext* ctx, HTMLElement& element);
-void runActivation(JSContext* ctx, HTMLElement& element, Event& event);
-void legacyCanceledActivation(JSContext* ctx, HTMLElement& element);
+bool hasActivationBehavior(Cx* ctx, HTMLElement& element);
+void legacyPreActivation(Cx* ctx, HTMLElement& element);
+void runActivation(Cx* ctx, HTMLElement& element, Event& event);
+void legacyCanceledActivation(Cx* ctx, HTMLElement& element);
 /// Whether `element` is a disabled button, input, select or textarea (a click on it does nothing).
-bool isDisabledControl(JSContext* ctx, Element& element);
+bool isDisabledControl(Cx* ctx, Element& element);
 
 } // namespace wr

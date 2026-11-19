@@ -11,6 +11,7 @@ import TelegramCore
 import ChatListUI
 import StoryContainerScreen
 import AvatarNode
+import PeerInfoData
 
 final class PeerInfoScreenPersonalChannelItem: PeerInfoScreenItem {
     let id: AnyHashable

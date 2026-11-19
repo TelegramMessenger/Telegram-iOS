@@ -34,6 +34,8 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
     private let searchDisposable = MetaDisposable()
     private let isSearchingPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var validLayout: (layout: ContainerViewLayout, navigationBarHeight: CGFloat)?
+    /// A drag of the results began.
+    var willBeginDragging: (() -> Void)?
 
     override var isSearching: Signal<Bool, NoError> {
         return self.isSearchingPromise.get()
@@ -50,7 +52,36 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         self.view.addSubview(self.listView)
         self.listView.onWillBeginDragging = { [weak self] in
             self?.dismissInput?()
+            self?.willBeginDragging?()
         }
+        self.listView.readMetrics = NewsReadMetrics(engine: context.engine, surface: .search, recommendation: { [weak self] messageId in
+            return self?.recommendation(for: messageId)
+        })
+    }
+
+    /// The recommendation a result came with: the search's answer.
+    func recommendation(for messageId: EngineMessage.Id) -> EngineFeedRecommendation? {
+        guard let current = self.results, case let .posts(entries, _) = current.results else {
+            return nil
+        }
+        for entry in entries {
+            if let recommendation = entry.recommendations?.first(where: { $0.messageId == messageId }) {
+                return recommendation
+            }
+        }
+        return nil
+    }
+
+    /// News is on screen and the app in the foreground: the results' reads count.
+    func setReadMetricsActive(_ isActive: Bool) {
+        self.listView.readMetrics?.setState(isActive: isActive, isShown: true)
+    }
+
+    /// The search is closing: its results' reads end and are sent now. Not when this node goes away: an accessibility
+    /// client (VoiceOver, a UI test driver) keeps a closed search's views, this node included, in UIKit's element cache
+    /// until the next navigation.
+    func endReadMetrics() {
+        self.listView.readMetrics = nil
     }
 
     deinit {

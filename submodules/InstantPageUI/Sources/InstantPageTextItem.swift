@@ -816,6 +816,11 @@ final class InstantPageScrollableTextItem: InstantPageScrollableItem {
         }
         return nil
     }
+    
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)] {
+        // `drawInTile` translates by the text item's frame before the text item translates by it again.
+        return [(self.item, self.item.frame.origin.offsetBy(dx: self.horizontalInset, dy: 0.0))]
+    }
 }
 
 /// True when `text` draws nothing but custom emoji (whitespace aside), used to decide whether a

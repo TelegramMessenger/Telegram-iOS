@@ -16,7 +16,10 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
     
     let data: Signal<(Data, Bool), NoError>
     
-    let readCount = min(256 * 1024, Int64(bufferSize))
+    guard let buffer, bufferSize > 0, context.readingOffset < context.size else {
+        return FFMPEG_CONSTANT_AVERROR_EOF
+    }
+    let readCount = min(256 * 1024, Int64(bufferSize), context.size - context.readingOffset)
     let requestRange: Range<Int64> = context.readingOffset ..< (context.readingOffset + readCount)
     
     context.currentNumberOfReads += 1
@@ -62,32 +65,24 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
     cancelDisposable.dispose()
     fetchDisposable.dispose()
     
-    if let fetchedData = fetchedData {
-        fetchedData.withUnsafeBytes { byteBuffer -> Void in
-            guard let bytes = byteBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                return
-            }
-            memcpy(buffer, bytes, fetchedData.count)
-        }
-        let fetchedCount = Int32(fetchedData.count)
-        context.readingOffset += Int64(fetchedCount)
-        if fetchedCount == 0 {
-            return FFMPEG_CONSTANT_AVERROR_EOF
-        }
-        return fetchedCount
-    } else {
+    guard let fetchedData, !fetchedData.isEmpty, fetchedData.count <= readCount else {
         return FFMPEG_CONSTANT_AVERROR_EOF
     }
+    fetchedData.copyBytes(to: buffer, count: fetchedData.count)
+    context.readingOffset += Int64(fetchedData.count)
+    return Int32(fetchedData.count)
 }
 
 private func seekCallback(userData: UnsafeMutableRawPointer?, offset: Int64, whence: Int32) -> Int64 {
     let context = Unmanaged<UniversalSoftwareVideoSourceImpl>.fromOpaque(userData!).takeUnretainedValue()
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         return Int64(context.size)
-    } else {
-        context.readingOffset = offset
-        return offset
     }
+    guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: context.readingOffset, size: context.size) else {
+        return -Int64(EINVAL)
+    }
+    context.readingOffset = target
+    return target
 }
 
 private final class SoftwareVideoStream {
@@ -255,14 +250,8 @@ private final class UniversalSoftwareVideoSourceImpl {
                     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-                    } else {
-                        duration = videoStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+                        ?? videoStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)

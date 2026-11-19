@@ -209,6 +209,9 @@ ios_unit_test(
     minimum_os_version = "15.0",
     runner = ":MediaEditorExportTestRunner",
     timeout = "eternal",
+    # Out of `//...` (the full suite): no runner here gives it a Metal device, so it fails wherever the export
+    # harness app is needed instead (Harness/README.md, "Why an app"). `--target` still runs it.
+    tags = ["manual"],
     deps = [
         ":MediaEditorExportTestsLib",
     ],

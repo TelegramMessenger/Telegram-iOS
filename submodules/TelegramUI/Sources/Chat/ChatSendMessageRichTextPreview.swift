@@ -85,7 +85,7 @@ final class ChatSendMessageRichTextPreview: ChatSendMessageContextScreenRichText
 
         // Matches the bubble this previews: the highlighted-table-cell fill, not an accent tint, and in a dark theme
         // (a coloured bubble with a white accent) the darker fill.
-        let codeBlockBackgroundColor = isDark ? UIColor(white: 0.0, alpha: 0.1) : messageTheme.accentControlColor.withMultipliedAlpha(0.1)
+        let codeBlockBackgroundColor = isDark ? UIColor(white: 0.0, alpha: 0.2) : messageTheme.accentControlColor.withMultipliedAlpha(0.1)
 
         let textCategories = InstantPageTextCategories.chatMessage(
             primaryText: messageTheme.primaryTextColor,
