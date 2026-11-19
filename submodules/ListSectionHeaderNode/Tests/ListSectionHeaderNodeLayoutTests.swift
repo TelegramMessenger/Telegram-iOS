@@ -39,6 +39,8 @@ final class ListSectionHeaderNodeLayoutTests: XCTestCase {
             }
             XCTAssertGreaterThan(title.frame.width, 0.0, "width \(width)")
             XCTAssertLessThanOrEqual(title.frame.maxX + 8.0, action.frame.minX, "width \(width), insets \(leftInset)/\(rightInset)")
+            // The truncated title still fills the room left of the action, within one glyph.
+            XCTAssertGreaterThan(title.frame.maxX, action.frame.minX - 8.0 - 13.0, "width \(width), insets \(leftInset)/\(rightInset)")
             XCTAssertEqual(action.frame.maxX, width - rightInset - 16.0, accuracy: 0.001)
         }
     }
