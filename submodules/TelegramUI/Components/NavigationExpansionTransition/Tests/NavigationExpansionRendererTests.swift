@@ -97,6 +97,9 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var keepsCompanionInBar = false
     /// As a bot's profile page: its header is the chat's, at the same place.
     var holdsHeader = false
+    /// How many of its labels (title, status) it lends: fewer as a profile whose title draws nothing (a name of only
+    /// invisible characters), which has no label to lend.
+    var lentLabelCount = 2
     var lends = 0
     var returns = 0
     private(set) weak var top: UIView?
@@ -125,10 +128,11 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         self.lends += 1
         let g = makeExpansionGeometry()
         // On the photo path its avatar view is the expanded photo, as the profile's is.
-        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: [
+        let labels = [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 79.0, y: 17.0), textSize: CGSize(width: 158.0, height: 34.0), screenCenter: g.labels[0].destinationCenter, coloring: .multiply([self.titleView.layer], .white)),
             NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers, fadingFollowers: self.statusFadingFollowers)
-        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, frontViews: self.fronts, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent, holdsHeader: self.holdsHeader)
+        ].prefix(self.lentLabelCount)
+        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: Array(labels), labelColors: labels.map { _ in .white }, carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, frontViews: self.fronts, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent, holdsHeader: self.holdsHeader)
     }
 
     func returnExpansionDestination() {
@@ -751,6 +755,45 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(hosts[1].alpha, 1.0, accuracy: 1e-6)
         XCTAssertEqual(hosts[1].layer.position.x, g.labels[1].destinationCenter.x, accuracy: 0.1)
         XCTAssertEqual(hosts[1].layer.position.y, g.labels[1].destinationCenter.y, accuracy: 0.1)
+    }
+
+    // A chat label the profile does not lend (its title, for a name of only invisible characters, which draws nothing)
+    // goes to where it would stand there, under the label above it, fading out: the open trapped on an inverted range
+    // where the chat lent more labels than the profile (issue #25, opening @lichgo's profile, whose name is U+2064).
+    func test_fewerDestinationLabels_theChatsExtraLabelGoesUnderTheOneAbove() {
+        let (renderer, _, _, source, destination) = self.make(configure: { $0.lentLabelCount = 1 })
+        let g = makeExpansionGeometry()
+        XCTAssertEqual(renderer.labelHostCentersForTesting.count, 2, "both of the chat's labels have a host")
+        renderer.update(time: 0.0, isOpening: true, pose: .none)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[1].x, g.labels[1].sourceCenter.x, accuracy: 0.5)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[1].y, g.labels[1].sourceCenter.y, accuracy: 0.5)
+        renderer.update(time: 1.0, isOpening: true, pose: .none)
+        let centers = renderer.labelHostCentersForTesting
+        XCTAssertGreaterThan(centers[1].y, centers[0].y, "under the label above it")
+        XCTAssertEqual(renderer.sourceLabelAlphasForTesting[1], 0.0, accuracy: 1e-6, "faded out")
+        self.bake(renderer)
+        renderer.end(atTop: true)
+        XCTAssertTrue(source.statusView.superview === source.home)
+        XCTAssertTrue(destination.titleView.superview === destination.home)
+    }
+
+    // A profile that lends no label at all: the chat's labels stay where they are, fading out, and nothing traps.
+    func test_noDestinationLabels_theChatsLabelsStayAndFade() {
+        let (renderer, _, _, source, _) = self.make(configure: { $0.lentLabelCount = 0 })
+        let g = makeExpansionGeometry()
+        XCTAssertEqual(renderer.labelHostCentersForTesting.count, 2)
+        renderer.update(time: 1.0, isOpening: true, pose: .none)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[0].x, g.labels[0].sourceCenter.x, accuracy: 0.5)
+        self.bake(renderer)
+        renderer.end(atTop: false)
+        XCTAssertTrue(source.titleView.superview === source.home)
+        XCTAssertTrue(source.statusView.superview === source.home)
+    }
+
+    private func bake(_ renderer: NavigationExpansionRendererImpl) {
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
     }
 
     // The chat's avatar (live, animated avatars included) rides the flying circle above the profile's: at the open's

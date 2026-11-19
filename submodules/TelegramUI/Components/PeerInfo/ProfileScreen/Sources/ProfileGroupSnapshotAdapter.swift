@@ -6,6 +6,7 @@ import AccountContext
 import PeerInfoData
 import PeerInfoUI
 import ProfileModel
+import TextFormat
 
 extension ProfileSnapshot {
     /// A group's values (slice 5a, M §1–§3), resolved from today's group data: a legacy group, or a channel that is a
@@ -75,7 +76,7 @@ extension ProfileSnapshot {
         // the username, else "_".
         var title = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
         title = title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
-        if title.replacingOccurrences(of: "\u{fe0e}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if peerTitleDrawsNothing(title) {
             if let addressName = peer.addressName, !addressName.isEmpty {
                 title = "@\(addressName)"
             } else {
@@ -88,7 +89,7 @@ extension ProfileSnapshot {
         var statusText = data.status?.text ?? ""
         if let thread, let threadData = data.threadData, case let .channel(channel) = peer {
             var topicTitle = threadData.info.title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
-            if topicTitle.replacingOccurrences(of: "\u{fe0e}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if peerTitleDrawsNothing(topicTitle) {
                 topicTitle = channel.addressName.map { "@\($0)" } ?? "_"
             }
             title = topicTitle

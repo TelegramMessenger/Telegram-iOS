@@ -244,16 +244,32 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         // A label the lower screen does not show (a channel's title without a status line) comes from where it would
         // stand there: under the label above it, at that label's scale. It fades in as the labels cross; without a place
-        // it was never shown until the upper screen had it back.
+        // it was never shown until the upper screen had it back. Without a label above it, it comes from its own place.
         for index in labels.count ..< destinationLoan.labels.count {
-            guard let above = labels.last else {
-                break
-            }
             let destinationLabel = destinationLoan.labels[index]
-            let scale = above.sourceSize.height / max(1.0, above.destinationSize.height)
-            let size = CGSize(width: destinationLabel.textSize.width * scale, height: destinationLabel.textSize.height * scale)
-            let center = CGPoint(x: above.sourceCenter.x, y: above.sourceCenter.y + (above.sourceSize.height + size.height) * 0.5)
+            var size = destinationLabel.textSize
+            var center = destinationLabel.screenCenter
+            if let above = labels.last {
+                let scale = above.sourceSize.height / max(1.0, above.destinationSize.height)
+                size = CGSize(width: destinationLabel.textSize.width * scale, height: destinationLabel.textSize.height * scale)
+                center = CGPoint(x: above.sourceCenter.x, y: above.sourceCenter.y + (above.sourceSize.height + size.height) * 0.5)
+            }
             labels.append(ExpansionLabelGeometry(sourceCenter: center, sourceSize: size, destinationCenter: destinationLabel.screenCenter, destinationSize: destinationLabel.textSize, photoCenter: destinationLabel.screenCenter, photoSize: destinationLabel.textSize))
+        }
+        // Likewise a label the upper screen does not show (a profile whose title draws nothing, a name of only invisible
+        // characters, lends none) goes to where it would stand there, under the label above it at that label's scale,
+        // and fades out as the labels cross; without a label above it, it stays where it is. The open trapped on an
+        // inverted range where the lower screen lent more labels (issue #25).
+        for index in labels.count ..< max(labels.count, sourceLoan.labels.count) {
+            let sourceLabel = sourceLoan.labels[index]
+            var size = sourceLabel.textSize
+            var center = sourceLabel.screenCenter
+            if let above = labels.last {
+                let scale = above.destinationSize.height / max(1.0, above.sourceSize.height)
+                size = CGSize(width: sourceLabel.textSize.width * scale, height: sourceLabel.textSize.height * scale)
+                center = CGPoint(x: above.destinationCenter.x, y: above.destinationCenter.y + (above.destinationSize.height + size.height) * 0.5)
+            }
+            labels.append(ExpansionLabelGeometry(sourceCenter: sourceLabel.screenCenter, sourceSize: sourceLabel.textSize, destinationCenter: center, destinationSize: size, photoCenter: center, photoSize: size))
         }
         var geometry = ExpansionGeometry(screenSize: size, screenCornerRadii: destinationLoan.screenCornerRadii, origin: sourceLoan.origin, companion: sourceLoan.companion, companionPhotoDiameter: sourceLoan.companionPhotoDiameter, avatar: destinationLoan.avatar, photo: destinationLoan.photo, labels: labels, carriedEdge: destinationLoan.carriedEdge, appearing: destinationLoan.appearingViews.map { $0.convert($0.bounds, to: screen) })
         if let backgroundOpening = destinationLoan.backgroundOpening {
@@ -363,7 +379,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             self.labelHosts.append(host)
         }
         // The upper screen's labels the lower screen does not show, on the places measured for them above.
-        for index in sourceLoan.labels.count ..< destinationLoan.labels.count {
+        for index in sourceLoan.labels.count ..< max(sourceLoan.labels.count, destinationLoan.labels.count) {
             let destinationLabel = destinationLoan.labels[index]
             let destinationColor = index < destinationLoan.labelColors.count ? destinationLoan.labelColors[index] : .white
             let host = LabelHost(source: nil, destination: destinationLabel, destinationColor: destinationColor)
@@ -1046,6 +1062,9 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     }
     var destinationLabelAlphasForTesting: [CGFloat] {
         return self.labelHosts.map { $0.destinationHost.alpha }
+    }
+    var sourceLabelAlphasForTesting: [CGFloat] {
+        return self.labelHosts.map { $0.sourceHost.alpha }
     }
     var appliedTintFillForTesting: CGFloat {
         return self.appliedTintFill

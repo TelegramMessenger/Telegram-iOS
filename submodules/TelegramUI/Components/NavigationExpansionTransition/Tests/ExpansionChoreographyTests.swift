@@ -290,6 +290,33 @@ final class ExpansionChoreographyTests: XCTestCase {
         }
     }
 
+    // A chat title of only invisible characters lays out zero wide (@lichgo's, U+2064; issue #25): the labels were
+    // scaled to a common width, so the chat's title, and the emoji status riding it, grew to the profile title's width
+    // in points over the first frames. Where a label is zero wide they share a height instead; zero high too, neither
+    // scales.
+    func test_labels_aZeroWideTitle_isNotScaledByItsWidth() {
+        for (sourceSize, maxScale) in [(CGSize(width: 0.0, height: 20.0), 34.0 / 20.0 * 1.5), (CGSize(), 1.5)] {
+            for path in [ExpansionPath.origin, .photo] {
+                for holdsHeader in [false, true] {
+                    var g = makeExpansionGeometry()
+                    g.labels[0].sourceSize = sourceSize
+                    g.holdsHeader = holdsHeader
+                    let c = ExpansionChoreography(geometry: g, path: path, duration: 0.55)
+                    for isOpening in [true, false] {
+                        for step in 0 ... 40 {
+                            let time = CGFloat(step) / 40.0
+                            let label = c.frame(ExpansionClock(time: time, isOpening: isOpening), press: .none).labels[0]
+                            let message = "\(sourceSize) \(path) holdsHeader \(holdsHeader) opening \(isOpening) at \(time)"
+                            XCTAssertLessThan(label.sourceScale, maxScale, message)
+                            XCTAssertLessThan(label.destinationScale, maxScale, message)
+                            XCTAssertGreaterThan(label.destinationScale, 0.0, message)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The windows (ProfileMorph.swift:1273-1278, 1311, 1343, 1350, 1560).
     func test_windows_openingAndClosing() {
         let c = self.choreography()
