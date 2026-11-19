@@ -35,6 +35,11 @@ final class CellularCapabilityTests: XCTestCase {
         XCTAssertEqual(cellularCapabilityModelCode(machine: "arm64", simulatorModelIdentifier: ""), "arm64")
     }
 
+    func testIPhoneSimulatorHasCellular() {
+        // The test runner is an iPhone simulator: the real interface walk and the simulated model together.
+        XCTAssertTrue(currentDeviceHasCellularCapability())
+    }
+
     func testAutomaticDownloadRowsWithCellular() {
         XCTAssertEqual(automaticDownloadConnectionTypes(hasCellular: true), [.cellular, .wifi])
     }
