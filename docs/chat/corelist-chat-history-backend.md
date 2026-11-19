@@ -110,10 +110,7 @@ avatars"), which makes `forEachItemHeaderNode` real.
 `chatHistoryTransaction(...)` applies a ListView-style batch to `entries` in ListView's own order
 (**deletes first** — descending index so earlier removals don't shift later ones — **then inserts**
 in ascending index order, **then updates**), maps size/insets, then re-renders the full settled set
-via `CoreVirtualListView.applyChanges`. An update replaces the row with its `stableId`: its index can be stale (the
-chat's `requestMessageUpdate` asked from inside a row's apply, while a newer transaction is still applied, #275), and
-written there it would give two rows one identity, which `applyChanges` traps on; a row no longer listed is skipped.
-`requestMessageUpdate` takes its index from the view the list holds (`opaqueTransactionState`), not `historyView`.
+via `CoreVirtualListView.applyChanges`:
 
 - `items:` — the rebuilt `entries` on a structural change **or a horizontal-inset change**, else `nil`.
 - `newSize:` / `newInsets:` — the current size and the **vertical** insets (an unchanged inset is an
@@ -135,6 +132,11 @@ written there it would give two rows one identity, which `applyChanges` traps on
 - `transition:` — derived once and reused as both the applied animation and the reported transition, in
   ListViewImpl's own precedence: an animated `scrollToItem` (its own `.curve`, mapped case-for-case),
   then a size/inset update's curve, then `.AnimateInsertion` (`.spring(0.4)`), else `.immediate`.
+
+An update replaces the row with its `stableId`. Its index can be stale (the chat's `requestMessageUpdate` asked
+from inside a row's apply, while a newer transaction is still applied, #275), and written there it would give two rows
+one identity, which `applyChanges` traps on; a row no longer listed is skipped. `requestMessageUpdate` takes its index
+from the view the list holds (`opaqueTransactionState`), not `historyView`.
 
 `applyChanges` fires when *any* of structural / size / scroll / displacement changed.
 

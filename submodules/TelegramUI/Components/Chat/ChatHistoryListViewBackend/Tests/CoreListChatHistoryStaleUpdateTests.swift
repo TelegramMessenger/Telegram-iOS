@@ -118,4 +118,22 @@ final class CoreListChatHistoryStaleUpdateTests: XCTestCase {
         let serviceNode = try XCTUnwrap(serviceMessage.node, "the service message built no node")
         XCTAssertTrue(displayed.contains(where: { $0 === serviceNode }), "the service message's row was replaced")
     }
+
+    /// An update for a row the list no longer holds (its message deleted meanwhile) updates nothing, rather than the
+    /// row now at its index.
+    func testAnUpdateForARowNoLongerListedIsSkipped() throws {
+        let backend = self.makeBackend()
+        let rows = (0 ..< 5).map { _ in ApplyingItem() }
+        self.transaction(backend, insert: rows.enumerated().map { (index: $0.offset, stableId: UInt64($0.offset + 1), item: $0.element) }, setsSize: true)
+
+        let gone = ApplyingItem()
+        self.transaction(backend, update: [(index: 0, stableId: 42, item: gone)])
+        backend.view.layoutIfNeeded()
+
+        XCTAssertNil(gone.node, "an update for an unlisted row built a node")
+        XCTAssertEqual(rows.map { $0.appliedUpdates }, [0, 0, 0, 0, 0], "an update for an unlisted row reached a listed one")
+        let displayed = self.displayedNodes(backend)
+        let newest = try XCTUnwrap(rows[0].node, "the newest row built no node")
+        XCTAssertTrue(displayed.contains(where: { $0 === newest }), "the row at the update's index was replaced")
+    }
 }

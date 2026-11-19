@@ -1121,7 +1121,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 let clamped = min(max(insert.index, 0), updated.count)
                 updated.insert(entry, at: clamped)
             }
-            // Updates: same index, keep the stable serial, swap the ListViewItem so content refreshes.
+            // Updates: swap the ListViewItem under a new stable version so content refreshes.
             // The row is the one with the update's stable id. Its index can be stale: a caller that took it from
             // the view it last finished showing, while a newer transaction is still being applied (a row's apply
             // asking for its own update, as a poll does when its added option arrives with a newer service
