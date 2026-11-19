@@ -290,10 +290,10 @@ final class ExpansionChoreographyTests: XCTestCase {
         }
     }
 
-    // A chat title of only invisible characters lays out zero wide (@lichgo's, U+2064; issue #25): the labels were
-    // scaled to a common width, so the chat's title, and the emoji status riding it, grew to the profile title's width
-    // in points over the first frames. Where a label is zero wide they share a height instead; zero high too, neither
-    // scales.
+    // A chat title of only invisible characters lays out zero wide (issue #25), while the profile's may not (its fallback
+    // for one of only fillers or whitespace): the labels were scaled to a common width, so the chat's title, and the
+    // emoji status riding it, grew to the profile title's width in points over the first frames. Where a label is zero
+    // wide they share a height instead; zero high too, neither scales.
     func test_labels_aZeroWideTitle_isNotScaledByItsWidth() {
         for (sourceSize, maxScale) in [(CGSize(width: 0.0, height: 20.0), 34.0 / 20.0 * 1.5), (CGSize(), 1.5)] {
             for path in [ExpansionPath.origin, .photo] {

@@ -97,8 +97,8 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var keepsCompanionInBar = false
     /// As a bot's profile page: its header is the chat's, at the same place.
     var holdsHeader = false
-    /// How many of its labels (title, status) it lends: fewer as a profile whose title draws nothing (a name of only
-    /// invisible characters), which has no label to lend.
+    /// How many of its labels (title, status) it lends, in order: none as a profile whose title draws nothing (a name of
+    /// only invisible characters), which lends no status without its title either.
     var lentLabelCount = 2
     var lends = 0
     var returns = 0
@@ -757,9 +757,9 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(hosts[1].layer.position.y, g.labels[1].destinationCenter.y, accuracy: 0.1)
     }
 
-    // A chat label the profile does not lend (its title, for a name of only invisible characters, which draws nothing)
-    // goes to where it would stand there, under the label above it, fading out: the open trapped on an inverted range
-    // where the chat lent more labels than the profile (issue #25, opening @lichgo's profile, whose name is U+2064).
+    // A chat label the profile does not lend (here its status) goes to where it would stand there, under the label above
+    // it, fading out: the open trapped on an inverted range wherever the chat lent more labels than the profile (issue
+    // #25).
     func test_fewerDestinationLabels_theChatsExtraLabelGoesUnderTheOneAbove() {
         let (renderer, _, _, source, destination) = self.make(configure: { $0.lentLabelCount = 1 })
         let g = makeExpansionGeometry()
@@ -777,7 +777,8 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertTrue(destination.titleView.superview === destination.home)
     }
 
-    // A profile that lends no label at all: the chat's labels land where they are, fading out, and nothing traps.
+    // A profile that lends no label at all, as one whose title draws nothing (issue #25, @lichgo, whose name is U+2064):
+    // the chat's labels land where they are, fading out, and nothing traps.
     func test_noDestinationLabels_theChatsLabelsLandWhereTheyAreAndFade() {
         let (renderer, _, _, source, _) = self.make(configure: { $0.lentLabelCount = 0 })
         let g = makeExpansionGeometry()
