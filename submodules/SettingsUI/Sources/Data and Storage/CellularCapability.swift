@@ -1,5 +1,6 @@
 import Foundation
 import TelegramUIPreferences
+import DeviceModel
 
 /// The cellular data interfaces' name prefix. The modem's driver creates them whether or not a SIM is in, and only on a
 /// device that has a modem, so a Wi-Fi-only iPad has none.
@@ -24,16 +25,6 @@ func cellularCapabilityModelCode(machine: String, simulatorModelIdentifier: Stri
     return machine
 }
 
-private func currentMachine() -> String {
-    var systemInfo = utsname()
-    uname(&systemInfo)
-    return withUnsafePointer(to: &systemInfo.machine) {
-        $0.withMemoryRebound(to: CChar.self, capacity: 1) {
-            String(cString: $0)
-        }
-    }
-}
-
 /// Names of every network interface, up or down: a modem's interfaces are listed in airplane mode and without a SIM.
 private func currentInterfaceNames() -> [String] {
     var result: [String] = []
@@ -52,11 +43,20 @@ private func currentInterfaceNames() -> [String] {
     return result
 }
 
-/// Decided once per launch: the hardware does not change while the app runs.
-let currentDeviceHasCellularCapability: Bool = deviceHasCellularCapability(
-    modelCode: cellularCapabilityModelCode(machine: currentMachine(), simulatorModelIdentifier: ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]),
-    interfaceNames: currentInterfaceNames()
-)
+/// Read each time it is asked (a few microseconds) rather than once per process, so that a launch made before the
+/// modem's interfaces come up cannot hide the cellular settings until the app restarts.
+func currentDeviceHasCellularCapability() -> Bool {
+    let simulatorModelIdentifier: String?
+    #if targetEnvironment(simulator)
+    simulatorModelIdentifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+    #else
+    simulatorModelIdentifier = nil
+    #endif
+    return deviceHasCellularCapability(
+        modelCode: cellularCapabilityModelCode(machine: DeviceModel.currentModelCode(), simulatorModelIdentifier: simulatorModelIdentifier),
+        interfaceNames: currentInterfaceNames()
+    )
+}
 
 /// The connection types Data and Storage offers auto-download settings for, in display order.
 func automaticDownloadConnectionTypes(hasCellular: Bool) -> [AutomaticDownloadConnectionType] {
