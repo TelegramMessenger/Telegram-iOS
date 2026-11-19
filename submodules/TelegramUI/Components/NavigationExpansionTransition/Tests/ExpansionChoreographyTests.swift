@@ -317,6 +317,26 @@ final class ExpansionChoreographyTests: XCTestCase {
         }
     }
 
+    // The pair's scales: by width as they always were where both have one; by height where one is zero wide; none where
+    // one is zero high too.
+    func test_labelScales_byWidth_elseByHeight_elseNone() {
+        let source = CGSize(width: 96.0, height: 20.0)
+        let destination = CGSize(width: 158.0, height: 34.0)
+        for t: CGFloat in [0.0, 0.3, 1.0, 1.2] {
+            let width = ExpansionCurve.mix(source.width, destination.width, t)
+            let byWidth = ExpansionChoreography.labelScales(source: source, destination: destination, t: t)
+            XCTAssertEqual(byWidth.source, width / source.width, accuracy: 1e-9)
+            XCTAssertEqual(byWidth.destination, width / destination.width, accuracy: 1e-9)
+            let height = ExpansionCurve.mix(source.height, destination.height, t)
+            let byHeight = ExpansionChoreography.labelScales(source: CGSize(width: 0.0, height: 20.0), destination: destination, t: t)
+            XCTAssertEqual(byHeight.source, height / source.height, accuracy: 1e-9)
+            XCTAssertEqual(byHeight.destination, height / destination.height, accuracy: 1e-9)
+            let none = ExpansionChoreography.labelScales(source: CGSize(), destination: destination, t: t)
+            XCTAssertEqual(none.source, 1.0)
+            XCTAssertEqual(none.destination, 1.0)
+        }
+    }
+
     // The windows (ProfileMorph.swift:1273-1278, 1311, 1343, 1350, 1560).
     func test_windows_openingAndClosing() {
         let c = self.choreography()

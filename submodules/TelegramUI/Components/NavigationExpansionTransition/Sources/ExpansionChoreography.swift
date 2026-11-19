@@ -114,6 +114,10 @@ public struct ExpansionChoreography {
     /// A pressed glass's light and the content's wash under it.
     public static let glassLight: CGFloat = 0.1
     public static let originWash: CGFloat = 0.3
+    /// A held header's landing per unit of overshoot (`ExpansionGeometry.holdsHeader`): the regular profile's, whose
+    /// 100 pt avatar grows from the chat's 38 pt photo, so its pill lands as the regular profile's dismiss does.
+    public static let heldHeaderLanding: CGFloat = (100.0 - 38.0) / 38.0
+    public static let companionWash: CGFloat = 0.55
 
     /// A label pair's scales where they cross at `t`: to a common width, so the two read as one text; to a common height
     /// where either lays out zero wide (a name of only invisible characters, whose label, with the emoji status riding
@@ -131,10 +135,6 @@ public struct ExpansionChoreography {
         let common = ExpansionCurve.mix(sourceExtent, destinationExtent, t)
         return (common / sourceExtent, common / destinationExtent)
     }
-    /// A held header's landing per unit of overshoot (`ExpansionGeometry.holdsHeader`): the regular profile's, whose
-    /// 100 pt avatar grows from the chat's 38 pt photo, so its pill lands as the regular profile's dismiss does.
-    public static let heldHeaderLanding: CGFloat = (100.0 - 38.0) / 38.0
-    public static let companionWash: CGFloat = 0.55
 
     public let geometry: ExpansionGeometry
     public let path: ExpansionPath

@@ -258,7 +258,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         // Likewise a label the upper screen does not show (a profile whose title draws nothing, a name of only invisible
         // characters, lends none) goes to where it would stand there, under the label above it at that label's scale,
-        // and fades out as the labels cross; without a label above it, it stays where it is. The open trapped on an
+        // and fades out as the labels cross; without a label above it, it lands where it is. The open trapped on an
         // inverted range where the lower screen lent more labels (issue #25).
         for index in labels.count ..< max(labels.count, sourceLoan.labels.count) {
             let sourceLabel = sourceLoan.labels[index]
