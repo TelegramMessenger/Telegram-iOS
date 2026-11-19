@@ -151,7 +151,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(capsule.glassTintColor, GlassBackgroundView.TintColor(kind: .custom(style: .default, color: .orange)))
     }
 
-    private func makeBar(content: NavigationBarComponent.Content) -> NavigationBarComponent.View {
+    private func makeBar(content: NavigationBarComponent.Content, width: CGFloat = 390.0, placesLeadingButtonsOnRight: Bool = false, windowControlsInset: CGFloat = 0.0) -> NavigationBarComponent.View {
         let bar = ComponentView<Empty>()
         let size = bar.update(
             transition: .immediate,
@@ -161,6 +161,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 leftInset: 16.0,
                 rightInset: 16.0,
                 trailingButtonsInset: 0.0,
+                placesLeadingButtonsOnRight: placesLeadingButtonsOnRight,
+                windowControlsInset: windowControlsInset,
                 primaryContent: content,
                 secondaryContent: nil,
                 secondaryTransition: 0.0,
@@ -168,11 +170,33 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 openSideColumnOverflow: nil
             )),
             environment: {},
-            containerSize: CGSize(width: 390.0, height: 44.0)
+            containerSize: CGSize(width: width, height: 44.0)
         )
         let view = bar.view as! NavigationBarComponent.View
         view.frame = CGRect(origin: CGPoint(), size: size)
         return view
+    }
+
+    func test_relocatedBackAndClose_keepTheirActionAndClearTheTitleInANarrowWindow() throws {
+        let action = NavigationBarComponent.Button(id: "action", content: .custom(AnyComponent(FixedButtonContentComponent())), action: { _ in })
+        for kind in [NavigationBarComponent.Back.back, .close] {
+            var activations = 0
+            let content = NavigationBarComponent.Content(title: .text("Settings"), back: kind, leftButton: nil, rightButtons: [action], backPressed: { activations += 1 })
+            let view = self.makeBar(content: content, width: 320.0, placesLeadingButtonsOnRight: true, windowControlsInset: 96.0)
+            let back = try XCTUnwrap(view.backButtonView)
+            let trailing = try XCTUnwrap(view.rightButtonViews["action"])
+            let backFrame = back.convert(back.bounds, to: view)
+            let trailingFrame = trailing.convert(trailing.bounds, to: view)
+            XCTAssertEqual(backFrame, CGRect(x: 204.0, y: 0.0, width: 44.0, height: 44.0))
+            XCTAssertEqual(trailingFrame.minX - backFrame.maxX, 12.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.left, 100.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.right, 120.0)
+            XCTAssertEqual(view.primaryLeftButtonsWidth, 0.0)
+            XCTAssertEqual(view.primaryRightButtonsWidth, 100.0)
+            XCTAssertTrue(view.leadingAccessibilityElements.contains { $0 === back })
+            XCTAssertTrue(back.accessibilityActivate())
+            XCTAssertEqual(activations, 1)
+        }
     }
 
     func test_customTitleContainer_doesNotSwallowRowTouches() {

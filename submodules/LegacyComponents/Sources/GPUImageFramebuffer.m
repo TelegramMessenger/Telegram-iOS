@@ -71,6 +71,10 @@ static BOOL mark = false;
     }
     _mark = mark;
     GPUTextureOptions defaultTextureOptions;
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    memset(&defaultTextureOptions, 0, sizeof(defaultTextureOptions));
+#else
     defaultTextureOptions.minFilter = GL_LINEAR;
     defaultTextureOptions.magFilter = GL_LINEAR;
     defaultTextureOptions.wrapS = GL_CLAMP_TO_EDGE;
@@ -78,6 +82,7 @@ static BOOL mark = false;
     defaultTextureOptions.internalFormat = GL_RGBA;
     defaultTextureOptions.format = GL_BGRA;
     defaultTextureOptions.type = GL_UNSIGNED_BYTE;
+#endif
 
     _textureOptions = defaultTextureOptions;
     _size = framebufferSize;
@@ -97,6 +102,10 @@ static BOOL mark = false;
     }
     _mark = mark;
     GPUTextureOptions defaultTextureOptions;
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    memset(&defaultTextureOptions, 0, sizeof(defaultTextureOptions));
+#else
     defaultTextureOptions.minFilter = GL_LINEAR;
     defaultTextureOptions.magFilter = GL_LINEAR;
     defaultTextureOptions.wrapS = GL_CLAMP_TO_EDGE;
@@ -104,6 +113,7 @@ static BOOL mark = false;
     defaultTextureOptions.internalFormat = GL_RGBA;
     defaultTextureOptions.format = GL_BGRA;
     defaultTextureOptions.type = GL_UNSIGNED_BYTE;
+#endif
 
     _textureOptions = defaultTextureOptions;
     _size = framebufferSize;
@@ -120,6 +130,10 @@ static BOOL mark = false;
 {
     _mark = mark;
     GPUTextureOptions defaultTextureOptions;
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    memset(&defaultTextureOptions, 0, sizeof(defaultTextureOptions));
+#else
     defaultTextureOptions.minFilter = GL_LINEAR;
     defaultTextureOptions.magFilter = GL_LINEAR;
     defaultTextureOptions.wrapS = GL_CLAMP_TO_EDGE;
@@ -127,6 +141,7 @@ static BOOL mark = false;
     defaultTextureOptions.internalFormat = GL_RGBA;
     defaultTextureOptions.format = GL_BGRA;
     defaultTextureOptions.type = GL_UNSIGNED_BYTE;
+#endif
 
     if (!(self = [self initWithSize:framebufferSize textureOptions:defaultTextureOptions onlyTexture:NO]))
     {
@@ -146,6 +161,9 @@ static BOOL mark = false;
 
 - (void)generateTexture
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glActiveTexture(GL_TEXTURE1);
     glGenTextures(1, &_texture);
     glBindTexture(GL_TEXTURE_2D, _texture);
@@ -156,10 +174,14 @@ static BOOL mark = false;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, _textureOptions.wrapT);
     
     // TODO: Handle mipmaps
+#endif
 }
 
 - (void)generateFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
     
@@ -226,10 +248,14 @@ static BOOL mark = false;
         
         glBindTexture(GL_TEXTURE_2D, 0);
     });
+#endif
 }
 
 - (void)destroyFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
         
@@ -262,6 +288,7 @@ static BOOL mark = false;
         }
 
     });
+#endif
 }
 
 #pragma mark -
@@ -269,13 +296,21 @@ static BOOL mark = false;
 
 - (void)useFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+#endif
 }
 
 - (void)activateFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, (int)_size.width, (int)_size.height);
+#endif
 }
 
 #pragma mark -
@@ -341,6 +376,10 @@ void dataProviderUnlockCallback (void *info, __unused const void *data, __unused
 
 - (CGImageRef)newCGImageFromFramebufferContents
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return NULL;
+#else
     // a CGImage can only be created from a 'normal' color texture
     NSAssert(self.textureOptions.internalFormat == GL_RGBA, @"For conversion to a CGImage the output texture format for this filter must be GL_RGBA.");
     NSAssert(self.textureOptions.type == GL_UNSIGNED_BYTE, @"For conversion to a CGImage the type of the output texture of this filter must be GL_UNSIGNED_BYTE.");
@@ -395,10 +434,14 @@ void dataProviderUnlockCallback (void *info, __unused const void *data, __unused
     });
     
     return cgImageFromBytes;
+#endif
 }
 
 - (void)newCIImageFromFramebufferContents:(void (^)(CIImage *image, void(^unlock)(void)))completion
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     // a CGImage can only be created from a 'normal' color texture
     NSAssert(self.textureOptions.internalFormat == GL_RGBA, @"For conversion to a CGImage the output texture format for this filter must be GL_RGBA.");
     NSAssert(self.textureOptions.type == GL_UNSIGNED_BYTE, @"For conversion to a CGImage the type of the output texture of this filter must be GL_UNSIGNED_BYTE.");
@@ -427,6 +470,7 @@ void dataProviderUnlockCallback (void *info, __unused const void *data, __unused
             [[GPUImageContext sharedFramebufferCache] removeFramebufferFromActiveImageCaptureList:self];
         });
     });
+#endif
 }
 
 - (void)restoreRenderTarget

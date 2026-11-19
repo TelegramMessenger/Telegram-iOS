@@ -586,6 +586,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             leftInset: layout.safeInsets.left + 16.0,
             rightInset: layout.safeInsets.right + 16.0,
             trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
+            placesLeadingButtonsOnRight: headerView.placesLeadingButtonsOnRight,
             sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, geometry.edgeEffectHeight - 24.0),

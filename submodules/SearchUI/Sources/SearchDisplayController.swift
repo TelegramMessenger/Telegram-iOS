@@ -172,6 +172,16 @@ public final class SearchDisplayController {
         }
     }
     
+    private func updateSearchBarLayout(_ searchBar: SearchBarNode, size: CGSize, layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        #if targetEnvironment(macCatalyst)
+        let controlsInset = searchBar.isNodeLoaded ? catalystWindowControlsInset(in: searchBar.view) : 0.0
+        let leftInset = max(layout.safeInsets.left, controlsInset)
+        #else
+        let leftInset = layout.safeInsets.left
+        #endif
+        searchBar.updateLayout(boundingSize: size, leftInset: leftInset, rightInset: layout.safeInsets.right + layout.navigationBarTrailingButtonsInset, transition: transition)
+    }
+
     public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
         let defaultNavigationBarHeight = navigationBarHeight
         
@@ -209,7 +219,7 @@ public final class SearchDisplayController {
                 navigationBarHeight = navigationBarFrame.maxY + 8.0
             }
             transition.updateFrame(node: searchBar, frame: searchBarFrame)
-            searchBar.updateLayout(boundingSize: searchBarFrame.size, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right + layout.navigationBarTrailingButtonsInset, transition: transition)
+            self.updateSearchBarLayout(searchBar, size: searchBarFrame.size, layout: layout, transition: transition)
         }
         
         self.containerLayout = (layout, navigationBarHeight)
@@ -308,6 +318,12 @@ public final class SearchDisplayController {
                 searchBar.frame = navigationBarFrame
             }
             insertSubnode(searchBar, true)
+            #if targetEnvironment(macCatalyst)
+            // The first layout runs before the field knows which column of the window it occupies.
+            if catalystWindowControlsInset(in: searchBar.view) > 0.0 {
+                self.updateSearchBarLayout(searchBar, size: searchBar.frame.size, layout: layout, transition: .immediate)
+            }
+            #endif
             searchBar.layout()
             
             if focus {

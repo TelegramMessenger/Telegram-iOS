@@ -7252,9 +7252,11 @@ private final class ChatListLocationContext {
         if let rightButton = self.rightButton {
             result.append(rightButton)
         }
+        #if !targetEnvironment(macCatalyst)
         if let storyButton = self.storyButton {
             result.append(storyButton)
         }
+        #endif
         if let proxyButton = self.proxyButton {
             result.append(proxyButton)
         }

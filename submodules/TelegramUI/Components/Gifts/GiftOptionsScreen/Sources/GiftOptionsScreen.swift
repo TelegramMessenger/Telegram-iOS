@@ -1248,6 +1248,7 @@ final class GiftOptionsScreenComponent: Component {
                 isGlass = true
             }
             
+            let cancelButtonFrame: CGRect
             if isGlass {
                 let barButtonSize = CGSize(width: 44.0, height: 44.0)
                 let cancelButtonSize = self.cancelButton.update(
@@ -1272,17 +1273,10 @@ final class GiftOptionsScreenComponent: Component {
                 )
                 // iPhone Duo: with a side strip the screen's own Close leaves the header row for the strip, centred where a
                 // standard bar's back or close goes.
-                let cancelButtonFrame: CGRect
                 if let sideColumnButtonFrame = environment.sideColumnNavigationButtonFrame {
                     cancelButtonFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(sideColumnButtonFrame.midX - cancelButtonSize.width * 0.5), y: floorToScreenPixels(sideColumnButtonFrame.midY - cancelButtonSize.height * 0.5)), size: cancelButtonSize)
                 } else {
                     cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: 16.0), size: cancelButtonSize)
-                }
-                if let cancelButtonView = self.cancelButton.view {
-                    if cancelButtonView.superview == nil {
-                        self.addSubview(cancelButtonView)
-                    }
-                    transition.setFrame(view: cancelButtonView, frame: cancelButtonFrame)
                 }
             } else {
                 let cancelButtonSize = self.cancelButton.update(
@@ -1305,15 +1299,12 @@ final class GiftOptionsScreenComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: availableSize.width, height: 100.0)
                 )
-                let cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: environment.statusBarHeight + (environment.navigationHeight - environment.statusBarHeight) / 2.0 - cancelButtonSize.height / 2.0), size: cancelButtonSize)
-                if let cancelButtonView = self.cancelButton.view {
-                    if cancelButtonView.superview == nil {
-                        self.addSubview(cancelButtonView)
-                    }
-                    transition.setFrame(view: cancelButtonView, frame: cancelButtonFrame)
-                }
+                cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: environment.statusBarHeight + (environment.navigationHeight - environment.statusBarHeight) / 2.0 - cancelButtonSize.height / 2.0), size: cancelButtonSize)
             }
             
+            if let view = self.cancelButton.view, view.superview == nil {
+                self.addSubview(view)
+            }
             let balanceTitleSize = self.balanceTitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
@@ -1373,6 +1364,18 @@ final class GiftOptionsScreenComponent: Component {
                 balanceIconView.bounds = CGRect(origin: .zero, size: balanceIconSize)
             }
             
+            #if targetEnvironment(macCatalyst)
+            let balanceWidth = max(balanceTitleSize.width, balanceIconSize.width + 2.0 + balanceValueSize.width)
+            let balanceLeft = availableSize.width - environment.safeInsets.right - balanceInset - balanceWidth
+            let cancelButtonX = max(environment.safeInsets.left, balanceLeft - 12.0 - cancelButtonFrame.width)
+            let headerButtonFrame = CGRect(x: cancelButtonX, y: cancelButtonFrame.minY, width: cancelButtonFrame.width, height: cancelButtonFrame.height)
+            #else
+            let headerButtonFrame = cancelButtonFrame
+            #endif
+            if let view = self.cancelButton.view {
+                transition.setFrame(view: view, frame: headerButtonFrame)
+            }
+
             let premiumTitleString: String
             if isSelfGift {
                 premiumTitleString = strings.Gift_Options_GiftSelf_Title

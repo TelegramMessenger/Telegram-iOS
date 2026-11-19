@@ -132,6 +132,7 @@ final class WalletNavigationHeaderView: UIView, NavigationBarComponentTransition
             leftInset: component.leftInset,
             rightInset: component.rightInset,
             trailingButtonsInset: component.trailingButtonsInset,
+            placesLeadingButtonsOnRight: component.placesLeadingButtonsOnRight,
             sideColumnFrame: nil,
             hidesSideColumnButtons: false,
             backdropHeight: 0.0,

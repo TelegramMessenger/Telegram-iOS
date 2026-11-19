@@ -36,6 +36,9 @@
 
 - (void)setUniformsForProgramAtIndex:(NSUInteger)programIndex;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [super setUniformsForProgramAtIndex:programIndex];
     
     if (programIndex == 0)
@@ -48,6 +51,7 @@
         glUniform1f(horizontalPassTexelWidthOffsetUniform, horizontalPassTexelWidthOffset);
         glUniform1f(horizontalPassTexelHeightOffsetUniform, horizontalPassTexelHeightOffset);
     }
+#endif
 }
 
 - (void)setupFilterForSize:(CGSize)filterFrameSize;

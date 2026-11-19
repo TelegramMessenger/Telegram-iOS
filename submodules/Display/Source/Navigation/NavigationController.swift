@@ -593,6 +593,12 @@ open class NavigationController: UINavigationController, ContainableController, 
             } else {
                 minHeight = 40.0
             }
+            #if targetEnvironment(macCatalyst)
+            if layout.safeInsets.top > 0.0 {
+                // The call label occupies the bottom of the banner, below the native titlebar.
+                minHeight = max(minHeight, 24.0) + max(layout.safeInsets.top, layout.statusBarHeight ?? 0.0)
+            }
+            #endif
             var inCallStatusBarFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: max(layout.statusBarHeight ?? 0.0, max(minHeight, layout.safeInsets.top))))
             if !isLandscape {
                 if layout.deviceMetrics.hasTopNotch {

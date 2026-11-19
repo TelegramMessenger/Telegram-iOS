@@ -60,7 +60,15 @@ private func legacyKeys(_ settings: PresentationThemeSettings) -> (theme: Int32,
 
 final class PresentationThemeSettingsStorageTests: XCTestCase {
     func testBubblesOnBytesOfDefaultSettingsAreMasters() {
-        XCTAssertEqual(storedBytes(PresentationThemeSettings.defaultSettings), masterDefaultBytes)
+        let settings = PresentationThemeSettings.defaultSettings
+        #if targetEnvironment(macCatalyst)
+        XCTAssertFalse(settings.useSystemFont)
+        XCTAssertEqual(settings.fontSize, .regular)
+        XCTAssertEqual(settings.listsFontSize, .regular)
+        XCTAssertEqual(storedBytes(settings.withUpdatedUseSystemFont(true)), masterDefaultBytes)
+        #else
+        XCTAssertEqual(storedBytes(settings), masterDefaultBytes)
+        #endif
     }
 
     func testBubblesOnBytesOfTypicalSettingsAreMasters() {

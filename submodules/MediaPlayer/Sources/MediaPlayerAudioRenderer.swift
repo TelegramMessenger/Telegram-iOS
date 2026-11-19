@@ -1,6 +1,8 @@
 import Foundation
 import SwiftSignalKit
 import CoreMedia
+// UnsafeMutableAudioBufferListPointer is the CoreAudio overlay's: AVFoundation re-exports it on iOS but not on Mac Catalyst.
+import CoreAudio
 import AVFoundation
 import TelegramCore
 import TelegramAudio

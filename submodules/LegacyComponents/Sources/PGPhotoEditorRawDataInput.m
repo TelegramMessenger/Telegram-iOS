@@ -77,6 +77,9 @@
 
 - (void)uploadBytes:(GLubyte *)bytes
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [GPUImageContext useImageProcessingContext];
     
     if (outputFramebuffer != nil)
@@ -89,6 +92,7 @@
     
     glBindTexture(GL_TEXTURE_2D, [outputFramebuffer texture]);
     glTexImage2D(GL_TEXTURE_2D, 0, _pixelFormat==GPUPixelFormatRGB ? GL_RGB : GL_RGBA, (int)_imageSize.width, (int)_imageSize.height, 0, (GLint)_pixelFormat, (GLenum)_pixelType, bytes);
+#endif
 }
 
 - (void)updateDataWithBytes:(GLubyte *)bytes size:(CGSize)size
