@@ -380,8 +380,10 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
   pass, which after the latch's release re-anchors on the natural newest edge and drops a short reply's pin
   slack in one jump. `ScrollByTests`.
 - `lastTouchCaughtMovingContent` (`PhysicsScrollEngine` only): whether the latest touch landed on a flight or a
-  deceleration and stopped it; set at touch-down, kept until the next. A host's tap selection reads it at the lift, as
-  the drag's `.began` can be held until then by an ancestor's pop recognizer.
+  deceleration and stopped it; set at touch-down, kept until the next, and cleared when scrolling is turned off
+  (`isScrollEnabled = false`: no touch reaches the disabled pan, and a kept catch dropped every tap of a profile grid
+  locked below the pin; `CatchWithoutDragTests`). A host's tap selection reads it at the lift, as the drag's `.began`
+  can be held until then by an ancestor's pop recognizer.
 - `viewportAnimationOffset`: what a pass's viewport track still adds to the content host's `bounds.origin.y` (model
   clock), a flight's motion excluded; a view on a content motion mirror reads its mirror's presented motion less this
   as the flight's part, which a later pass does not fold into its own track (`ViewportAnimationOffsetTests`).

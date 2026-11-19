@@ -45,7 +45,12 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
 - **`CoreListItem` conformers are classes.**
 - **Never read `getAppConfigValue` per row**; read configuration once per update.
 - **A row reads state the entries do not carry** (the inline forum's highlight): bump the page's row revision
-  (`ChatListV2PageData`), which lays every row out again as ListView's `.ForceUpdate` did.
+  (`ChatListV2PageData`), which lays every row out again as ListView's `.ForceUpdate` did. The folders (their tags) and
+  Premium are such inputs on every update: their change lays every row out again (`ChatListV2RowRefresh`, the old
+  list's `forceAllUpdated`); a new input of `chatListNodeItems` that the entries do not carry joins them.
+- **Rows take the left and right insets each on its own side** (`ChatListV2PageData.updateSideInsets`), as ListView
+  passes them: iPhone Duo's side strip is on one side only (`docs/iphone-duo-layout.md`), and the larger inset on both
+  sides narrowed the rows by the strip's width again on the other side.
 - **Neighbour pages** load once the screen has appeared and are matched to the header's fold while a swipe runs; only
   the current page has callbacks wired and is visible to VoiceOver.
 - **The chat side list** (`isSideList`) uses inline side-list rows, the "All Messages" row of Saved Messages and direct

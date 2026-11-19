@@ -173,8 +173,9 @@ final class ChatListV2PageData {
     /// The page's interaction and state (`ChatListNodeInteraction`, `ChatListNodeState`).
     let interactionHost: ChatListV2PageInteractionHost
 
-    /// The rows' side insets: the list takes none (rows run under them, design section 8).
-    private let sideInset = ValuePromise<CGFloat>(0.0, ignoreRepeated: true)
+    /// The rows' side insets, each side its own (iPhone Duo's side strip is on one side only; ListView passes its insets'
+    /// left and right to the rows): the list takes none (rows run under them, design section 8).
+    private let sideInsets = ValuePromise<ChatListV2RowSideInsets>(ChatListV2RowSideInsets(left: 0.0, right: 0.0), ignoreRepeated: true)
     /// Bumped to lay every row out again (the rows read state the entries do not carry: the inline forum's highlight).
     private let rowRevision = ValuePromise<Int>(0, ignoreRepeated: true)
     private var rowRevisionValue = 0
@@ -338,9 +339,10 @@ final class ChatListV2PageData {
         let extras = combineLatest(sideListParentPeer, displayArchiveIntro, contacts)
 
         let animationHistory = ChatListV2AnimationHistory()
+        let rowRefresh = ChatListV2RowRefresh<ChatListV2RowRefreshInputs>()
         let removingItemId = interactionHost.removingItemId
-        self.disposable = (combineLatest(queue: self.queue, views, hideArchivedFolderByDefault, interactionHost.statePromise.get(), self.sideInset.get(), chatListFilters, accountIsPremium, self.rowRevision.get(), extras)
-        |> map { [weak interactionHost] viewAndRequest, hideArchivedFolderByDefault, state, sideInset, chatListFilters, isPremium, rowRevision, extras -> (ChatListV2PageUpdate, Request)? in
+        self.disposable = (combineLatest(queue: self.queue, views, hideArchivedFolderByDefault, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, self.rowRevision.get(), extras)
+        |> map { [weak interactionHost] viewAndRequest, hideArchivedFolderByDefault, state, sideInsets, chatListFilters, isPremium, rowRevision, extras -> (ChatListV2PageUpdate, Request)? in
             let (sideListParentPeer, displayArchiveIntro, contacts) = extras
             guard let interaction = interactionHost?.interaction else {
                 return nil
@@ -361,6 +363,8 @@ final class ChatListV2PageData {
             }
             // The entries run bottom to top (ListView's index order); the list's array is top to bottom.
             let displayEntries = Array(entries.reversed())
+            // The folders (their tags) and Premium changing lays every row out again (CLN's `forceAllUpdated`).
+            let refreshRevision = rowRefresh.revision(for: ChatListV2RowRefreshInputs(chatListFilters: chatListFilters, isPremium: isPremium))
             let listItems = chatListNodeItems(context: context, nodeInteraction: interaction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, mode: mode, entries: displayEntries, presentationData: state.presentationData)
             var items: [CoreListItem] = []
             items.reserveCapacity(displayEntries.count)
@@ -372,7 +376,7 @@ final class ChatListV2PageData {
                     next: index + 1 < listItems.count ? listItems[index + 1].neighborDescriptor : nil
                 )
                 let entry = displayEntries[index]
-                items.append(ListViewItemCoreListItem(identity: AnyHashable(entry.stableId), content: AnyEquatable(ChatListV2RowContent(entry: entry, revision: rowRevision)), listItem: listItems[index], neighbors: neighbors, leftInset: sideInset, rightInset: sideInset))
+                items.append(ListViewItemCoreListItem(identity: AnyHashable(entry.stableId), content: AnyEquatable(ChatListV2RowContent(entry: entry, revision: rowRevision, refreshRevision: refreshRevision)), listItem: listItems[index], neighbors: neighbors, leftInset: sideInsets.left, rightInset: sideInsets.right))
                 switch entry {
                 case let .PeerEntry(data):
                     chatIndices.append(data.index)
@@ -488,8 +492,8 @@ final class ChatListV2PageData {
         self.rowRevision.set(self.rowRevisionValue)
     }
 
-    func updateSideInset(_ sideInset: CGFloat) {
-        self.sideInset.set(sideInset)
+    func updateSideInsets(left: CGFloat, right: CGFloat) {
+        self.sideInsets.set(ChatListV2RowSideInsets(left: left, right: right))
     }
 
     /// The folder's definition changed (chats added, a chat pinned in it, renamed): the same window is read again with
@@ -752,8 +756,22 @@ private func chatListV2NearestChatIndex(_ indices: [EngineChatList.Item.Index?],
     return nil
 }
 
-/// A row's content: its entry, and the revision that lays every row out again.
+/// A row's content: its entry, and the revisions that lay every row out again (`rowRevision`: state the entries do not
+/// carry; `refreshRevision`: the folders and Premium, `ChatListV2RowRefresh`).
 private struct ChatListV2RowContent: Equatable {
     let entry: ChatListNodeEntry
     let revision: Int
+    let refreshRevision: Int
+}
+
+/// What the rows are built from besides their entries, whose change lays every row out again (CLN:2862-2869).
+private struct ChatListV2RowRefreshInputs: Equatable {
+    let chatListFilters: [ChatListFilter]?
+    let isPremium: Bool
+}
+
+/// The rows' left and right insets.
+private struct ChatListV2RowSideInsets: Equatable {
+    let left: CGFloat
+    let right: CGFloat
 }

@@ -376,7 +376,14 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
                 endChainDrag()
             }
             hostScrollEnabled = newValue
-            if !newValue { haltMotionInPlace() }
+            if !newValue {
+                haltMotionInPlace()
+                // No touch reaches a disabled pan (`noteTouchDown` is its touch delivery), so none can catch: a catch kept
+                // from an earlier touch would answer for every tap until the pan saw one again (a profile grid locked
+                // below the pin dropped its taps). Hosts disable it for a lock, a pinch, a zoom or a selection, never
+                // during a tap.
+                caughtMovingContentAtTouchDown = false
+            }
             pan.isEnabled = newValue
             // A link chains only while its leader can scroll: its trailer takes its own pan back, or gives it up.
             leaderLink?.trailer?.updateChainedPan()

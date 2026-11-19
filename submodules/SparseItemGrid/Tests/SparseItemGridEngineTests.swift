@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import TelegramPresentationData
 @testable import CoreList
 @testable import SparseItemGrid
 
@@ -51,6 +52,19 @@ final class SparseItemGridEngineTests: XCTestCase {
         XCTAssertTrue(grid.scrollEngine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
         grid._testTap(at: CGPoint(x: 60.0, y: 300.0))
         XCTAssertEqual(binding.taps, [])
+    }
+
+    /// The lock (the profile's page below the pin) turns the grid's pan off, so no later touch is a catch: a tap then taps
+    /// the item. The catch before the lock used to answer for every tap until the grid's pan saw a new touch.
+    func testATapAfterTheLockTapsTheItem() {
+        let (grid, binding, items) = makeGrid(count: 3000, testCase: self)
+        self.fling(grid, velocity: -3000.0)
+        grid.scrollEngine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(grid.scrollEngine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        grid.update(size: CGSize(width: 390.0, height: 844.0), insets: .zero, useSideInsets: true, scrollIndicatorInsets: .zero, lockScrollingAtTop: true, fixedItemHeight: nil, fixedItemAspect: nil, items: items, theme: defaultPresentationTheme, synchronous: .full)
+        XCTAssertFalse(grid.scrollEngine.isScrollEnabled, "precondition: the lock turned the grid's scrolling off")
+        grid._testTap(at: CGPoint(x: 60.0, y: 300.0))
+        XCTAssertEqual(binding.taps.count, 1)
     }
 
     func testItemsLiveInTheEnginesContentHost() {

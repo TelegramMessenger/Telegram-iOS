@@ -262,7 +262,9 @@ final class ChatListV2PageView: UIView {
         self.layout = (size, insets)
         self.layoutEmptyNodes(transition: .immediate)
         self.listView.frame = CGRect(origin: CGPoint(), size: size)
-        self.data.updateSideInset(max(insets.left, insets.right))
+        // Each side its own, as ListView passes them (`ChatListControllerNode` adds `safeInsets.left`/`.right`): iPhone Duo's
+        // folded portrait has a strip on the right only, and the rows keep to the band beside it.
+        self.data.updateSideInsets(left: insets.left, right: insets.right)
         // The first layout can come after the first update (whose `apply` had no layout): it takes that update's colour.
         self.listView.topFillColor = self.data.current?.topFillColor
         self.listView.update(size: size, insets: UIEdgeInsets(top: insets.top, left: 0.0, bottom: insets.bottom, right: 0.0), items: self.data.current?.items ?? [], transition: transition)
