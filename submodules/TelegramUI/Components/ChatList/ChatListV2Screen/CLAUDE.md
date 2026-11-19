@@ -63,6 +63,10 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   (`chatListV2ShowsPinnedTopFill`, the old `keepTopItemOverscrollBackground`): `ChatListV2ListView.topFillColor`, a fill
   in a content motion mirror behind the list, so it follows the first row through flights; after a pass it copies the
   row's own slide. Anything drawn behind the rows that must follow them goes the same way, not from offset callbacks.
+- **The header's stories strip animates only when driven every frame** (`StoryPeerListComponent` drops the transition a
+  pass gives it): while the stories pull is on the list decelerates `.stepped` and its snaps play as the engine's own
+  animated scroll (`ChatListV2ListView.animateScroll`, reported every frame), as ListView's animated scroll did, never
+  as a pass (the strip jumped while the rows slid).
 - **Row changes animate only when the user made them** (`chatListV2AnimatesUpdate`, the old list's `disableAnimations`):
   edit mode, pinned order, selection, the archive's and hidden topics' reveal, and the row a user action names
   (`setCurrentRemovingItemId`, bracketing the action's data change), with ListView's 0.4 s spring; data traffic applies

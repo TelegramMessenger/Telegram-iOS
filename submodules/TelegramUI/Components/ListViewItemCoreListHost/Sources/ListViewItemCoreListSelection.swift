@@ -33,6 +33,23 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         self.delaysTouchesEnded = false
     }
 
+    /// Failed or cancelled from outside, the highlight goes too: a long press that opens a row's preview fails every
+    /// recognizer above the row (`ContextGesture`'s `cancelParentGestures`), which for a ListView is `cancelSelection()`,
+    /// clearing its highlight; nothing else tells this recognizer, and the row stayed highlighted through the preview.
+    /// A selecting lift (`.ended`) keeps it, as ListView does: the screen clears it as the chat opens.
+    /// Reads the value asked for: UIKit may leave the state as it was (no touch in progress), and the highlight goes either way.
+    override public var state: UIGestureRecognizer.State {
+        get {
+            return super.state
+        }
+        set {
+            super.state = newValue
+            if newValue == .failed || newValue == .cancelled {
+                self.clearHighlight(animated: true)
+            }
+        }
+    }
+
     /// A lift that selects a row: its item's identity, after the row's node heard `selected()`.
     /// `ListViewItem.selected(listView:)` is not called (there is no `ListView`), so a host whose items act there (an
     /// `ItemListPeerItem`'s action) runs the action from here.
@@ -129,6 +146,16 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         } else {
             self.select(row, node: node)
         }
+    }
+
+    /// A touch that went down at `location` and stayed past the highlight delay (tests: a `UITouch` cannot be made).
+    func _testHighlight(at location: CGPoint) {
+        guard let list = self.list, let (row, taps) = self.touchTarget(at: location, in: list), !taps else {
+            return
+        }
+        self.touchLocation = location
+        self.touchedRow = row
+        self.highlightTouchedRow()
     }
 
     /// A lift's selection of `row` (tests: a `UITouch` cannot be made).

@@ -1112,7 +1112,14 @@ final class ChatListV2ScreenComponent: Component {
                     }
                     // Nor does it snap to the header's folds under the inline forum (CLCN:2475-2479).
                     if self.inlinePage == nil, let target = chatListV2SnapTarget(offset: listView.offset, storiesInset: listView.storiesInset, storiesUnlocked: headerHost.storiesUnlocked) {
-                        listView.scroll(toOffset: target, transition: .uiKitScroll(duration: 0.3))
+                        if listView.coreList.physicsScrollEngine?.decelerationMode == .stepped {
+                            // The pull is on: the header follows each frame, and the stories strip animates only so (it
+                            // drops a pass's transition and jumped while the rows slid). The engine's animated scroll
+                            // reports every frame, as ListView's `scrollToOffsetFromTop(_:animated: true)` did.
+                            listView.animateScroll(toOffset: target)
+                        } else {
+                            listView.scroll(toOffset: target, transition: .uiKitScroll(duration: 0.3))
+                        }
                     }
                 }
             }

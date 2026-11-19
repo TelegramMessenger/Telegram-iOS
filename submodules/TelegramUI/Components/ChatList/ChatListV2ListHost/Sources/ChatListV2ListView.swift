@@ -223,6 +223,22 @@ public final class ChatListV2ListView: UIView {
         self.reportPass(transition: transition)
     }
 
+    /// Scrolls to the reference offset `offset` as UIKit's animated `setContentOffset` (0.3 s), played by the engine
+    /// (`ScrollMotion.scroll`) while the first row is loaded, the engine's offset being the reference's less the resting
+    /// top inset only then; otherwise as a pass. In `.stepped` mode the engine reports every frame (`onOffsetChanged`,
+    /// `.immediate`), so what follows the offset frame by frame follows the scroll, as with ListView's animated scroll
+    /// (`scrollToOffsetFromTop(_:animated: true)`): the header's stories strip animates only when driven every frame.
+    public func animateScroll(toOffset offset: CGFloat) {
+        guard !self.items.isEmpty else {
+            return
+        }
+        guard let engine = self.coreList.physicsScrollEngine, let range = self.coreList.loadedIndexRange, range.first == 0 else {
+            self.scroll(toOffset: offset, transition: .uiKitScroll(duration: 0.3))
+            return
+        }
+        engine.play(.scroll(target: offset - self.insets.top))
+    }
+
     /// The status VoiceOver announces after a page (`ListView.accessibilityPageScrolledString`): row, count.
     public var accessibilityPageScrolledString: ((String, String) -> String)?
 

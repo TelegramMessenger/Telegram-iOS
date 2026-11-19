@@ -30,6 +30,13 @@ private final class RecordingNode: ListViewItemNode {
     override func selected() {
         self.selectCount += 1
     }
+
+    /// The row's highlight as its host last set it.
+    var highlighted = false
+
+    override func setHighlighted(_ highlighted: Bool, at point: CGPoint, animated: Bool) {
+        self.highlighted = highlighted
+    }
 }
 
 /// An item that builds and updates its node synchronously, as the inline results' rows do on the main queue.
@@ -239,6 +246,37 @@ final class ListViewItemCoreListHostTests: XCTestCase {
         XCTAssertEqual(node.tapCount, 0)
         XCTAssertEqual(node.selectCount, 1)
         XCTAssertEqual(selected, [AnyHashable("row-1")])
+    }
+
+    /// A long press that opens a row's preview fails every recognizer above the row (`ContextGesture`'s
+    /// `cancelParentGestures`), which for a ListView also clears its highlight (`cancelSelection`). The highlight the
+    /// selection set goes with it: it stayed on the row through the preview.
+    func testFailingTheSelectionFromOutside_clearsTheHighlight() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let recognizer = ListViewItemCoreListSelectionRecognizer(list: list)
+        let node = try self.node(try XCTUnwrap(list.loadedItemView(at: 1)))
+        recognizer._testHighlight(at: CGPoint(x: 150.0, y: 110.0))
+        XCTAssertTrue(node.highlighted, "precondition: the held touch highlighted the row")
+        recognizer.state = .failed
+        XCTAssertFalse(node.highlighted, "the row stayed highlighted after the selection was failed from outside")
+    }
+
+    /// A selecting lift keeps the highlight, as ListView does: the screen clears it as the chat opens.
+    func testASelectingLift_keepsTheHighlight() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let recognizer = ListViewItemCoreListSelectionRecognizer(list: list)
+        let node = try self.node(try XCTUnwrap(list.loadedItemView(at: 1)))
+        recognizer._testHighlight(at: CGPoint(x: 150.0, y: 110.0))
+        recognizer.state = .ended
+        XCTAssertTrue(node.highlighted)
     }
 
     /// VoiceOver focus (MediaGrid's rule): a row below the band comes in with the peek of the next row showing below it.

@@ -141,6 +141,23 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         self.donePressed()
     }
 
+    /// The Chats tab icon's long-press menu, ChatListUI's, as on the old screen: Edit Folders, All Chats while a folder is
+    /// open, and the folders with their unread counts.
+    override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
+        presentChatListTabBarMenu(context: self.context, sourceView: sourceView, gesture: gesture, state: { [weak self] in
+            guard let self else {
+                return nil
+            }
+            return (self.presentationData, self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil)
+        }, foldersCount: { [weak self] in
+            return self?.foldersCount ?? 0
+        }, openFilterSettings: { [weak self] in
+            self?.openFilterSettings()
+        }, selectTab: { [weak self] id in
+            self?.selectTab(id: id)
+        })
+    }
+
     override public func toolbarActionSelected(action: ToolbarActionOption) {
         self.v2ToolbarActionSelected(action: action)
     }
@@ -187,6 +204,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             chatListNotices: chatListNotices
         )
         super.init(context: context, component: ChatListV2ScreenComponent(context: context, location: location, shared: shared), navigationBarAppearance: .none)
+
+        // The Chats tab icon's long-press menu (CLC:370, `tabBarItemContextAction`).
+        self.tabBarItemContextActionType = .always
 
         self.globalControlPanelsContextStateDisposable = (self.globalControlPanelsContext.state
         |> deliverOnMainQueue).startStrict(next: { [weak self] state in
