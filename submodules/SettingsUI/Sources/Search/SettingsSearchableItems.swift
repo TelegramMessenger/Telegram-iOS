@@ -3330,6 +3330,7 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             alternate: synonyms(strings.SettingsSearch_Synonyms_Data_AutoDownloadUsingCellular),
             icon: icon,
             breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_AutoDownloadTitle.capitalized],
+            isVisible: currentDeviceHasCellularCapability,
             present: { context, _, present in
                 presentAutodownloadMediaSettings(context, present, .cellular, nil)
             }
