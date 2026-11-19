@@ -7,7 +7,6 @@ import PeerInfoData
 import PremiumUI
 import TelegramStringFormatting
 import ProfileModel
-import TextFormat
 
 extension ProfileSnapshot {
     /// A broadcast channel's values (slice 6a, N §1–§3), resolved from today's channel data. nil for any other peer.
@@ -22,7 +21,7 @@ extension ProfileSnapshot {
         // Today's title (`PeerInfoHeaderNode.swift:1281-1313`), the group's rules.
         var title = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
         title = title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
-        if peerTitleDrawsNothing(title) {
+        if title.replacingOccurrences(of: "\u{fe0e}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if let addressName = peer.addressName, !addressName.isEmpty {
                 title = "@\(addressName)"
             } else {

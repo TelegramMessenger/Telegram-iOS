@@ -6,7 +6,6 @@ import AccountContext
 import PeerInfoData
 import PhoneNumberFormat
 import ProfileModel
-import TextFormat
 
 extension ProfileSnapshot {
     /// The account's media-only profiles (slice 7a, O §2, §8): Saved Messages, or a Saved sub-chat (`thread`), whose header
@@ -31,8 +30,8 @@ extension ProfileSnapshot {
             title = headerPeer?.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder) ?? ""
         }
         title = title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
-        if peerTitleDrawsNothing(title) {
-            if case let .user(user) = headerPeer, let phone = user.phone, !phone.isEmpty {
+        if title.replacingOccurrences(of: "\u{fe0e}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if case let .user(user) = headerPeer, let phone = user.phone {
                 title = formatPhoneNumber(context: context, number: phone)
             } else if let addressName = headerPeer?.addressName {
                 title = "@\(addressName)"

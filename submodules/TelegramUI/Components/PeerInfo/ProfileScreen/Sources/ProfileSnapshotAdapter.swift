@@ -9,7 +9,6 @@ import PeerInfoData
 import TranslateUI
 import WalletContext
 import ProfileModel
-import TextFormat
 
 extension ProfileRGB {
     /// Reads a `UIColor` through `getRed`, which works for any colour space UIKit can convert to sRGB.
@@ -56,19 +55,7 @@ extension ProfileSnapshot {
             isSecretChat = true
         }
 
-        // Today's title (`PeerInfoHeaderNode`): the filler characters stripped; one that draws nothing (a name of only
-        // invisible characters) falls back to the phone, else "@username", else "_".
-        var title = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
-        title = title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
-        if peerTitleDrawsNothing(title) {
-            if let phone = user.phone, !phone.isEmpty {
-                title = formatPhoneNumber(context: context, number: phone)
-            } else if let addressName = peer.addressName, !addressName.isEmpty {
-                title = "@\(addressName)"
-            } else {
-                title = "_"
-            }
-        }
+        let title = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
         var statusText = data.status?.text ?? ""
         // A member hidden in their community: today computes the prefix and drops it (`PeerInfoData`, the user
         // branch passes `status`), a bug not ported (spec §6.2).
