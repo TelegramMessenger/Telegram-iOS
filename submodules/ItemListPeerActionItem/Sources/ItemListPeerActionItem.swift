@@ -20,6 +20,12 @@ public enum ItemListPeerActionItemColor {
     case disabled
 }
 
+/// The title's width: from `leftInset` (the icon column, the row's left inset included) to 12pt before the row's right
+/// inset (a card's edge, a safe area, iPhone Duo's strip), where `ItemListPeerItem`'s titles end; a longer title truncates.
+func itemListPeerActionTitleConstrainedWidth(params: ListViewItemLayoutParams, leftInset: CGFloat, editingOffset: CGFloat) -> CGFloat {
+    return params.width - leftInset - editingOffset - params.rightInset - 12.0
+}
+
 public class ItemListPeerActionItem: ListViewItem, ItemListItem {
     /// The title's and the icon's colour (and the separators', the background's) animate as layer properties: the title
     /// white, its layer tinted (its emoji in an untinted twin), the icon white and tinted. The icon must be one colour, the
@@ -274,7 +280,7 @@ public final class ItemListPeerActionItemNode: ListViewItemNode, ItemListItemNod
             }
             
             // `tintsText`: the title white, its colour the layer's tint.
-            let titleArguments = TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.tintsText ? .white : textColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - editingOffset - max(0.0, params.rightInset - params.leftInset), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let titleArguments = TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.tintsText ? .white : textColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: itemListPeerActionTitleConstrainedWidth(params: params, leftInset: leftInset, editingOffset: editingOffset), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets())
             let (titleLayout, titleApply) = makeTitleLayout(titleArguments)
             let titleEmojiApply = item.tintsText && titleLayout.hasEmojiContent ? makeTitleEmojiLayout(TextNodeTint.twinArguments(titleArguments)).1 : nil
             
