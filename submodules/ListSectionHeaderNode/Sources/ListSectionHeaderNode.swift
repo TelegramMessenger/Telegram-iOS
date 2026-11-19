@@ -160,7 +160,18 @@ public final class ListSectionHeaderNode: ASDisplayNode {
     
     public func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, showBackground: Bool = true) {
         self.validLayout = (size, leftInset, rightInset)
-        let labelSize = self.label.updateLayout(CGSize(width: max(0.0, size.width - leftInset - rightInset - 18.0), height: size.height))
+
+        // The action is measured first: the title is truncated before it rather than drawn under it.
+        var actionButtonSize: CGSize?
+        if let actionButtonLabel = self.actionButtonLabel {
+            actionButtonSize = actionButtonLabel.updateLayout(CGSize(width: max(0.0, size.width - leftInset - rightInset - 16.0 * 2.0), height: size.height))
+        }
+
+        var labelMaxWidth = max(0.0, size.width - leftInset - rightInset - 18.0)
+        if let actionButtonSize, actionButtonSize.width > 0.0 {
+            labelMaxWidth = max(0.0, size.width - leftInset - rightInset - 16.0 * 2.0 - actionButtonSize.width - 8.0)
+        }
+        let labelSize = self.label.updateLayout(CGSize(width: labelMaxWidth, height: size.height))
         let labelFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 6.0 + UIScreenPixel), size: CGSize(width: labelSize.width, height: labelSize.height))
         self.label.frame = labelFrame
         
@@ -178,8 +189,7 @@ public final class ListSectionHeaderNode: ASDisplayNode {
         
         self.labelBackgroundView.frame = labelFrame.insetBy(dx: -labelBackgroundInset - 4.0, dy: -labelBackgroundInset)
         
-        if let actionButton = self.actionButton, let actionButtonLabel = self.actionButtonLabel {
-            let buttonSize = actionButtonLabel.updateLayout(CGSize(width: size.width, height: size.height))
+        if let actionButton = self.actionButton, let actionButtonLabel = self.actionButtonLabel, let buttonSize = actionButtonSize {
             actionButtonLabel.frame = CGRect(origin: CGPoint(x: size.width - rightInset - 16.0 - buttonSize.width, y: 6.0 + UIScreenPixel), size: buttonSize)
             actionButton.frame = CGRect(origin: CGPoint(x: size.width - rightInset - 16.0 - buttonSize.width, y: 6.0 + UIScreenPixel), size: buttonSize)
         }
