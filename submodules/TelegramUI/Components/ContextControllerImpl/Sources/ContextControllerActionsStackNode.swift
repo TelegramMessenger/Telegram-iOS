@@ -902,7 +902,9 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
                         return
                     }
                     strongSelf.tip = tip
-                    requestUpdate(.immediate)
+                    // A tip that resolves once the menu is on screen (a placeholder replaced by text of a few lines)
+                    // resizes the menu with an animation; at once, the whole menu jumped in one frame.
+                    requestUpdate(strongSelf.params != nil ? .animated(duration: 0.3, curve: .spring) : .immediate)
                 }).strict()
             }
             
