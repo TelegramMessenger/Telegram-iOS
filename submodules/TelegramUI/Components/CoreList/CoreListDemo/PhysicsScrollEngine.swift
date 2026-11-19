@@ -1953,13 +1953,21 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
     /// `beginDrag`, so a trackpad rest-then-lift over a bounce resumes the bounce — exactly as touch
     /// does. Gated on motion (mirrors `shouldBeginImmediately`'s condition) so a finger-rest on idle
     /// content lets the recognizer transition naturally on the user's first movement. The catch runs
-    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. Touch is
-    /// unaffected — UIKit consults this overload only for scroll events.
+    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. UIKit asks
+    /// here about touch events too, before the touch reaches the pan; those are left to `noteTouchDown`
+    /// (`CatchSwallowsTouchTests.testATouchEventAskedBeforeTheTouchDown_isStillACatch`).
     ///
     /// A mouse wheel (`.discrete`) takes this path too, its first notch standing in for the finger-down.
     /// The forced `.began` and the translation baseline were measured on the trackpad only; how a wheel
     /// notch landing on moving content behaves here is unverified on a device.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        // UIKit asks here about touches too, BEFORE the touch reaches the pan (`-[UIGestureRecognizer
+        // _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first, UIKitCore 27). A
+        // touch's catch is `noteTouchDown`'s, which records it (`lastTouchCaughtMovingContent`): caught here, the
+        // touch-down found the content still, recorded no catch, and the lift opened the row under the finger.
+        if event.type == .touches {
+            return true
+        }
         if gestureRecognizer.state == .possible {
             // An indirect scroll's finger-down (`sceneActivationChanged`). Were UIKit to ask here for touches too, the
             // count would only rise faster, which can only spare a drag from the activation's cancel.

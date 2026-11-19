@@ -907,6 +907,12 @@ clock); `TestScrollEngine` has no render server.
     idempotent catch for trackpad. The stopping tap is kept from the rows by the content host's hit test instead
     (above); recognizers on the host or its ancestors read `lastTouchCaughtMovingContent`. Don't answer it from the
     engine's own delegate.
+  - **UIKit asks the `UIEvent` delegate about touches too, before the touch reaches the pan**
+    (`-[UIGestureRecognizer _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first,
+    UIKitCore 27). The engine's `gestureRecognizer(_:shouldReceive: UIEvent)` is the trackpad's and the wheel's catch and
+    returns at once for `.touches`: catching there stopped the flight before `noteTouchDown`, which then recorded no
+    catch, and a tap on a fling opened the row under it (`testATouchEventAskedBeforeTheTouchDown_isStillACatch`). Tests
+    that call `noteTouchDown` alone skip this order; drive both.
   - **A pan that FAILS reports the lift from `reset()`**: `PhysicsPanGestureRecognizer` reports it once (`PhysicsPanTouchUpTests`), or content caught
     overscrolled stays off its edge.
   - **`delaysTouchesEnded` must stay `false`** (the recognizer default is `true`; match
