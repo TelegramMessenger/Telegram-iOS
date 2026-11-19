@@ -287,6 +287,10 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   - the tab strip (one glass shared by every tab);
   - the avatar's preview (a controller source);
   - list rows (extracted).
+- **A close is drawn in its source's glass, at the source's place in the page** (UIKit's morph; the doc's "A close is
+  drawn at its destination's place"): the screen view lifts the source's branch of the page above the cards and
+  islands until the close's morph completes (`liftForClosingMorph`, `LensTransitionMorphLifting`). Without it the
+  closing menu passed under the info card (the user's report, 2026-11-19).
 - **Checked on K2:** More and Mute on a channel, the music pill, a pinned Media tab's bar More, each opening and
   closing.
 - **Not checked:** More with the header half-collapsed.

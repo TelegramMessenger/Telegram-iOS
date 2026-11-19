@@ -31,6 +31,7 @@ import ProfileMusicAnalysis
 import PeerInfoAvatarListNode
 import PeerAvatarGalleryUI
 import PhoneNumberFormat
+import LensTransition
 
 /// The club's night as the page's card colours read it: a box, so the stored colour sampler reads the latest value without
 /// a capture list.
@@ -490,7 +491,10 @@ final class ProfileScreenComponent: Component {
         }
     }
 
-    final class View: UIView {
+    final class View: UIView, LensTransitionMorphLifting {
+        /// The page's subviews lifted for menus closing into them (`liftForClosingMorph`): each one's count of closes
+        /// and its own z-position.
+        private var morphLifts: [ObjectIdentifier: (count: Int, zPosition: CGFloat)] = [:]
         /// The page scrolls on CoreList's engine (render-server motion design, plan 2): `ProfilePageScroller`.
         private let pageScroller: ProfilePageScroller
         /// The page's content below the header (slice 2b): the buttons, the cards and the tabs. The expanded photo
@@ -4821,6 +4825,39 @@ final class ProfileScreenComponent: Component {
             controller.menuPresenter.present(entries, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
                 self?.buttonsView.setHighlighted(nil)
             })
+        }
+
+        /// A menu closing into a page's view (an action button, the music pill) is drawn in that view's glass, at its
+        /// place in the page: the cards and islands after the buttons covered the collapsing menu (the user's report,
+        /// 2026-11-19). Its branch of the page is drawn above them until the morph completes; nothing overlaps it
+        /// otherwise, and a touch still finds the page's views in their order.
+        func liftForClosingMorph(destination: UIView) -> (() -> Void)? {
+            var branch = destination
+            while let superview = branch.superview, superview !== self.pageContentView {
+                branch = superview
+            }
+            guard branch.superview === self.pageContentView else {
+                return nil
+            }
+            let id = ObjectIdentifier(branch)
+            var lift = self.morphLifts[id] ?? (count: 0, zPosition: branch.layer.zPosition)
+            if lift.count == 0 {
+                branch.layer.zPosition = (self.pageContentView.subviews.map { $0.layer.zPosition }.max() ?? 0.0) + 1.0
+            }
+            lift.count += 1
+            self.morphLifts[id] = lift
+            return { [weak self, weak branch] in
+                guard let self, var lift = self.morphLifts[id] else {
+                    return
+                }
+                lift.count -= 1
+                if lift.count > 0, branch != nil {
+                    self.morphLifts[id] = lift
+                } else {
+                    self.morphLifts[id] = nil
+                    branch?.layer.zPosition = lift.zPosition
+                }
+            }
         }
 
         // MARK: - The header
