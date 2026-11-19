@@ -94,7 +94,7 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
     }
 }
 
-public class ChatListControllerImpl: TelegramBaseController, ChatListController {
+public class ChatListControllerImpl: TelegramBaseController, ChatListController, ChatListMenuHost {
     /// iPhone Duo: this screen lays out its own side column, back button included.
     override public var placesNavigationButtonInSideColumn: Bool {
         return false
@@ -142,7 +142,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     public var effectiveLocation: ChatListControllerLocation {
         return self.secondaryContext?.location ?? self.location
     }
-    
+
+    public var inlineChatListLocation: ChatListControllerLocation? {
+        return self.chatListDisplayNode.inlineStackContainerNode?.location
+    }
+
     private var badgeDisposable: Disposable?
     private var badgeIconDisposable: Disposable?
     
@@ -544,215 +548,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }).strict()
         
         if !previewing {
-            enum State: Equatable {
-                case empty(hasDownloads: Bool)
-                case downloading(progress: Double)
-                case hasUnseen
-            }
-            
-            let entriesWithFetchStatuses = Signal<[(entry: FetchManagerEntrySummary, progress: Double)], NoError> { subscriber in
-                let queue = Queue()
-                final class StateHolder {
-                    final class EntryContext {
-                        var entry: FetchManagerEntrySummary
-                        var isRemoved: Bool = false
-                        var statusDisposable: Disposable?
-                        var status: EngineMediaResource.FetchStatus?
-                        
-                        init(entry: FetchManagerEntrySummary) {
-                            self.entry = entry
-                        }
-                        
-                        deinit {
-                            self.statusDisposable?.dispose()
-                        }
-                    }
-                    
-                    let queue: Queue
-                    
-                    var entryContexts: [FetchManagerLocationEntryId: EntryContext] = [:]
-                    
-                    let state = Promise<[(entry: FetchManagerEntrySummary, progress: Double)]>()
-                    
-                    init(queue: Queue) {
-                        self.queue = queue
-                    }
-                    
-                    func update(engine: TelegramEngine, entries: [FetchManagerEntrySummary]) {
-                        if entries.isEmpty {
-                            self.entryContexts.removeAll()
-                        } else {
-                            for entry in entries {
-                                let context: EntryContext
-                                if let current = self.entryContexts[entry.id] {
-                                    context = current
-                                } else {
-                                    context = EntryContext(entry: entry)
-                                    self.entryContexts[entry.id] = context
-                                }
-                                
-                                context.entry = entry
-                                
-                                if context.isRemoved {
-                                    context.isRemoved = false
-                                    context.status = nil
-                                    context.statusDisposable?.dispose()
-                                    context.statusDisposable = nil
-                                }
-                            }
-                            
-                            for (_, context) in self.entryContexts {
-                                if !entries.contains(where: { $0.id == context.entry.id }) {
-                                    context.isRemoved = true
-                                }
-                                
-                                if context.statusDisposable == nil {
-                                    context.statusDisposable = (engine.resources.status(resource: EngineMediaResource(context.entry.resourceReference.resource))
-                                    |> deliverOn(self.queue)).startStrict(next: { [weak self, weak context] status in
-                                        guard let strongSelf = self, let context = context else {
-                                            return
-                                        }
-                                        if context.status != status {
-                                            context.status = status
-                                            strongSelf.notifyUpdatedIfReady()
-                                        }
-                                    })
-                                }
-                            }
-                        }
-                        
-                        self.notifyUpdatedIfReady()
-                    }
-                    
-                    func notifyUpdatedIfReady() {
-                        var result: [(entry: FetchManagerEntrySummary, progress: Double)] = []
-                        loop: for (_, context) in self.entryContexts {
-                            guard let status = context.status else {
-                                return
-                            }
-                            let progress: Double
-                            switch status {
-                            case .Local:
-                                progress = 1.0
-                            case .Remote:
-                                if context.isRemoved {
-                                    continue loop
-                                }
-                                progress = 0.0
-                            case let .Paused(value):
-                                progress = Double(value)
-                            case let .Fetching(_, value):
-                                progress = Double(value)
-                            }
-                            result.append((context.entry, progress))
-                        }
-                        self.state.set(.single(result))
-                    }
-                }
-                let holder = QueueLocalObject<StateHolder>(queue: queue, generate: {
-                    return StateHolder(queue: queue)
-                })
-                let entriesDisposable = ((context.fetchManager as! FetchManagerImpl).entriesSummary).start(next: { entries in
-                    holder.with { holder in
-                        holder.update(engine: context.engine, entries: entries)
-                    }
-                })
-                let holderStateDisposable = MetaDisposable()
-                holder.with { holder in
-                    holderStateDisposable.set(holder.state.get().start(next: { state in
-                        subscriber.putNext(state)
-                    }))
-                }
-                
-                return ActionDisposable {
-                    entriesDisposable.dispose()
-                    holderStateDisposable.dispose()
-                }
-            }
-            
-            let displayRecentDownloads = context.account.postbox.tailChatListView(groupId: .root, filterPredicate: nil, count: 11, summaryComponents: ChatListEntrySummaryComponents())
-            |> map { view -> Bool in
-                return view.0.entries.count >= 10
-            }
-            |> distinctUntilChanged
-            
-            let stateSignal: Signal<State, NoError> = (combineLatest(queue: .mainQueue(), entriesWithFetchStatuses, recentDownloadItems(postbox: context.account.postbox), displayRecentDownloads)
-            |> map { entries, recentDownloadItems, displayRecentDownloads -> State in
-                if !entries.isEmpty && displayRecentDownloads {
-                    var totalBytes = 0.0
-                    var totalProgressInBytes = 0.0
-                    for (entry, progress) in entries {
-                        var size: Int64 = 1024 * 1024 * 1024
-                        if let sizeValue = entry.resourceReference.resource.size {
-                            size = sizeValue
-                        }
-                        totalBytes += Double(size)
-                        totalProgressInBytes += Double(size) * progress
-                    }
-                    let totalProgress: Double
-                    if totalBytes.isZero {
-                        totalProgress = 0.0
-                    } else {
-                        totalProgress = totalProgressInBytes / totalBytes
-                    }
-                    return .downloading(progress: totalProgress)
-                } else {
-                    for item in recentDownloadItems {
-                        if !item.isSeen {
-                            return .hasUnseen
-                        }
-                    }
-                    return .empty(hasDownloads: !recentDownloadItems.isEmpty)
-                }
-            }
-            |> mapToSignal { value -> Signal<State, NoError> in
-                return .single(value) |> delay(0.1, queue: .mainQueue())
-            }
-            |> distinctUntilChanged
-            |> deliverOnMainQueue)
-            
-            self.activeDownloadsDisposable = stateSignal.startStrict(next: { [weak self] state in
+            self.activeDownloadsDisposable = chatListDownloadsState(context: context).startStrict(next: { [weak self] state in
                 guard let strongSelf = self else {
                     return
                 }
-                let animation: LottieAnimationComponent.AnimationItem?
-                let colors: [String: UIColor]
-                let progressValue: Double?
                 switch state {
-                case let .downloading(progress):
+                case .downloading:
                     strongSelf.hasDownloads = true
-                    
-                    animation = LottieAnimationComponent.AnimationItem(
-                        name: "anim_search_downloading",
-                        mode: .animating(loop: true)
-                    )
-                    colors = [
-                        "Oval.Ellipse 1.Stroke 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Arrow1.Union.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Arrow2.Union.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                    ]
-                    progressValue = progress
                     
                     strongSelf.clearUnseenDownloadsTimer?.invalidate()
                     strongSelf.clearUnseenDownloadsTimer = nil
                 case .hasUnseen:
                     strongSelf.hasDownloads = true
-                    
-                    animation = LottieAnimationComponent.AnimationItem(
-                        name: "anim_search_downloaded",
-                        mode: .animating(loop: false)
-                    )
-                    colors = [
-                        "Fill 2.Ellipse 1.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Mask1.Ellipse 1.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Mask2.Ellipse 1.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Arrow3.Union.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Fill.Ellipse 1.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Oval.Ellipse 1.Stroke 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Arrow1.Union.Fill 1": strongSelf.presentationData.theme.list.itemAccentColor,
-                        "Arrow2.Union.Fill 1": strongSelf.presentationData.theme.rootController.navigationSearchBar.inputFillColor.blitOver(strongSelf.presentationData.theme.rootController.navigationBar.opaqueBackgroundColor, alpha: 1.0),
-                    ]
-                    progressValue = 1.0
                     
                     if strongSelf.clearUnseenDownloadsTimer == nil {
                         let timeout: Double
@@ -766,51 +573,24 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                                 return
                             }
                             strongSelf.clearUnseenDownloadsTimer = nil
-                            let _ = markAllRecentDownloadItemsAsSeen(postbox: strongSelf.context.account.postbox).startStandalone()
+                            let _ = chatListMarkAllRecentDownloadsAsSeen(context: strongSelf.context).startStandalone()
                         }, queue: .mainQueue())
                         strongSelf.clearUnseenDownloadsTimer?.start()
                     }
                 case let .empty(hasDownloadsValue):
                     strongSelf.hasDownloads = hasDownloadsValue
                     
-                    animation = nil
-                    colors = [:]
-                    progressValue = nil
-                    
                     strongSelf.clearUnseenDownloadsTimer?.invalidate()
                     strongSelf.clearUnseenDownloadsTimer = nil
                 }
                 
-                if let animation = animation, let progressValue = progressValue {
-                    let contentComponent = AnyComponent(ZStack<Empty>([
-                        AnyComponentWithIdentity(id: 0, component: AnyComponent(LottieAnimationComponent(
-                            animation: animation,
-                            colors: colors,
-                            size: CGSize(width: 24.0, height: 24.0)
-                        ))),
-                        AnyComponentWithIdentity(id: 1, component: AnyComponent(ProgressIndicatorComponent(
-                            diameter: 16.0,
-                            backgroundColor: .clear,
-                            foregroundColor: strongSelf.presentationData.theme.list.itemAccentColor,
-                            value: progressValue
-                        )))
-                    ]))
-                    
-                    if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                        navigationBarView.searchContentNode?.placeholderNode.setAccessoryComponent(component: AnyComponent(Button(
-                            content: contentComponent,
-                            action: {
-                                guard let strongSelf = self else {
-                                    return
-                                }
-                                strongSelf.activateSearch(filter: .downloads, query: nil)
-                            }
-                        )))
-                    }
-                } else {
-                    if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                        navigationBarView.searchContentNode?.placeholderNode.setAccessoryComponent(component: nil)
-                    }
+                if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
+                    navigationBarView.searchContentNode?.placeholderNode.setAccessoryComponent(component: chatListDownloadsSearchAccessory(state: state, theme: strongSelf.presentationData.theme, action: {
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.activateSearch(filter: .downloads, query: nil)
+                    }))
                 }
             })
         }
@@ -1037,56 +817,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     func tabContextGesture(id: Int32?, sourceNode: ContextExtractedContentContainingNode?, sourceView: ContextExtractedContentContainingView?, gesture: ContextGesture?, keepInPlace: Bool, isDisabled: Bool) {
         let context = self.context
-        let filterPeersAreMuted: Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> = self.context.engine.peers.currentChatListFilters()
-        |> take(1)
-        |> mapToSignal { filters -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> in
-            guard let filter = filters.first(where: { $0.id == id }) else {
-                return .single(nil)
-            }
-            guard case let .filter(_, _, _, data) = filter else {
-                return .single(nil)
-            }
-            
-            let filterPredicate: ChatListFilterPredicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
-            return context.engine.peers.getChatListPeers(filterPredicate: filterPredicate)
-            |> mapToSignal { peers -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> in
-                let peerIds = peers.map(\.id)
-                return context.engine.data.get(
-                    EngineDataMap(peerIds.map(TelegramEngine.EngineData.Item.Peer.NotificationSettings.init(id:))),
-                    TelegramEngine.EngineData.Item.NotificationSettings.Global()
-                )
-                |> map { list, globalSettings -> (areMuted: Bool, peerIds: [EnginePeer.Id])? in
-                    for peer in peers {
-                        switch list[peer.id]?.muteState {
-                        case .unmuted:
-                            return (false, peerIds)
-                        case .default:
-                            let globalValue: EngineGlobalNotificationSettings.CategorySettings
-                            switch peer {
-                            case .user, .secretChat:
-                                globalValue = globalSettings.privateChats
-                            case .legacyGroup:
-                                globalValue = globalSettings.groupChats
-                            case let .channel(channel):
-                                if case .broadcast = channel.info {
-                                    globalValue = globalSettings.channels
-                                } else {
-                                    globalValue = globalSettings.groupChats
-                                }
-                            case .community:
-                                globalValue = globalSettings.channels
-                            }
-                            if globalValue.enabled {
-                                return (false, peerIds)
-                            }
-                        default:
-                            break
-                        }
-                    }
-                    return (true, peerIds)
-                }
-            }
-        }
+        let filterPeersAreMuted: Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> = chatListFolderPeersMuteState(context: context, filterId: id)
         
         let _ = combineLatest(
             queue: Queue.mainQueue(),
@@ -1698,7 +1429,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 self.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
                 
                 if let navigationController = self.navigationController as? NavigationController {
-                    let chatListController = ChatListControllerImpl(context: self.context, location: .chatList(groupId: groupId), controlsHistoryPreload: false, enableDebugActions: false)
+                    let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                     chatListController.navigationPresentation = .master
                     navigationController.pushViewController(chatListController)
                 }
@@ -2010,7 +1741,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             case .loading:
                 break
             case let .groupReference(groupReference):
-                let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
+                let chatListController = strongSelf.context.sharedContext.makeChatListController(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
                 chatListController.navigationPresentation = .master
                 let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                 strongSelf.presentInGlobalOverlay(contextController)
@@ -2043,7 +1774,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                             let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: chatForumTopicMenuItems(context: strongSelf.context, peerId: peer.peerId, threadId: threadId, isPinned: nil, isClosed: nil, chatListController: strongSelf, joined: joined, canSelect: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                             strongSelf.presentInGlobalOverlay(contextController)
                         } else {
-                            let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
+                            let chatListController = strongSelf.context.sharedContext.makeChatListController(context: strongSelf.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
                             chatListController.navigationPresentation = .master
                             let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.peerId, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                             strongSelf.presentInGlobalOverlay(contextController)
@@ -2176,7 +1907,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             }
             
             if case let .channel(channel) = peer, channel.isForumOrMonoForum {
-                let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
+                let chatListController = strongSelf.context.sharedContext.makeChatListController(context: strongSelf.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
                 chatListController.navigationPresentation = .master
                 let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                 strongSelf.presentInGlobalOverlay(contextController)
@@ -3097,7 +2828,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.push(controller)
     }
 
-    func ungroupCommunity(communityId: EnginePeer.Id) {
+    public func ungroupCommunity(communityId: EnginePeer.Id) {
         self.present(textAlertController(context: self.context, title: self.presentationData.strings.ChatList_UngroupCommunity_Title, text: self.presentationData.strings.ChatList_UngroupCommunity_Text, actions: [
             TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {}),
             TextAlertAction(type: .destructiveAction, title: self.presentationData.strings.ChatList_UngroupCommunity_Action, action: { [weak self] in
@@ -3963,8 +3694,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                             return false
                         }
                     }
-                    if let controller = checkController as? ChatListControllerImpl {
-                        if controller.chatListDisplayNode.inlineStackContainerNode?.location == .forum(peerId: peerId) {
+                    if let controller = checkController as? ChatListController {
+                        if controller.inlineChatListLocation == .forum(peerId: peerId) {
                             return true
                         }
                     }
@@ -3972,7 +3703,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 }) {
                     let _ = navigationController.popToViewController(targetController, animated: true)
                 } else {
-                    let chatController = context.sharedContext.makeChatListController(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                    let chatController = context.sharedContext.makeChatListController(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                     navigationController.replaceController(sourceController, with: chatController, animated: false)
                 }
                 
@@ -3992,17 +3723,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 
                 let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                 
-                if let sourceController = sourceController as? ChatListControllerImpl, case .forum(peerId) = sourceController.location {
+                if let sourceController = sourceController as? ChatListController, case .forum(peerId) = sourceController.location {
                     navigationController.replaceController(sourceController, with: chatController, animated: false)
                 } else {
                     let _ = (chatController.ready.get()
                     |> filter { $0 }
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { [weak sourceController] _ in
-                        guard let sourceController = sourceController as? ChatListControllerImpl else {
+                        guard let sourceController = sourceController as? ChatListController else {
                             return
                         }
-                        if sourceController.chatListDisplayNode.inlineStackContainerNode?.location == .forum(peerId: peerId) {
+                        if sourceController.inlineChatListLocation == .forum(peerId: peerId) {
                             sourceController.setInlineChatList(location: nil, animated: false)
                         }
                     })
@@ -4370,15 +4101,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     private func readAllInFilter(id: Int32) {
         for filter in self.chatListDisplayNode.mainContainerNode.availableFilters {
-            if case let .filter(filter) = filter, case let .filter(filterId, _, _, data) = filter, filterId == id {
-                let filterPredicate = chatListFilterPredicate(filter: data, accountPeerId: self.context.account.peerId)
-                var markItems: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)] = []
-                markItems.append((.root, filterPredicate))
-                for additionalGroupId in filterPredicate.includeAdditionalPeerGroupIds {
-                    markItems.append((EngineChatList.Group(additionalGroupId), filterPredicate))
-                }
-                
-                let _ = self.context.engine.messages.markAllChatsAsReadInteractively(items: markItems).startStandalone()
+            if case let .filter(filter) = filter, case let .filter(filterId, _, _, _) = filter, filterId == id {
+                let _ = chatListMarkAllChatsRead(context: self.context, groupId: .root, filter: filter).startStandalone()
                 break
             }
         }
@@ -5275,20 +4999,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 }
                 signal = self.context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: Array(peerIds), setToValue: false)
             } else if case let .chatList(groupId) = self.chatListDisplayNode.effectiveContainerNode.location {
-                let filterPredicate: ChatListFilterPredicate?
-                if let filter = self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter, case let .filter(_, _, _, data) = filter {
-                    filterPredicate = chatListFilterPredicate(filter: data, accountPeerId: self.context.account.peerId)
-                } else {
-                    filterPredicate = nil
-                }
-                var markItems: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)] = []
-                markItems.append((groupId, filterPredicate))
-                if let filterPredicate = filterPredicate {
-                    for additionalGroupId in filterPredicate.includeAdditionalPeerGroupIds {
-                        markItems.append((EngineChatList.Group(additionalGroupId), filterPredicate))
-                    }
-                }
-                signal = self.context.engine.messages.markAllChatsAsReadInteractively(items: markItems)
+                signal = chatListMarkAllChatsRead(context: self.context, groupId: groupId, filter: self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter)
             } else {
                 signal = .complete()
             }
@@ -5697,7 +5408,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
     }
     
-    func toggleArchivedFolderHiddenByDefault() {
+    public func toggleArchivedFolderHiddenByDefault() {
         var updatedValue = false
         let _ = (updateChatArchiveSettings(engine: self.context.engine, { settings in
             var settings = settings
@@ -5758,7 +5469,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         let _ = hideAccountPromoInfoChat(account: self.context.account, peerId: id).startStandalone()
     }
     
-    func deletePeerChat(peerId: PeerId, joined: Bool) {
+    public func deletePeerChat(peerId: PeerId, joined: Bool) {
         switch chatListRowDeletion(location: self.location, accountPeerId: self.context.account.peerId) {
         case .peerChat:
             break
@@ -6091,7 +5802,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         })
     }
     
-    func deletePeerThread(peerId: EnginePeer.Id, threadId: Int64) {
+    public func deletePeerThread(peerId: EnginePeer.Id, threadId: Int64) {
         let alertScreen = AlertScreen(
             context: self.context,
             text: self.presentationData.strings.ChatList_DeleteTopicConfirmationText,
@@ -6228,7 +5939,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }), in: .current)
     }
 
-    func selectPeerThread(peerId: EnginePeer.Id, threadId: Int64) {
+    public func selectPeerThread(peerId: EnginePeer.Id, threadId: Int64) {
         self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
             var state = state
             state.selectedThreadIds.insert(threadId)
@@ -6506,7 +6217,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
     }
     
-    func archiveChats(peerIds: [PeerId]) {
+    public func archiveChats(peerIds: [PeerId]) {
         guard !peerIds.isEmpty else {
             return
         }
@@ -7214,7 +6925,246 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
 
 /// iPhone Duo: titles, menu icons and overflow priorities of the chat list's header buttons in the
 /// side column (spec 2026-10-06): compose stays longest, then proxy (it shows status), then story.
-private func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
+/// What the search field's downloads accessory shows (`ChatListControllerImpl`'s active downloads): nothing (with or
+/// without past downloads), downloads in progress, or finished downloads not yet seen.
+public enum ChatListDownloadsState: Equatable {
+    case empty(hasDownloads: Bool)
+    case downloading(progress: Double)
+    case hasUnseen
+}
+
+/// The downloads accessory's state: the fetch manager's entries with their progress while the root has ten chats or more,
+/// else whether recent downloads exist and are unseen. Delivered on the main queue.
+public func chatListDownloadsState(context: AccountContext) -> Signal<ChatListDownloadsState, NoError> {
+    let entriesWithFetchStatuses = Signal<[(entry: FetchManagerEntrySummary, progress: Double)], NoError> { subscriber in
+        let queue = Queue()
+        final class StateHolder {
+            final class EntryContext {
+                var entry: FetchManagerEntrySummary
+                var isRemoved: Bool = false
+                var statusDisposable: Disposable?
+                var status: EngineMediaResource.FetchStatus?
+                
+                init(entry: FetchManagerEntrySummary) {
+                    self.entry = entry
+                }
+                
+                deinit {
+                    self.statusDisposable?.dispose()
+                }
+            }
+            
+            let queue: Queue
+            
+            var entryContexts: [FetchManagerLocationEntryId: EntryContext] = [:]
+            
+            let state = Promise<[(entry: FetchManagerEntrySummary, progress: Double)]>()
+            
+            init(queue: Queue) {
+                self.queue = queue
+            }
+            
+            func update(engine: TelegramEngine, entries: [FetchManagerEntrySummary]) {
+                if entries.isEmpty {
+                    self.entryContexts.removeAll()
+                } else {
+                    for entry in entries {
+                        let context: EntryContext
+                        if let current = self.entryContexts[entry.id] {
+                            context = current
+                        } else {
+                            context = EntryContext(entry: entry)
+                            self.entryContexts[entry.id] = context
+                        }
+                        
+                        context.entry = entry
+                        
+                        if context.isRemoved {
+                            context.isRemoved = false
+                            context.status = nil
+                            context.statusDisposable?.dispose()
+                            context.statusDisposable = nil
+                        }
+                    }
+                    
+                    for (_, context) in self.entryContexts {
+                        if !entries.contains(where: { $0.id == context.entry.id }) {
+                            context.isRemoved = true
+                        }
+                        
+                        if context.statusDisposable == nil {
+                            context.statusDisposable = (engine.resources.status(resource: EngineMediaResource(context.entry.resourceReference.resource))
+                            |> deliverOn(self.queue)).startStrict(next: { [weak self, weak context] status in
+                                guard let strongSelf = self, let context = context else {
+                                    return
+                                }
+                                if context.status != status {
+                                    context.status = status
+                                    strongSelf.notifyUpdatedIfReady()
+                                }
+                            })
+                        }
+                    }
+                }
+                
+                self.notifyUpdatedIfReady()
+            }
+            
+            func notifyUpdatedIfReady() {
+                var result: [(entry: FetchManagerEntrySummary, progress: Double)] = []
+                loop: for (_, context) in self.entryContexts {
+                    guard let status = context.status else {
+                        return
+                    }
+                    let progress: Double
+                    switch status {
+                    case .Local:
+                        progress = 1.0
+                    case .Remote:
+                        if context.isRemoved {
+                            continue loop
+                        }
+                        progress = 0.0
+                    case let .Paused(value):
+                        progress = Double(value)
+                    case let .Fetching(_, value):
+                        progress = Double(value)
+                    }
+                    result.append((context.entry, progress))
+                }
+                self.state.set(.single(result))
+            }
+        }
+        let holder = QueueLocalObject<StateHolder>(queue: queue, generate: {
+            return StateHolder(queue: queue)
+        })
+        let entriesDisposable = ((context.fetchManager as! FetchManagerImpl).entriesSummary).start(next: { entries in
+            holder.with { holder in
+                holder.update(engine: context.engine, entries: entries)
+            }
+        })
+        let holderStateDisposable = MetaDisposable()
+        holder.with { holder in
+            holderStateDisposable.set(holder.state.get().start(next: { state in
+                subscriber.putNext(state)
+            }))
+        }
+        
+        return ActionDisposable {
+            entriesDisposable.dispose()
+            holderStateDisposable.dispose()
+        }
+    }
+    
+    let displayRecentDownloads = context.account.postbox.tailChatListView(groupId: .root, filterPredicate: nil, count: 11, summaryComponents: ChatListEntrySummaryComponents())
+    |> map { view -> Bool in
+        return view.0.entries.count >= 10
+    }
+    |> distinctUntilChanged
+    
+    return (combineLatest(queue: .mainQueue(), entriesWithFetchStatuses, recentDownloadItems(postbox: context.account.postbox), displayRecentDownloads)
+    |> map { entries, recentDownloadItems, displayRecentDownloads -> ChatListDownloadsState in
+        if !entries.isEmpty && displayRecentDownloads {
+            var totalBytes = 0.0
+            var totalProgressInBytes = 0.0
+            for (entry, progress) in entries {
+                var size: Int64 = 1024 * 1024 * 1024
+                if let sizeValue = entry.resourceReference.resource.size {
+                    size = sizeValue
+                }
+                totalBytes += Double(size)
+                totalProgressInBytes += Double(size) * progress
+            }
+            let totalProgress: Double
+            if totalBytes.isZero {
+                totalProgress = 0.0
+            } else {
+                totalProgress = totalProgressInBytes / totalBytes
+            }
+            return .downloading(progress: totalProgress)
+        } else {
+            for item in recentDownloadItems {
+                if !item.isSeen {
+                    return .hasUnseen
+                }
+            }
+            return .empty(hasDownloads: !recentDownloadItems.isEmpty)
+        }
+    }
+    |> mapToSignal { value -> Signal<ChatListDownloadsState, NoError> in
+        return .single(value) |> delay(0.1, queue: .mainQueue())
+    }
+    |> distinctUntilChanged
+    |> deliverOnMainQueue)
+}
+
+/// The recent downloads are seen (the accessory's "downloaded" state ends).
+public func chatListMarkAllRecentDownloadsAsSeen(context: AccountContext) -> Signal<Never, NoError> {
+    return markAllRecentDownloadItemsAsSeen(postbox: context.account.postbox)
+}
+
+/// The search field's downloads accessory for a state (nil when there is nothing to show); `action` opens the search on
+/// its Downloads tab.
+public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, theme: PresentationTheme, action: @escaping () -> Void) -> AnyComponent<Empty>? {
+    let animation: LottieAnimationComponent.AnimationItem?
+    let colors: [String: UIColor]
+    let progressValue: Double?
+    switch state {
+    case let .downloading(progress):
+        animation = LottieAnimationComponent.AnimationItem(
+            name: "anim_search_downloading",
+            mode: .animating(loop: true)
+        )
+        colors = [
+            "Oval.Ellipse 1.Stroke 1": theme.list.itemAccentColor,
+            "Arrow1.Union.Fill 1": theme.list.itemAccentColor,
+            "Arrow2.Union.Fill 1": theme.list.itemAccentColor,
+        ]
+        progressValue = progress
+    case .hasUnseen:
+        animation = LottieAnimationComponent.AnimationItem(
+            name: "anim_search_downloaded",
+            mode: .animating(loop: false)
+        )
+        colors = [
+            "Fill 2.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Mask1.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Mask2.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Arrow3.Union.Fill 1": theme.list.itemAccentColor,
+            "Fill.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Oval.Ellipse 1.Stroke 1": theme.list.itemAccentColor,
+            "Arrow1.Union.Fill 1": theme.list.itemAccentColor,
+            "Arrow2.Union.Fill 1": theme.rootController.navigationSearchBar.inputFillColor.blitOver(theme.rootController.navigationBar.opaqueBackgroundColor, alpha: 1.0),
+        ]
+        progressValue = 1.0
+    case .empty:
+        animation = nil
+        colors = [:]
+        progressValue = nil
+    }
+    guard let animation, let progressValue else {
+        return nil
+    }
+    let contentComponent = AnyComponent(ZStack<Empty>([
+        AnyComponentWithIdentity(id: 0, component: AnyComponent(LottieAnimationComponent(
+            animation: animation,
+            colors: colors,
+            size: CGSize(width: 24.0, height: 24.0)
+        ))),
+        AnyComponentWithIdentity(id: 1, component: AnyComponent(ProgressIndicatorComponent(
+            diameter: 16.0,
+            backgroundColor: .clear,
+            foregroundColor: theme.list.itemAccentColor,
+            value: progressValue
+        )))
+    ]))
+    return AnyComponent(Button(
+        content: contentComponent,
+        action: action
+    ))
+}
+
+public func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
     return [
         "compose": NavigationBarComponent.OverflowInfo(title: strings.Compose_NewMessage, iconName: "Chat List/ComposeIcon", priority: 3),
         "proxy": NavigationBarComponent.OverflowInfo(title: strings.SocksProxySetup_Title, iconName: "Chat List/ProxyShieldIcon", priority: 2),
@@ -8182,7 +8132,7 @@ private final class AdsInfoContextReferenceContentSource: ContextReferenceConten
 }
 
 public struct ChatListNavigationTarget {
-    public let chatListController: ChatListControllerImpl
+    public let chatListController: ChatListController
     public let popToController: ViewController?
 }
 
@@ -8191,12 +8141,12 @@ public func resolveChatListNavigationTarget(navigationController: NavigationCont
         if let excludedController, controller === excludedController {
             continue
         }
-        if let chatListController = controller as? ChatListControllerImpl, !chatListController.previewing {
+        if let chatListController = controller as? ChatListController, !chatListController.previewing {
             return ChatListNavigationTarget(chatListController: chatListController, popToController: controller)
         }
     }
     
-    if let controller = navigationController.viewControllers.first as? TabBarController, let chatListController = controller.currentController as? ChatListControllerImpl {
+    if let controller = navigationController.viewControllers.first as? TabBarController, let chatListController = controller.currentController as? ChatListController {
         return ChatListNavigationTarget(chatListController: chatListController, popToController: nil)
     }
     
@@ -8204,31 +8154,31 @@ public func resolveChatListNavigationTarget(navigationController: NavigationCont
 }
 
 /// The chat side list header's avatar button.
-private final class ChatListSideListAvatarButtonNode: ASDisplayNode {
-    let avatarNode: AvatarNode
+public final class ChatListSideListAvatarButtonNode: ASDisplayNode {
+    public let avatarNode: AvatarNode
 
-    override init() {
+    override public init() {
         self.avatarNode = AvatarNode(font: avatarPlaceholderFont(size: 16.0))
         super.init()
         self.addSubnode(self.avatarNode)
     }
 
-    override func calculateSizeThatFits(_ constrainedSize: CGSize) -> CGSize {
+    override public func calculateSizeThatFits(_ constrainedSize: CGSize) -> CGSize {
         return CGSize(width: 44.0, height: 44.0)
     }
 
     private static let avatarInset: CGFloat = 3.0
     /// The avatar's own rounded-rect radius (a quarter of its 38 pt side, as `AvatarNode` draws it) plus the inset.
-    static let roundedRectGlassCornerRadius: CGFloat = floor((44.0 - avatarInset * 2.0) * 0.25) + avatarInset
+    public static let roundedRectGlassCornerRadius: CGFloat = floor((44.0 - avatarInset * 2.0) * 0.25) + avatarInset
 
-    override func layout() {
+    override public func layout() {
         super.layout()
         // Inside the button's glass, as the chat header's avatar sits.
         self.avatarNode.frame = self.bounds.insetBy(dx: ChatListSideListAvatarButtonNode.avatarInset, dy: ChatListSideListAvatarButtonNode.avatarInset)
     }
 }
 
-private func chatListSideListTitleView(in view: UIView) -> ChatTitleComponent.View? {
+public func chatListSideListTitleView(in view: UIView) -> ChatTitleComponent.View? {
     if let view = view as? ChatTitleComponent.View {
         return view
     }

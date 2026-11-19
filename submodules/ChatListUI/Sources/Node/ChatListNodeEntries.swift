@@ -5,7 +5,7 @@ import TelegramPresentationData
 import MergeLists
 import AccountContext
 
-enum ChatListNodeEntryId: Hashable {
+public enum ChatListNodeEntryId: Hashable {
     case Header
     case SideListAllThreads
     case Hole(Int64)
@@ -21,14 +21,14 @@ enum ChatListNodeEntryId: Hashable {
     case TopPeer(EnginePeer.Id)
 }
 
-enum ChatListNodeEntrySortIndex: Comparable {
+public enum ChatListNodeEntrySortIndex: Comparable {
     case index(EngineChatList.Item.Index)
     case additionalCategory(Int)
     case sectionHeader
     case contact(id: EnginePeer.Id, presence: EnginePeer.Presence)
     case topPeer(Int)
     
-    static func <(lhs: ChatListNodeEntrySortIndex, rhs: ChatListNodeEntrySortIndex) -> Bool {
+    public static func <(lhs: ChatListNodeEntrySortIndex, rhs: ChatListNodeEntrySortIndex) -> Bool {
         switch lhs {
         case let .index(lhsIndex):
             switch rhs {
@@ -94,36 +94,36 @@ public enum ChatListNodeEntryPromoInfo: Equatable {
     case psa(type: String, message: String?)
 }
 
-enum ChatListNodeEntry: Comparable, Identifiable {
-    struct PeerEntryData: Equatable {
-        var index: EngineChatList.Item.Index
-        var presentationData: ChatListPresentationData
-        var messages: [EngineMessage]
-        var readState: EnginePeerReadCounters?
-        var isRemovedFromTotalUnreadCount: Bool
-        var draftState: ChatListItemContent.DraftState?
-        var mediaDraftContentType: EngineChatList.MediaDraftContentType?
-        var peer: EngineRenderedPeer
-        var avatarPeer: EngineRenderedPeer?
-        var threadInfo: ChatListItemContent.ThreadInfo?
-        var presence: EnginePeer.Presence?
-        var hasUnseenMentions: Bool
-        var hasUnseenReactions: Bool
-        var hasUnseenPollVotes: Bool
-        var editing: Bool
-        var hasActiveRevealControls: Bool
-        var selected: Bool
-        var inputActivities: [(EnginePeer, PeerInputActivity)]?
-        var promoInfo: ChatListNodeEntryPromoInfo?
-        var hasFailedMessages: Bool
-        var isContact: Bool
-        var autoremoveTimeout: Int32?
-        var forumTopicData: EngineChatList.ForumTopicData?
-        var topForumTopicItems: [EngineChatList.ForumTopicData]
-        var revealed: Bool
-        var storyState: ChatListNodeState.StoryState?
-        var requiresPremiumForMessaging: Bool
-        var displayAsTopicList: Bool
+public enum ChatListNodeEntry: Comparable, Identifiable {
+    public struct PeerEntryData: Equatable {
+        public internal(set) var index: EngineChatList.Item.Index
+        public internal(set) var presentationData: ChatListPresentationData
+        public internal(set) var messages: [EngineMessage]
+        public internal(set) var readState: EnginePeerReadCounters?
+        public internal(set) var isRemovedFromTotalUnreadCount: Bool
+        public internal(set) var draftState: ChatListItemContent.DraftState?
+        public internal(set) var mediaDraftContentType: EngineChatList.MediaDraftContentType?
+        public internal(set) var peer: EngineRenderedPeer
+        public internal(set) var avatarPeer: EngineRenderedPeer?
+        public internal(set) var threadInfo: ChatListItemContent.ThreadInfo?
+        public internal(set) var presence: EnginePeer.Presence?
+        public internal(set) var hasUnseenMentions: Bool
+        public internal(set) var hasUnseenReactions: Bool
+        public internal(set) var hasUnseenPollVotes: Bool
+        public internal(set) var editing: Bool
+        public internal(set) var hasActiveRevealControls: Bool
+        public internal(set) var selected: Bool
+        public internal(set) var inputActivities: [(EnginePeer, PeerInputActivity)]?
+        public internal(set) var promoInfo: ChatListNodeEntryPromoInfo?
+        public internal(set) var hasFailedMessages: Bool
+        public internal(set) var isContact: Bool
+        public internal(set) var autoremoveTimeout: Int32?
+        public internal(set) var forumTopicData: EngineChatList.ForumTopicData?
+        public internal(set) var topForumTopicItems: [EngineChatList.ForumTopicData]
+        public internal(set) var revealed: Bool
+        public internal(set) var storyState: ChatListNodeState.StoryState?
+        public internal(set) var requiresPremiumForMessaging: Bool
+        public internal(set) var displayAsTopicList: Bool
         
         init(
             index: EngineChatList.Item.Index,
@@ -186,9 +186,9 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         }
         
         /// The chat side list's "All Messages" row (`ChatListItemContent.PeerData.isSideListAllThreadsItem`).
-        var isSideListAllThreadsItem: Bool = false
+        public internal(set) var isSideListAllThreadsItem: Bool = false
         
-        static func ==(lhs: PeerEntryData, rhs: PeerEntryData) -> Bool {
+        public static func ==(lhs: PeerEntryData, rhs: PeerEntryData) -> Bool {
             if lhs.index != rhs.index {
                 return false
             }
@@ -320,10 +320,10 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         }
     }
     
-    struct ContactEntryData: Equatable {
-        var presentationData: ChatListPresentationData
-        var peer: EnginePeer
-        var presence: EnginePeer.Presence
+    public struct ContactEntryData: Equatable {
+        public internal(set) var presentationData: ChatListPresentationData
+        public internal(set) var peer: EnginePeer
+        public internal(set) var presence: EnginePeer.Presence
         
         init(presentationData: ChatListPresentationData, peer: EnginePeer, presence: EnginePeer.Presence) {
             self.presentationData = presentationData
@@ -331,7 +331,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             self.presence = presence
         }
         
-        static func ==(lhs: ContactEntryData, rhs: ContactEntryData) -> Bool {
+        public static func ==(lhs: ContactEntryData, rhs: ContactEntryData) -> Bool {
             if lhs.presentationData !== rhs.presentationData {
                 return false
             }
@@ -345,18 +345,18 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         }
     }
     
-    struct GroupReferenceEntryData: Equatable {
-        var index: EngineChatList.Item.Index
-        var presentationData: ChatListPresentationData
-        var groupId: EngineChatList.Group
-        var peers: [EngineChatList.GroupItem.Item]
-        var message: EngineMessage?
-        var editing: Bool
-        var unreadCount: Int
-        var revealed: Bool
-        var hiddenByDefault: Bool
-        var appearsPinned: Bool
-        var storyState: ChatListNodeState.StoryState?
+    public struct GroupReferenceEntryData: Equatable {
+        public internal(set) var index: EngineChatList.Item.Index
+        public internal(set) var presentationData: ChatListPresentationData
+        public internal(set) var groupId: EngineChatList.Group
+        public internal(set) var peers: [EngineChatList.GroupItem.Item]
+        public internal(set) var message: EngineMessage?
+        public internal(set) var editing: Bool
+        public internal(set) var unreadCount: Int
+        public internal(set) var revealed: Bool
+        public internal(set) var hiddenByDefault: Bool
+        public internal(set) var appearsPinned: Bool
+        public internal(set) var storyState: ChatListNodeState.StoryState?
         
         init(
             index: EngineChatList.Item.Index,
@@ -384,7 +384,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             self.storyState = storyState
         }
         
-        static func ==(lhs: GroupReferenceEntryData, rhs: GroupReferenceEntryData) -> Bool {
+        public static func ==(lhs: GroupReferenceEntryData, rhs: GroupReferenceEntryData) -> Bool {
             if lhs.index != rhs.index {
                 return false
             }
@@ -434,7 +434,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
     case AdditionalCategory(index: Int, id: Int, title: String, image: UIImage?, appearance: ChatListNodeAdditionalCategory.Appearance, selected: Bool, presentationData: ChatListPresentationData)
     case TopPeer(index: Int, peer: ChatListNodeTopPeer)
     
-    var sortIndex: ChatListNodeEntrySortIndex {
+    public var sortIndex: ChatListNodeEntrySortIndex {
         switch self {
         case .HeaderEntry:
             return .index(.chatList(.absoluteUpperBound))
@@ -459,7 +459,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         }
     }
     
-    var stableId: ChatListNodeEntryId {
+    public var stableId: ChatListNodeEntryId {
         switch self {
         case .HeaderEntry:
             return .Header
@@ -492,11 +492,11 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         }
     }
     
-    static func <(lhs: ChatListNodeEntry, rhs: ChatListNodeEntry) -> Bool {
+    public static func <(lhs: ChatListNodeEntry, rhs: ChatListNodeEntry) -> Bool {
         return lhs.sortIndex < rhs.sortIndex
     }
     
-    static func ==(lhs: ChatListNodeEntry, rhs: ChatListNodeEntry) -> Bool {
+    public static func ==(lhs: ChatListNodeEntry, rhs: ChatListNodeEntry) -> Bool {
         switch lhs {
             case .HeaderEntry:
                 if case .HeaderEntry = rhs {
@@ -604,17 +604,17 @@ private func offsetPinnedIndex(_ index: EngineChatList.Item.Index, offset: UInt1
     }
 }
 
-struct ChatListContactPeer {
-    var peer: EnginePeer
-    var presence: EnginePeer.Presence
+public struct ChatListContactPeer {
+    public var peer: EnginePeer
+    public var presence: EnginePeer.Presence
     
-    init(peer: EnginePeer, presence: EnginePeer.Presence) {
+    public init(peer: EnginePeer, presence: EnginePeer.Presence) {
         self.peer = peer
         self.presence = presence
     }
 }
 
-func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
+public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
     var groupItems = view.groupItems
     if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty {
         groupItems.append(EngineChatList.GroupItem(
@@ -1008,7 +1008,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
 
 /// The chat side list's "All Messages" row for a Saved Messages list: the parent's own chat, previewing the latest
 /// message of any of its sub-chats, placed first (just below the header entry).
-func chatListSideListAllThreadsEntry(entries: [ChatListNodeEntry], parentPeer: EngineRenderedPeer) -> ChatListNodeEntry? {
+public func chatListSideListAllThreadsEntry(entries: [ChatListNodeEntry], parentPeer: EngineRenderedPeer) -> ChatListNodeEntry? {
     var latest: ChatListNodeEntry.PeerEntryData?
     for entry in entries {
         guard case let .PeerEntry(peerEntry) = entry, let message = peerEntry.messages.last else {

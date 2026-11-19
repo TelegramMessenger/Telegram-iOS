@@ -78,6 +78,11 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no
   `shouldBeRequiredToFailBy`. Read the limbo gotcha before adding either or moving anything onto `.began`.
+  **A touch that will catch never reaches a row**: while `touchWouldCatchMovingContent` (the one predicate
+  `noteTouchDown` uses too) the content host's hit test answers the host for a real touch event, so rows'
+  recognizers and controls never see the stopping tap, whatever holds the pan (`ContentMotionHostView`,
+  `CatchSwallowsTouchTests`). A recognizer on the host or an ancestor still sees it and must read
+  `lastTouchCaughtMovingContent` before acting (hosted rows' selection, MediaGrid's and SparseItemGrid's taps).
 - `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch; on a scroll chain's trailer (below) it is a wish the chain reads.
 - `.keyframe` plays `KeyframeFlight`. A coordinate-only rebase updates its persistent shift without a
   restart, but only while both edges are open; with a finite edge, shift and latest edges fold into one
@@ -248,6 +253,12 @@ in view. A `.fixed` anchor (the placement needs no new height), projected exactl
 witness (inset compensation, pin slack, `additionalScrollDistance`), with the same end clipping, no halt and no
 viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
 `.preserveVisibleContent` one. `PreservedItemAnchorTests`.
+
+`minimumContentHeight` (opt-in, the chat list; `ListViewImpl.keepMinimalScrollHeightWithTopInset`): while the first
+row is loaded, the content from its top counts as at least that tall (`effectiveMaxY(of:)`), so a list shorter than it
+scrolls by the rest and rests anywhere in that range. Every reader of the loaded bottom goes through it: the maximum
+edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. Setting it outside a
+pass re-declares the edges. `MinimumContentHeightTests`.
 
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,
@@ -891,9 +902,9 @@ clock); `TestScrollEngine` has no render server.
     pan cannot recognize until the interactive-pop recognizer fails (~2pt off-axis, or at lift) — fine for a
     drag (~10pt hysteresis), unresolved at the forced `.began`. Nothing time-critical may ride `.began`
     (derived from source, not observed): the flight catch lives in `noteTouchDown`, `.began` keeps an
-    idempotent catch for trackpad. Absorption still degrades meanwhile; the candidate cure
-    (`disablesInteractiveTransitionGestureRecognizerNow` while content moves) kills the edge swipe during a
-    fling and needs a device pass. Don't answer it from the engine's own delegate.
+    idempotent catch for trackpad. The stopping tap is kept from the rows by the content host's hit test instead
+    (above); recognizers on the host or its ancestors read `lastTouchCaughtMovingContent`. Don't answer it from the
+    engine's own delegate.
   - **A pan that FAILS reports the lift from `reset()`**: `PhysicsPanGestureRecognizer` reports it once (`PhysicsPanTouchUpTests`), or content caught
     overscrolled stays off its edge.
   - **`delaysTouchesEnded` must stay `false`** (the recognizer default is `true`; match

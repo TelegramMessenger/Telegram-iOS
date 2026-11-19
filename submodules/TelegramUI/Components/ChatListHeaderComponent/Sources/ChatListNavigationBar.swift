@@ -277,6 +277,16 @@ public final class ChatListNavigationBar: Component {
         public private(set) var clippedScrollOffset: CGFloat?
         
         public var deferScrollApplication: Bool = false
+        /// Chat list v2 records the header onto its list's flights (docs/superpowers/specs/2026-11-18-chat-list-v2-design.md,
+        /// section 9): `applyScroll` runs once per vertex of a flight with `.immediate` and its layers are captured. While
+        /// this is set, a pass has no side effects: no haptics, no automatic story order, no animations the strip would
+        /// start, no glass hand-over. Off for every other host.
+        public var isRecordingScroll: Bool = false
+        /// Whether `applyScroll` applies now: it holds the offset while a navigation transition has lifted the bar, so a
+        /// recording knows its passes would write nothing.
+        public var appliesScroll: Bool {
+            return !self.liftedScrollGate.isClosed
+        }
         private var hasDeferredScrollOffset: Bool = false
         
         public private(set) var storiesUnlocked: Bool = false
@@ -684,7 +694,7 @@ public final class ChatListNavigationBar: Component {
                 storiesUnlocked = false
             }
             
-            if allowAvatarsExpansion, transition.animation.isImmediate, let storySubscriptions = component.storySubscriptions, !storySubscriptions.items.isEmpty {
+            if allowAvatarsExpansion, transition.animation.isImmediate, !self.isRecordingScroll, let storySubscriptions = component.storySubscriptions, !storySubscriptions.items.isEmpty {
                 if self.storiesUnlocked != storiesUnlocked {
                     if storiesUnlocked {
                         HapticFeedback().tap()
@@ -693,7 +703,7 @@ public final class ChatListNavigationBar: Component {
                     }
                 }
             }
-            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked {
+            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked, !self.isRecordingScroll {
                 component.allowAutomaticOrder()
             }
             self.storiesUnlocked = storiesUnlocked
@@ -740,9 +750,9 @@ public final class ChatListNavigationBar: Component {
             let headerContentSize = self.headerContent.update(
                 transition: headerTransition.withUserData(StoryPeerListComponent.AnimationHint(
                     duration: animationDuration,
-                    allowAvatarsExpansionUpdated: allowAvatarsExpansionUpdated && allowAvatarsExpansion,
-                    bounce: transition.animation.isImmediate,
-                    disableAnimations: animationHint?.disableStoriesAnimations ?? false
+                    allowAvatarsExpansionUpdated: allowAvatarsExpansionUpdated && allowAvatarsExpansion && !self.isRecordingScroll,
+                    bounce: transition.animation.isImmediate && !self.isRecordingScroll,
+                    disableAnimations: (animationHint?.disableStoriesAnimations ?? false) || self.isRecordingScroll
                 )),
                 component: AnyComponent(headerComponent),
                 environment: {},
@@ -901,10 +911,35 @@ public final class ChatListNavigationBar: Component {
                 tabsNodeTransition.setFrameWithAdditivePosition(view: accessoryPanelContainer.view, frame: accessoryPanelContainerFrame)
             }
 
-            if let headerView = self.headerContent.view as? ChatListHeaderComponent.View {
+            if !self.isRecordingScroll, let headerView = self.headerContent.view as? ChatListHeaderComponent.View {
                 // The header changed under the transition's glass: it hands over now.
                 self.glassHold.barLaidOut(content: headerView.transitionContent, rowFrame: self.transitionRowFrame)
             }
+        }
+
+        /// A tick of a recorded flight (chat list v2): the stories strip's unlock latch follows the offset, with its
+        /// hysteresis, and relocking allows the automatic story order again; no geometry is written and no haptics fire
+        /// (the motion is not the finger's). The recorded animations show the poses.
+        public func applyScrollEvents(offset: CGFloat, allowAvatarsExpansion: Bool) {
+            guard let component = self.component else {
+                return
+            }
+            let storiesUnlocked: Bool
+            if allowAvatarsExpansion {
+                if offset <= -65.0 {
+                    storiesUnlocked = true
+                } else if offset >= -61.0 {
+                    storiesUnlocked = false
+                } else {
+                    storiesUnlocked = self.storiesUnlocked
+                }
+            } else {
+                storiesUnlocked = false
+            }
+            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked {
+                component.allowAutomaticOrder()
+            }
+            self.storiesUnlocked = storiesUnlocked
         }
         
         public func openEmojiStatusSetup() {

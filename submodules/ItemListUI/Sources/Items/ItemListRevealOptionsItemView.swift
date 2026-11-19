@@ -359,7 +359,7 @@ open class ItemListRevealOptionsItemView: UIView, UIGestureRecognizerDelegate {
     open func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         // A scrolling pan must wait for the horizontal recognizer's vertical
         // rejection; otherwise it wins before the 25-point horizontal deadzone.
-        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
+        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && (otherGestureRecognizer.view is UIScrollView || otherGestureRecognizer.name == itemListRevealListScrollPanName)
     }
 
     @objc private func revealTapGesture(_ recognizer: UITapGestureRecognizer) {

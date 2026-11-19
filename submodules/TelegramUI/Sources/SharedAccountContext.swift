@@ -17,6 +17,8 @@ import DeviceLocationManager
 import ItemListUI
 import LegacyUI
 import ChatListUI
+import ChatListV2Model
+import ChatListV2Screen
 import PeerInfoUI
 import SettingsUI
 import PasscodeUI
@@ -332,6 +334,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let automaticMediaDownloadSettingsDisposable = MetaDisposable()
     
     private var immediateExperimentalUISettingsValue = Atomic<ExperimentalUISettings>(value: ExperimentalUISettings.defaultSettings)
+    
+    /// Which chat list screen the factory makes, decided once per process (`latchChatListV2`): account switches,
+    /// temporary contexts and later opens all get the same screen. Nil (the old screen) until decided.
+    private let chatListV2Latch = ChatListV2Latch()
+    var chatListV2Enabled: Bool? {
+        return self.chatListV2Latch.decision
+    }
     public var immediateExperimentalUISettings: ExperimentalUISettings {
         return self.immediateExperimentalUISettingsValue.with { $0 }
     }
@@ -2704,8 +2713,28 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return createChannelController(context: context, mode: .community, completion: completion)
     }
     
-    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool) -> ChatListController {
-        return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions)
+    /// Decides chat list v2 for this process from the primary account's configuration at launch, the debug flag and
+    /// the last killswitch value that account's server sent (`ChatListV2Switch`); later calls return the first
+    /// decision.
+    func latchChatListV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
+        return self.chatListV2Latch.decide {
+            let debugFlag = self.immediateExperimentalUISettings.chatListV2
+            let serverKillswitch = ChatListV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
+                return appConfiguration.data?[key]
+            })
+            let rememberedKillswitch = ChatListV2SwitchMemory().remembered(accountId: accountId.int64)
+            let result = ChatListV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            return result
+        }
+    }
+    
+    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
+        // The process's decision, never the passed context's configuration: a temporary context's is the default.
+        if self.chatListV2Enabled == true {
+            return ChatListV2Screen(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
+        }
+        return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
     }
     
     public func makePeerSelectionController(_ params: PeerSelectionControllerParams) -> PeerSelectionController {

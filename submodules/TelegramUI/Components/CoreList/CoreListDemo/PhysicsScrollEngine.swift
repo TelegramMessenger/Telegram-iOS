@@ -39,6 +39,15 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// Whether the latest touch landed on moving content, which it stopped (`CoreVirtualListView.lastTouchCaughtMovingContent`).
     public var lastTouchCaughtMovingContent: Bool { caughtMovingContentAtTouchDown }
 
+    /// Whether a touch landing now would catch moving content: a flight, a deceleration, or (a chain's pan) the chain's
+    /// trailer moving, which counts as this pan's moving content (its own pan is the chain's: the chain's pan force-begins
+    /// and absorbs the stopping tap, as the trailer's own pan did unchained; plan 4's review C1). One predicate for the
+    /// touch-down catch (`noteTouchDown`) and the content host's hit test, which keeps such a touch from the rows.
+    var touchWouldCatchMovingContent: Bool {
+        let chainedTrailerMoving = leaderLink.map { $0.sharesDrag && ($0.trailer?.isChainedTrailer ?? false) && ($0.trailer?.isMoving ?? false) } ?? false
+        return flight != nil || core.isDecelerating || chainedTrailerMoving
+    }
+
     /// How a flick/bounce plays out after release. `.stepped` (default) integrates the physics on the
     /// main thread once per frame (the original behaviour); `.keyframe` precomputes the whole path and
     /// plays it as a render-server `CAKeyframeAnimation` on the host's `bounds.origin.y`, driving the
@@ -96,6 +105,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         core = PhysicsScrollCore(contentHost: host)
         super.init()
         pan.addTarget(self, action: #selector(handlePan(_:)))
+        host.absorbsTouches = { [weak self] in self?.touchWouldCatchMovingContent ?? false }
         pan.onTouchDown = { [weak self] timestamp in self?.noteTouchDown(at: timestamp) }
         pan.onTouchUp = { [weak self] in self?.handleTouchUp() }
         // Grab the scroll the instant a finger lands on MOVING content (UIScrollView's no-deadzone feel).
@@ -306,10 +316,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         beganWasForced = false
         // UIKit passes `event.timestamp`, which shares CACurrentMediaTime's timebase.
         core.beginTouchTracking(at: timestamp)
-        // A chain's trailer moving counts as this pan's moving content (its own pan is the chain's): the chain's pan
-        // force-begins and absorbs the stopping tap, as the trailer's own pan did unchained (plan 4's review C1).
-        let chainedTrailerMoving = leaderLink.map { $0.sharesDrag && ($0.trailer?.isChainedTrailer ?? false) && ($0.trailer?.isMoving ?? false) } ?? false
-        caughtMovingContentAtTouchDown = flight != nil || core.isDecelerating || chainedTrailerMoving
+        caughtMovingContentAtTouchDown = touchWouldCatchMovingContent
         // The chained trailer's rows read the trailer's catch (a list's selection), and its own pan, off while chained,
         // never sees this touch: the chain's catch is theirs too, written at every touch so none outlives the next
         // (a tap stopping a flinging Groups list opened the group under the finger; final review C1, 2026-11-17).

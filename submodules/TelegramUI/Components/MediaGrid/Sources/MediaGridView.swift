@@ -982,6 +982,11 @@ public final class MediaGridView: UIView {
     }
 
     private func handleTap(at point: CGPoint) {
+        // A tap that landed on a fling or a deceleration stopped it and is the scroll's (as on a `UIScrollView`): this
+        // recognizer sits above the engine's content host, whose hit test keeps such a touch from the cells only.
+        guard !self.engine.lastTouchCaughtMovingContent else {
+            return
+        }
         guard self.transition == nil, self.pinch == nil, let index = self.index(at: point) else {
             return
         }

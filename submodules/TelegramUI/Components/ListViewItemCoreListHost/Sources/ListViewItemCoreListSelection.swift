@@ -6,7 +6,8 @@ import CoreList
 
 /// `ListViewImpl`'s tap selection (its `touchesBegan`/`touchesMoved`/`touchesEnded`) for a CoreList of
 /// `ListViewItemCoreListView` rows. A touch on a selectable row highlights it after 0.08 s unless it has moved more than
-/// 4 pt; its lift, within 4 pt of where it went down, highlights it then too and tells the row's node `selected()`. The
+/// 4 pt; its lift, within 4 pt of where it went down, highlights it then too and tells the row's node `selected()` (a
+/// selectable row whose node cannot be selected is not highlighted and hears `tapped()` at the lift instead). The
 /// list's drag ends it: the host calls `cancel()` from the list's `willBeginDragging`. A touch that lands on moving
 /// content stops it and selects nothing (`CoreVirtualListView.lastTouchCaughtMovingContent`, read at the highlight and at
 /// the lift): the list's drag cannot be relied on to begin before the lift there, since an ancestor's interactive pop
@@ -17,6 +18,8 @@ import CoreList
 public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var list: CoreVirtualListView?
     private weak var touchedRow: ListViewItemCoreListView?
+    /// The touched row's node cannot be selected: its lift is `tapped()` (a chat list row in edit mode), not a selection.
+    private var touchTaps = false
     private weak var highlightedNode: ListViewItemNode?
     private var touchLocation: CGPoint?
     private var highlightTimer: Foundation.Timer?
@@ -56,12 +59,16 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
 
     override public func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        guard self.touchLocation == nil, touches.count == 1, let list = self.list, let location = touches.first?.location(in: list), let row = self.selectableRow(at: location, in: list) else {
+        guard self.touchLocation == nil, touches.count == 1, let list = self.list, let location = touches.first?.location(in: list), let (row, taps) = self.touchTarget(at: location, in: list) else {
             self.fail()
             return
         }
         self.touchLocation = location
         self.touchedRow = row
+        self.touchTaps = taps
+        if taps {
+            return
+        }
         let timer = Foundation.Timer(timeInterval: 0.08, repeats: false, block: { [weak self] _ in
             self?.highlightTouchedRow()
         })
@@ -94,15 +101,34 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
             self.fail()
             return
         }
-        self.highlightTouchedRow()
+        let taps = self.touchTaps
+        if !taps {
+            self.highlightTouchedRow()
+        }
         self.endTouch()
         self.state = .ended
-        self.select(row, node: node)
+        if taps {
+            node.tapped()
+        } else {
+            self.select(row, node: node)
+        }
     }
 
     private func select(_ row: ListViewItemCoreListView, node: ListViewItemNode) {
         node.selected()
         self.onSelected?(row.identity)
+    }
+
+    /// A touch that goes down and lifts at `location` without moving (tests: a `UITouch` cannot be made).
+    func _testLift(at location: CGPoint) {
+        guard let list = self.list, let (row, taps) = self.touchTarget(at: location, in: list), let node = row.itemNode else {
+            return
+        }
+        if taps {
+            node.tapped()
+        } else {
+            self.select(row, node: node)
+        }
     }
 
     /// A lift's selection of `row` (tests: a `UITouch` cannot be made).
@@ -147,6 +173,7 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         self.highlightTimer?.invalidate()
         self.highlightTimer = nil
         self.touchLocation = nil
+        self.touchTaps = false
     }
 
     private func highlightTouchedRow() {
@@ -160,9 +187,11 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         node.setHighlighted(true, at: CGPoint(x: location.x - frame.minX + node.bounds.minX, y: location.y - frame.minY + node.bounds.minY), animated: false)
     }
 
-    /// The loaded row under `location` (in the list's coordinates, where it is on screen), if its item is selectable and
-    /// its node can be selected there.
-    private func selectableRow(at location: CGPoint, in list: CoreVirtualListView) -> ListViewItemCoreListView? {
+    /// The loaded row under `location` (in the list's coordinates, where it is on screen), if its item is selectable, and
+    /// whether its lift taps the node rather than selecting it: `ListViewImpl` lets a selectable item whose node cannot
+    /// be selected hear `tapped()` at the lift, with no highlight (a chat list row in edit mode toggles its selection
+    /// there).
+    private func touchTarget(at location: CGPoint, in list: CoreVirtualListView) -> (ListViewItemCoreListView, Bool)? {
         for view in list.loadedItemViews {
             guard let row = view as? ListViewItemCoreListView else {
                 continue
@@ -171,12 +200,15 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
             guard frame.contains(location) else {
                 continue
             }
-            guard row.listItem.selectable, let node = row.itemNode, node.canBeSelected else {
+            guard row.listItem.selectable, let node = row.itemNode else {
                 return nil
+            }
+            if !node.canBeSelected {
+                return (row, true)
             }
             // In the node, which fills the row with its bounds' origin at its content offset.
             let point = CGPoint(x: location.x - frame.minX + node.bounds.minX, y: location.y - frame.minY + node.bounds.minY)
-            return node.isLayerBacked || node.visibleForSelection(at: point) ? row : nil
+            return node.isLayerBacked || node.visibleForSelection(at: point) ? (row, false) : nil
         }
         return nil
     }

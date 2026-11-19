@@ -195,6 +195,8 @@ swift_library(
         "//submodules/PasscodeUI:PasscodeUI",
         "//submodules/CallListUI:CallListUI",
         "//submodules/ChatListUI:ChatListUI",
+        "//submodules/TelegramUI/Components/ChatList/ChatListV2Model",
+        "//submodules/TelegramUI/Components/ChatList/ChatListV2Screen",
         "//submodules/ChatTitleActivityNode:ChatTitleActivityNode",
         "//submodules/DeleteChatPeerActionSheetItem:DeleteChatPeerActionSheetItem",
         "//submodules/LanguageSuggestionUI:LanguageSuggestionUI",

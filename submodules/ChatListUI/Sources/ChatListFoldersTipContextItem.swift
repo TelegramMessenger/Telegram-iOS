@@ -7,14 +7,14 @@ import TelegramPresentationData
 import AppBundle
 import Markdown
 
-final class ChatListFoldersTipContextItem: ContextMenuCustomItem {
+public final class ChatListFoldersTipContextItem: ContextMenuCustomItem {
     let text: String
 
-    init(text: String) {
+    public init(text: String) {
         self.text = text
     }
 
-    func node(presentationData: PresentationData, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) -> ContextMenuCustomNode {
+    public func node(presentationData: PresentationData, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) -> ContextMenuCustomNode {
         return ChatListFoldersTipContextItemNode(presentationData: presentationData, text: self.text)
     }
 }

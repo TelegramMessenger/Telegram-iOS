@@ -7,12 +7,12 @@ import MultilineTextComponent
 
 /// The header panel under the folder tabs while a folder's list shows only its unread chats ("Show Unread").
 /// Tapping it shows all chats again.
-final class ChatListUnreadOnlyPanelComponent: Component {
+public final class ChatListUnreadOnlyPanelComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let action: () -> Void
 
-    init(
+    public init(
         theme: PresentationTheme,
         strings: PresentationStrings,
         action: @escaping () -> Void
@@ -22,7 +22,7 @@ final class ChatListUnreadOnlyPanelComponent: Component {
         self.action = action
     }
 
-    static func ==(lhs: ChatListUnreadOnlyPanelComponent, rhs: ChatListUnreadOnlyPanelComponent) -> Bool {
+    public static func ==(lhs: ChatListUnreadOnlyPanelComponent, rhs: ChatListUnreadOnlyPanelComponent) -> Bool {
         if lhs.theme !== rhs.theme {
             return false
         }
@@ -32,7 +32,7 @@ final class ChatListUnreadOnlyPanelComponent: Component {
         return true
     }
 
-    final class View: HighlightTrackingButton {
+    public final class View: HighlightTrackingButton {
         private let iconView = UIImageView()
         private let title = ComponentView<Empty>()
         private let subtitle = ComponentView<Empty>()
@@ -141,11 +141,11 @@ final class ChatListUnreadOnlyPanelComponent: Component {
         }
     }
 
-    func makeView() -> View {
+    public func makeView() -> View {
         return View(frame: CGRect())
     }
 
-    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+    public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
 }

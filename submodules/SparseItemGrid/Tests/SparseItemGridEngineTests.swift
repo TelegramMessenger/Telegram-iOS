@@ -34,6 +34,25 @@ final class SparseItemGridEngineTests: XCTestCase {
         return result
     }
 
+    func testATapAtRestTapsTheItem() {
+        let (grid, binding, _) = makeGrid(count: 300, testCase: self)
+        grid._testTap(at: CGPoint(x: 60.0, y: 300.0))
+        XCTAssertEqual(binding.taps.count, 1)
+    }
+
+    /// A tap that lands on a fling stops it and taps nothing (`PhysicsScrollEngine.lastTouchCaughtMovingContent`): the
+    /// grid's tap recognizer sits on the grid's view, above the engine's content host, so the host's hit test cannot keep
+    /// the touch from it.
+    func testATapThatCaughtAFlingTapsNothing() {
+        let (grid, binding, _) = makeGrid(count: 3000, testCase: self)
+        self.fling(grid, velocity: -3000.0)
+        XCTAssertTrue(grid.scrollEngine.isDecelerating, "precondition: the grid flies")
+        grid.scrollEngine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(grid.scrollEngine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        grid._testTap(at: CGPoint(x: 60.0, y: 300.0))
+        XCTAssertEqual(binding.taps, [])
+    }
+
     func testItemsLiveInTheEnginesContentHost() {
         let (grid, _, _) = makeGrid(count: 300, testCase: self)
         guard let layer = grid.item(at: 0)?.layer else {

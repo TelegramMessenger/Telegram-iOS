@@ -8,11 +8,11 @@ import EmojiStatusComponent
 
 /// A forum's most used topic icons (layer 234's `top_icons`) as capsule tags: in the side list's header under its search
 /// field, and in its search. A tap on a tag calls `action` with its icon.
-final class ChatListTopicIconTagsComponent: Component {
+public final class ChatListTopicIconTagsComponent: Component {
     static let height: CGFloat = 40.0
     /// The room the row takes under the search field: it reaches 8pt up into the field's bottom padding, so the capsules
     /// are as far below the field (about 8pt) as the first row's highlight is below them.
-    static let slotHeight: CGFloat = 32.0
+    public static let slotHeight: CGFloat = 32.0
 
     let context: AccountContext
     let theme: PresentationTheme
@@ -21,7 +21,7 @@ final class ChatListTopicIconTagsComponent: Component {
     let sideInset: CGFloat
     let action: (Int64) -> Void
 
-    init(context: AccountContext, theme: PresentationTheme, fileIds: [Int64], selectedFileId: Int64?, sideInset: CGFloat, action: @escaping (Int64) -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, fileIds: [Int64], selectedFileId: Int64?, sideInset: CGFloat, action: @escaping (Int64) -> Void) {
         self.context = context
         self.theme = theme
         self.fileIds = fileIds
@@ -30,7 +30,7 @@ final class ChatListTopicIconTagsComponent: Component {
         self.action = action
     }
 
-    static func ==(lhs: ChatListTopicIconTagsComponent, rhs: ChatListTopicIconTagsComponent) -> Bool {
+    public static func ==(lhs: ChatListTopicIconTagsComponent, rhs: ChatListTopicIconTagsComponent) -> Bool {
         if lhs.context !== rhs.context {
             return false
         }
@@ -137,11 +137,11 @@ final class ChatListTopicIconTagsComponent: Component {
         }
     }
 
-    final class View: UIView {
+    public final class View: UIView {
         private let scrollView: UIScrollView
         private var itemViews: [Int64: ItemView] = [:]
 
-        override init(frame: CGRect) {
+        override public init(frame: CGRect) {
             self.scrollView = UIScrollView()
             self.scrollView.showsVerticalScrollIndicator = false
             self.scrollView.showsHorizontalScrollIndicator = false
@@ -157,7 +157,7 @@ final class ChatListTopicIconTagsComponent: Component {
             self.addSubview(self.scrollView)
         }
 
-        required init?(coder: NSCoder) {
+        public required init?(coder: NSCoder) {
             preconditionFailure()
         }
 
@@ -196,11 +196,11 @@ final class ChatListTopicIconTagsComponent: Component {
         }
     }
 
-    func makeView() -> View {
+    public func makeView() -> View {
         return View(frame: CGRect())
     }
 
-    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+    public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, transition: transition)
     }
 }

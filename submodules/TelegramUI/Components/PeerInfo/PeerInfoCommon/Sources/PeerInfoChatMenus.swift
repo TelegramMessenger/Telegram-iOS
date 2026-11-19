@@ -40,8 +40,8 @@ public enum PeerInfoChatMenus {
             }, action: { _, f in
                 f(.default)
                 
-                if let controller = navigationController?.viewControllers.first as? TabBarController, let chatListController = controller.currentController as? ChatListControllerImpl {
-                    chatListController.setInlineChatList(location: nil)
+                if let controller = navigationController?.viewControllers.first as? TabBarController, let chatListController = controller.currentController as? ChatListController {
+                    chatListController.setInlineChatList(location: nil, animated: true)
                 }
                 navigationController?.popToRoot(animated: true)
             })))

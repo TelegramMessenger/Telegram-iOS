@@ -249,7 +249,7 @@ extension ChatControllerImpl {
                                             })
                                         } else {
                                             if case let .channel(channel) = peer, channel.isForumOrMonoForum {
-                                                self.effectiveNavigationController?.pushViewController(ChatListControllerImpl(context: self.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, enableDebugActions: false))
+                                                self.effectiveNavigationController?.pushViewController(self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false))
                                             } else {
                                                 self.effectiveNavigationController?.pushViewController(ChatControllerImpl(context: self.context, chatLocation: .peer(id: peer.id), subject: subject))
                                             }

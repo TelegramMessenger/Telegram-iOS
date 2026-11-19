@@ -45,15 +45,15 @@ private final class CopyView: UIView {
     }
 }
 
-final class ListViewReorderingItemNode: ASDisplayNode {
-    weak var itemNode: ListViewItemNode?
+public final class ListViewReorderingItemNode: ASDisplayNode {
+    public weak var itemNode: ListViewItemNode?
     
-    var currentState: (Int, Int)?
+    public var currentState: (Int, Int)?
     
     private let copyView: CopyView
-    let initialLocation: CGPoint
+    public let initialLocation: CGPoint
     
-    init(itemNode: ListViewItemNode, initialLocation: CGPoint, hasShadow: Bool) {
+    public init(itemNode: ListViewItemNode, initialLocation: CGPoint, hasShadow: Bool) {
         self.itemNode = itemNode
         self.copyView = CopyView(frame: CGRect(), hasShadow: hasShadow)
         let snapshotView = itemNode.snapshotForReordering()
@@ -76,11 +76,16 @@ final class ListViewReorderingItemNode: ASDisplayNode {
         self.copyView.bottomShadow.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
     }
     
-    func updateOffset(offset: CGFloat) {
+    public func updateOffset(offset: CGFloat) {
         self.copyView.frame = CGRect(origin: CGPoint(x: initialLocation.x, y: initialLocation.y + offset), size: copyView.bounds.size)
     }
     
-    func currentOffset() -> CGFloat? {
+    /// The lifted copy's frame, in this node's coordinates.
+    public var copyFrame: CGRect {
+        return self.copyView.frame
+    }
+
+    public func currentOffset() -> CGFloat? {
         return self.copyView.center.y
     }
     

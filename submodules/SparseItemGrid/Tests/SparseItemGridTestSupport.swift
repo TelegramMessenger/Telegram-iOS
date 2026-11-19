@@ -100,7 +100,10 @@ final class TestBinding: SparseItemGridBinding {
     func reorderIfPossible(item: SparseItemGrid.Item, toIndex: Int) {
     }
 
+    var taps: [Int] = []
+
     func onTap(item: SparseItemGrid.Item, itemLayer: CALayer, point: CGPoint) {
+        self.taps.append(item.index)
     }
 
     func onTagTap() {

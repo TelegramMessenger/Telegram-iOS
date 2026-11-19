@@ -31,6 +31,7 @@ import WalletConnectScreen
 import AlertUI
 import MetalEngine
 import MessageWidget
+import ChatListV2Model
 
 private final class DeviceSpecificContactImportContext {
     let disposable = MetaDisposable()
@@ -444,6 +445,15 @@ public final class AccountContextImpl: AccountContext {
             // Switches off the on-disk archive of compiled Metal pipelines (now, and on later launches until the key
             // is removed); pipelines are then compiled on first use as before.
             MetalEngine.shared.pipelineCache.setArchiveDisabled(value.data?["ios_killswitch_disable_metal_pipeline_cache"] != nil)
+            
+            // Chat list v2's killswitch as this account's server stated it, for the launch after a login or Clear
+            // Database, whose configuration is the default until the server's arrives (`ChatListV2SwitchMemory`). A
+            // test-server account's configuration is not production's, so it is not remembered.
+            if !temp, !account.testingEnvironment, let killswitch = ChatListV2Switch.serverKillswitch(hasServerConfiguration: value.data != nil, appConfigurationValue: { key in
+                return value.data?[key]
+            }) {
+                ChatListV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
+            }
             
             // Read here once per configuration: bubble layout reads the flags on every pass, on any thread.
             if !temp {
