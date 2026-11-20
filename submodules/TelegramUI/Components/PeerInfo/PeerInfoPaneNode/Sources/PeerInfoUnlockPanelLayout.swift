@@ -15,8 +15,9 @@ public struct PeerInfoUnlockPanelLayout: Equatable {
 }
 
 /// The unlock panel of a pane of `size` whose rows start at `contentTopInset` (under the tabs), above a `bottomInset`
-/// home indicator. `visibleHeight` is how much of the pane container is on screen, measured from the container's top;
-/// `paneMinY` is the pane's y in the container (negative: the pane reaches up under the navigation bar).
+/// home indicator. `visibleHeight` is the screen bottom's y in the pane container's coordinates (negative while the
+/// container is below the screen); `paneMinY` is the pane's y in the container (negative: the pane reaches up under
+/// the navigation bar).
 ///
 /// The panel keeps to the bottom of the screen, which moves within the pane as the profile scrolls (the pane reaches
 /// below the screen until the profile is scrolled to it), but never below the pane's bottom, and never rises above the
