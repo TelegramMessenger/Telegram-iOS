@@ -268,12 +268,6 @@ private final class VideoRecorderImpl {
             if self.audioInput == nil {
                 Logger.shared.log("VideoRecorder", "Try adding audio input")
                 
-                var audioSettings = self.configuration.audioSettings
-                if let currentAudioStreamBasicDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription) {
-                    audioSettings[AVSampleRateKey] = currentAudioStreamBasicDescription.pointee.mSampleRate
-                    audioSettings[AVNumberOfChannelsKey] = currentAudioStreamBasicDescription.pointee.mChannelsPerFrame
-                }
-                
                 var audioChannelLayoutSize: Int = 0
                 let currentChannelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &audioChannelLayoutSize)
                 let currentChannelLayoutData: Data
@@ -282,20 +276,51 @@ private final class VideoRecorderImpl {
                 } else {
                     currentChannelLayoutData = Data()
                 }
-                audioSettings[AVChannelLayoutKey] = currentChannelLayoutData
                 
-                if self.assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) {
-                    let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings, sourceFormatHint: formatDescription)
-                    audioInput.expectsMediaDataInRealTime = true
-                    if self.assetWriter.canAdd(audioInput) {
-                        self.assetWriter.add(audioInput)
-                        self.audioInput = audioInput
-                        
-                        Logger.shared.log("VideoRecorder", "Successfully added audio input")
-                    } else {
-                        failed = true
-                    }
+                // A USB microphone's format may be one the AAC encoder does not take (#288): see `CameraAudioWriterFormat`.
+                let candidates: [CameraAudioWriterFormat?]
+                if let currentAudioStreamBasicDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription) {
+                    Logger.shared.log("VideoRecorder", "Microphone format: \(Int(currentAudioStreamBasicDescription.pointee.mSampleRate)) Hz, \(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame) ch")
+                    candidates = CameraAudioWriterFormat(inputSampleRate: currentAudioStreamBasicDescription.pointee.mSampleRate, inputChannelCount: Int(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame)).candidates
                 } else {
+                    candidates = [nil, CameraAudioWriterFormat.fallback]
+                }
+                
+                for format in candidates {
+                    var audioSettings = self.configuration.audioSettings
+                    if let format {
+                        audioSettings[AVSampleRateKey] = format.sampleRate
+                        audioSettings[AVNumberOfChannelsKey] = format.channelCount
+                    }
+                    if let format, !format.isInputFormat {
+                        // The recommended bitrate was sized for the microphone's format: CameraNeo's for a converted one.
+                        audioSettings[AVEncoderBitRatePerChannelKey] = nil
+                        audioSettings[AVEncoderBitRateKey] = 64_000
+                        var layout = AudioChannelLayout()
+                        layout.mChannelLayoutTag = format.channelCount == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
+                        audioSettings[AVChannelLayoutKey] = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
+                    } else {
+                        audioSettings[AVChannelLayoutKey] = currentChannelLayoutData
+                    }
+                    let formatName = format?.logDescription ?? "the encoder's choice"
+                    
+                    if self.assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) {
+                        let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings, sourceFormatHint: formatDescription)
+                        audioInput.expectsMediaDataInRealTime = true
+                        if self.assetWriter.canAdd(audioInput) {
+                            self.assetWriter.add(audioInput)
+                            self.audioInput = audioInput
+                            
+                            Logger.shared.log("VideoRecorder", "Successfully added audio input: \(formatName)")
+                            break
+                        } else {
+                            Logger.shared.log("VideoRecorder", "Audio input not addable: \(formatName)")
+                        }
+                    } else {
+                        Logger.shared.log("VideoRecorder", "Audio settings not applicable: \(formatName)")
+                    }
+                }
+                if self.audioInput == nil {
                     failed = true
                 }
             }

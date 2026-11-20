@@ -60,6 +60,8 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let singleCameraSwitchGeneration = Atomic<Int>(value: 0)
     private let recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
     private let captureInitializationStatus = Atomic<CaptureInitializationStatus>(value: .pending)
+    /// The session was configured without its microphone, which could not be added with a USB audio device (#288).
+    private let isAudioSkipped = Atomic<Bool>(value: false)
 
     private var mainVideoOutput: CameraVideoOutput?
     private var additionalVideoOutput: CameraVideoOutput?
@@ -377,7 +379,7 @@ final class CameraNeo: NSObject, CameraProtocol {
                         mediaQueue: self.mediaQueue,
                         processor: processor,
                         url: outputUrl,
-                        hasAudio: self.configuration.audio,
+                        hasAudio: self.configuration.audio && !self.isAudioSkipped.with({ $0 }),
                         initialPosition: self.positionValue.with { $0 },
                         mode: self.roundVideoMode,
                         usesMultiCam: self.useMultiCam,
@@ -614,8 +616,22 @@ final class CameraNeo: NSObject, CameraProtocol {
         } else {
             videoConfigured = self.configureSingleCameraVideo(position: self.positionValue.with { $0 }, addOutput: true)
         }
-        let audioConfigured = !self.configuration.audio || self.configureAudio()
+        var audioConfigured = !self.configuration.audio || self.configureAudio()
+        var isAudioSkipped = false
+        if !audioConfigured {
+            // A USB microphone that cannot be added no longer stops the camera: the recording goes on without audio
+            // (#288). The built-in and Bluetooth routes fail as before.
+            let route = CameraAudioRoute.current
+            if route.hasUSBAudio {
+                self.log?("audio input not configured, recording without audio: \(route.description)")
+                audioConfigured = true
+                isAudioSkipped = true
+            } else {
+                self.log?("audio input not configured: \(route.description)")
+            }
+        }
         self.session.commitConfiguration()
+        let _ = self.isAudioSkipped.modify { _ in isAudioSkipped }
         self.configureVideoStabilization()
         if videoConfigured && self.useMultiCam {
             videoConfigured = self.configureSupportedMultiCamCosts()
@@ -775,8 +791,15 @@ final class CameraNeo: NSObject, CameraProtocol {
     }
 
     private func configureAudio() -> Bool {
-        guard let audioDevice = AVCaptureDevice.default(for: .audio),
-              let input = try? AVCaptureDeviceInput(device: audioDevice) else {
+        guard let audioDevice = AVCaptureDevice.default(for: .audio) else {
+            self.log?("audio input: no audio capture device")
+            return false
+        }
+        let input: AVCaptureDeviceInput
+        do {
+            input = try AVCaptureDeviceInput(device: audioDevice)
+        } catch {
+            self.log?("audio input: \(audioDevice.localizedName) not opened: \(error)")
             return false
         }
         let output = AVCaptureAudioDataOutput()
@@ -784,21 +807,24 @@ final class CameraNeo: NSObject, CameraProtocol {
 
         if self.useMultiCam, #available(iOS 13.0, *), let multiCamSession = self.session as? AVCaptureMultiCamSession {
             guard multiCamSession.canAddInput(input), multiCamSession.canAddOutput(output) else {
+                self.log?("audio input: \(audioDevice.localizedName) not added (canAddInput \(multiCamSession.canAddInput(input)), canAddOutput \(multiCamSession.canAddOutput(output)))")
                 return false
             }
             multiCamSession.addInputWithNoConnections(input)
             multiCamSession.addOutputWithNoConnections(output)
             let audioPorts = input.ports.filter { $0.mediaType == .audio }
-            guard !audioPorts.isEmpty else {
-                return false
-            }
-            let connection = AVCaptureConnection(inputPorts: audioPorts, output: output)
-            guard multiCamSession.canAddConnection(connection) else {
+            let connection = audioPorts.isEmpty ? nil : AVCaptureConnection(inputPorts: audioPorts, output: output)
+            guard let connection, multiCamSession.canAddConnection(connection) else {
+                // Nothing of the audio stays in the session, which may go on without it.
+                self.log?("audio input: \(audioDevice.localizedName) not connected (\(audioPorts.count) audio ports)")
+                multiCamSession.removeOutput(output)
+                multiCamSession.removeInput(input)
                 return false
             }
             multiCamSession.addConnection(connection)
         } else {
             guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
+                self.log?("audio input: \(audioDevice.localizedName) not added (canAddInput \(self.session.canAddInput(input)), canAddOutput \(self.session.canAddOutput(output)))")
                 return false
             }
             self.session.addInput(input)
