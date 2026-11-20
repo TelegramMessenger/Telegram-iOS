@@ -34,15 +34,19 @@ extension ProfilePageCore {
         })
     }
 
-    /// Without the pull the page scrolls as the `UIScrollView` with `bounces = false` did: clamped to its edges.
-    func clampedDragMapping() -> ScrollDragMapping {
+    /// Without the pull (edit mode, a search, the expansion's loan) each end of the page overscrolls as the pull's end
+    /// does (`profileClampedDragOffset`) or is held: the end where the page has no pin, the top in edit mode.
+    func clampedDragMapping(rubberBandsAtEnd: Bool, rubberBandsAtTop: Bool) -> ScrollDragMapping {
         return ScrollDragMapping(map: { [weak self] raw in
             guard let self else {
                 return raw
             }
-            return min(max(raw, 0.0), self.pageScroller.maxOffset)
-        }, inverse: { offset in
-            return offset
+            return profileClampedDragOffset(raw: raw, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: rubberBandsAtEnd, rubberBandsAtTop: rubberBandsAtTop)
+        }, inverse: { [weak self] offset in
+            guard let self else {
+                return offset
+            }
+            return profileClampedDragRaw(offset: offset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtTop: rubberBandsAtTop)
         })
     }
 
@@ -80,18 +84,26 @@ extension ProfilePageCore {
         // The host's part: for the profile, its tab's previews, its hand-off flag, the late posts pin.
         self.host?.pageCoreWillBeginDragging()
         self.didDragSinceTouchDown = true
+        // A page with tabs ends at their pin and neither rubber-bands nor bounces there (today's profile turns its bounce
+        // off); one that ends with its own content (Settings, the edit page, a profile without tabs) does both, as a
+        // `UIScrollView` does.
+        let endsWithItsContent = self.host?.pageCorePinnedOffset() == nil
+        self.pageScroller.bouncesAtEnd = endsWithItsContent
+        // The edit page has no pull: its top overscrolls and bounces as a `UIScrollView`'s (the header rides the page in
+        // its rest pose there). Elsewhere the pull's stretch owns the top, and a search or the loan holds it.
+        let topOverscrolls = self.isEditing
+        self.pageScroller.bouncesAtTop = topOverscrolls
         if self.isPullAllowed {
             let offset = self.pageScroller.offset
-            // A pull may start on a stretch or an end overscroll still returning: it starts from where the page is. A
-            // page with tabs ends at their pin and does not rubber-band there (today's profile turns its bounce off).
+            // A pull may start on a stretch or an end overscroll still returning: it starts from where the page is.
             let startOffset = self.isPhotoExpanded ? min(offset, 0.0) : offset
             self.pullHapticPrepared = false
-            self.pull = ProfilePull(startOffset: startOffset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: self.host?.pageCorePinnedOffset() == nil)
+            self.pull = ProfilePull(startOffset: startOffset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: endsWithItsContent)
             self.lastPullRaw = self.pull?.raw(forOffset: startOffset) ?? startOffset
             self.pageScroller.dragMapping = self.pullDragMapping()
         } else {
             self.pull = nil
-            self.pageScroller.dragMapping = self.clampedDragMapping()
+            self.pageScroller.dragMapping = self.clampedDragMapping(rubberBandsAtEnd: endsWithItsContent, rubberBandsAtTop: topOverscrolls)
         }
     }
 

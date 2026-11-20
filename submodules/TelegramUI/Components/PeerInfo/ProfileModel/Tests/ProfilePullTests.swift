@@ -192,4 +192,50 @@ final class ProfilePullTests: XCTestCase {
                 b.end(raw: start - c.translation, dragVelocity: -c.velocity, offset: stepA.offset, isExpanded: c.expanded))
         }
     }
+
+    // MARK: - The drag where the pull is off (edit mode, a search): the end's overscroll (2026-11-20)
+
+    func test_clampedDrag_heldAtTheTop_scrollsInTheRange() {
+        XCTAssertEqual(profileClampedDragOffset(raw: -40.0, maxOffset: 500.0, rubberBandsAtEnd: true), 0.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 0.0, maxOffset: 500.0, rubberBandsAtEnd: true), 0.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 200.0, maxOffset: 500.0, rubberBandsAtEnd: true), 200.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 500.0, maxOffset: 500.0, rubberBandsAtEnd: true), 500.0)
+    }
+
+    func test_clampedDrag_pastTheEnd_rubberBandsAsThePullsEnd_whereThePageHasNoPin() {
+        // Settings v2 and the edit page: no tabs pinned at the end, so the end overscrolls as a `UIScrollView`'s does,
+        // with the pull's own resistance (the drag past the end in view mode).
+        XCTAssertEqual(profileClampedDragOffset(raw: 600.0, maxOffset: 500.0, rubberBandsAtEnd: true), 500.0 + profilePullResistance(100.0), accuracy: 1e-9)
+        let pull = ProfilePull(startOffset: 0.0, maxOffset: 500.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 640.0, maxOffset: 500.0, rubberBandsAtEnd: true), pull.offset(forRaw: 640.0, isExpanded: false), accuracy: 1e-9)
+        // A page too short to scroll overscrolls from its top.
+        XCTAssertEqual(profileClampedDragOffset(raw: 60.0, maxOffset: 0.0, rubberBandsAtEnd: true), profilePullResistance(60.0), accuracy: 1e-9)
+    }
+
+    func test_clampedDrag_pastTheEnd_heldWhereTabsArePinned() {
+        XCTAssertEqual(profileClampedDragOffset(raw: 600.0, maxOffset: 500.0, rubberBandsAtEnd: false), 500.0)
+    }
+
+    func test_clampedDragRaw_invertsTheShownOffset() {
+        for offset: CGFloat in [0.0, 120.0, 500.0, 540.0, 600.0] {
+            let raw = profileClampedDragRaw(offset: offset, maxOffset: 500.0)
+            XCTAssertEqual(profileClampedDragOffset(raw: raw, maxOffset: 500.0, rubberBandsAtEnd: true), offset, accuracy: 1e-9, "offset \(offset)")
+        }
+    }
+
+    func test_clampedDrag_aboveTheTop_rubberBandsInEditMode() {
+        // The edit page has no pull: its top overscrolls as a `UIScrollView`'s, with the pull's resistance.
+        XCTAssertEqual(profileClampedDragOffset(raw: -100.0, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), -profilePullResistance(100.0), accuracy: 1e-9)
+        XCTAssertEqual(profileClampedDragOffset(raw: 200.0, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), 200.0)
+        // A short edit page (no scroll) overscrolls at both ends.
+        XCTAssertEqual(profileClampedDragOffset(raw: -40.0, maxOffset: 0.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), -profilePullResistance(40.0), accuracy: 1e-9)
+        XCTAssertEqual(profileClampedDragOffset(raw: 40.0, maxOffset: 0.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), profilePullResistance(40.0), accuracy: 1e-9)
+    }
+
+    func test_clampedDragRaw_invertsATopOverscroll() {
+        for offset: CGFloat in [-120.0, -30.0, 0.0, 80.0, 540.0] {
+            let raw = profileClampedDragRaw(offset: offset, maxOffset: 500.0, rubberBandsAtTop: true)
+            XCTAssertEqual(profileClampedDragOffset(raw: raw, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), offset, accuracy: 1e-9, "offset \(offset)")
+        }
+    }
 }

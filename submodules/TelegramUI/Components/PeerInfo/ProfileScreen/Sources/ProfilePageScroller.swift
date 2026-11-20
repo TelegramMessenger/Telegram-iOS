@@ -73,6 +73,31 @@ final class ProfilePageScroller: UIView {
         return max(0.0, self.contentHeight + self.bottomInset - self.bounds.height)
     }
 
+    /// The end edge: a deceleration that reaches it bounces past it and back (a `UIScrollView`'s bounce), where the page
+    /// itself ends (Settings, the edit page, a profile without tabs); off (the default), it stops dead there, where tabs
+    /// are pinned at the end and today's profile turned its bounce off.
+    var bouncesAtEnd = false {
+        didSet {
+            if self.bouncesAtEnd != oldValue {
+                self.applyEdgeBehavior()
+            }
+        }
+    }
+
+    /// The top edge: bounces where no pull owns it (the edit page); off (the default), it stops dead there, where the
+    /// pull's stretch and its return own the top.
+    var bouncesAtTop = false {
+        didSet {
+            if self.bouncesAtTop != oldValue {
+                self.applyEdgeBehavior()
+            }
+        }
+    }
+
+    private func applyEdgeBehavior() {
+        self.engine.setEdgeBehavior(min: self.bouncesAtTop ? .bounce : .stop, max: self.bouncesAtEnd ? .bounce : .stop)
+    }
+
     var onDidScroll: (() -> Void)?
     var onWillBeginDragging: (() -> Void)?
     var onDidEndDragging: (() -> Void)?

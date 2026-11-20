@@ -14,6 +14,34 @@ public func profilePullDistance(forStretch stretch: CGFloat) -> CGFloat {
     return stretch / max(0.55 - stretch / 600.0, 0.000001)
 }
 
+/// The page's drag where the pull is off (edit mode, a search, the expansion's loan), each end as a `UIScrollView`'s
+/// with the pull's resistance (`profilePullResistance`) where it overscrolls, else held there. The end overscrolls where
+/// the page has no pin (today's turns its bounce off with tabs pinned at the end); the top where no pull owns it (the
+/// edit page; a search and the loan hold it).
+public func profileClampedDragOffset(raw: CGFloat, maxOffset: CGFloat, rubberBandsAtEnd: Bool, rubberBandsAtTop: Bool = false) -> CGFloat {
+    let maxOffset = max(0.0, maxOffset)
+    if raw < 0.0 {
+        return rubberBandsAtTop ? -profilePullResistance(-raw) : 0.0
+    }
+    if raw > maxOffset {
+        return rubberBandsAtEnd ? maxOffset + profilePullResistance(raw - maxOffset) : maxOffset
+    }
+    return raw
+}
+
+/// The proposed offset that shows `offset` in that drag: a drag that begins on an overscroll still returning starts
+/// from the travel that made it, as the pull's start does.
+public func profileClampedDragRaw(offset: CGFloat, maxOffset: CGFloat, rubberBandsAtTop: Bool = false) -> CGFloat {
+    let maxOffset = max(0.0, maxOffset)
+    if offset > maxOffset {
+        return maxOffset + profilePullDistance(forStretch: min(offset - maxOffset, ProfilePull.maximumStartOverscroll))
+    }
+    if offset < 0.0 && rubberBandsAtTop {
+        return -profilePullDistance(forStretch: min(-offset, ProfilePull.maximumStartOverscroll))
+    }
+    return offset
+}
+
 /// What a pull does to the photo: on every move past its threshold in the photo's other state (a declined expand, no
 /// photo or no room, is asked for again and declined again by the screen's guard).
 public enum ProfilePhotoToggle: Equatable {

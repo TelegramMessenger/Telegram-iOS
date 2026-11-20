@@ -115,7 +115,12 @@ The page is not a `UIScrollView`. `ProfilePageScroller` (`Sources/ProfilePageScr
 baked on it, below) and gives the component
 a small scroll-view-like surface: `offset`, `setOffset(_:notifies:)` (an unguarded write reports a scroll, as
 `contentOffset =` did), `scroll(to:)` (UIKit's animated scroll), `play`, `haltMotion`, edges from `contentHeight` and the
-keyboard's `bottomInset` (stopping edges at both ends: the page never bounced), and the drag/release callbacks. Read
+keyboard's `bottomInset`, and the drag/release callbacks. The top edge stops where the pull owns it; in edit mode
+(no pull) it bounces and a drag rubber-bands past it (`bouncesAtTop`, `rubberBandsAtTop`). The end edge stops
+where tabs are pinned there (today's profile turned its bounce off with tabs); where the page ends with its own content
+(Settings v2, the edit page, a profile without tabs) it bounces and a drag rubber-bands past it, as a `UIScrollView`
+does (`bouncesAtEnd`, `profileClampedDragOffset` when the pull is off; set at each drag's begin from the host's
+`pageCorePinnedOffset() == nil`). Read
 `submodules/TelegramUI/Components/CoreList/CLAUDE.md` ("Host primitives", "Gestures and touches") before changing it.
 The facade has its own hosted test target, `//submodules/TelegramUI/Components/PeerInfo/ProfileScreen:ProfilePageScrollerTests`
 (a testonly library compiles `Sources/ProfilePageScroller.swift`, `ProfileMotionWriter.swift` and `ProfileHeaderBake.swift`
