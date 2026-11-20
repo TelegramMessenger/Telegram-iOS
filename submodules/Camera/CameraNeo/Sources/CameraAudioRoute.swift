@@ -15,7 +15,8 @@ struct CameraAudioRoute {
         let session = AVAudioSession.sharedInstance()
         let route = session.currentRoute
         let describe: (AVAudioSessionPortDescription) -> String = { port in
-            return "\(port.portName) [\(port.portType.rawValue)]"
+            // The type only: a port's name can carry the owner's ("Alice's AirPods").
+            return port.portType.rawValue
         }
         let inputs = route.inputs.map(describe).joined(separator: ", ")
         let outputs = route.outputs.map(describe).joined(separator: ", ")

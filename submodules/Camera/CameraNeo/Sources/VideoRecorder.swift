@@ -209,11 +209,6 @@ final class VideoRecorder {
     private static let maximumPendingAudioDuration: Double = 1.0
     private static let transitionDuration: Double = 0.2
     private static let singleCameraRetimingTimeout: Double = 0.5
-    /// With a USB or wired headset audio device, a microphone that has delivered nothing by then no longer holds the recording back
-    /// (#288): after the start watchdog's audio session reacquire (2 s), before its give-up (5 s), both counted from the
-    /// screen's request, a little before this recorder exists. Such a microphone that the reacquire brings back later
-    /// than this is not waited for: the recording goes on without audio rather than being given up.
-    private static let usbMicrophoneStartTimeout: Double = 3.5
 
     private let mediaQueue: DispatchQueue
     private let processor: RoundVideoFrameProcessor
@@ -285,28 +280,6 @@ final class VideoRecorder {
         self.runtimeFailure = runtimeFailure
         self.completion = completion
         self.audioReachedStopTarget = !hasAudio
-
-        if hasAudio {
-            mediaQueue.asyncAfter(deadline: .now() + Self.usbMicrophoneStartTimeout) { [weak self] in
-                self?.checkMicrophoneStarted()
-            }
-        }
-    }
-
-    /// The writer waits for the microphone's first sample, which gives the audio track its format. A USB or wired microphone
-    /// that delivers nothing would hold the recording back until the screen gives it up (#288).
-    private func checkMicrophoneStarted() {
-        dispatchPrecondition(condition: .onQueue(self.mediaQueue))
-        guard self.hasAudio, self.state == .arming, self.audioFormatDescription == nil else {
-            return
-        }
-        let route = CameraAudioRoute.current
-        let reason = "no microphone samples \(Self.usbMicrophoneStartTimeout)s after the recorder's start, \(route.description)"
-        if route.hasWiredAudio {
-            self.continueWithoutAudio(reason)
-        } else {
-            self.log?("\(reason): waiting for the microphone")
-        }
     }
 
     /// Records the video alone: possible only before writing starts, since a writer's inputs are fixed from then on.

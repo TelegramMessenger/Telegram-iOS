@@ -61,6 +61,7 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
     private let captureInitializationStatus = Atomic<CaptureInitializationStatus>(value: .pending)
     /// The session was configured without its microphone, which could not be added with a USB or wired headset audio device (#288).
+    /// Decided when the session is configured: later segments on the same screen stay without audio, even after unplugging.
     private let isAudioSkipped = Atomic<Bool>(value: false)
 
     private var mainVideoOutput: CameraVideoOutput?
