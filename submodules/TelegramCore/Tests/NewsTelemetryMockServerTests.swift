@@ -162,6 +162,20 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         }
     }
 
+    func testForYouRequestCarriesRefreshOnlyForARefresh() {
+        let cases: [(query: String?, refresh: Bool, flags: Int32)] = [(nil, false, 0), (nil, true, 1 << 1), ("cats", false, 1 << 0)]
+        for (query, refresh, flags) in cases {
+            var sent: (constructor: Int32?, flags: Int32?)?
+            let _ = requestForYouBatch(query: query, limit: 40, refresh: refresh, request: { rpc in
+                let reader = BufferReader(rpc.1)
+                sent = (reader.readInt32(), reader.readInt32())
+                return .complete()
+            }, store: { _ in .single([]) }, onError: { _ in }).start()
+            XCTAssertEqual(sent?.constructor, 0x33b8e5eb)
+            XCTAssertEqual(sent?.flags, flags, "query \(query ?? "none"), refresh \(refresh)")
+        }
+    }
+
     func testDelayedFeedPagesAndPreviewReadUseRealRPCPayloads() throws {
         let server = DelayedNewsServer()
         let read = expectation(description: "preview read acknowledged")
@@ -369,7 +383,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         let complete = expectation(description: "For You fetch delivered")
         var result: [EngineForYouItem]?
         let handledError = Atomic(value: false)
-        let disposable = requestForYouBatch(query: nil, limit: 50, request: { rpc in
+        let disposable = requestForYouBatch(query: nil, limit: 50, refresh: false, request: { rpc in
             let reader = BufferReader(rpc.1)
             XCTAssertEqual(reader.readInt32(), 0x33b8e5eb)
             XCTAssertEqual(reader.readInt32(), 0)

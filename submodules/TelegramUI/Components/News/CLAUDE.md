@@ -222,8 +222,9 @@ Its tap scrolls to the top, as the For you tab's re-tap does; nothing is reveale
 pull's). As with Added's live posts, a batch landing while the list rests at its top goes in under the header and the
 search folds with the list.
 
-Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never hands out again
-(100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
+Every refresh's request carries `feed.getForYou`'s `refresh` flag; load-more's and search's do not
+(`requestForYouBatch`). Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never
+hands out again (100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
 pushes as much off the bottom of the stored top 300 (`forYouSnapshotLimit`). So **an open
 refreshes only the first time after launch, or ten minutes after the feed's last refresh** (`NewsForYouOpenRefresh
 .interval`; `lastRefreshTime`, wall clock so time asleep counts, set by an open's, a pull's or a reload's refresh and by
