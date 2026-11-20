@@ -748,8 +748,15 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     transition: context.transition
                 )
                 
+                // iPhone Duo's unfolded screen is regular-width too, but it is a phone with a flash.
+                var showFlash = !environment.metrics.isTablet
+                if case .iPhoneDuo = environment.deviceMetrics {
+                    showFlash = true
+                }
+                
                 // Beside the chat list (a regular-width screen) the buttons keep to the chat's pane.
-                let leadingInset = videoMessageCameraLeadingControlInset(isRegularWidth: environment.metrics.isTablet, chatPaneMinX: component.chatPaneMinX, minY: availableSize.height - 8.0 - flipButton.size.height, maxY: availableSize.height - 8.0, containerHeight: component.layoutHeight, safeInsets: component.safeInsets, reservedCorners: environment.reservedCorners)
+                let leadingControlsWidth = sideInset + flipButton.size.width + (showFlash ? 11.0 + 40.0 : 0.0)
+                let leadingInset = videoMessageCameraLeadingControlInset(isRegularWidth: environment.metrics.isTablet, chatPaneMinX: component.chatPaneMinX, minY: availableSize.height - 8.0 - flipButton.size.height, maxY: availableSize.height - 8.0, containerHeight: component.layoutHeight, safeInsets: component.safeInsets, reservedCorners: environment.reservedCorners, previewFrame: component.previewFrame, controlsWidth: leadingControlsWidth)
                 let flipFrame = videoMessageCameraLeadingControlFrames(containerHeight: availableSize.height, leadingInset: leadingInset, sideInset: sideInset, flipSize: flipButton.size, flashSize: flipButton.size).flip
                 
                 context.add(flipButtonBackground
@@ -801,11 +808,6 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     )
                 }
                 
-                // iPhone Duo's unfolded screen is regular-width too, but it is a phone with a flash.
-                var showFlash = !environment.metrics.isTablet
-                if case .iPhoneDuo = environment.deviceMetrics {
-                    showFlash = true
-                }
                 if showFlash {
                     let flashButton = flashButton.update(
                         component: CameraButton(
@@ -1785,7 +1787,7 @@ public class VideoMessageCameraScreen: ViewController {
             self.previewSnapshotView?.center = previewBounds.center
             self.loadingView.update(size: previewBounds.size, transition: .immediate)
             
-            // Where the chat sits in the window: beside the chat list on a regular-width screen.
+            // Where the chat sits: beside the chat list on a regular-width screen.
             var chatPaneMinX: CGFloat?
             if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded {
                 chatPaneMinX = videoMessageCameraChatPaneMinX(chatView: chatNode.view, screenView: self.view)

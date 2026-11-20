@@ -53,19 +53,26 @@ func videoMessageCameraPhonePreviewFrame(size: CGSize, safeInsets: UIEdgeInsets,
 /// The left edge the flip and flash buttons keep to, each then `sideInset` in from it. On a regular-width screen the
 /// chat can sit in a pane beside the chat list (iPhone Duo unfolded, iPad): at the window's left edge the buttons were
 /// in the list's pane, out of sight (c/68104). There they keep to the chat's pane (`chatPaneMinX`, in the screen's
-/// coordinates), and clear of a side strip whose corner block reaches their rows `minY..maxY`. A compact screen keeps
-/// the window's edge, as before.
-func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners) -> CGFloat {
+/// coordinates), and clear of a side strip whose corner block reaches their rows `minY..maxY`. The round preview there
+/// sits by the window rather than the pane, and above a keyboard the buttons' rows can cross it (landscape-right puts
+/// it at the window's left): the buttons, `controlsWidth` wide from the edge, then start after `previewFrame`. A
+/// compact screen keeps the window's edge, as before.
+func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
     if !isRegularWidth {
         return 0.0
     }
     let stripInset = bandSideInsets(forBandFrom: minY, to: maxY, containerHeight: containerHeight, safeInsets: safeInsets, reservedCorners: reservedCorners).left
-    return max(0.0, chatPaneMinX ?? 0.0, stripInset)
+    let inset = max(0.0, chatPaneMinX ?? 0.0, stripInset)
+    let controlsFrame = CGRect(x: inset, y: minY, width: controlsWidth, height: maxY - minY)
+    if controlsFrame.intersects(previewFrame) {
+        return max(inset, previewFrame.maxX)
+    }
+    return inset
 }
 
-/// The left edge of the chat's pane in `screenView`'s coordinates, from a view that spans the chat's width (the chat's
-/// history node, which the list draws rotated by half a turn). The screen's view covers the window; on its first layout
-/// it is not in the window yet, and UIKit then converts through each view's root, which gives the same result.
+/// The left edge of the chat's pane (`chatView`, the chat's node) in `screenView`'s coordinates. The screen's view
+/// covers the window; on its first layout it is not in the window yet, and UIKit then converts through each view's
+/// root, which gives the same result.
 func videoMessageCameraChatPaneMinX(chatView: UIView?, screenView: UIView) -> CGFloat? {
     guard let chatView else {
         return nil
