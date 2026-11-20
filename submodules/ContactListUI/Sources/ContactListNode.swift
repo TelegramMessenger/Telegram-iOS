@@ -2316,6 +2316,14 @@ public final class ContactListNode: ASDisplayNode {
                     self.indexNode.isUserInteractionEnabled = !transition.indexSections.isEmpty
                 }
                 
+                // Before the transaction: its completion can set `ready`, which starts a push that holds the
+                // navigation bar as it is.
+                if self.hasContacts != transition.hasContacts {
+                    let isFirstContents = self.hasContacts == nil
+                    self.hasContacts = transition.hasContacts
+                    self.hasContactsUpdated?(isFirstContents)
+                }
+                
                 self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, scrollToItem: transition.scrollToItem, updateOpaqueState: nil, completion: { [weak self] _ in
                     if let strongSelf = self {
                         if !strongSelf.didSetReady {
@@ -2327,12 +2335,6 @@ public final class ContactListNode: ASDisplayNode {
                 
                 self.listNode.isHidden = self.displayPermissionPlaceholder && (transition.isEmpty && !transition.hasOptions)
                 self.authorizationNode.isHidden = !transition.isEmpty || !self.displayPermissionPlaceholder
-                
-                if self.hasContacts != transition.hasContacts {
-                    let isFirstContents = self.hasContacts == nil
-                    self.hasContacts = transition.hasContacts
-                    self.hasContactsUpdated?(isFirstContents)
-                }
             }
         }
     }

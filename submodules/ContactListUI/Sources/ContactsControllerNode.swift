@@ -224,8 +224,14 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             guard let self, let (layout, _) = self.containerLayout else {
                 return
             }
-            // The sort button waits for the first contact (`contactsNavigationButtons`).
-            let _ = self.updateNavigationBar(layout: layout, transition: isFirstContents ? .immediate : .animated(duration: 0.2, curve: .easeInOut))
+            // The sort button waits for the first contact (`contactsNavigationButtons`). The bar applies its content
+            // with a scroll, as `containerLayoutUpdated` ends.
+            let transition: ContainedViewLayoutTransition = isFirstContents ? .immediate : .animated(duration: 0.2, curve: .easeInOut)
+            let _ = self.updateNavigationBar(layout: layout, transition: transition)
+            if let navigationBarComponentView = self.navigationBarView.view as? ChatListNavigationBar.View {
+                navigationBarComponentView.deferScrollApplication = false
+                navigationBarComponentView.applyCurrentScroll(transition: ComponentTransition(transition))
+            }
         }
 
         self.contactListNode.contentScrollingEnded = { [weak self] listView in
