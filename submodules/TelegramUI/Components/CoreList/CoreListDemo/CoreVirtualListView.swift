@@ -919,6 +919,8 @@ public final class CoreVirtualListView: UIView {
     /// its floating attachments under what is still on screen. nil means the content insets. Set through
     /// `updateAttachmentDisplayInsets(_:)`, which re-solves the attachments.
     var attachmentDisplayInsets: UIEdgeInsets?
+    /// Where top attachments stick (`updateAttachmentDisplayTop`): the display insets' top, or the first row's top.
+    var attachmentDisplayTop: CoreListAttachmentDisplayTop = .insets
     // Fired when the user starts an interactive drag (the scroll engine's pan reaches `.began`); not
     // fired for programmatic scrolls or momentum/bounce. Analogous to ListViewImpl's
     // `beganInteractiveDragging`.

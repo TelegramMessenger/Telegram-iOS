@@ -13,6 +13,7 @@ import CoreList
 import CoreListComponentHost
 import ChatListV2Model
 import ChatListV2ListHost
+import MotionBake
 import ChatListHeaderComponent
 import ListViewItemCoreListHost
 import GlassControls
@@ -1493,7 +1494,7 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
-        private func logBake(_ bake: ChatListV2HeaderBake) {
+        private func logBake(_ bake: MotionBake) {
             if ChatListV2DebugSwitches.logsBakes, let cost = bake.lastCost {
                 let breakdown = bake.lastCostBreakdown ?? (0.0, 0.0, 0.0)
                 NSLog("CHATLIST-BAKE vertices=%d passes=%d ms=%.2f cpu=%.2f pass=%.2f capture=%.2f install=%.2f", cost.vertices, cost.passes, cost.milliseconds, cost.cpuMilliseconds, breakdown.pass, breakdown.capture, breakdown.install)

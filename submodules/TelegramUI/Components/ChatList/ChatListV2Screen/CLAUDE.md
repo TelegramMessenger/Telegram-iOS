@@ -80,6 +80,7 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   (switch, window, scroll rules, folders and pager, selection, story order, scroll indicator, animation policy, window
   requests).
 - iOS (`Make.py test --target`): `//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`
-  (offsets, scroll targets, header bake), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`
+  (offsets, scroll targets), `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (the header's recording, shared
+  with News), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`
   (hosted rows' taps and lifts).
 - On a simulator, check v2 against the old screen side by side (Debug Settings flag, relaunch) from recorded frames.

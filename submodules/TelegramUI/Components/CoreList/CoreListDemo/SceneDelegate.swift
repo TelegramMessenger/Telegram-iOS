@@ -53,6 +53,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             tabs.selectedIndex = 4
             DispatchQueue.main.async { PipelineDepthProbe.shared.start() }
         }
+        // `-glassRecordingProof` opens the glass recording proof (`GlassRecordingProofViewController`) as the root.
+        if ProcessInfo.processInfo.arguments.contains("-glassRecordingProof"), #available(iOS 26.0, *) {
+            window.rootViewController = GlassRecordingProofViewController()
+        }
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {

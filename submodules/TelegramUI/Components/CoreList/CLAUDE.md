@@ -931,6 +931,16 @@ clock); `TestScrollEngine` has no render server.
 
 ### Attachments
 
+- **Where top attachments stick** (`updateAttachmentDisplayTop(_:)`, `CoreListAttachmentDisplayTop`): `.insets` (the
+  display insets' top, as always) or `.followsFirstRow(minimum:)`, for a host whose header's bottom edge folds with the
+  list (News): the anchor rides the content's top and never sits above `minimum`, and is `minimum` while row 0 is not in
+  the window. It is one frame-space floor on the map (`AttachmentOffsetMap.anchorFloor`: row 0's frame top less its
+  reserved space; row 0's own top pushed a reserving first run's attachment down over the row), so the solve at rest
+  and the flight tracks composed from it agree, and offsets re-based deep in the list cannot reach it. Every run's band
+  starts at or below that floor, so it never binds: `.followsFirstRow(minimum:)` places every attachment, at rest and
+  along flights, exactly as a display top fixed at `minimum` does (pinned for overlaid and reserving attachments). Set it
+  once per layout, not per frame. `AttachmentDisplayTopTests`; the demo's `-ridingAttachmentTop`.
+
 - **Every view in the attachment chain must be a passthrough.** `AttachmentContainerView` answers
   `point(inside:)` by asking its subviews (never bounds); a host asks its hosted content's `hitTest`, not its
   `point(inside:)`. Scrolling still works when this breaks, so the list looks healthy with nothing tappable.

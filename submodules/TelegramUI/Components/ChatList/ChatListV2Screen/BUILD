@@ -27,6 +27,7 @@ swift_library(
         "//submodules/TelegramUI/Components/CoreListComponentHost:CoreListComponentHost",
         "//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2Model",
         "//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHost",
+        "//submodules/TelegramUI/Components/MotionBake:MotionBake",
         "//submodules/TelegramUI/Components/ChatListHeaderComponent:ChatListHeaderComponent",
         "//submodules/TelegramUI/Components/ChatListTitleView:ChatListTitleView",
         "//submodules/TelegramUI/Components/NavigationBarComponent:NavigationBarComponent",

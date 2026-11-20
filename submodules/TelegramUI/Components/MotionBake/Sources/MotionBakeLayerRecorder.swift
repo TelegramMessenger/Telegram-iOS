@@ -2,12 +2,12 @@ import Foundation
 import UIKit
 import CoreList
 
-/// Records a layer subtree's poses at the vertices of a motion (design section 9): after each vertex's pass,
+/// Records layer subtrees' poses at the vertices of a motion (chat list v2 design section 9): after each vertex's pass,
 /// `capture` reads `position`, `bounds`, `opacity`, `transform`, `hidden` and `cornerRadius` of every layer under the
-/// root. `recording(on:)` builds animations only for the keys whose value changes, so a pass that moves a few layers
+/// roots, and on request the private `cornerRadii` and `contents`, and the layers' masks (`MotionBake.Captures`). `recording(on:)` builds animations only for the keys whose value changes, so a pass that moves a few layers
 /// of a large tree costs little to install. A layer absent at some vertices (created or removed mid-recording) is
 /// hidden there, with its nearest captured values for the other keys.
-final class ChatListV2LayerRecorder {
+final class MotionBakeLayerRecorder {
     private struct Sample {
         var position: CGPoint
         var bounds: CGRect
@@ -15,14 +15,19 @@ final class ChatListV2LayerRecorder {
         var transform: CATransform3D
         var isHidden: Bool
         var cornerRadius: CGFloat
+        /// Read only when captured: KVC boxing for every layer at every vertex is not free.
+        var cornerRadii: NSValue?
+        var contents: AnyObject?
 
-        init(_ layer: CALayer) {
+        init(_ layer: CALayer, captures: MotionBake.Captures) {
             self.position = layer.position
             self.bounds = layer.bounds
             self.opacity = layer.opacity
             self.transform = layer.transform
             self.isHidden = layer.isHidden
             self.cornerRadius = layer.cornerRadius
+            self.cornerRadii = captures.contains(.cornerRadii) ? layer.value(forKey: "cornerRadii") as? NSValue : nil
+            self.contents = captures.contains(.contents) ? layer.contents as AnyObject? : nil
         }
     }
 
@@ -36,21 +41,23 @@ final class ChatListV2LayerRecorder {
         }
     }
 
-    private let root: CALayer
+    private let roots: [CALayer]
+    private let captures: MotionBake.Captures
     private let vertexCount: Int
     private let excludedSubtrees: Set<ObjectIdentifier>
     private var tracks: [ObjectIdentifier: Track] = [:]
     private var order: [ObjectIdentifier] = []
 
-    init(root: CALayer, vertexCount: Int, excludedSubtrees: [CALayer] = []) {
-        self.root = root
+    init(roots: [CALayer], captures: MotionBake.Captures = [], vertexCount: Int, excludedSubtrees: [CALayer] = []) {
+        self.roots = roots
+        self.captures = captures
         self.vertexCount = vertexCount
         self.excludedSubtrees = Set(excludedSubtrees.map(ObjectIdentifier.init))
     }
 
     /// The subtree as it is now, at `vertex`.
     func capture(vertex: Int) {
-        var stack: [CALayer] = [self.root]
+        var stack: [CALayer] = self.roots
         while let layer = stack.popLast() {
             let id = ObjectIdentifier(layer)
             let track: Track
@@ -61,9 +68,14 @@ final class ChatListV2LayerRecorder {
                 self.tracks[id] = track
                 self.order.append(id)
             }
-            track.samples[vertex] = Sample(layer)
-            if !self.excludedSubtrees.contains(id), let sublayers = layer.sublayers {
-                stack.append(contentsOf: sublayers)
+            track.samples[vertex] = Sample(layer, captures: self.captures)
+            if !self.excludedSubtrees.contains(id) {
+                if let sublayers = layer.sublayers {
+                    stack.append(contentsOf: sublayers)
+                }
+                if self.captures.contains(.masks), let mask = layer.mask {
+                    stack.append(mask)
+                }
             }
         }
     }
@@ -79,10 +91,10 @@ final class ChatListV2LayerRecorder {
 
     /// The recorded poses as keyframe animations on `timeline`'s vertices and begin time (`.linear`, `.discrete` for
     /// `hidden`), under `MotionFollowerSet.key(for:)`: only keys whose value changes, boxed once each.
-    func recording(on timeline: MotionTimeline) -> ChatListV2HeaderRecording {
+    func recording(on timeline: MotionTimeline) -> MotionBakeRecording {
         let duration = timeline.duration
         let keyTimes: [NSNumber] = duration > 0 ? timeline.vertices.map { NSNumber(value: $0.t / duration) } : []
-        var entries: [ChatListV2HeaderRecording.Entry] = []
+        var entries: [MotionBakeRecording.Entry] = []
         for id in self.order {
             guard let track = self.tracks[id], let firstPresent = track.samples.firstIndex(where: { $0 != nil }), let firstSample = track.samples[firstPresent] else {
                 continue
@@ -103,6 +115,7 @@ final class ChatListV2LayerRecorder {
             }
             let layer = track.layer
             var positionChanges = false, boundsChanges = false, opacityChanges = false, transformChanges = false, hiddenChanges = false, cornerChanges = false
+            var radiiChanges = false, contentsChange = false
             let first = filled[0]
             for index in 1 ..< max(1, count) {
                 let sample = filled[index]
@@ -112,9 +125,11 @@ final class ChatListV2LayerRecorder {
                 if !transformChanges && !CATransform3DEqualToTransform(sample.transform, first.transform) { transformChanges = true }
                 if !hiddenChanges && hidden[index] != hidden[0] { hiddenChanges = true }
                 if !cornerChanges && sample.cornerRadius != first.cornerRadius { cornerChanges = true }
+                if !radiiChanges, let radii = sample.cornerRadii, !radii.isEqual(first.cornerRadii) { radiiChanges = true }
+                if !contentsChange && sample.contents !== first.contents { contentsChange = true }
             }
             func add(_ keyPath: String, _ values: [Any]) {
-                entries.append(ChatListV2HeaderRecording.Entry(layer: layer, keyPath: keyPath, values: values, discrete: keyPath == "hidden"))
+                entries.append(MotionBakeRecording.Entry(layer: layer, keyPath: keyPath, values: values, discrete: keyPath == "hidden" || keyPath == "contents"))
             }
             if positionChanges { add("position", filled.map { NSValue(cgPoint: $0.position) }) }
             if boundsChanges { add("bounds", filled.map { NSValue(cgRect: $0.bounds) }) }
@@ -122,15 +137,18 @@ final class ChatListV2LayerRecorder {
             if transformChanges { add("transform", filled.map { NSValue(caTransform3D: $0.transform) }) }
             if hiddenChanges { add("hidden", hidden.map { NSNumber(value: $0) }) }
             if cornerChanges { add("cornerRadius", filled.map { NSNumber(value: Double($0.cornerRadius)) }) }
+            // A layer whose radii could not be read at a vertex keeps its model: no animation rather than a guessed value.
+            if radiiChanges, filled.allSatisfy({ $0.cornerRadii != nil }) { add("cornerRadii", filled.map { $0.cornerRadii! }) }
+            if contentsChange { add("contents", filled.map { $0.contents ?? NSNull() }) }
         }
-        return ChatListV2HeaderRecording(timeline: timeline, keyTimes: keyTimes, entries: entries)
+        return MotionBakeRecording(timeline: timeline, keyTimes: keyTimes, entries: entries)
     }
 }
 
 /// A header recording ready to play: one keyframe animation per changing key, on the timeline's vertices and begin
 /// time, every key's model parked at its final value when installed (`MotionRecording`'s contract, built without its
 /// per-value bookkeeping, which cost as much as the passes it recorded).
-final class ChatListV2HeaderRecording {
+final class MotionBakeRecording {
     struct Entry {
         weak var layer: CALayer?
         let keyPath: String
@@ -172,7 +190,8 @@ final class ChatListV2HeaderRecording {
             } else {
                 layer.removeAnimation(forKey: key)
             }
-            layer.setValue(last, forKeyPath: entry.keyPath)
+            // A vertex with no contents parks no contents (NSNull only stands in for nil among the keyframe values).
+            layer.setValue(last is NSNull ? nil : last, forKeyPath: entry.keyPath)
         }
         CATransaction.commit()
     }

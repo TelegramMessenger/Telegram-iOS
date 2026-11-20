@@ -25,9 +25,10 @@ final class NewsFeedListView: UIView {
         }
     }
 
-    // Main-thread physics rather than the render-server keyframe flights the chat uses, so the navigation bar,
-    // which follows this list's offset, stays in sync with the content.
-    let coreList = CoreVirtualListView(forEmbedding: CGRect(), deceleration: .stepped)
+    // Render-server keyframe flights, which keep going through main-thread stalls; what follows the offset (the
+    // header, the pills, the drop) is recorded onto each flight (`MotionBake`, NewsScreenNode). Main-thread physics
+    // only while the refresh pull runs (`scrollsOnMainThread`).
+    let coreList = CoreVirtualListView(forEmbedding: CGRect(), deceleration: .keyframe)
     /// Set only during this list's own passes, whose rows are on screen at once; rows a scroll builds load
     /// their avatars in the background.
     let rowLoading = NewsFeedRowLoading()
@@ -73,6 +74,8 @@ final class NewsFeedListView: UIView {
     var onVisibleRowsChanged: (() -> Void)?
     var onScrollingEnded: (() -> Void)?
     var onWillBeginDragging: (() -> Void)?
+    /// A drag began (the screen's header recording ends; `onWillBeginDragging` is the Added feed's own).
+    var onDragBegan: (() -> Void)?
     /// The list's read metrics, fed with its post rows whenever they move. Released with the list, or when it is
     /// detached: its reads then end.
     var readMetrics: NewsReadMetrics? {
@@ -88,9 +91,48 @@ final class NewsFeedListView: UIView {
     }
     /// After a programmatic scroll (which fires no visible-window callback): re-read rows with settled geometry.
     var onProgrammaticScroll: (() -> Void)?
+    /// A flight starts, re-bakes or splices (the flight), or ends (nil): the recording that follows it.
+    var onFlightChanged: ((ScrollFlight?) -> Void)?
+    /// A touch braked a flight: the braked flight, before `onFlightChanged(nil)`.
+    var onFlightBraked: ((ScrollFlight) -> Void)?
+    /// Each sampling tick of a flight, in the engine host layer's local time (the flight's clock), in place of an
+    /// offset report: what follows the offset rides the flight's recording.
+    var onFlightTick: ((CFTimeInterval) -> Void)?
+    /// The list runs its motion on the main thread (`.stepped`, the refresh pull: `newsFeedScrollsOnMainThread`) or as
+    /// render-server flights. A change waits for a running flight's end: a mode is never switched under a flight.
+    var scrollsOnMainThread = false {
+        didSet {
+            if self.scrollsOnMainThread != oldValue {
+                self.applyDecelerationMode()
+            }
+        }
+    }
+
+    /// A finger holds the list, or it flies or decelerates.
+    /// The flight last published (a start, a re-bake, a splice, a coordinate shift), nil once it ends.
+    private(set) var currentFlight: ScrollFlight?
+
+    /// Row 0 is loaded: the header's reference offsets are known (`referenceTimeline`).
+    var hasFirstRowLoaded: Bool {
+        return !self.items.isEmpty && self.coreList.loadedIndexRange?.first == 0
+    }
+
+    var isMoving: Bool {
+        return self.isDragging || self.coreList.isScrollFlightActive || self.coreList.isScrollDecelerating
+    }
+
+    private func applyDecelerationMode() {
+        guard !self.coreList.isScrollFlightActive, let engine = self.coreList.physicsScrollEngine else {
+            return
+        }
+        engine.decelerationMode = self.scrollsOnMainThread ? .stepped : .keyframe
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // A fling toward the top re-bakes once row 0 loads: wide enough that the new flight is recorded before it
+        // reaches the header's fold (chat list v2's root list, `rootPreloadMargin`).
+        self.coreList.preloadMargin = 600.0
         self.freshGlowMirror.isUserInteractionEnabled = false
         self.addSubview(self.freshGlowMirror)
         self.addSubview(self.coreList)
@@ -105,11 +147,30 @@ final class NewsFeedListView: UIView {
                 self?.onEdgeReached?(edge)
             }
         }
+        self.coreList.onScrollFlightChanged = { [weak self] flight in
+            guard let self else {
+                return
+            }
+            self.currentFlight = flight
+            self.onFlightChanged?(flight)
+            if flight == nil {
+                self.applyDecelerationMode()
+            }
+        }
+        self.coreList.physicsScrollEngine?.onFlightBraked = { [weak self] flight in
+            self?.onFlightBraked?(flight)
+        }
         self.coreList.onVisibleWindowChanged = { [weak self] in
             guard let self else {
                 return
             }
-            self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
+            if self.coreList.isScrollFlightActive {
+                // CoreList reseeds its offset to the flight's sample before this tick; the flight's own clock is the
+                // engine host layer's.
+                self.onFlightTick?(self.coreList.scrollGestureHostView.layer.convertTime(CACurrentMediaTime(), from: nil))
+            } else {
+                self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
+            }
             self.onVisibleRowsChanged?()
             if let readMetrics = self.readMetrics {
                 if self.isDragging || self.coreList.isScrollDecelerating {
@@ -142,6 +203,7 @@ final class NewsFeedListView: UIView {
             // Scrolling closes an open swipe (spec §5).
             self?.closeSwipedRows(animated: true)
             self?.onWillBeginDragging?()
+            self?.onDragBegan?()
         }
     }
 
@@ -326,31 +388,17 @@ final class NewsFeedListView: UIView {
         return false
     }
 
-    /// The floating avatars standing still at the display's top edge (the header's current bottom), in this view's
-    /// coordinates: the header keeps its edge effects off them. An avatar riding its run, up under the header with
-    /// the run's end or down at its start, is content and passes under them.
-    func stuckFloatingAvatarFrames() -> [CGRect] {
-        let stuckTop = self.floatingTopInset + NewsExpandedPostMetrics.avatarTop
-        var frames: [CGRect] = []
-        for view in self.coreList.loadedItemViews {
-            guard let row = self.postRow(view) else {
-                continue
-            }
-            for frame in row.floatingAvatarFrames(in: self) where abs(frame.minY - stuckTop) < 1.0 {
-                frames.append(frame)
-            }
-        }
-        return frames
+    /// Where the expanded rows' floating avatars stick: the header's bottom edge, which rises with the top row as the
+    /// search block folds under it (`NewsHeaderView.currentBottom`), while the rows' own top inset stays the resting
+    /// header's. `.followsFirstRow` (set per layout) has CoreList solve that edge itself, at rest and along a flight's
+    /// track; `.insets` with `setFloatingTopInset(_:)` each frame while the header follows something else (a pager
+    /// swipe's blend, the search).
+    func setFloatingDisplayTop(_ top: CoreListAttachmentDisplayTop) {
+        self.coreList.updateAttachmentDisplayTop(top)
     }
 
-    private var floatingTopInset: CGFloat = 0.0
-
-    /// Where the expanded rows' floating avatars stick: the header's current bottom edge, which rises as the
-    /// search block scrolls under the top row (`NewsHeaderView.currentBottom`), while the rows' own top inset
-    /// stays the resting header's. Without it the avatars would park at the resting inset, under an empty band
-    /// where the search block was.
+    /// The floating avatars' top for `.insets` (`setFloatingDisplayTop`).
     func setFloatingTopInset(_ top: CGFloat) {
-        self.floatingTopInset = top
         var insets = self.coreListInsets
         insets.top = top
         self.coreList.updateAttachmentDisplayInsets(insets)
@@ -455,7 +503,11 @@ final class NewsFeedListView: UIView {
         self.onVisibleRowsChanged = nil
         self.onScrollingEnded = nil
         self.onWillBeginDragging = nil
+        self.onDragBegan = nil
         self.onProgrammaticScroll = nil
+        self.onFlightChanged = nil
+        self.onFlightBraked = nil
+        self.onFlightTick = nil
         self.readMetrics = nil
         self.isUserInteractionEnabled = false
     }
@@ -614,6 +666,33 @@ final class NewsFeedListView: UIView {
             }
         }
         return result
+    }
+
+    /// A flight's timeline (`ScrollFlight.timeline`, engine offsets) in this view's reference offsets (`scrollOffset`),
+    /// or nil without row 0 loaded: the engine's offset is the reference's less the resting top inset (the refresh hold
+    /// excluded) only while it is (chat list v2's `referenceTimeline`).
+    func referenceTimeline(_ timeline: MotionTimeline) -> MotionTimeline? {
+        guard !self.items.isEmpty, let range = self.coreList.loadedIndexRange, range.first == 0 else {
+            return nil
+        }
+        let restingTopInset = self.insets.top
+        return MotionTimeline(beginTime: timeline.beginTime, vertices: timeline.vertices.map { vertex in
+            var channels = vertex.channels
+            if !channels.isEmpty {
+                channels[0] += restingTopInset
+            }
+            return MotionTimeline.Vertex(t: vertex.t, channels: channels)
+        })
+    }
+
+    /// Scrolls to the reference offset `offset` as UIKit's animated `setContentOffset` (0.3 s), played by the engine
+    /// while row 0 is loaded, so a recording follows it like a fling; otherwise as a pass.
+    func animateScroll(toOffset offset: CGFloat) {
+        guard !self.items.isEmpty, let engine = self.coreList.physicsScrollEngine, let range = self.coreList.loadedIndexRange, range.first == 0 else {
+            self.scroll(toIndex: 0, pointOffset: -offset, transition: .uiKitScroll())
+            return
+        }
+        engine.play(.scroll(target: offset - self.insets.top))
     }
 
     func scroll(toIndex index: Int, pointOffset: CGFloat, transition: CoreListTransition) {

@@ -115,11 +115,9 @@ public final class NewsFeedPostComponent: Component {
     /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
     /// (`contextContentView`). nil for rows without one.
     public let contextMenu: ((View, ContextGesture) -> Void)?
-    /// A floating avatar over this row moved (`floatingAvatarFrames`).
-    public let floatingAvatarsChanged: (() -> Void)?
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, floatingAvatarsChanged: (() -> Void)? = nil, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -137,7 +135,6 @@ public final class NewsFeedPostComponent: Component {
         self.displayMode = displayMode
         self.expanded = expanded
         self.contextMenu = contextMenu
-        self.floatingAvatarsChanged = floatingAvatarsChanged
         self.action = action
     }
 
@@ -671,9 +668,6 @@ public final class NewsFeedPostComponent: Component {
                     }
                     return (contentView.convert(galleryFrame, to: view), contentView.galleryScrolledDistance)
                 }, for: self)
-                view.frameChanged = { [weak self] in
-                    self?.component?.floatingAvatarsChanged?()
-                }
                 view.obstacleChanged()
             }
             self.updateFloatingAvatarSwipe(self.revealView.revealOffset)

@@ -1,15 +1,14 @@
 import Foundation
 import UIKit
 import CoreList
-import ChatListV2Model
 
-/// The header recorded onto the list's flights (design section 9; `ProfileHeaderBake`'s shape). The header's pass runs
-/// once per vertex of a flight's timeline in `.record` mode and its layer subtree is captured (`ChatListV2LayerRecorder`);
-/// the poses play as keyframe animations on the flight's vertices and begin time, in phase with the content on the
-/// render server whatever the main thread does. The timeline gets a vertex where the content crosses a kink of the
-/// header's pose, so the linear keyframes stay on it. A flight whose whole path gives the header one input (above the
-/// fold) records nothing.
-public final class ChatListV2HeaderBake {
+/// A layer subtree recorded onto a scroll motion (`ProfileHeaderBake`'s shape; it began as chat list v2's header recording,
+/// its design section 9). The host's pass runs once per vertex of a flight's timeline in `.record` mode and the subtree is
+/// captured (`MotionBakeLayerRecorder`); the poses play as keyframe animations on the flight's vertices and begin time, in
+/// phase with the content on the render server whatever the main thread does. The timeline gets a vertex where the
+/// content crosses a kink of the pose, so the linear keyframes stay on it. A flight whose whole path gives the pass one
+/// input records nothing.
+public final class MotionBake {
     public enum PassMode {
         /// Write the header at the offset (a drag, a layout, a motion's end).
         case apply
@@ -19,7 +18,27 @@ public final class ChatListV2HeaderBake {
         case events
     }
 
-    private let root: CALayer
+    /// What a recording captures beyond geometry, opacity, visibility and corner radius.
+    public struct Captures: OptionSet {
+        public let rawValue: Int
+
+        public init(rawValue: Int) {
+            self.rawValue = rawValue
+        }
+
+        /// The private `cornerRadii` (`CACornerRadii`), where native glass keeps its shape (`UIView.cornerConfiguration`):
+        /// keyframes on it drive the glass and its container's merge on the render server.
+        public static let cornerRadii = Captures(rawValue: 1 << 0)
+        /// `contents`, played discrete (a sticker's frames).
+        public static let contents = Captures(rawValue: 1 << 1)
+        /// Every layer's `mask` with its subtree, as layers of the recording (a sticker drawn through a mask, the legacy
+        /// glass's rim).
+        public static let masks = Captures(rawValue: 1 << 2)
+    }
+
+    /// The layers recorded, asked once per recording: each with its subtree.
+    private let roots: () -> [CALayer]
+    private let captures: Captures
     private let inputKey: (CGFloat) -> CGFloat
     private let kinks: () -> [CGFloat]
     /// Layers whose descendants a recording skips (their own pose is still recorded): subtrees the pass cannot change
@@ -27,7 +46,7 @@ public final class ChatListV2HeaderBake {
     private let excludedSubtrees: () -> [CALayer]
     /// The header's pass; false when it declined to apply (it defers scroll application), so nothing is recorded.
     private let pass: (CGFloat, PassMode) -> Bool
-    private var recording: ChatListV2HeaderRecording?
+    private var recording: MotionBakeRecording?
 
     /// The last recording's vertices (kinks included), passes run, wall time and the main thread's own CPU time (the
     /// budget's measure: wall time also counts whatever else the machine runs).
@@ -36,8 +55,9 @@ public final class ChatListV2HeaderBake {
     /// installing the animations.
     public private(set) var lastCostBreakdown: (pass: Double, capture: Double, install: Double)?
 
-    public init(root: CALayer, inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, pass: @escaping (CGFloat, PassMode) -> Bool) {
-        self.root = root
+    public init(roots: @escaping () -> [CALayer], captures: Captures = [], inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, pass: @escaping (CGFloat, PassMode) -> Bool) {
+        self.roots = roots
+        self.captures = captures
         self.inputKey = inputKey
         self.kinks = kinks
         self.excludedSubtrees = excludedSubtrees
@@ -65,7 +85,7 @@ public final class ChatListV2HeaderBake {
         }
         let start = CACurrentMediaTime()
         let startCPU = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        let vertices = chatListV2InsertingKinkVertices(timeline.vertices.map { ChatListV2Vertex(t: $0.t, offset: $0.channels.first ?? 0.0) }, kinks: self.kinks())
+        let vertices = motionBakeInsertingKinkVertices(timeline.vertices.map { MotionBakeVertex(t: $0.t, offset: $0.channels.first ?? 0.0) }, kinks: self.kinks())
         let keys = vertices.map { self.inputKey($0.offset) }
         if let firstKey = keys.first, keys.allSatisfy({ $0 == firstKey }) {
             // The header holds one pose over the whole path.
@@ -73,7 +93,7 @@ public final class ChatListV2HeaderBake {
             return
         }
         let expanded = MotionTimeline(beginTime: timeline.beginTime, vertices: vertices.map { MotionTimeline.Vertex(t: $0.t, channels: [$0.offset]) })
-        let recorder = ChatListV2LayerRecorder(root: self.root, vertexCount: vertices.count, excludedSubtrees: self.excludedSubtrees())
+        let recorder = MotionBakeLayerRecorder(roots: self.roots(), captures: self.captures, vertexCount: vertices.count, excludedSubtrees: self.excludedSubtrees())
         var passes = 0
         var passNanoseconds: UInt64 = 0
         var captureNanoseconds: UInt64 = 0
@@ -150,7 +170,7 @@ public final class ChatListV2HeaderBake {
         let _ = self.pass(offset, .apply)
     }
 
-    private func install(_ recording: ChatListV2HeaderRecording) {
+    private func install(_ recording: MotionBakeRecording) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.recording?.remove()

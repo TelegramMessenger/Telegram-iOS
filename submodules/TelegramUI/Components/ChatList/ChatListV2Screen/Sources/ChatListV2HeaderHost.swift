@@ -14,6 +14,7 @@ import ChatListTitleView
 import NavigationBarComponent
 import ChatListV2Model
 import ChatListV2ListHost
+import MotionBake
 import HeaderPanelContainerComponent
 import HorizontalTabsComponent
 import SearchUI
@@ -47,7 +48,7 @@ final class ChatListV2HeaderHost {
 
     private(set) var height: CGFloat = 0.0
     /// The header recorded onto the list's flights; made with the header's view.
-    private(set) var bake: ChatListV2HeaderBake?
+    private(set) var bake: MotionBake?
 
     init(context: AccountContext, model: ChatListV2HeaderModel?, previousItemPresent: @escaping () -> Bool, backPressed: @escaping () -> Void) {
         self.context = context
@@ -174,8 +175,8 @@ final class ChatListV2HeaderHost {
         if let headerView = self.view.view as? ChatListNavigationBar.View {
             transition.setFrame(view: headerView, frame: CGRect(origin: CGPoint(), size: headerSize))
             if self.bake == nil {
-                self.bake = ChatListV2HeaderBake(
-                    root: headerView.layer,
+                self.bake = MotionBake(
+                    roots: { [weak headerView] in headerView.flatMap { [$0.layer] } ?? [] },
                     inputKey: { offset in
                         return chatListV2HeaderInput(.known(offset))
                     },
@@ -209,7 +210,7 @@ final class ChatListV2HeaderHost {
 
     /// The header's pass for the bake. Every apply after a recording, and every recorded vertex, forces the pass: the
     /// header's equal-offset early return would otherwise leave layers where a recording parked them.
-    private func bakePass(offset: CGFloat, mode: ChatListV2HeaderBake.PassMode) -> Bool {
+    private func bakePass(offset: CGFloat, mode: MotionBake.PassMode) -> Bool {
         guard let headerView = self.headerView else {
             return false
         }

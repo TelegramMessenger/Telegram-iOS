@@ -1,10 +1,9 @@
 import XCTest
 import UIKit
 import CoreList
-import ChatListV2Model
-import ChatListV2ListHost
+import MotionBake
 
-final class ChatListV2HeaderBakeTests: XCTestCase {
+final class MotionBakeTests: XCTestCase {
     private final class FakeHeader {
         let root = CALayer()
         let child = CALayer()
@@ -12,13 +11,13 @@ final class ChatListV2HeaderBakeTests: XCTestCase {
         var base: CGFloat = 100.0
         var declines = false
         var addsLateLayerBelow: CGFloat?
-        var calls: [(CGFloat, ChatListV2HeaderBake.PassMode)] = []
+        var calls: [(CGFloat, MotionBake.PassMode)] = []
 
         init() {
             self.root.addSublayer(self.child)
         }
 
-        func pass(_ offset: CGFloat, _ mode: ChatListV2HeaderBake.PassMode) -> Bool {
+        func pass(_ offset: CGFloat, _ mode: MotionBake.PassMode) -> Bool {
             self.calls.append((offset, mode))
             if self.declines {
                 return false
@@ -36,14 +35,14 @@ final class ChatListV2HeaderBakeTests: XCTestCase {
             return true
         }
 
-        func count(_ mode: ChatListV2HeaderBake.PassMode) -> Int {
+        func count(_ mode: MotionBake.PassMode) -> Int {
             return self.calls.filter { $0.1 == mode }.count
         }
     }
 
-    private func makeBake(_ header: FakeHeader) -> ChatListV2HeaderBake {
-        return ChatListV2HeaderBake(
-            root: header.root,
+    private func makeBake(_ header: FakeHeader) -> MotionBake {
+        return MotionBake(
+            roots: { [header.root] },
             inputKey: { min($0, 54.0) },
             kinks: { [54.0, 0.0] },
             pass: { [header] offset, mode in header.pass(offset, mode) }
@@ -172,8 +171,8 @@ final class ChatListV2HeaderBakeTests: XCTestCase {
         let innerChild = CALayer()
         inner.addSublayer(innerChild)
         header.root.addSublayer(inner)
-        let bake = ChatListV2HeaderBake(
-            root: header.root,
+        let bake = MotionBake(
+            roots: { [header.root] },
             inputKey: { min($0, 54.0) },
             kinks: { [54.0, 0.0] },
             excludedSubtrees: { [inner] },

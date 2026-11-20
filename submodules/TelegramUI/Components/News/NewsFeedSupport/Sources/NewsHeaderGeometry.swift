@@ -113,6 +113,19 @@ public func newsHeaderBlockOffset(listOffset: CGFloat, blockHeight: CGFloat) -> 
     return min(listOffset, blockHeight)
 }
 
+/// The header's bottom edge for a block offset (`NewsHeaderView.currentBottom`), in the screen's coordinates, which the
+/// lists share.
+public func newsHeaderBottom(geometry: NewsHeaderGeometry, blockOffset: CGFloat) -> CGFloat {
+    return geometry.listTopInset - blockOffset
+}
+
+/// Where the floating avatars stick with the search folded: the folded header's bottom edge
+/// (`CoreListAttachmentDisplayTop.followsFirstRow`'s minimum). While the header rides the top row the first run's line
+/// is the content's top either way.
+public func newsFloatingDisplayTopMinimum(geometry: NewsHeaderGeometry) -> CGFloat {
+    return newsHeaderBottom(geometry: geometry, blockOffset: geometry.blockHeight)
+}
+
 /// Where the list scrolls when scrolling ends with the block partly hidden: fully shown below half its height,
 /// fully hidden above it. nil when it is not partly hidden.
 public func newsHeaderSnapTarget(blockOffset: CGFloat, blockHeight: CGFloat) -> CGFloat? {

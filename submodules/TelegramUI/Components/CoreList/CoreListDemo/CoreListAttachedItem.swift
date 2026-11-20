@@ -8,6 +8,18 @@ public enum CoreListAttachmentPlacement {
     case overlay
 }
 
+/// Where top attachments stick (`CoreVirtualListView.updateAttachmentDisplayTop`).
+public enum CoreListAttachmentDisplayTop: Equatable {
+    /// The display insets' top (`updateAttachmentDisplayInsets`), or the content insets' top: as always.
+    case insets
+    /// The content's top on screen (row 0's, its reserved space included), never above `minimum` (screen y, as an
+    /// inset's top); `minimum` while row 0 is not in the window. For a header whose bottom edge folds with the list
+    /// (News: it rides the top row through the fold and holds at its folded place), solved at rest and along a flight's
+    /// track alike. Every run's band starts at or below the content's top, so it places attachments exactly as a display
+    /// top fixed at `minimum` does (`AttachmentDisplayTopTests`).
+    case followsFirstRow(minimum: CGFloat)
+}
+
 /// Which edge of its run an attachment pins to. Always list-space: a rotated host counter-rotates its
 /// own views, exactly as item views already do.
 public enum CoreListAttachmentEdge {

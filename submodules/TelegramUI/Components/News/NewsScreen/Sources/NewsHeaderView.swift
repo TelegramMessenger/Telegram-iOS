@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import Display
+import MotionBake
 import ComponentFlow
 import AccountContext
 import TelegramPresentationData
@@ -94,10 +95,6 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     /// The search field's frame in its node, measured while the field was whole: what the header's geometry is built
     /// on (`newsHeaderWholeSearchField`).
     private var wholeSearchFieldFrame: CGRect?
-    /// Holes in the edge effects for the floating avatars stuck under the header's edge (`updateEdgeHoles`).
-    private let softEdgeMask = CAShapeLayer()
-    private let gradientMask = CAShapeLayer()
-    private var edgeHoles: [CGRect] = []
     private(set) var geometry: NewsHeaderGeometry?
     private(set) var blockOffset: CGFloat = 0.0
     private var params: Params?
@@ -171,7 +168,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         guard let geometry = self.geometry else {
             return 0.0
         }
-        return geometry.listTopInset - self.blockOffset
+        return newsHeaderBottom(geometry: geometry, blockOffset: self.blockOffset)
     }
 
     func update(params: Params, transition: ComponentTransition) -> NewsHeaderGeometry {
@@ -466,38 +463,19 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         )
     }
 
-    /// Cuts the edge effects out over `circles` (in this view), the floating avatars stuck at the header's edge,
-    /// so they stay crisp; the effects lie over everything else, an avatar passing under the header included.
-    func updateEdgeHoles(_ circles: [CGRect]) {
-        guard circles != self.edgeHoles else {
-            return
-        }
-        self.edgeHoles = circles
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (view, mask) in [(self.softEdgeView, self.softEdgeMask), (self.gradientView, self.gradientMask)] {
-            guard !circles.isEmpty else {
-                view.layer.mask = nil
-                continue
-            }
-            let path = UIBezierPath(rect: CGRect(origin: CGPoint(), size: view.bounds.size))
-            for circle in circles {
-                path.append(UIBezierPath(ovalIn: self.convert(circle, to: view).insetBy(dx: -1.0, dy: -1.0)))
-            }
-            mask.frame = view.bounds
-            mask.fillRule = .evenOdd
-            mask.path = path.cgPath
-            view.layer.mask = mask
-        }
-        CATransaction.commit()
-    }
-
     /// Folds the search block for the list's scroll offset (0 at rest, positive scrolled, negative overscrolled), as
-    /// the chat list folds its field: the field shrinks and fades while the node lifts a little.
-    func applyScroll(listOffset: CGFloat, transition: ComponentTransition) {
+    /// the chat list folds its field: the field shrinks and fades while the node lifts a little. `mode` is the recording's
+    /// (`MotionBake`): `.record` writes one vertex's pose at once (laid out, so the capture reads it), `.events` updates
+    /// the fold's state only, for a tick of a recorded flight.
+    func applyScroll(listOffset: CGFloat, transition: ComponentTransition, mode: MotionBake.PassMode = .apply) {
         guard let geometry = self.geometry, let params = self.params, let searchContentNode = self.searchContentNode else {
             return
         }
+        if mode == .events {
+            self.blockOffset = params.isSearchActive ? 0.0 : newsHeaderBlockOffset(listOffset: listOffset, blockHeight: geometry.blockHeight)
+            return
+        }
+        let transition: ComponentTransition = mode == .record ? .immediate : transition
         transition.setAlpha(view: self.softEdgeView, alpha: newsHeaderSoftEdgeAlpha(listOffset: listOffset, isSearchActive: params.isSearchActive))
         let frame: CGRect
         let expansion: CGFloat

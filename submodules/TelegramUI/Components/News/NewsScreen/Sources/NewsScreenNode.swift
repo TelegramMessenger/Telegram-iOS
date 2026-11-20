@@ -16,6 +16,7 @@ import NavigationBarComponent
 import ChatListTitleView
 import EdgeEffect
 import CoreList
+import MotionBake
 import CoreListComponentHost
 import NewsFeedSupport
 import NewsFeedComponents
@@ -82,6 +83,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// The swipe between the lists in progress, as a signed fraction of the width: negative towards Added.
     private var pagerFraction: CGFloat = 0.0
     private var isPagerDragging = false
+    /// From the pager's `.began` (before its fraction moves) until it rests again (`newsPagerIsSwiping`).
+    private var isPagerSwiping: Bool {
+        return newsPagerIsSwiping(isDragging: self.isPagerDragging, fraction: self.pagerFraction)
+    }
     private var validLayout: (layout: ContainerViewLayout, navigationBarHeight: CGFloat)?
     private var listInsets = UIEdgeInsets()
     /// For you's "Post hidden" flow, for the screen's lifetime (spec §2). Added has none: its rows swipe only for
@@ -132,6 +137,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var searchDisplayController: SearchDisplayController?
     private var searchContentNode: NewsSearchContentNode?
     private var isSearchActive = false
+    /// The header and the pills recorded onto the active feed's flights (`MotionBake`; the design:
+    /// docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-design.md).
+    private var headerBake: MotionBake?
+    /// The refresh drop recorded onto the same flights, on its own: its glass's shape, the sticker and its mask, read
+    /// over the drop alone, and only for a flight that passes the top.
+    private var dropBake: MotionBake?
+    /// The list whose flight the recordings play: a recording of a list no longer active ends.
+    private weak var recordedList: NewsFeedListView?
+    /// The running flight was offered to the recordings with row 0 loaded (`newsHeaderRecordsOnTick`).
+    private var flightTriedWithFirstRow = false
 
     var requestActivateSearch: (() -> Void)?
     var requestDeactivateSearch: (() -> Void)?
@@ -246,7 +261,20 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             guard let self else {
                 return
             }
+            // A recorded flight's bounce draws its own idle drop.
+            guard newsRefreshPoseIsWritten(isFlightRecorded: self.dropBake?.isBaked ?? false, refreshIsIdle: self.refreshController.isIdle) else {
+                return
+            }
             self.headerView.segmentNode.updateRefreshDrop(pose: pose, theme: self.presentationData.theme)
+        }
+        self.headerBake = self.makeHeaderBake()
+        self.dropBake = self.makeDropBake()
+        // A refresh ended: its feed may leave main-thread physics now (`newsFeedScrollsOnMainThread`).
+        self.refreshController.onRefreshEnded = { [weak self] page in
+            guard let self else {
+                return
+            }
+            self.updateScrollsOnMainThread(page == 0 ? self.forYouList : self.addedList)
         }
         self.refreshController.onInsertRows = { [weak self] page, slides in
             self?.revealPullRefresh(page: page, slides: slides)
@@ -736,6 +764,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self.refreshController.detach()
             self.closeSwipedRows(animated: true)
             self.isPagerDragging = true
+            // The header blends both lists every frame from now on.
+            self.endHeaderRecording()
+            self.updateFloatingDisplayTop()
             self.forYouList.isHidden = false
             self.addedList.isHidden = false
             self.addedOverlayView.isHidden = false
@@ -757,6 +788,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             self.isPagerDragging = false
             self.pagerFraction = 0.0
+            self.updateFloatingDisplayTop()
             // Peer Info's release spring.
             let transition: ContainedViewLayoutTransition = .animated(duration: 0.35, curve: .spring)
             if target != self.selectedSegment {
@@ -885,6 +917,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.closeSwipedRows(animated: true)
         // A search the pinch folded on the page being left stays folded.
         self.searchFoldedByPinch = nil
+        if index != self.selectedSegment {
+            // The recording plays the page being left: it ends where that page is, and the layout below animates the
+            // header from there.
+            self.endHeaderRecording()
+        }
         self.selectedSegment = index
         if let (layout, navigationBarHeight) = self.validLayout {
             self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: transition)
@@ -908,7 +945,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard let (layout, _) = self.validLayout else {
             return
         }
-        let isPaging = self.isPagerDragging || self.pagerFraction != 0.0
+        let isPaging = self.isPagerSwiping
         let pages: [[UIView]] = [[self.forYouList, self.forYouOverlayView], [self.addedList, self.addedOverlayView]]
         for (index, views) in pages.enumerated() {
             let frame = CGRect(origin: CGPoint(x: (CGFloat(index - self.selectedSegment) + self.pagerFraction) * layout.size.width, y: 0.0), size: layout.size)
@@ -1092,9 +1129,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         return NewsFeedItemEnvironment(context: self.context, presentationData: self.presentationData, skeletonRowLayout: self.skeletonRowLayout(), rowLoading: list.rowLoading, openPost: { [weak self] peer, messageId in
             self?.openPostFromList(peer: peer, messageId: messageId, analytics: analytics)
-        }, postSwipe: postSwipe, feedback: feedback, postContextMenu: postContextMenu, floatingAvatarsChanged: { [weak self] in
-            self?.updateHeaderHoles()
-        }, displayMode: self.displayMode, rowModeOverrides: segment.flatMap { self.rowModeOverrides[$0] } ?? [], expandedContent: { [weak self] message, identity in
+        }, postSwipe: postSwipe, feedback: feedback, postContextMenu: postContextMenu, displayMode: self.displayMode, rowModeOverrides: segment.flatMap { self.rowModeOverrides[$0] } ?? [], expandedContent: { [weak self] message, identity in
             return self?.expandedContent(message: message, identity: identity, analytics: analytics)
         })
     }
@@ -1166,14 +1201,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         })
     }
 
-    /// The header follows the selected list's scrolling.
+    /// The header follows the selected list's scrolling: its offset reports while it rests or is dragged, the recording
+    /// (`headerBake`) while it flies.
     private func bindScrolling(of list: NewsFeedListView) {
         list.onScrollOffsetChanged = { [weak self, weak list] offset, transition in
             guard let self, let list else {
                 return
             }
             self.refreshController.listMoved()
-            if self.pagerFraction != 0.0 {
+            self.updateScrollsOnMainThread(list)
+            if self.isPagerSwiping {
                 // Mid-swipe the header blends both lists, so either one moving changes it.
                 self.updateNavigationScrolling(offset: self.navigationScrollOffset(settled: false), transition: .immediate)
                 return
@@ -1181,11 +1218,67 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             guard self.activeList === list else {
                 return
             }
-            // Scroll to top and the snap below scroll programmatically: the header unfolds with them.
+            // A pass during a recorded flight (a load, a live post) leaves the header to the recording.
+            guard newsHeaderAppliesOffsetReport(isFlightRecorded: self.headerBake?.isBaked ?? false, isPagerSwiping: false) else {
+                return
+            }
+            // Scroll to top scrolls programmatically: the header unfolds with it.
             self.updateNavigationScrolling(offset: offset, transition: ComponentTransition(transition))
         }
+        list.onFlightChanged = { [weak self, weak list] flight in
+            guard let self, let list else {
+                return
+            }
+            self.headerFlightChanged(flight, list: list)
+        }
+        list.onFlightBraked = { [weak self, weak list] braked in
+            guard let self, let list, self.activeList === list, !self.isPagerSwiping, let timeline = list.referenceTimeline(braked.timeline) else {
+                return
+            }
+            for bake in [self.headerBake, self.dropBake] {
+                if let bake, bake.isBaked {
+                    bake.brake(to: timeline)
+                }
+            }
+        }
+        list.onFlightTick = { [weak self, weak list] time in
+            guard let self, let list else {
+                return
+            }
+            if self.isPagerSwiping {
+                self.updateNavigationScrolling(offset: self.navigationScrollOffset(settled: false), transition: .immediate)
+                return
+            }
+            guard self.activeList === list else {
+                return
+            }
+            // A flight published before row 0 loaded is recorded once a tick finds it (a flight resting in the fold may
+            // not be published again).
+            if let bake = self.headerBake, newsHeaderRecordsOnTick(isRecorded: bake.isBaked, triedWithFirstRow: self.flightTriedWithFirstRow, firstRowLoaded: list.hasFirstRowLoaded), let flight = list.currentFlight {
+                self.headerFlightChanged(flight, list: list)
+            }
+            if let bake = self.headerBake, bake.isBaked {
+                bake.tick(at: time)
+            } else {
+                // Not recorded (row 0 is not loaded, or the header holds one pose all the way): as reported.
+                self.updateNavigationScrolling(offset: list.scrollOffset(settled: false), transition: .immediate)
+            }
+        }
+        list.onDragBegan = { [weak self, weak list] in
+            guard let self, let list else {
+                return
+            }
+            // A trackpad's drag begins before it catches a running flight, whose brake and end finish the recording.
+            if self.activeList === list, newsHeaderRecordingEndsAtDragBegin(flightIsRunning: list.coreList.isScrollFlightActive) {
+                self.endHeaderRecording()
+            }
+            self.updateScrollsOnMainThread(list)
+        }
         list.onScrollingEnded = { [weak self, weak list] in
-            guard let self, let list, self.activeList === list, self.pagerFraction == 0.0 else {
+            if let self, let list {
+                self.updateScrollsOnMainThread(list)
+            }
+            guard let self, let list, self.activeList === list, !self.isPagerSwiping else {
                 return
             }
             // Where the list rests, in case a programmatic pass landed short of what it reported (a list too
@@ -1348,6 +1441,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// skeleton, to the top. The new list is the Added list from now on.
     private func replaceAddedListForJump() {
         let oldList = self.addedList
+        // A recording of the list leaving ends where it is.
+        if self.recordedList === oldList {
+            self.endHeaderRecording()
+        }
         let newList = NewsFeedListView()
         newList.frame = oldList.frame
         newList.isHidden = oldList.isHidden
@@ -1355,6 +1452,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         oldList.detach()
         self.addedList = newList
         self.bindAddedList(newList)
+        self.updateFloatingDisplayTop()
 
         let height = oldList.bounds.height
         // The topmost post showing below the header; rows wholly under the header stay behind.
@@ -1514,7 +1612,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             containerSize: CGSize(width: layout.size.width - 32.0, height: 36.0)
         )
         if let view = pill.view {
-            if view.superview == nil {
+            let isNew = view.superview == nil
+            let changesSize = view.bounds.size != size
+            if isNew {
                 // Moved like the header's tabs, with an additive position.
                 view.layer.anchorPoint = CGPoint()
                 // The page's origin is the screen's top, so the header-relative position holds.
@@ -1524,6 +1624,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             transition.setAlpha(view: view, alpha: 1.0)
             // Additive, so an immediate update (a new count) leaves a header animation in flight running.
             transition.setFrameWithAdditivePosition(view: view, frame: CGRect(origin: CGPoint(x: floor((layout.size.width - size.width) * 0.5), y: self.pillOriginY()), size: size))
+            // A recording asked for its layers once: one that appears, or one that recentres for a new width, is
+            // recorded again with the header.
+            if let bake = self.headerBake, newsHeaderRecordingTakesPillChange(isRecorded: bake.isBaked, pillIsNew: isNew, pillSizeChanged: changesSize) {
+                bake.rebake()
+            }
         }
     }
 
@@ -1542,6 +1647,183 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             var frame = view.frame
             frame.origin.y = self.pillOriginY()
             transition.setFrameWithAdditivePosition(view: view, frame: frame)
+        }
+    }
+
+    // MARK: Recording the header onto flights
+
+    /// The recording of the header and the two pills (placed from the header's bottom edge) onto the active feed's
+    /// flights. The refresh drop inside the header is `dropBake`'s.
+    private func makeHeaderBake() -> MotionBake {
+        return MotionBake(roots: { [weak self] in
+            guard let self else {
+                return []
+            }
+            var roots: [CALayer] = [self.headerView.layer]
+            for pill in [self.pill, self.forYouPill] {
+                if let view = pill.view, view.superview != nil {
+                    roots.append(view.layer)
+                }
+            }
+            return roots
+        }, inputKey: { [weak self] offset in
+            guard let geometry = self?.headerView.geometry else {
+                return offset
+            }
+            return newsHeaderPoseInput(listOffset: offset, blockHeight: geometry.blockHeight)
+        }, kinks: { [weak self] in
+            guard let geometry = self?.headerView.geometry else {
+                return []
+            }
+            return newsHeaderRecordingKinks(blockHeight: geometry.blockHeight)
+        }, excludedSubtrees: { [weak self] in
+            guard let self else {
+                return []
+            }
+            return [self.headerView.segmentNode.refreshDrop.glassView.layer]
+        }, pass: { [weak self] offset, mode in
+            return self?.headerBakePass(offset: offset, mode: mode) ?? false
+        })
+    }
+
+    /// The recording of the refresh drop: a fling's bounce at the top grows it out of the island
+    /// (`NewsRefreshModel.idleDropPose`). Its glass's shape is its layer's `cornerRadius` (`.roundedRect`; the private
+    /// `cornerRadii` is captured too), the sticker's frames are its mask's `contents`, and its glass stays on at every
+    /// vertex (`newsRefreshDropGlassIsOn`).
+    private func makeDropBake() -> MotionBake {
+        return MotionBake(roots: { [weak self] in
+            guard let self else {
+                return []
+            }
+            return [self.headerView.segmentNode.refreshDrop.glassView.layer]
+        }, captures: [.cornerRadii, .contents, .masks], inputKey: { offset in
+            return newsRefreshDropPoseInput(listOffset: offset)
+        }, kinks: {
+            return [0.0]
+        }, pass: { [weak self] offset, mode in
+            return self?.dropBakePass(offset: offset, mode: mode) ?? false
+        })
+    }
+
+    /// The drop's recording pass at a list offset: the idle drop, while no refresh runs (a running refresh draws its
+    /// own). It records nothing while the search holds the header; it applies there too, which turns the glass off.
+    private func dropBakePass(offset: CGFloat, mode: MotionBake.PassMode) -> Bool {
+        guard self.refreshController.isIdle, let input = self.refreshInput(page: self.selectedSegment) else {
+            return false
+        }
+        let pose = NewsRefreshModel.idleDropPose(gap: max(0.0, -offset), canPull: input.canPull)
+        switch mode {
+        case .record:
+            guard !self.isSearchActive else {
+                return false
+            }
+            self.headerView.segmentNode.updateRefreshDrop(pose: pose, theme: self.presentationData.theme, isRecording: true)
+        case .apply:
+            self.headerView.segmentNode.updateRefreshDrop(pose: pose, theme: self.presentationData.theme)
+        case .events:
+            break
+        }
+        return true
+    }
+
+    /// The recording's pass at a list offset. It declines while the search holds the header.
+    private func headerBakePass(offset: CGFloat, mode: MotionBake.PassMode) -> Bool {
+        guard !self.isSearchActive, self.headerView.geometry != nil else {
+            return false
+        }
+        switch mode {
+        case .apply:
+            self.updateNavigationScrolling(offset: .known(offset), transition: .immediate)
+        case .record:
+            self.headerView.applyScroll(listOffset: offset, transition: .immediate, mode: .record)
+            self.updatePillPosition(transition: .immediate)
+        case .events:
+            self.headerView.applyScroll(listOffset: offset, transition: .immediate, mode: .events)
+        }
+        return true
+    }
+
+    /// The header's input for a list offset, as `updateNavigationScrolling` reads it: folded with no row 0 loaded.
+    private func headerInput(_ offset: NewsFeedListView.ScrollOffset) -> CGFloat {
+        return offset.knownValue ?? (self.headerView.geometry?.blockHeight ?? 0.0)
+    }
+
+    /// A flight of `list` starts, re-bakes or splices (recorded), or ends (settled where the list is).
+    private func headerFlightChanged(_ flight: ScrollFlight?, list: NewsFeedListView) {
+        defer {
+            self.updateScrollsOnMainThread(list)
+        }
+        guard self.activeList === list, !self.isPagerSwiping, !self.isSearchActive, let headerBake = self.headerBake, let dropBake = self.dropBake else {
+            return
+        }
+        let bakes = [headerBake, dropBake]
+        if let flight {
+            self.recordedList = list
+            let timeline = list.referenceTimeline(flight.timeline)
+            self.flightTriedWithFirstRow = timeline != nil
+            if let timeline {
+                for bake in bakes {
+                    bake.bake(timeline)
+                }
+            } else {
+                // Row 0 is not loaded: the whole flight is past the header, which holds its folded pose.
+                let offset = self.headerInput(list.scrollOffset(settled: false))
+                for bake in bakes {
+                    bake.end(at: offset)
+                }
+            }
+        } else {
+            // A snap started at this flight's end already flies, recorded.
+            guard newsHeaderSettlesAtFlightEnd(anotherFlightRunning: list.coreList.isScrollFlightActive) else {
+                return
+            }
+            self.recordedList = nil
+            self.flightTriedWithFirstRow = false
+            let offset = self.headerInput(list.scrollOffset(settled: false))
+            for bake in bakes {
+                bake.settle(at: offset)
+            }
+            // The refresh controller takes the drop back.
+            self.refreshController.listMoved()
+        }
+    }
+
+    /// Ends a running recording where the active list is (a drag, a pager swipe, the search, a page leaving).
+    private func endHeaderRecording() {
+        self.recordedList = nil
+        let offset = self.headerInput(self.activeList.scrollOffset(settled: false))
+        for bake in [self.headerBake, self.dropBake] {
+            if let bake, bake.isBaked {
+                bake.end(at: offset)
+            }
+        }
+    }
+
+    /// Main-thread physics while `list`'s refresh pull runs (`newsFeedScrollsOnMainThread`), render-server flights
+    /// otherwise.
+    private func updateScrollsOnMainThread(_ list: NewsFeedListView) {
+        let page = list === self.forYouList ? 0 : 1
+        list.scrollsOnMainThread = newsFeedScrollsOnMainThread(current: list.scrollsOnMainThread, isDragging: list.isDragging, pullDistance: list.pullDistance, refreshIsIdle: self.refreshController.refreshPage != page, refreshHold: list.refreshHold, isMoving: list.isMoving)
+    }
+
+    /// The floating avatars stick on the header's folding edge, which CoreList solves from the top row
+    /// (`.followsFirstRow`, at rest and along flights), except while the header follows something else (a pager swipe's
+    /// blend, the search): `updateNavigationScrolling` then writes the edge each frame.
+    private var floatingDisplayTopFollowsRows: Bool {
+        return !self.isSearchActive && !self.isPagerSwiping
+    }
+
+    private func updateFloatingDisplayTop() {
+        guard let geometry = self.headerView.geometry else {
+            return
+        }
+        // The header's bottom edge (`currentBottom`): the top row's top through the fold, then held.
+        let top: CoreListAttachmentDisplayTop = self.floatingDisplayTopFollowsRows ? .followsFirstRow(minimum: newsFloatingDisplayTopMinimum(geometry: geometry)) : .insets
+        self.forYouList.setFloatingDisplayTop(top)
+        self.addedList.setFloatingDisplayTop(top)
+        if !self.floatingDisplayTopFollowsRows {
+            self.forYouList.setFloatingTopInset(self.headerView.currentBottom)
+            self.addedList.setFloatingTopInset(self.headerView.currentBottom)
         }
     }
 
@@ -1586,22 +1868,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.headerView.applyScroll(listOffset: offset, transition: transition)
         self.updatePillPosition(transition: transition)
-        // The floating avatars follow the header's edge, which the search block's travel has just moved.
-        let floatingTop = self.headerView.currentBottom
-        self.forYouList.setFloatingTopInset(floatingTop)
-        self.addedList.setFloatingTopInset(floatingTop)
-        self.updateHeaderHoles()
-    }
-
-    /// The header's edge effects leave the avatars stuck at its edge crisp: a hole for each (an avatar riding its
-    /// run under the header passes beneath them, as content does).
-    private func updateHeaderHoles() {
-        guard !self.isSearchActive else {
-            self.headerView.updateEdgeHoles([])
-            return
+        if !self.floatingDisplayTopFollowsRows {
+            // The floating avatars follow the header's edge, which the search block's travel has just moved.
+            let floatingTop = self.headerView.currentBottom
+            self.forYouList.setFloatingTopInset(floatingTop)
+            self.addedList.setFloatingTopInset(floatingTop)
         }
-        let list = self.activeList
-        self.headerView.updateEdgeHoles(list.stuckFloatingAvatarFrames().map { list.convert($0, to: self.headerView) })
     }
 
     /// A half-hidden search snaps open or shut when scrolling ends (as `ContactsControllerNode.contentScrollingEnded`).
@@ -1609,7 +1881,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard let geometry = self.headerView.geometry, let target = newsHeaderSnapTarget(blockOffset: self.headerView.blockOffset, blockHeight: geometry.blockHeight) else {
             return
         }
-        self.activeList.scroll(toIndex: 0, pointOffset: -target, transition: .uiKitScroll())
+        // The engine's animated scroll, recorded as a fling is: the pills and the avatars' stick line follow it.
+        self.activeList.animateScroll(toOffset: target)
     }
 
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -1643,6 +1916,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
         // Settled: a programmatic scroll may still be animating toward it.
         self.updateNavigationScrolling(offset: self.navigationScrollOffset(settled: true), transition: ComponentTransition(transition))
+        self.updateFloatingDisplayTop()
+        // The header's layout changed under a running recording: record its flight again, if it is the active list's.
+        if self.recordedList === self.activeList {
+            self.headerBake?.rebake()
+            self.dropBake?.rebake()
+        } else {
+            self.endHeaderRecording()
+        }
     }
 
     // MARK: Pull to refresh
@@ -1698,7 +1979,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.refreshController.detach()
         self.closeSwipedRows(animated: false)
+        // The search holds the header: a recording ends (before, while its pass still applies the header where the list
+        // is), and the avatars follow its edge each frame.
+        self.endHeaderRecording()
         self.isSearchActive = true
+        self.updateFloatingDisplayTop()
 
         let contentNode = NewsSearchContentNode(context: self.context, presentationData: self.presentationData, itemEnvironment: { [weak self] list in
             return self?.itemEnvironment(list: list)
@@ -1729,6 +2014,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode?, animated: Bool) {
         self.isSearchActive = false
+        self.updateFloatingDisplayTop()
         self.searchContentNode?.endReadMetrics()
         if let searchDisplayController = self.searchDisplayController {
             searchDisplayController.deactivate(placeholder: placeholderNode, animated: animated)

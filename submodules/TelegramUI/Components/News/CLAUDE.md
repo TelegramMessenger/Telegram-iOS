@@ -191,6 +191,48 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   recognizer makes every scroll view's pan wait for it, the gallery's included), otherwise the gallery could never
   be scrolled.
 
+## The feeds fly on the render server; what follows them is recorded (2026-11-20)
+
+Both feeds decelerate with CoreList's keyframe flights (`NewsFeedListView`), which keep going through main-thread
+stalls; they used `.stepped` physics so the header stayed in step. What follows the offset rides each flight
+instead (design: `docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-design.md`):
+- **The header and the two pills are recorded** onto the active feed's flights (`MotionBake`,
+  `NewsScreenNode.headerBake`): its pass runs at the flight's vertices in record mode (`applyScroll(…, mode:)`) and the
+  layers' poses play as keyframes. Kinks at 0, the soft edge's ramp and the fold's end (`newsHeaderRecordingKinks`); a
+  flight past them records nothing. A flight published before row 0 loaded (a fling from deep in the feed) is recorded
+  on the first tick that finds row 0 (`newsHeaderRecordsOnTick`). A brake records the braked flight; a drag (but a
+  trackpad's, which begins before it catches the flight: `newsHeaderRecordingEndsAtDragBegin`), a pager swipe from its
+  `.began` (`newsPagerIsSwiping`), the search or a change of the page on screen (a tab, Added's jump) ends the
+  recording; a layout re-records it if its list is still the one on screen, and so does a pill appearing or resizing
+  mid-flight (a recording asks for its layers once: `newsHeaderRecordingTakesPillChange`). Offset reports leave the
+  header to it (`newsHeaderAppliesOffsetReport`). CoreList reports a flight's end before it publishes the flight as gone,
+  so a snap started at that end is already flying, recorded, when the old flight's end arrives, which then settles
+  nothing (`newsHeaderSettlesAtFlightEnd`).
+- **The refresh drop has a recording of its own** (`dropBake`, over the drop alone, for a flight that passes the top:
+  `newsRefreshDropPoseInput`): a fling's bounce grows it out of the island (`NewsRefreshModel.idleDropPose`). Its glass
+  is a `.roundedRect` (its frames and `cornerRadius`, written at once with no layout pass, which every recording
+  captures; `cornerRadii` is captured too), the sticker's
+  frames are its mask's `contents` (`MotionBake.Captures.masks`, which also takes the pre-26 glass's rim). **Its glass
+  stays on at every vertex** (`newsRefreshDropGlassIsOn`): the effect is no layer property, and a bounce ends with the
+  drop gone, so written off at the last vertex it was off for the whole bounce; the recording's end turns it off. The
+  refresh controller leaves the idle drop to it (`newsRefreshPoseIsWritten`). The CoreList demo's
+  `-glassRecordingProof -glassProofRoundedRect` shows such a drop recorded and played with the main thread blocked.
+- **The floating avatars' stick line** is CoreList's (`.followsFirstRow(minimum:)`, the folded header's bottom edge,
+  `newsFloatingDisplayTopMinimum`, set per layout): it rides the top row through the fold and holds, in the solve and
+  the flight tracks alike. Every run starts at or below the top row, so this places the avatars as a display top fixed
+  at the minimum would (CoreList's `AttachmentDisplayTopTests`). During a pager swipe and with the search open it is
+  `.insets`, written each frame as before.
+- **The refresh pull runs on the main thread** (`newsFeedScrollsOnMainThread`): from a finger pulling past the top,
+  through the release, the hold and the refresh, until the list rests with the refresh over (decided again at the
+  list's rest and at the refresh's end, `NewsRefreshController.onRefreshEnded`); the refresh model is stepped every
+  frame. A fling's bounce at the top stays a flight and records its drop.
+- **The snap** of a half-folded search plays as the engine's animated scroll (`animateScroll`), recorded as a fling.
+  Scroll to top stays an animated pass with the header on its transition.
+- The feeds preload 600 pt (chat list v2's root list), so a fling toward the top is recorded again before the fold.
+- Not yet checked on screen (News was parked when this landed): the design's criteria (the field, the pill and the
+  stuck avatars within 1 pt of the content in every frame of ten flings to the top, with a stall proof; the snaps;
+  a fling's bounce growing the drop; ≤ 8 ms per recording) are the first check once News runs again.
+
 ## The header's search folds as the chat list's (2026-10-28)
 
 The search field sits 6 pt under the top row, where `ChatListNavigationBar` puts its own, and folds the same way as
@@ -347,12 +389,9 @@ is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing el
   `gestureRecognizerShouldBegin`): a swipe from the middle of a row never reveals, so in For you a rightward middle
   swipe does nothing (the chat list with folders at its first folder). The floating avatar sitting on a swiped row
   slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over). A
-  floating avatar standing still at the header's edge (its top at the list's floating top inset, to the point)
-  stays crisp: the screen cuts a hole for it out of the header's soft edge and gradient
-  (`NewsHeaderView.updateEdgeHoles`, from `NewsFeedListView.stuckFloatingAvatarFrames`, re-asked on every scroll
-  and whenever an avatar moves), while an avatar riding its run, up under the header with the run's end or down at
-  its start, passes under them as content does (CoreList's stick distance is no test for that: it is positive while
-  the avatar is parked at the run's end too). Overrides are kept per tab, so a post in both feeds expands in one.
+  floating avatar stuck at the header's edge stays under its soft edge, as content does: the holes once cut for it
+  were removed with the move to keyframe flights (2026-11-20; which avatars are stuck is CoreList's state, which no
+  recording of the header can read). Overrides are kept per tab, so a post in both feeds expands in one.
 - **Every row the switch carries across the screen morphs.** CoreList animates only the union of the old and the
   new loaded window (a screen + `preloadMargin` each), and a pass that only reconfigures rows carries nothing out of
   it: rows a taller layout pushed beyond it left with their old content, rows a shorter one pulled in were made fresh
