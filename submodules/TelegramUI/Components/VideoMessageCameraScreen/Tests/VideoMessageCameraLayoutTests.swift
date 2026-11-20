@@ -137,6 +137,25 @@ final class VideoMessageCameraLayoutTests: XCTestCase {
         }
     }
 
+    // The chat's pane as the screen reads it: the history node, drawn rotated by half a turn, in a chat beside a 320pt
+    // chat list, read from the screen's view over the whole window (`root` stands in for the window, which this test
+    // process cannot create), also before that view is added, as on its first layout.
+    func testChatPaneMinXFromTheRotatedHistoryNode() {
+        let root = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 951.0, height: 669.0))
+        let chatView = UIView(frame: CGRect(x: 320.0, y: 0.0, width: 631.0, height: 669.0))
+        root.addSubview(chatView)
+        let historyView = UIView()
+        historyView.bounds = CGRect(x: 0.0, y: 0.0, width: 631.0, height: 669.0)
+        historyView.center = CGPoint(x: 315.5, y: 334.5)
+        historyView.transform = CGAffineTransform(rotationAngle: CGFloat.pi)
+        chatView.addSubview(historyView)
+        let screenView = UIView(frame: root.bounds)
+        XCTAssertEqual(videoMessageCameraChatPaneMinX(chatView: historyView, screenView: screenView) ?? 0.0, 320.0, accuracy: 0.001)
+        root.addSubview(screenView)
+        XCTAssertEqual(videoMessageCameraChatPaneMinX(chatView: historyView, screenView: screenView) ?? 0.0, 320.0, accuracy: 0.001)
+        XCTAssertNil(videoMessageCameraChatPaneMinX(chatView: nil, screenView: screenView))
+    }
+
     // A regular-width layout with the chat at the window's left edge (iPad without the chat list) keeps the buttons
     // there. A left strip keeps them clear where its corner block reaches their rows, and lets them in elsewhere.
     func testRegularWidthLeadingButtonsKeepClearOfALeftStrip() {

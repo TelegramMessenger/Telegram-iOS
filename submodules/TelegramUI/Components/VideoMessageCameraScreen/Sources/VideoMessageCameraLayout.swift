@@ -63,6 +63,16 @@ func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: C
     return max(0.0, chatPaneMinX ?? 0.0, stripInset)
 }
 
+/// The left edge of the chat's pane in `screenView`'s coordinates, from a view that spans the chat's width (the chat's
+/// history node, which the list draws rotated by half a turn). The screen's view covers the window; on its first layout
+/// it is not in the window yet, and UIKit then converts through each view's root, which gives the same result.
+func videoMessageCameraChatPaneMinX(chatView: UIView?, screenView: UIView) -> CGFloat? {
+    guard let chatView else {
+        return nil
+    }
+    return chatView.convert(chatView.bounds, to: screenView).minX
+}
+
 /// The flip and flash buttons' frames: side by side, 11pt apart, from `leadingInset + sideInset`, their bottoms 8pt
 /// above the bottom of a container `containerHeight` tall (the input panel's top).
 func videoMessageCameraLeadingControlFrames(containerHeight: CGFloat, leadingInset: CGFloat, sideInset: CGFloat, flipSize: CGSize, flashSize: CGSize) -> (flip: CGRect, flash: CGRect) {

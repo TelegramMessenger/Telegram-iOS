@@ -1787,8 +1787,8 @@ public class VideoMessageCameraScreen: ViewController {
             
             // Where the chat sits in the window: beside the chat list on a regular-width screen.
             var chatPaneMinX: CGFloat?
-            if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded, chatNode.view.window != nil {
-                chatPaneMinX = chatNode.view.convert(chatNode.view.bounds, to: nil).minX
+            if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded {
+                chatPaneMinX = videoMessageCameraChatPaneMinX(chatView: chatNode.view, screenView: self.view)
             }
             
             let componentSize = self.componentHost.update(
