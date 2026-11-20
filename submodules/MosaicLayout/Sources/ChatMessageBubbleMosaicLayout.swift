@@ -89,7 +89,8 @@ public func chatMessageBubbleMosaicLayout(maxSize: CGSize, itemSizes: [CGSize], 
         // A single item (an InstantPage collage can hold one) fills the width like any album row; the line packing
         // below needs at least two items.
         let width = maxSize.width
-        let height = floor(min(width / itemInfos[0].aspectRatio, maxSize.height))
+        let aspectRatio = itemInfos[0].aspectRatio
+        let height = aspectRatio > 0.0 && aspectRatio.isFinite ? floor(min(width / aspectRatio, maxSize.height)) : maxSize.height
         itemInfos[0].layoutFrame = CGRect(x: 0.0, y: 0.0, width: width, height: height)
         itemInfos[0].position = [.top, .left, .right, .bottom]
     } else if !forceCalc {

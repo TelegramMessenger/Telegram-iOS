@@ -1,6 +1,6 @@
 import XCTest
 import CoreGraphics
-@testable import MosaicLayout
+import MosaicLayout
 
 final class MosaicLayoutTests: XCTestCase {
     // Issue #289: a rich message's InstantPage collage holding one 1280x511 photo (aspect ratio above 2, which
@@ -33,6 +33,15 @@ final class MosaicLayoutTests: XCTestCase {
     func testSingleUnresolvedItemIsSquare() {
         let (frames, _) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: 330.0, height: 330.0), itemSizes: [CGSize()])
         XCTAssertEqual(frames.map(\.0), [CGRect(x: 0.0, y: 0.0, width: 330.0, height: 330.0)])
+    }
+
+    // Malformed dimensions (no width, a negative side) never give a cell of infinite or negative height.
+    func testSingleItemWithMalformedSizeGetsMaxHeight() {
+        for itemSize in [CGSize(width: 0.0, height: 100.0), CGSize(width: 1280.0, height: -511.0), CGSize(width: -1280.0, height: 511.0)] {
+            let (frames, size) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: 330.0, height: 330.0), itemSizes: [itemSize])
+            XCTAssertEqual(frames.map(\.0), [CGRect(x: 0.0, y: 0.0, width: 330.0, height: 330.0)], "\(itemSize)")
+            XCTAssertEqual(size, CGSize(width: 330.0, height: 330.0), "\(itemSize)")
+        }
     }
 
     func testNoItems() {
