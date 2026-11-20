@@ -170,14 +170,16 @@ public final class NewsScreen: ViewController {
         let strings = self.presentationData.strings
         var items: [ContextMenuItem] = []
         if menu.hasFeedbackActions {
+            // The two assets' names are swapped (ThumbsDown draws a thumb up, ThumbsUp a thumb down); the chat's
+            // transcription rating uses them the same way.
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_Interesting, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 menu.interesting()
             })))
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_NotInterested, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 // Feed2 Motion.afterMenu: the menu closes first.

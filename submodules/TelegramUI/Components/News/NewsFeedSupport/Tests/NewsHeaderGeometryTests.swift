@@ -18,7 +18,18 @@ final class NewsHeaderGeometryTests: XCTestCase {
         XCTAssertEqual(geometry.searchNodeAtRest.minY + 8.0, 114.0)
         XCTAssertEqual(geometry.blockHeight, 50.0)
         XCTAssertEqual(geometry.listTopInset, 158.0)
-        XCTAssertEqual(geometry.edgeEffectHeight, 136.0)
+        // The edge ends at the folded header's bottom, as News search's ends where its results begin.
+        XCTAssertEqual(geometry.edgeEffectHeight, 108.0)
+    }
+
+    /// The header's edge effects end where the stuck floating avatars begin (the folded header's bottom), so an avatar
+    /// stuck under the header is never under its blur or gradient; the avatar sits `avatarTop` below the line.
+    func testTheEdgeEndsWhereStuckAvatarsBegin() {
+        for field in [CGRect(x: 16.0, y: 8.0, width: 370.0, height: 44.0), CGRect(x: 16.0, y: 6.0, width: 370.0, height: 48.0)] {
+            let geometry = newsHeaderGeometry(width: 402.0, statusBarHeight: 54.0, islandFittingWidth: 200.0, moreButtonMinX: 342.0, searchNodeHeight: 60.0, searchFieldFrameInNode: field)
+            XCTAssertEqual(geometry.edgeEffectHeight, newsFloatingDisplayTopMinimum(geometry: geometry))
+            XCTAssertEqual(geometry.edgeEffectHeight, geometry.topRow.maxY)
+        }
     }
 
     func testIslandWidensForLongTitles() {

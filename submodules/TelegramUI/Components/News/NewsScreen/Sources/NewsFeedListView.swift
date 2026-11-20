@@ -169,7 +169,7 @@ final class NewsFeedListView: UIView {
                 // engine host layer's.
                 self.onFlightTick?(self.coreList.scrollGestureHostView.layer.convertTime(CACurrentMediaTime(), from: nil))
             } else {
-                self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
+                self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
             }
             self.onVisibleRowsChanged?()
             if let readMetrics = self.readMetrics {
@@ -288,6 +288,15 @@ final class NewsFeedListView: UIView {
     }
 
     private var settledReportGeneration = 0
+    /// When the pending check of where the list rests runs (`newsSettledReportDeadline`).
+    private var pendingSettledReportDeadline: CFTimeInterval?
+
+    /// The offset an immediate report tells whoever follows the list: where it is, or where it rests while a pass's
+    /// viewport animation still carries it there (`newsFeedReportsSettledOffset`): the header, animating to that on the
+    /// pass's own spring, would otherwise be put back at the animation's start.
+    private func reportedOffset() -> ScrollOffset {
+        return self.scrollOffset(settled: newsFeedReportsSettledOffset(viewportAnimationOffset: self.coreList.viewportAnimationOffset, isFlightActive: self.coreList.isScrollFlightActive))
+    }
 
     /// Once a pass's animation is over, where the list really rests: a pass can land elsewhere than the settled
     /// frames said at submission (clamped against an edge, re-anchored by a later pass), and CoreList reports
@@ -296,12 +305,20 @@ final class NewsFeedListView: UIView {
     private func reportOffsetOnceSettled(after transition: CoreListTransition) {
         self.settledReportGeneration += 1
         let generation = self.settledReportGeneration
-        let delay = transition.isImmediate ? 0.0 : transition.duration + 0.05
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.settledReportGeneration == generation, !self.isDragging else {
+        // Never before an earlier pass's animation is over: an immediate pass during a scroll's travel would run the
+        // check at its first frame and drop the scroll's own.
+        let now = CACurrentMediaTime()
+        let deadline = newsSettledReportDeadline(now: now, transitionDuration: transition.isImmediate ? nil : transition.duration, pendingDeadline: self.pendingSettledReportDeadline)
+        self.pendingSettledReportDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.0, deadline - now)) { [weak self] in
+            guard let self, self.settledReportGeneration == generation else {
                 return
             }
-            self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
+            self.pendingSettledReportDeadline = nil
+            guard !self.isDragging else {
+                return
+            }
+            self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
         }
     }
 
@@ -574,7 +591,7 @@ final class NewsFeedListView: UIView {
             self.coreList.applyChanges(newInsets: self.coreListInsets, compensatesInsetChange: false, absorbsEdgeChangeIntoOverscroll: engaging, transition: .immediate)
         }
         // CoreList reports nothing for a pass it ran itself.
-        self.onScrollOffsetChanged?(self.scrollOffset(settled: false), .immediate)
+        self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
         self.layoutSkeleton()
         self.updateFreshGlows()
     }
@@ -625,8 +642,14 @@ final class NewsFeedListView: UIView {
         return .known(-(frame.minY - self.insets.top))
     }
 
+    /// The header's bottom edge in this view's coordinates, asked when the viewport is (NewsScreenNode): it rises as the
+    /// search folds.
+    var headerBottom: (() -> CGFloat?)?
+
+    /// What the list shows (`newsFeedViewport`): from the header's bottom edge, which rises above the rows' top inset
+    /// as the search folds, to the bottom inset. Reading, the pills and the read metrics measure against it.
     var viewport: CGRect {
-        return CGRect(x: 0.0, y: self.insets.top, width: self.bounds.width, height: max(0.0, self.bounds.height - self.insets.top - self.insets.bottom))
+        return newsFeedViewport(size: self.bounds.size, topInset: self.insets.top, bottomInset: self.insets.bottom, headerBottom: self.headerBottom?())
     }
 
     /// The identities of the rows on screen now (their frames meet the viewport).

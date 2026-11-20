@@ -146,6 +146,56 @@ final class NewsHeaderRecordingTests: XCTestCase {
         }
     }
 
+    /// While a pass's viewport animation runs (a scroll to the top's travel), the list's presented offset is still
+    /// its start, and the header, animating to the settled offset on the same spring, must be told that one.
+    func test_aRunningViewportAnimation_reportsTheSettledOffset() {
+        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: false))
+        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: -20.0, isFlightActive: false))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.2, isFlightActive: false))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.0, isFlightActive: false))
+        // A flight's motion is not in the viewport animation; its ticks are the recording's.
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: true))
+    }
+
+    /// The check of where the list rests runs once the longest pending animation is over: an immediate pass (Added's
+    /// read mark advancing at the scroll's start) does not bring a scroll's check forward to its first frame.
+    func test_settledReportDeadline_keepsTheLongestPendingAnimation() {
+        XCTAssertEqual(newsSettledReportDeadline(now: 10.0, transitionDuration: 0.5, pendingDeadline: nil), 10.55, accuracy: 1e-9)
+        XCTAssertEqual(newsSettledReportDeadline(now: 10.0, transitionDuration: nil, pendingDeadline: nil), 10.0, accuracy: 1e-9)
+        XCTAssertEqual(newsSettledReportDeadline(now: 10.003, transitionDuration: nil, pendingDeadline: 10.55), 10.55, accuracy: 1e-9)
+        XCTAssertEqual(newsSettledReportDeadline(now: 10.2, transitionDuration: 0.5, pendingDeadline: 10.55), 10.75, accuracy: 1e-9)
+        // A deadline already past is not waited for.
+        XCTAssertEqual(newsSettledReportDeadline(now: 11.0, transitionDuration: nil, pendingDeadline: 10.55), 11.0, accuracy: 1e-9)
+    }
+
+    /// What a feed shows starts at the header's bottom edge, which rises as the search folds: a post whole under the
+    /// folded header is whole on screen (read, and not counted by the pill), though its top is above the resting inset.
+    func test_viewport_startsAtTheFoldedHeadersBottom() {
+        let size = CGSize(width: 402.0, height: 874.0)
+        let folded = newsFeedViewport(size: size, topInset: 152.0, bottomInset: 80.0, headerBottom: 102.0)
+        XCTAssertEqual(folded, CGRect(x: 0.0, y: 102.0, width: 402.0, height: 692.0))
+        let resting = newsFeedViewport(size: size, topInset: 152.0, bottomInset: 80.0, headerBottom: 152.0)
+        XCTAssertEqual(resting, CGRect(x: 0.0, y: 152.0, width: 402.0, height: 642.0))
+        // Pulled past the top, the search rides down with the rows: nothing more is covered.
+        let pulled = newsFeedViewport(size: size, topInset: 152.0, bottomInset: 80.0, headerBottom: 190.0)
+        XCTAssertEqual(pulled, resting)
+        XCTAssertEqual(newsFeedViewport(size: size, topInset: 152.0, bottomInset: 80.0, headerBottom: nil), resting)
+    }
+
+    /// The drop's glass stays on through a recorded flight that bounces at the top; hidden, it sits inside the island,
+    /// whose glass covers it, not on the island's edge, where its rim showed as a line for the whole flight.
+    func test_aHiddenDrop_sitsInsideTheIsland() {
+        let island = CGSize(width: 228.0, height: 40.0)
+        let hidden = newsRefreshDropFrame(pose: NewsRefreshDropPose(), islandSize: island)
+        XCTAssertTrue(CGRect(origin: CGPoint(), size: island).insetBy(dx: 2.0, dy: 2.0).contains(hidden), "\(hidden)")
+        XCTAssertEqual(hidden.width, 0.01, accuracy: 1e-9)
+        var visible = NewsRefreshDropPose()
+        visible.isVisible = true
+        visible.diameter = 30.0
+        visible.top = -12.0
+        XCTAssertEqual(newsRefreshDropFrame(pose: visible, islandSize: island), CGRect(x: 99.0, y: 28.0, width: 30.0, height: 30.0))
+    }
+
     /// A fling's bounce grows the drop as a function of the gap alone: the pose is the idle model's at any time.
     func test_idleDropPose_isTheModelsIdlePose() {
         let model = NewsRefreshModel()

@@ -88,3 +88,15 @@ public extension NewsRefreshModel {
         return pose
     }
 }
+
+/// The drop's frame in the island's coordinates: centred under it, its top `pose.top` below the island's bottom edge.
+/// Hidden, it stays in the hierarchy at 0.01 pt inside the island, at its centre: a recorded flight that bounces at the
+/// top keeps its glass on all the way (`newsRefreshDropGlassIsOn`), and on the island's edge its rim showed as a line
+/// under the island for the whole flight; inside, the island's own glass covers it.
+public func newsRefreshDropFrame(pose: NewsRefreshDropPose, islandSize: CGSize) -> CGRect {
+    guard pose.isVisible else {
+        return CGRect(x: islandSize.width * 0.5 - 0.005, y: islandSize.height * 0.5 - 0.005, width: 0.01, height: 0.01)
+    }
+    let diameter = max(pose.diameter, 0.01)
+    return CGRect(x: islandSize.width * 0.5 - diameter * 0.5, y: islandSize.height + pose.top, width: diameter, height: diameter)
+}

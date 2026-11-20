@@ -94,3 +94,23 @@ public func newsHeaderRecordingEndsAtDragBegin(flightIsRunning: Bool) -> Bool {
 public func newsHeaderRecordingTakesPillChange(isRecorded: Bool, pillIsNew: Bool, pillSizeChanged: Bool) -> Bool {
     return isRecorded && (pillIsNew || pillSizeChanged)
 }
+
+/// Whether a report of the list's offset tells the settled offset rather than the presented one: while a pass's viewport
+/// animation runs (a scroll to the top's travel, an inset pass's correction), the presented offset is still where it
+/// began, and the header, animating to the settled offset on the pass's own spring, would be folded back to it. A
+/// flight's motion is not in the viewport animation (its ticks drive the recording).
+public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFlightActive: Bool) -> Bool {
+    return !isFlightActive && abs(viewportAnimationOffset) > 0.5
+}
+
+/// When the check of where the list rests runs (`NewsFeedListView.reportOffsetOnceSettled`): after this pass's
+/// animation (its duration and a frame's grace) and never before one still pending. An immediate pass during a
+/// scroll's travel (Added's read mark advancing as the scroll starts) would otherwise run the check at the travel's
+/// first frame and drop the scroll's own.
+public func newsSettledReportDeadline(now: Double, transitionDuration: Double?, pendingDeadline: Double?) -> Double {
+    let own = now + (transitionDuration.map { $0 + 0.05 } ?? 0.0)
+    guard let pendingDeadline else {
+        return own
+    }
+    return max(own, pendingDeadline)
+}

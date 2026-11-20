@@ -388,10 +388,14 @@ is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing el
   the middle pages back to For you. The row keeps the same rule itself (`newsRowRevealAllowed`, in
   `gestureRecognizerShouldBegin`): a swipe from the middle of a row never reveals, so in For you a rightward middle
   swipe does nothing (the chat list with folders at its first folder). The floating avatar sitting on a swiped row
-  slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over). A
-  floating avatar stuck at the header's edge stays under its soft edge, as content does: the holes once cut for it
-  were removed with the move to keyframe flights (2026-11-20; which avatars are stuck is CoreList's state, which no
-  recording of the header can read). Overrides are kept per tab, so a post in both feeds expands in one.
+  slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over). **The
+  header's edges end where the stuck floating avatars begin**, the folded header's bottom
+  (`NewsHeaderGeometry.edgeEffectHeight`, the soft edge and the static gradient alike), as News search's edge ends
+  where its results begin: an avatar stuck there is never under the blur or the gradient. The mockup ran them 28 and
+  42 pt further, over the avatars; the holes once cut for them were removed with the move to keyframe flights
+  (2026-11-20; which avatars are stuck is CoreList's state, which no recording of the header can read). The resting
+  search field is drawn above the edges (under the pages' overlays and the tab-switch shutter), as the chat list's is.
+  Overrides are kept per tab, so a post in both feeds expands in one.
 - **Every row the switch carries across the screen morphs.** CoreList animates only the union of the old and the
   new loaded window (a screen + `preloadMargin` each), and a pass that only reconfigures rows carries nothing out of
   it: rows a taller layout pushed beyond it left with their old content, rows a shorter one pulled in were made fresh

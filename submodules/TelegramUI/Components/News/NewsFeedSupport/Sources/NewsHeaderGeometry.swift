@@ -17,8 +17,6 @@ public enum NewsHeaderMetrics {
     /// beyond the field's ((60 − 44) / 2).
     public static let searchFoldLift: CGFloat = 8.0
     public static let headerBottomPadding: CGFloat = 6.0
-    /// The header gradient runs 22 pt past the header's bottom.
-    public static let edgeEffectExtension: CGFloat = 22.0
     /// The soft scroll edge fades in over this much scroll (measured on the mockup: ~90 % at 12 pt).
     public static let softEdgeRamp: CGFloat = 12.0
     /// Active search, as `ChatListNavigationBar`: the search node at status bar + 8, results under status bar + 3 + 60.
@@ -71,7 +69,9 @@ public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, islandF
         island: island,
         searchNodeAtRest: searchNodeAtRest,
         blockHeight: blockHeight,
-        edgeEffectHeight: topRow.maxY + metrics.headerBottomPadding + metrics.edgeEffectExtension,
+        // The edges end at the folded header's bottom, where the stuck floating avatars begin, as News search's end
+        // where its results do: past it they lay their blur and gradient over the avatars.
+        edgeEffectHeight: topRow.maxY,
         listTopInset: topRow.maxY + blockHeight
     )
 }
@@ -149,4 +149,13 @@ public func newsHeaderSoftEdgeAlpha(listOffset: CGFloat, isSearchActive: Bool) -
         return 1.0
     }
     return max(0.0, min(1.0, listOffset / NewsHeaderMetrics.softEdgeRamp))
+}
+
+/// What a feed shows, in its own coordinates: from the header's bottom edge (`headerBottom`, nil when unknown) to the
+/// bottom inset. The rows' top inset is the resting header's, but as the search folds the header's edge rises and the
+/// rows under the folded search are on screen: a post whole there is read, and the pills count from there. Pulled past
+/// the top, the search rides down with the rows and covers nothing more, so the top never moves below the inset.
+public func newsFeedViewport(size: CGSize, topInset: CGFloat, bottomInset: CGFloat, headerBottom: CGFloat?) -> CGRect {
+    let top = min(topInset, headerBottom ?? topInset)
+    return CGRect(x: 0.0, y: top, width: size.width, height: max(0.0, size.height - top - bottomInset))
 }

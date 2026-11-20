@@ -1204,6 +1204,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// The header follows the selected list's scrolling: its offset reports while it rests or is dragged, the recording
     /// (`headerBake`) while it flies.
     private func bindScrolling(of list: NewsFeedListView) {
+        // What the list shows starts at the header's bottom edge (`newsFeedViewport`). The header's coordinates are the
+        // screen's; the rows' top inset is the layout's own top inset plus the resting header's.
+        list.headerBottom = { [weak self] in
+            guard let self, let geometry = self.headerView.geometry else {
+                return nil
+            }
+            return self.headerView.currentBottom + (self.listInsets.top - geometry.listTopInset)
+        }
         list.onScrollOffsetChanged = { [weak self, weak list] offset, transition in
             guard let self, let list else {
                 return

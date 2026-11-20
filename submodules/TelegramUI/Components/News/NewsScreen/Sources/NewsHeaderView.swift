@@ -46,9 +46,9 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let isSwitchingByDragging: Bool
     }
 
-    /// The mockup's header gradient, as written (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % →
-    /// clear, from the screen top to 22 pt below the header. Always shown; at rest it barely touches the search
-    /// (0.13 at the capsule's top edge, as on the mockup).
+    /// The mockup's header gradient (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % → clear, from the
+    /// screen top to the folded header's bottom (`NewsHeaderGeometry.edgeEffectHeight`; the mockup ran it 22 pt further,
+    /// over the floating avatars stuck there). Always shown.
     private static let staticGradient: [EdgeEffectView.GradientStop] = [
         EdgeEffectView.GradientStop(location: 0.0, alpha: 0.92),
         EdgeEffectView.GradientStop(location: 0.55, alpha: 0.6),
@@ -58,7 +58,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     /// once content scrolls under the header (`newsHeaderSoftEdgeAlpha`). With the static gradient over it, these
     /// stops give the combined whitening measured on K1 with content scrolled under the mockup's header (the
     /// darkest content pixel at each height over 12 scroll positions: y 48: 246, 72: 238, 96: 196, 108: 154,
-    /// 120: 105, 132: 45, 144: 8), less what the blur adds.
+    /// 120: 105, 132: 45, 144: 8), less what the blur adds. Measured over the mockup's 150 pt edge; the edge now ends at
+    /// the folded header's bottom, so the stops spread over that height.
     private static let softEdgeGradient: [EdgeEffectView.GradientStop] = [
         EdgeEffectView.GradientStop(location: 0.0, alpha: 0.625),
         EdgeEffectView.GradientStop(location: 0.32, alpha: 0.72),
@@ -70,9 +71,6 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         EdgeEffectView.GradientStop(location: 0.96, alpha: 0.03),
         EdgeEffectView.GradientStop(location: 1.0, alpha: 0.0)
     ]
-    /// How far the soft edge reaches past the static gradient (measured: whitening ends ~150 pt, the gradient at
-    /// 136 on the reference device).
-    private static let softEdgeExtension: CGFloat = 14.0
 
     let segmentNode = NewsSegmentNode()
     let shutterView = UIView()
@@ -191,9 +189,10 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
                 self?.activateSearch?()
             })
             searchContentNode.view.layer.anchorPoint = CGPoint()
-            // Under the edges and the shutter, so a tab switch whitens it with the lists (the mockup's search is a
-            // list row).
-            self.insertSubview(searchContentNode.view, belowSubview: self.softEdgeView)
+            // Above the edges, as the chat list's search is the bar's own content (under them the static gradient
+            // faded the resting field's top), and under the pages' overlays and the shutter, so a tab switch whitens
+            // it with the lists.
+            self.insertSubview(searchContentNode.view, aboveSubview: self.gradientView)
             self.searchContentNode = searchContentNode
         }
         self.searchTheme = theme
@@ -275,7 +274,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
 
         // With search open the edge ends where the results begin, under the field, so it does not lie over them;
         // the mockup's header gradient belongs to the resting header and fades out with its row.
-        let softEdgeHeight = params.isSearchActive ? self.activeSearchNavigationHeight : geometry.edgeEffectHeight + NewsHeaderView.softEdgeExtension
+        // Resting, both edges end at the folded header's bottom, where the stuck floating avatars begin.
+        let softEdgeHeight = params.isSearchActive ? self.activeSearchNavigationHeight : geometry.edgeEffectHeight
         let softEdgeFrame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: softEdgeHeight))
         transition.setFrame(view: self.softEdgeView, frame: softEdgeFrame)
         self.softEdgeView.update(content: theme.list.plainBackgroundColor, blur: true, alpha: 1.0, contentGradient: NewsHeaderView.softEdgeGradient, rect: softEdgeFrame, edge: .top, edgeSize: softEdgeFrame.height, transition: transition)
@@ -284,14 +284,14 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         self.gradientView.update(content: theme.list.plainBackgroundColor, blur: false, alpha: 1.0, contentGradient: NewsHeaderView.staticGradient, rect: gradientFrame, edge: .top, edgeSize: gradientFrame.height, transition: transition)
         transition.setAlpha(view: self.gradientView, alpha: params.isSearchActive ? 0.0 : 1.0)
 
-        // An open search field takes the top row and is drawn above the edge, as the bar's own content is; at
-        // rest the search block is content and passes under it (and under the tab-switch shutter).
+        // An open search field takes the top row and is drawn above everything, as the bar's own content is; at
+        // rest the search block lies above the edges and under the pages' overlays and the tab-switch shutter.
         if params.isSearchActive {
             if searchContentNode.view.superview === self, self.subviews.last !== searchContentNode.view {
                 self.bringSubviewToFront(searchContentNode.view)
             }
-        } else if let index = self.subviews.firstIndex(of: searchContentNode.view), let softEdgeIndex = self.subviews.firstIndex(of: self.softEdgeView), index > softEdgeIndex {
-            self.insertSubview(searchContentNode.view, belowSubview: self.softEdgeView)
+        } else if let index = self.subviews.firstIndex(of: searchContentNode.view), let gradientIndex = self.subviews.firstIndex(of: self.gradientView), index != gradientIndex + 1 {
+            self.insertSubview(searchContentNode.view, aboveSubview: self.gradientView)
         }
 
         // Search takes the top row, as in the chat list: the row's content leaves upwards.
