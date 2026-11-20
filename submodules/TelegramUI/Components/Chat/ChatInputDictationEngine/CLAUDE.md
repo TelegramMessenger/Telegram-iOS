@@ -37,7 +37,7 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
   no quiet frames to set the percentile by, so nothing is kept: synthetic test speech needs gaps.
 - **Verdicts** (`SpeechVerdict.judge`): the top class is sure at 0.85 (1–2 s), 0.75 (2–5 s), 0.60 (5–10 s), 0.50
   (10 s+), never under 1 s, never `other`/`nospeech`; leaving a confirmed language needs 0.80, and so does leaving
-  one tinylid has no class for, confirmed or not (below).
+  one tinylid has no class for, confirmed or not, for any language but the last one confirmed for real (below).
 - **Dictation's `other`** (the user's words, 2026-11-18: "When the language detected is 'other', we should use the
   keyboard language (if available), then system language (if no keyboard language is available)"; superseding
   2026-11-17's "the first candidate tinylid has no class for", which never fired once the candidates were pack
@@ -85,17 +85,24 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
         there) stays, with nothing confirmed and after an `other` confirmation of Polish alike; ru 0.85 at 2 s and
         ru 0.9 at 1 s switch.
       - The bar is the last real confirmation's when there is one (`lastRealConfirmed ?? unnamed`), so going back
-        from Polish to a language confirmed for real earlier takes that language's usual bar.
-    - **When Apple's route for that language can't be made**, or isn't made in 3 s, and the dictation moves to
-      another route (the starting route without Apple: en-ru-uk), an `other` confirmation of it goes with the route,
-      unless that route writes the language (the review of fix pass 2, M1: Apple's Russian, confirmed for a Russian
-      keyboard's `other`, failing to en-ru-uk [ru] keeps Russian confirmed,
-      `testAnOtherConfirmationStaysWithAnAlternativeThatWritesItsLanguage`). The dictation's language is then the new
-      route's, which tinylid names (`testAnOtherConfirmationGoesWithAnUnnamedRouteThatCantBeMade`).
+        from Polish to a language confirmed for real earlier takes that language's usual bar: Russian confirmed at
+        1 s, Apple's Polish through `other` at 2 s, Russian 0.62 at 5 s goes back, Ukrainian 0.62 stays
+        (`testLeavingAnUnnamedLanguageForTheLastRealOneTakesItsOwnBar`, `…ForAnotherOneTakesTheSwitchBar`).
     - **Otherwise** (a language tinylid names) the keyboard → first keyboard → system rule applies as before, and so
       does the exception above.
-    - **Flag off** every route's language is a pack's, all of which v12 names, so nothing changes.
-    - Tests: `DictationCoordinatorTests` "The review of the flag's fix pass" and "The review of fix pass 2".
+    - **Flag off nothing here applies**, structurally: the coordinator reads tinylid's classes only with
+      `speechAnalyzer` (`namedLanguages`; the review of fix pass 3, finding 6). Every route's language is then a
+      pack's, all of which v12 names, but a later model without one would otherwise turn these rules on
+      (`testWithTheFlagOffAnUnnamedPackLanguageGetsNoRulesOfItsOwn`).
+    - Tests: `DictationCoordinatorTests` "The review of the flag's fix pass", "The review of fix pass 2" and "The
+      review of fix pass 3".
+  - **An `other` confirmation and a route that can't be made** (any language `other` confirmed, named or not): when
+    Apple's route for it can't be made, or isn't made in 3 s, and the dictation moves to another route (the starting
+    route without Apple: en-ru-uk), the confirmation goes with the route, unless that route writes the language (the
+    review of fix pass 2, M1: Apple's Russian, confirmed for a Russian keyboard's `other`, failing to en-ru-uk [ru]
+    keeps Russian confirmed, `testAnOtherConfirmationStaysWithAnAlternativeThatWritesItsLanguage`). For Apple's Polish
+    the dictation's language is then the new route's, which tinylid names
+    (`testAnOtherConfirmationGoesWithAnUnnamedRouteThatCantBeMade`).
   - **Not remembered.** A sure `other` confirms the fallback for this dictation (or switches to it on another pack; a
     stand-in may write it), but it isn't reported (`languageConfirmed`), so neither the session's `confirmedLanguage`
     nor the composer's `recordDictationLanguage` keeps it: the guide remembers "the last language tinylid was sure of
@@ -116,7 +123,7 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
     (`lastRealConfirmed`, the review of fix pass 3, M1): 0.80 for any language but that one. Leaving a language
     confirmed for real for the fallback still takes 0.80, and `other` standing for a language already confirmed for
     real leaves that confirmation (and its bar) as it was. The exception: leaving a language tinylid has no class for
-    takes 0.80, an `other` confirmation of it or none (above).
+    takes 0.80, an `other` confirmation of it or none, for any language but the last one confirmed for real (above).
   - **A real language found at the stop is remembered only when it is sure at the live bar** for that much speech
     (`SpeechVerdict.bar(speechSeconds:)`: 0.75 for 2–5 s, not the stop's 0.60) **and its route writes it**: the pass
     wrote, or the route needed no pass (the review of "Force SpeechAnalyzer", overturning the coordinator's ruling (c),
@@ -304,13 +311,19 @@ guide says.
   the coordinator's `speechAnalyzerNotMade`, once per language a dictation), or when a pass in it (a message's, the
   stop's) finds no recognizer, fails or goes 5 s without progress, every mark of the language goes, so does its
   asked-for install (`ChatInputDictationSpeechAnalyzer.nothingToInstallFailed`,
-  `SpeechAnalyzerInstallMarks.unmark(language:)`, host-tested), and so does its place among `installedLanguages`, so
-  the live card's menu stops offering it (the review of fix pass 2, M3). A later dictation then asks iOS again; a
-  language with no mark is left alone. **At most once per language a launch** (the review of fix pass 2, I2;
-  `SpeechAnalyzerInstallMarks.mark` answers false, host-tested): after a heal, a "nothing to install" answer for that
-  language is logged ("its model didn't run after such an answer in this launch: not counted as installed") and marks
-  nothing, and its install stays asked for, so later dictations and messages in it go to its pack (or the server)
-  without paying the failed make again. Every SpeechAnalyzer path (the status check, the install, the live recognizer,
+  `SpeechAnalyzerInstallMarks.unmark(language:miss:)`, host-tested), and so does its place among `installedLanguages`,
+  so the live card's menu stops offering it (the review of fix pass 2, M3). A later dictation then asks iOS again; a
+  language with no mark is left alone. **After a definite failure, at most once per language a launch** (the review of
+  fix pass 2, I2; `SpeechAnalyzerMiss.failed`: the recognizer couldn't be made, its pass failed or found no
+  recognizer; `SpeechAnalyzerInstallMarks.mark` answers false, host-tested): a later "nothing to install" answer for
+  that language is logged ("its model didn't run after such an answer in this launch: not counted as installed") and
+  marks nothing, and its install stays asked for, so later dictations and messages in it don't pay the failed make
+  again. A pack language then goes to its pack; **one no pack writes (Polish, German, French) has no dictation until
+  the app restarts**, and a message in it goes to the server. **After a timeout it doesn't stick** (the review of fix
+  pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress): the next
+  answer counts it again, since a model that runs can miss a limit on a cold start
+  (`testATimedOutLanguageIsMarkedAgainAtTheNextAnswer`, `testATimedOutHealCountsTheLanguageAgainAtTheNextAnswer`). A
+  model that keeps timing out then costs a missed limit every other dictation in it. Every SpeechAnalyzer path (the status check, the install, the live recognizer,
   the stop's pass, messages) uses the same transcriber configuration (`AnalyzerRecognizer.transcriber(locale:)`), so
   "installed" means one thing. The supported locales are also kept for the synchronous reads (`supportedIdentifiers`,
   warmed by `canDictate` and at launch with the debug switch on): before the first read ends, those reads answer as
@@ -423,10 +436,15 @@ as without the flag.
   `ChatInputDictationFlagTests`). Message transcription has no such flag: the speech settings' switch decides.
 - **Beam:** 4 with `dotprod`, 2 without (`DictationDeviceCapability.beamWidth`); iOS has no device tiering.
 - **Threads:** the store loads every pack with the performance cores' count (`DictationDeviceCapability.tinyASRThreads`,
-  2 on an iPhone): tinyasr's bigger steps run on GCD at the caller's QoS, with the same text and times as on one
-  thread (`TinyASRModels(threads:)`; why GCD: `third-party/tinyasr/CLAUDE.md`). The recognizer's ready line and the
-  message line log the count. On the host, file mode (the stop's pass, messages) is about 2x faster with 6 threads,
-  streaming (the live dictation) 1.0–1.5x; a phone's numbers are unmeasured.
+  2 on an iPhone). tinyasr splits its bigger steps into about four tasks a thread, which run on GCD at the caller's
+  QoS, **at most that many at once** (`TinyASRParallelism.capped`; the review of the threads change, I1, the user's
+  call of 2026-11-21: uncapped, 2 threads ran up to 11 tasks at once on the host, `testAtMostThreadsTasksRunAtOnce`).
+  GCD still picks the cores, so one of the two may be an efficiency core; its worker then takes fewer tasks (they
+  are taken one at a time). A file is written the same to the bit as on one thread; a live stream's partials depend
+  on how long its re-decodes take on the wall clock, threads or not (`TinyASRClock`; tests use `.frozen`). Details and
+  why GCD: `third-party/tinyasr/CLAUDE.md`. The recognizer's ready line and the message line log the count. On the
+  host, capped at 6: file mode (the stop's pass, messages) 1.45x, streaming (the live dictation) 1.19x
+  (`testTimings`); a phone's numbers come from the debug benchmark (below).
 - **`dotprod` gate (provisional):** without it, tinyasr isn't offered at all (`supportsTinyASR`); the host's slow path
   was 2.5x the fast one (floats). Since tinyasr `054bd19` a phone without `dotprod` gets a plain-NEON integer kernel
   instead (`TINYASR_KERNEL=neon` on the host: about 1.4x `dotprod`, measured on a loaded Mac), so the gate may be too
@@ -438,6 +456,15 @@ as without the flag.
   `LID.zip` / `LID_Legacy.zip`. Never delete those while such builds are in use.
 - Both libraries abort the app on a panic. `ios_killswitch_disable_dictation` turns dictation and local
   transcription off.
+- **The threads benchmark** (debug builds; `TinyASRBenchmark`, the review of the threads change): launched with
+  `-tinyasr-benchmark`, the app waits for a pack writing Russian and Silero VAD on the device (dictate in Russian once
+  first), then times one thread, GCD capped at the performance cores and GCD uncapped, alternating, 3 rounds: a file
+  pass over `Documents/tinyasr-benchmark.wav` and a 20 s stream paced in real time (100 ms pushes: p50, p95, max,
+  pushes over 100 ms), wall and process CPU time, the thermal state. On a phone: `xcrun devicectl device copy to
+  --device <udid> --domain-type appDataContainer --domain-identifier ph.telegra.Telegraph --source <16 kHz mono 16-bit
+  WAV> --destination Documents/tinyasr-benchmark.wav`, then `xcrun devicectl device process launch --console
+  --terminate-existing --device <udid> -e '{"TG_LOG_TO_CONSOLE":"1"}' ph.telegra.Telegraph -- -tinyasr-benchmark`
+  and read the `TinyASRBenchmark` lines (about 4 minutes; keep the phone unlocked).
 - Debug builds: `TG_DICTATION_REPLAY_CLIP` (a 16 kHz WAV played as the microphone) and `TG_DICTATION_CANDIDATES`
   (`de-DE,ru-RU`) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
   "Input V3" off), where dictation is off by design.
@@ -660,8 +687,8 @@ In the frames, the English recognizer's gibberish for the Russian speech drops a
   install request answers nil, nothing to install, counts as installed from the next dictation, for the launch: on a
   phone, whether `.supported` with a nil request means a model that runs, and whether that request reserved the
   locale, which the before/after diff then records as ours; where it doesn't run, the mark heals at the first failed
-  make, once a launch: one dictation pays a failed make of up to 3 s, and the language then goes to its pack for the
-  rest of the launch, even if Apple's model would have run after all); whether the 2 s read and the 3 s make are
+  make, for the launch after a definite failure (the language then goes to its pack, or has no dictation when no pack
+  writes it), until the next "nothing to install" answer after a timeout); whether the 2 s read and the 3 s make are
   enough on a
   cold start (a dictation that misses them runs without Apple, logged);
   whether `assetInstallationRequest` + `downloadAndInstall()` run in the background without UI, how long they take, and

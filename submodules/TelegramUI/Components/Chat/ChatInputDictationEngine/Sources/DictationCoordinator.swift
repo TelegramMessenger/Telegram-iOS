@@ -15,7 +15,8 @@ import Foundation
 ///     unless it was `other`'s fallback: that one confirms the route for this dictation only, and sets no switch bar
 ///     of its own (leaving it takes the last real confirmation's).
 ///   - Leaving a language tinylid has no class for (`unnamedLanguage`) takes `SpeechVerdict.switchBar`, confirmed or
-///     not (the user, 2026-11-19: "0.80, the switch bar").
+///     not (the user, 2026-11-19: "0.80, the switch bar"), but for the last language confirmed for real before it,
+///     which takes its usual bar (`lastRealConfirmed ?? unnamed`).
 /// - `finish()`: the recognizer finishes. If no language was ever confirmed in the speech itself (none, or only
 ///   `other`'s guess), one more verdict on all the speech: a real language at `finalSureBar` or more (after at least a
 ///   second of speech; the switch bar when the dictation is in a language tinylid has no class for) `routeFor`,
@@ -92,10 +93,11 @@ public final class DictationCoordinator {
         /// tinylid's classes (the loaded model's `languages`), for whether it can name the dictation's language and
         /// `otherFallback` at all. A dictation in a language it has no class for (Apple's Polish with v12) stays in it:
         /// `other` stands for it, and only a real language at the switch bar moves it, live and at the stop (the user,
-        /// 2026-11-19: "Stay in that language", "0.80, the switch bar"). Otherwise a fallback it has no class for is
+        /// 2026-11-19: "Stay in that language", "0.80, the switch bar"), or one confirmed for real before it at that
+        /// language's usual bar (live). Otherwise a fallback it has no class for is
         /// what `other` most likely stands for, so at the stop `routeAmong` (what the speech resembles) doesn't take
         /// the dictation past it (the review of "Force SpeechAnalyzer", I2). Nil: not known, every language taken as
-        /// one of them.
+        /// one of them. Read only with `speechAnalyzer` (the review of fix pass 3, finding 6): flag off, as nil.
         public var identifiedLanguages: Set<String>?
         /// SpeechAnalyzer forced: how long the making of Apple's recognizer for a system route may take (seconds) before it
         /// is given up on as one that can't be made (the review of "Force SpeechAnalyzer", I3): the language then goes to
@@ -130,11 +132,11 @@ public final class DictationCoordinator {
     /// been installed (never `routeAmong`'s guess). Once per language a dictation; the session asks iOS to install it,
     /// and this dictation goes on without it.
     public var speechAnalyzerModelWanted: ((String) -> Void)?
-    /// SpeechAnalyzer forced: Apple's recognizer for a system route in this language couldn't be made, or wasn't made in
-    /// `systemMakeTimeout` (once per language a dictation, as it is dropped from Apple's for the dictation). The session
-    /// lets a "nothing to install" mark of the language go, so a later dictation asks iOS again (the review of the flag's
-    /// fix pass, M-b).
-    public var speechAnalyzerNotMade: ((String) -> Void)?
+    /// SpeechAnalyzer forced: Apple's recognizer for a system route in this language couldn't be made (`.failed`), or
+    /// wasn't made in `systemMakeTimeout` (`.timedOut`), once per language a dictation, as it is dropped from Apple's for
+    /// the dictation. The session lets a "nothing to install" mark of the language go, so a later dictation asks iOS
+    /// again (the review of the flag's fix pass, M-b); after `.failed` that answer doesn't count it again in the launch.
+    public var speechAnalyzerNotMade: ((String, SpeechAnalyzerMiss) -> Void)?
     /// The first recognizer is ready and has the recording.
     public var recognizerStarted: (() -> Void)?
     public var finished: ((DictationTranscript) -> Void)?
@@ -504,12 +506,25 @@ public final class DictationCoordinator {
     /// for it (`Configuration.identifiedLanguages`; Apple's Polish, which v12 can't name): `other` on top stands for it,
     /// not for the fallback, and leaving it takes the switch bar, during the recording and at the stop, where nothing
     /// else moves it (the user, 2026-11-19: "Stay in that language", "0.80, the switch bar"; the review of the flag's
-    /// fix pass, I-1, and of fix pass 2, I1). Nil when tinylid names it, or its classes aren't known.
+    /// fix pass, I-1, and of fix pass 2, I1), but for going back live to the last language confirmed for real, which
+    /// takes its usual bar (`handleVerdict`'s `lastRealConfirmed ?? unnamed`). Nil when tinylid names it, its classes
+    /// aren't known, or the flag is off (`namedLanguages`).
     private var unnamedLanguage: String? {
-        guard let classes = self.configuration.identifiedLanguages, let language = self.language, !language.isEmpty, !SpeechVerdict.catchAll.contains(language), !classes.contains(language) else {
+        guard let classes = self.namedLanguages, let language = self.language, !language.isEmpty, !SpeechVerdict.catchAll.contains(language), !classes.contains(language) else {
             return nil
         }
         return language
+    }
+
+    /// tinylid's classes, as the rules for a language it has no class for read them: only with "Force SpeechAnalyzer",
+    /// the one way a dictation's language or `other`'s fallback can be one (Apple's Polish). Flag off every language is a
+    /// pack's, which v12 names all of, and these rules must not depend on that: a later model without a pack language
+    /// would turn them on (the review of fix pass 3, finding 6). Nil: none apply.
+    private var namedLanguages: Set<String>? {
+        guard self.configuration.speechAnalyzer != nil else {
+            return nil
+        }
+        return self.configuration.identifiedLanguages
     }
 
     /// At the stop, the dictation in a language tinylid names: `other` most likely is the fallback itself, a language
@@ -518,7 +533,7 @@ public final class DictationCoordinator {
     /// dictation (the review of "Force SpeechAnalyzer", I2, refining the user's "routeAmong first is fine"); a sure real
     /// language still does.
     private func otherIsAnUnnamedFallback(_ verdict: SpeechVerdict?) -> Bool {
-        guard let fallback = self.configuration.otherFallback, let classes = self.configuration.identifiedLanguages, !classes.contains(fallback) else {
+        guard let fallback = self.configuration.otherFallback, let classes = self.namedLanguages, !classes.contains(fallback) else {
             return false
         }
         guard verdict?.isOther == true || self.isConfirmedFromOther else {
@@ -711,17 +726,19 @@ public final class DictationCoordinator {
         self.isWaitingForDownload = false
         self.cancelMake = nil
         self.generation += 1
-        self.makeFailed(route: route, failure: .unavailable)
+        self.makeFailed(route: route, failure: .unavailable, miss: .timedOut)
     }
 
-    private func makeFailed(route: SpeechRoute, failure: DictationFailure) {
+    /// `miss`: why a system route's recognizer didn't run, as the session's heal of a "nothing to install" mark needs it
+    /// (only a definite failure keeps the language unmarked for the launch).
+    private func makeFailed(route: SpeechRoute, failure: DictationFailure, miss: SpeechAnalyzerMiss = .failed) {
         if case let .system(language) = route, self.configuration.speechAnalyzer != nil, !self.failedSystemLanguages.contains(language) {
             // SpeechAnalyzer couldn't be made (no audio format, it didn't start): this dictation routes the language as
             // if Apple didn't serve it. At the start that is the starting route; at a switch the language's pack (or,
             // with none, back to the route that worked, below).
             self.failedSystemLanguages.insert(language)
             self.failedRoutes.append(route)
-            self.speechAnalyzerNotMade?(language)
+            self.speechAnalyzerNotMade?(language, miss)
             let alternative = self.workingRoute.map { self.routing.route(for: language, current: $0, isSure: true) } ?? self.routing.startingRoute()
             if let alternative, !self.failedRoutes.contains(alternative), self.workingRoute.map({ alternative.differs(from: $0) }) ?? true {
                 if self.isConfirmedFromOther, self.confirmedLanguage == language, !alternative.languages.contains(language) {

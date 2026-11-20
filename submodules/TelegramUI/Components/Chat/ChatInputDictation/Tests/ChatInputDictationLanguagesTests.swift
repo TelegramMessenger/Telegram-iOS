@@ -102,23 +102,47 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         XCTAssertEqual(ChatInputDictationLanguages.transcribedLanguages(catalog: catalog, supportsTinyASR: true, speechAnalyzerLocales: ["de_DE"], speechAnalyzerInstalled: []), ["en", "ru", "uk"])
     }
 
+    /// The marks and installed languages a test works on, its own: the app's are process-wide, and a heal for a failure
+    /// would otherwise stay in them for every later test of the process (the review of fix pass 3, finding 5).
+    private func withOwnMarks(_ body: () -> Void) {
+        let marks = ChatInputDictationSpeechAnalyzer.installMarks
+        let installed = ChatInputDictationSpeechAnalyzer.installedLanguages
+        defer {
+            ChatInputDictationSpeechAnalyzer.installMarks = marks
+            ChatInputDictationSpeechAnalyzer.installedLanguages = installed
+        }
+        ChatInputDictationSpeechAnalyzer.installMarks = SpeechAnalyzerInstallMarks()
+        body()
+    }
+
     /// The review of fix pass 2, M3 and I2: a language counted as installed only through a "nothing to install" mark
     /// whose model then didn't run leaves the installed languages the menu lists; one whose model reads installed (no
-    /// mark) stays. Healed once in the launch, a later "nothing to install" answer doesn't mark it again.
+    /// mark) stays. After a definite failure, a later "nothing to install" answer doesn't mark it again in the launch.
     func testAHealedMarkLeavesTheMenusInstalledLanguages() {
-        let before = ChatInputDictationSpeechAnalyzer.installedLanguages
-        defer {
-            ChatInputDictationSpeechAnalyzer.installedLanguages = before
-            ChatInputDictationSpeechAnalyzer.installMarks.unmark(language: "ko")
+        self.withOwnMarks {
+            ChatInputDictationSpeechAnalyzer.installedLanguages = ["ko", "ja"]
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "ko_KR")))
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "ko", why: "a test", miss: .failed)
+            XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedLanguages, ["ja"])
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "ja", why: "a test", miss: .failed)
+            XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedLanguages, ["ja"])
+            XCTAssertFalse(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "ko_KR")))
+            XCTAssertFalse(ChatInputDictationSpeechAnalyzer.installMarks.contains("ko_KR"))
         }
-        ChatInputDictationSpeechAnalyzer.installedLanguages = ["ko", "ja"]
-        XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "ko_KR")))
-        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "ko", why: "a test")
-        XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedLanguages, ["ja"])
-        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "ja", why: "a test")
-        XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedLanguages, ["ja"])
-        XCTAssertFalse(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "ko_KR")))
-        XCTAssertFalse(ChatInputDictationSpeechAnalyzer.installMarks.contains("ko_KR"))
+    }
+
+    /// The review of fix pass 3, finding 1 (the user, 2026-11-21): a timeout's heal leaves the menu and the asked-for
+    /// installs as a failure's does, but the next "nothing to install" answer counts the language as installed again.
+    func testATimedOutHealCountsTheLanguageAgainAtTheNextAnswer() {
+        self.withOwnMarks {
+            ChatInputDictationSpeechAnalyzer.installedLanguages = ["pl", "ja"]
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "pl_PL")))
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "pl", why: "a test", miss: .timedOut)
+            XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedLanguages, ["ja"])
+            XCTAssertFalse(ChatInputDictationSpeechAnalyzer.installMarks.contains("pl_PL"))
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "pl_PL")))
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.installMarks.contains("pl_PL"))
+        }
     }
 
     /// I1: the person's dictation languages, from the raw sources (not the four candidates, not filtered by what is

@@ -1302,6 +1302,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             let sharedApplicationContext = SharedApplicationContext(sharedContext: sharedContext, notificationManager: notificationManager, wakeupManager: wakeupManager)
             // The dictation's speech models follow the accounts' stored lists (messages.getTranscriptionModels).
             ChatInputDictationModels.bind(sharedContext: sharedContext)
+            #if DEBUG
+            ChatInputDictationModels.runBenchmarkIfAsked()
+            #endif
             sharedApplicationContext.sharedContext.mediaManager.overlayMediaManager.attachOverlayMediaController(sharedApplicationContext.overlayMediaController)
             
             return accountManager.transaction { transaction -> (SharedApplicationContext, LoggingSettings) in

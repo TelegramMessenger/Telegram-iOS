@@ -408,10 +408,11 @@ public final class ChatInputDictationSession {
         coordinator.speechAnalyzerModelWanted = { [weak self] label in
             self?.requestSpeechAnalyzerModel(label)
         }
-        coordinator.speechAnalyzerNotMade = { label in
+        coordinator.speechAnalyzerNotMade = { label, miss in
             // Apple's recognizer for a system route wasn't made, or not in time: a language counted as installed only
-            // because its install request found nothing to install doesn't run, so it isn't counted any more (M-b).
-            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: label, why: "its recognizer wasn't made")
+            // because its install request found nothing to install may not run, so it isn't counted any more (M-b);
+            // after a timeout the next such answer counts it again.
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: label, why: miss == .failed ? "its recognizer wasn't made" : "its recognizer wasn't made in time", miss: miss)
         }
         coordinator.recognizerStarted = { [weak self] in
             self?.reportStarted()

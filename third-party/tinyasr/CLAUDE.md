@@ -14,19 +14,28 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   `dotprod`, else floats); int4 weights stay int4 in memory (~46 MB loaded for a 38 MB model). Nothing to call.
 - **`054bd19`, threads (opt-in):** `tinyasr_set_threads(m, n)` (the library's own n - 1 extra threads) or
   `tinyasr_set_parallel_for(m, f, user, n)` (the host's pool), set on the models while nothing runs on them (right
-  after `tinyasr_load`); results are the same to the bit for any n. Without either, every call runs on the caller's
-  thread. **The app uses `tinyasr_set_parallel_for` on GCD** (`TinyASRModels(threads:)`, `DispatchQueue
-  .concurrentPerform`), with n = the performance cores (`DictationDeviceCapability.tinyASRThreads`,
+  after `tinyasr_load`); a file's results are the same to the bit for any n. Without either, every call runs on the
+  caller's thread. n sets how finely tinyasr splits a step (about four tasks a thread, `par.rs`'s `block_rows`), **not
+  how many run at once**: that is the parallel-for's. **The app uses `tinyasr_set_parallel_for` on GCD**
+  (`TinyASRModels(threads:)`), with n = the performance cores (`DictationDeviceCapability.tinyASRThreads`,
   `hw.perflevel0.physicalcpu`: 2 on an iPhone, 6 on the M5 Max), set in the models' init, as the header advises for
-  Apple. Why not the library's own threads:
+  Apple, and **runs at most n tasks at once** (`TinyASRParallelism.capped`: `concurrentPerform` over n workers, the
+  caller among them, each taking the step's tasks one at a time; the review of the threads change, I1). The header's
+  own GCD sample (`dispatch_apply_f` over all the tasks) ran up to 11 at once at n = 2 on the host, on any free core,
+  which on a phone means efficiency cores too (`testAtMostThreadsTasksRunAtOnce`). GCD still picks the cores. Why not
+  the library's own threads:
   - **QoS:** a pthread doesn't inherit its creator's QoS on Darwin: created from a user-initiated queue it runs at
     `default` (probe, 2026-11-19), and a step waits for its slowest part. `dispatch_apply`'s workers run at the caller's
     QoS (user-initiated → user-initiated, utility → utility). Every caller of tinyasr is user-initiated.
-  - **Concurrency:** with the library's own threads one parallel step of the models runs at a time (a session on another
-    thread meanwhile runs its step unsplit); with GCD a dictation and a message transcription each split theirs.
-  - **Speed:** the same on the host. Alternating in one process, best of 3, at load average 50–64: file mode 1.8–2.3x
-    with either; streaming 1.0–1.5x with either (its steps are small). The phone's gain, streaming especially, is
-    unmeasured.
+  - **Speed:** the same on the host, uncapped. Alternating in one process, best of 3, at load average 50–64: file mode
+    1.8–2.3x with either; streaming 1.0–1.5x with either (its steps are small). Capped at 6: file 1.45x, streaming
+    1.19x. The phone's numbers come from the debug benchmark (the engine's guide).
+  - A dictation cancels a message transcription when it starts (`LocalMessageTranscription`), so the two rarely run
+    together; GCD would let each split its steps, where the library's own threads run one parallel step at a time.
+- **A stream's partials depend on the wall clock:** a session re-decodes the open sentence again after twice the audio
+  its last re-decode took (`session.rs`), timed by the clock `tinyasr_session_new` is given (NULL: `Instant`). So how
+  fast the device is, threads or not, changes the partials a stream writes, though not a file. `TinyASRStream`'s
+  `clock: .frozen` (a clock that returns 0) paces re-decodes by the audio alone, for tests that compare streams.
 - **Version 2** (`tinyasr_version()`, `TinyASRLibrary.version`, what the app sends for the model list, so the app
   asks for the version-2 list by itself; `TinyLibrariesTests.testVersionIsTwo`). Model files are checked when loaded:
   a corrupt one, or one made for another version, makes `tinyasr_load` return NULL with the reason (the library's

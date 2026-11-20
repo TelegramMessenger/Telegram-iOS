@@ -115,13 +115,13 @@ final class SpeechAnalyzerGateTests: XCTestCase {
         marks.mark("de_AT")
         marks.mark("fr_FR")
         marks.mark("de-DE")
-        XCTAssertEqual(marks.unmark(language: "de"), ["de_AT", "de-DE"])
+        XCTAssertEqual(marks.unmark(language: "de", miss: .failed), ["de_AT", "de-DE"])
         XCTAssertFalse(marks.contains("de_AT"))
         XCTAssertFalse(marks.contains("de_DE"))
         XCTAssertEqual(marks.identifiers(language: "de"), [])
         XCTAssertEqual(marks.all, ["fr_FR"])
-        XCTAssertEqual(marks.unmark(language: "de"), [])
-        XCTAssertEqual(marks.unmark(language: "it"), [])
+        XCTAssertEqual(marks.unmark(language: "de", miss: .failed), [])
+        XCTAssertEqual(marks.unmark(language: "it", miss: .failed), [])
         XCTAssertTrue(marks.contains("fr_FR"))
     }
 
@@ -132,19 +132,38 @@ final class SpeechAnalyzerGateTests: XCTestCase {
     func testAHealedLanguageIsNotMarkedAgainInTheLaunch() {
         let marks = SpeechAnalyzerInstallMarks()
         XCTAssertTrue(marks.mark("de_AT"))
-        XCTAssertEqual(marks.unmark(language: "de"), ["de_AT"])
+        XCTAssertEqual(marks.unmark(language: "de", miss: .failed), ["de_AT"])
         XCTAssertFalse(marks.mark("de_DE"))
         XCTAssertFalse(marks.mark("de-AT"))
         XCTAssertFalse(marks.contains("de_DE"))
         XCTAssertFalse(marks.contains("de_AT"))
         XCTAssertEqual(marks.identifiers(language: "de"), [])
-        XCTAssertEqual(marks.unmark(language: "de"), [])
+        XCTAssertEqual(marks.unmark(language: "de", miss: .failed), [])
         XCTAssertTrue(marks.mark("fr_FR"))
         XCTAssertTrue(marks.mark("fr-FR"))
         XCTAssertTrue(marks.contains("fr_FR"))
-        XCTAssertEqual(marks.unmark(language: "it"), [])
+        XCTAssertEqual(marks.unmark(language: "it", miss: .failed), [])
         XCTAssertTrue(marks.mark("it_IT"))
         XCTAssertEqual(marks.all, ["fr_FR", "it_IT"])
+    }
+
+    /// The review of fix pass 3, finding 1 (the user, 2026-11-21: "Accept recommendations"): only a definite failure (the
+    /// recognizer couldn't be made, or its pass failed) keeps a language unmarked for the launch. A timeout (not made in
+    /// time, a pass without progress) lets its marks go, as any heal does, but a later "nothing to install" answer marks
+    /// it again: a model that works can miss a limit on a cold start, and a language no pack writes (Polish) would
+    /// otherwise have no dictation until the app restarts. A definite failure after a timeout still sticks.
+    func testATimedOutLanguageIsMarkedAgainAtTheNextAnswer() {
+        let marks = SpeechAnalyzerInstallMarks()
+        XCTAssertTrue(marks.mark("pl_PL"))
+        XCTAssertEqual(marks.unmark(language: "pl", miss: .timedOut), ["pl_PL"])
+        XCTAssertFalse(marks.contains("pl_PL"))
+        XCTAssertTrue(marks.mark("pl_PL"))
+        XCTAssertTrue(marks.contains("pl_PL"))
+        XCTAssertEqual(marks.unmark(language: "pl", miss: .timedOut), ["pl_PL"])
+        XCTAssertTrue(marks.mark("pl-PL"))
+        XCTAssertEqual(marks.unmark(language: "pl", miss: .failed), ["pl-PL"])
+        XCTAssertFalse(marks.mark("pl_PL"))
+        XCTAssertFalse(marks.contains("pl_PL"))
     }
 
     /// Below iOS 26 the flag does nothing.

@@ -272,6 +272,24 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(text.components(separatedBy: "Москв").count - 1, 6, text)
     }
 
+    /// The throttle (`updateInterval`, the app's 0.5 s): the text is posted at once with the first words, then at most
+    /// once an interval, so with one longer than the whole job only the first comes; the full text is the outcome's
+    /// (the review of the threads change, M4: the test above no longer exercises it).
+    func testUpdatesAreThrottledByTheirInterval() {
+        var audio: [Float] = []
+        for _ in 0 ..< 3 {
+            audio += TestResources.clip("ru-long.wav")
+        }
+        let run = self.transcribe(audio, configure: { configuration in
+            configuration.updateInterval = 3600.0
+        })
+        guard case let .transcribed(_, text, _)? = run.outcome else {
+            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
+        }
+        XCTAssertEqual(run.updates.count, 1, "\(run.updates)")
+        XCTAssertLessThan(run.updates.first?.count ?? 0, text.count)
+    }
+
     func testCancelStopsBetweenPieces() {
         var audio: [Float] = []
         for _ in 0 ..< 7 {

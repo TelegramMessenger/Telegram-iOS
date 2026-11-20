@@ -42,40 +42,45 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertEqual(TinyASRLibrary.version, 2)
     }
 
+    /// The thread counts the app runs with: 2 (an iPhone's performance cores) and 6 (this Mac's), and 4. Also the old,
+    /// uncapped width, which the device benchmark compares.
+    private static let threadedSetups: [(threads: Int, parallelism: TinyASRParallelism)] = [(2, .capped), (4, .capped), (6, .capped), (2, .uncapped)]
+
     /// Threads (`TinyASRModels(threads:)`: tinyasr's parallel steps on GCD, `tinyasr_set_parallel_for`): a file is
     /// written word for word, time for time, as on one thread, and the steps did go through GCD (`parallelSteps`).
     func testAFileOnThreadsIsWrittenAsOnOne() throws {
         let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
         let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
-        var results: [[TinyASRWord]] = []
-        for threads in [1, 4] {
-            let models = try TinyASRModels(asr: asr, vad: vad, threads: threads)
-            XCTAssertEqual(models.threads, threads)
-            let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru-long.wav"), languages: ["ru"], beam: 4))
+        let samples = TestResources.clip("ru-long.wav")
+        let write: (TinyASRModels) throws -> [TinyASRWord] = { models in
+            let file = try XCTUnwrap(TinyASRFile(models: models, samples: samples, languages: ["ru"], beam: 4))
             var words: [TinyASRWord] = []
             while let piece = file.next() {
                 words += piece
             }
-            if threads == 1 {
-                XCTAssertEqual(models.parallelSteps, 0)
-            } else {
-                XCTAssertGreaterThan(models.parallelSteps, 0)
-            }
-            results.append(words)
+            return words
         }
-        XCTAssertGreaterThanOrEqual(results[0].count, 10)
-        XCTAssertEqual(results[0], results[1])
+        let single = try TinyASRModels(asr: asr, vad: vad, threads: 1)
+        let reference = try write(single)
+        XCTAssertEqual(single.parallelSteps, 0)
+        XCTAssertGreaterThanOrEqual(reference.count, 10)
+        for setup in TinyLibrariesTests.threadedSetups {
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism)
+            XCTAssertEqual(models.threads, setup.threads)
+            XCTAssertEqual(try write(models), reference, "\(setup)")
+            XCTAssertGreaterThan(models.parallelSteps, 0, "\(setup)")
+        }
     }
 
-    /// The same for a live stream: every event, byte for byte.
+    /// The same for a live stream, every event byte for byte, on a frozen clock: a stream times its next re-decode of the
+    /// open sentence by how long the last one took on the wall clock, so on the real clock its events depend on how fast
+    /// the machine was (a stalled run writes other partials), threads or not (the review of the threads change, M2).
     func testAStreamOnThreadsWritesAsOnOne() throws {
         let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
         let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
         let samples = TestResources.clip("ru.wav")
-        var outputs: [String] = []
-        for threads in [1, 4] {
-            let models = try TinyASRModels(asr: asr, vad: vad, threads: threads)
-            let stream = try XCTUnwrap(self.stream(models, ["ru", "en"]))
+        let write: (TinyASRModels) throws -> String = { models in
+            let stream = try XCTUnwrap(TinyASRStream(models: models, languages: ["ru", "en"], startLanguage: "ru", beam: 4, clock: .frozen))
             var json = ""
             var offset = 0
             while offset < samples.count {
@@ -83,19 +88,51 @@ final class TinyLibrariesTests: XCTestCase {
                 json += stream.push(Array(samples[offset ..< end]))
                 offset = end
             }
-            json += stream.finish()
-            if threads > 1 {
-                XCTAssertGreaterThan(models.parallelSteps, 0)
-            }
-            outputs.append(json)
+            return json + stream.finish()
         }
-        XCTAssertTrue(outputs[0].contains("\"commit\""), outputs[0])
-        XCTAssertEqual(outputs[0], outputs[1])
+        let reference = try write(try TinyASRModels(asr: asr, vad: vad, threads: 1))
+        XCTAssertTrue(reference.contains("\"commit\""), reference)
+        for setup in TinyLibrariesTests.threadedSetups {
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism)
+            XCTAssertEqual(try write(models), reference, "\(setup)")
+            XCTAssertGreaterThan(models.parallelSteps, 0, "\(setup)")
+        }
     }
 
-    /// The app's thread count is the performance cores (`hw.perflevel0.physicalcpu`): every Apple silicon Mac has 4 or
-    /// more; an iPhone 2.
+    /// The review of the threads change, I1 (the user, 2026-11-21: "Accept recommendations"): at most `threads` of a
+    /// step's tasks run at once. tinyasr splits a step into about four tasks a thread (`par.rs`'s `block_rows`); handed
+    /// straight to `concurrentPerform` they ran on as many cores as were free (a phone's efficiency cores too), which the
+    /// count of performance cores was meant to rule out. Both a file and a stream, at the phone's 2 and at 3.
+    func testAtMostThreadsTasksRunAtOnce() throws {
+        let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
+        let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
+        for threads in [2, 3] {
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: threads)
+            let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru-long.wav"), languages: ["ru"], beam: 4))
+            while file.next() != nil {
+            }
+            let stream = try XCTUnwrap(TinyASRStream(models: models, languages: ["ru"], startLanguage: "ru", beam: 4))
+            let samples = TestResources.clip("ru.wav")
+            var offset = 0
+            while offset < samples.count {
+                let end = min(offset + 1600, samples.count)
+                let _ = stream.push(Array(samples[offset ..< end]))
+                offset = end
+            }
+            let _ = stream.finish()
+            XCTAssertGreaterThan(models.parallelSteps, 0)
+            XCTAssertLessThanOrEqual(models.mostTasksAtOnce, threads, "threads \(threads)")
+            XCTAssertGreaterThanOrEqual(models.mostTasksAtOnce, 1)
+        }
+    }
+
+    /// The app's thread count is the performance cores, `hw.perflevel0.physicalcpu` (2 on an iPhone; every Apple silicon
+    /// Mac has 4 or more).
     func testTheDeviceThreadsAreItsPerformanceCores() {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        XCTAssertEqual(sysctlbyname("hw.perflevel0.physicalcpu", &value, &size, nil, 0), 0)
+        XCTAssertEqual(DictationDeviceCapability.tinyASRThreads, Int(value))
         XCTAssertGreaterThanOrEqual(DictationDeviceCapability.tinyASRThreads, 2)
     }
 
@@ -220,7 +257,8 @@ final class TinyLibrariesTests: XCTestCase {
     }
 
     /// Prints the numbers the dictation's tunables start from; asserts nothing about speed. With
-    /// `--test_env=INT8_DOT=0`, tinyasr takes the path of a device without `dotprod`.
+    /// `--test_env=TINYASR_KERNEL=neon`, tinyasr takes the path of a device without `dotprod` (`INT8_DOT=0` is floats
+    /// since `054bd19`).
     func testTimings() throws {
         let clip = TestResources.clip("ru.wav")
         var long: [Float] = []

@@ -109,6 +109,8 @@ final class DictationCoordinatorTests: XCTestCase {
     private var wantedModels: [String] = []
     /// System routes (by language) whose Apple recognizer the coordinator reported not made (`speechAnalyzerNotMade`).
     private var notMade: [String] = []
+    /// Why each of `notMade` wasn't made: a definite failure or the make limit.
+    private var notMadeMisses: [SpeechAnalyzerMiss] = []
     private var heldMakes: [() -> Void] = []
     private var answersFinish = true
     private var completesOnFinish = true
@@ -244,8 +246,9 @@ final class DictationCoordinatorTests: XCTestCase {
         coordinator.speechAnalyzerModelWanted = { [unowned self] language in
             self.wantedModels.append(language)
         }
-        coordinator.speechAnalyzerNotMade = { [unowned self] language in
+        coordinator.speechAnalyzerNotMade = { [unowned self] language, miss in
             self.notMade.append(language)
+            self.notMadeMisses.append(miss)
         }
         coordinator.finished = { [unowned self] transcript in
             self.finished.append(transcript.text)
@@ -534,6 +537,21 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.confirmed, [])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "es")
         XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
+    }
+
+    /// The review of fix pass 3, finding 6: with the flag off, the rules for a language tinylid has no class for never
+    /// apply, whatever tinylid model the server ships. Every route's language is then a pack's, all of which v12 names,
+    /// but a later model without one of them (here Spanish, the dictation's) would otherwise read a sure `other` as the
+    /// dictation staying in Spanish. Flag off it follows the keyboard rule, as with v12: the fallback, English.
+    func testWithTheFlagOffAnUnnamedPackLanguageGetsNoRulesOfItsOwn() {
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["es"], identifier: identifier, otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes.subtracting(["es"]))
+        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
+        self.waitUntil { self.makeRoutes.count == 2 }
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
+        // English on the pack it is on (every pack writes English), as with v12; before the guard it stayed in Spanish.
+        XCTAssertEqual(self.makeRoutes, [.pack(self.esitpt, languages: ["es"]), .pack(self.esitpt, languages: ["en"])])
+        XCTAssertEqual(self.confirmed, [])
     }
 
     /// A real language on top with `other` second: as with no fallback (ru at 0.70 is under the 2–5 s bar, sure only if
@@ -2409,6 +2427,8 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(self.notMade, ["ru"])
+        // A definite failure: its mark doesn't come back in the launch (the review of fix pass 3, finding 1).
+        XCTAssertEqual(self.notMadeMisses, [.failed])
     }
 
     func testASystemRecognizerNotMadeInTimeIsReported() {
@@ -2420,6 +2440,8 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(self.notMade, ["ru"])
+        // The limit, not a failure: a later "nothing to install" answer counts the language again (finding 1).
+        XCTAssertEqual(self.notMadeMisses, [.timedOut])
         XCTAssertEqual(self.finished, ["live ru"])
     }
 
@@ -2454,6 +2476,51 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
         XCTAssertTrue(self.logs.contains(where: { $0.contains("other 0.90, en 0.05, uk 0.05 → en,") }), "\(self.logs)")
         XCTAssertEqual(self.confirmed, [])
+    }
+
+    // MARK: - The review of fix pass 3 (fix pass 4)
+
+    /// Finding 2: the bar out of an unnamed language is the last real confirmation's when there is one
+    /// (`lastRealConfirmed ?? unnamed`, fix pass 3's ruling). Russian confirmed for real at 1 s, then `other` (a Polish
+    /// keyboard's fallback, Apple's Polish installed) takes the dictation to Apple's Polish at 2 s; at 5 s Russian at 0.62
+    /// goes back, at its own bar for 5–10 s of speech (0.60), not the switch bar.
+    private func russianThenPolish(thenAt5s scores: [String: Double]) -> DictationCoordinator {
+        let identifier = FakeIdentifier { call, _ in
+            switch call {
+            case 0:
+                return ["ru": 0.9, "en": 0.05, "uk": 0.05]
+            case 1:
+                return ["other": 0.9, "uk": 0.05, "ru": 0.05]
+            case 2:
+                return scores
+            default:
+                return DictationCoordinatorTests.unsure
+            }
+        }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
+        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
+        XCTAssertEqual(identifier.windows.count, 2)
+        self.waitUntil { coordinator.route == .system("pl") }
+        XCTAssertEqual(self.confirmed, ["ru"])
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        XCTAssertEqual(identifier.windows.count, 3)
+        return coordinator
+    }
+
+    func testLeavingAnUnnamedLanguageForTheLastRealOneTakesItsOwnBar() {
+        let coordinator = self.russianThenPolish(thenAt5s: ["ru": 0.62, "uk": 0.2, "other": 0.18])
+        self.waitUntil { coordinator.route != .system("pl") }
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+        XCTAssertEqual(self.queue.sync { coordinator.route?.languages.contains("ru") }, true, "\(self.logs)")
+    }
+
+    /// Any other real language still needs the switch bar: Ukrainian at 0.62 leaves the dictation in Apple's Polish.
+    func testLeavingAnUnnamedLanguageForAnotherOneTakesTheSwitchBar() {
+        let coordinator = self.russianThenPolish(thenAt5s: ["uk": 0.62, "ru": 0.2, "other": 0.18])
+        XCTAssertTrue(self.logs.contains(where: { $0.contains("uk 0.62, ru 0.20, other 0.18") }), "\(self.logs)")
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
+        XCTAssertEqual(self.queue.sync { coordinator.route }, .system("pl"))
     }
 
     // MARK: - The review of fix pass 2 (fix pass 3)

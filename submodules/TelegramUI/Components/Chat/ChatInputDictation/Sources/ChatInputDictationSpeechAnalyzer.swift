@@ -59,8 +59,9 @@ public enum ChatInputDictationSpeechAnalyzer {
     /// Locales whose `assetInstallationRequest(supporting:)` answered nil, nothing to install (for the launch): counted
     /// as installed where `AssetInventory.status` reads `.supported` (the device finding: on macOS 27 it read `.supported`
     /// for an en_US model that transcribed, so "installed" alone would leave the flag doing nothing), and looked up as
-    /// installed locales of their language (`languages(candidates:)`, `AnalyzerRecognizer.standInLocale`). Any queue.
-    static let installMarks = SpeechAnalyzerInstallMarks()
+    /// installed locales of their language (`languages(candidates:)`, `AnalyzerRecognizer.standInLocale`). Any queue (the
+    /// marks lock themselves); replaced only by tests, which give each test its own.
+    static var installMarks = SpeechAnalyzerInstallMarks()
 
     /// Whether a locale's model counts as installed: `.installed`, or `.supported` for a locale whose install request
     /// found nothing to install. Any queue.
@@ -73,7 +74,8 @@ public enum ChatInputDictationSpeechAnalyzer {
     }
 
     /// Counts `locale` as installed (a "nothing to install" answer); false, nothing counted, for a language whose mark
-    /// healed in this launch (`SpeechAnalyzerInstallMarks.mark`, the review of fix pass 2, I2). Any queue.
+    /// healed for a definite failure in this launch (`SpeechAnalyzerInstallMarks.mark`, the review of fix pass 2, I2).
+    /// Any queue.
     @discardableResult
     static func markInstalled(_ locale: Locale) -> Bool {
         return ChatInputDictationSpeechAnalyzer.installMarks.mark(locale.identifier)
@@ -85,16 +87,24 @@ public enum ChatInputDictationSpeechAnalyzer {
     /// language counted as installed only through a mark, the mark was wrong (its model doesn't run): every mark of the
     /// language goes, so does its asked-for install (`requestedInstalls`), so a later dictation asks iOS again, and so
     /// does its place among `installedLanguages`, so the live card's menu stops offering it (the review of fix pass 2,
-    /// M3). At most once per language a launch: a later "nothing to install" answer marks nothing (I2). Nothing for a
-    /// language with no mark (its model reads installed, or isn't). Main queue.
-    static func nothingToInstallFailed(language: String, why: String) {
-        let unmarked = ChatInputDictationSpeechAnalyzer.installMarks.unmark(language: language)
+    /// M3). After a definite failure (`miss` `.failed`: not made, its pass failed) at most once per language a launch: a
+    /// later "nothing to install" answer marks nothing (I2). After a timeout (not made in time, a pass without progress)
+    /// the next answer counts it again: a model that runs can miss a limit on a cold start, and a language no pack writes
+    /// would otherwise have no dictation until the app restarts (the review of fix pass 3, finding 1; the user,
+    /// 2026-11-21). Nothing for a language with no mark (its model reads installed, or isn't). Main queue.
+    static func nothingToInstallFailed(language: String, why: String, miss: SpeechAnalyzerMiss) {
+        let unmarked = ChatInputDictationSpeechAnalyzer.installMarks.unmark(language: language, miss: miss)
         guard !unmarked.isEmpty else {
             return
         }
         ChatInputDictationSpeechAnalyzer.requestedInstalls.remove(language)
         ChatInputDictationSpeechAnalyzer.installedLanguages.remove(language)
-        dictationLog("SpeechAnalyzer \(language): \(why), counted as installed only for nothing to install (\(unmarked)): not any more, nor again in this launch; a later dictation asks iOS again")
+        switch miss {
+        case .failed:
+            dictationLog("SpeechAnalyzer \(language): \(why), counted as installed only for nothing to install (\(unmarked)): not any more, nor again in this launch; a later dictation asks iOS again")
+        case .timedOut:
+            dictationLog("SpeechAnalyzer \(language): \(why), counted as installed only for nothing to install (\(unmarked)): not any more; a later dictation asks iOS again, and another such answer counts it again")
+        }
     }
 
     /// The reservations this app made for the flag (persisted; the review's M4). Main queue.
@@ -319,7 +329,7 @@ public enum ChatInputDictationSpeechAnalyzer {
         }, failed: {
             dictationLog("SpeechAnalyzer pass \(language): failed")
             if !run.isDone {
-                ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass failed")
+                ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass failed", miss: .failed)
             }
             end(nil)
         })
@@ -331,7 +341,7 @@ public enum ChatInputDictationSpeechAnalyzer {
             if CFAbsoluteTimeGetCurrent() - run.lastProgress > noProgressTimeout {
                 dictationLog("SpeechAnalyzer pass \(language): no progress in \(noProgressTimeout) s: given up on")
                 if !run.isDone {
-                    ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass went \(noProgressTimeout) s without progress")
+                    ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass went \(noProgressTimeout) s without progress", miss: .timedOut)
                 }
                 end(nil)
             }
@@ -344,7 +354,7 @@ public enum ChatInputDictationSpeechAnalyzer {
                 guard let recognizer = made.recognizer else {
                     dictationLog("SpeechAnalyzer pass \(language): no recognizer")
                     if !run.isDone {
-                        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "no recognizer for its pass")
+                        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "no recognizer for its pass", miss: .failed)
                     }
                     end(nil)
                     return

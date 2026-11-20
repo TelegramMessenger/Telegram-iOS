@@ -29,24 +29,89 @@ public enum TinyASRError: Error, Equatable {
     case load(String)
 }
 
-/// Counts one models object's parallel steps: how a test sees that they went through GCD, not only that the text is the
-/// same (steps too small to split stay on the caller's thread).
-private final class TinyASRParallelSteps: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
+/// How a step's tasks run on GCD.
+public enum TinyASRParallelism {
+    /// At most `threads` at once.
+    case capped
+    /// All of them handed to `concurrentPerform`, which runs as many at once as there are free cores. The width before
+    /// the review of the threads change, kept for the device benchmark only.
+    case uncapped
+}
 
-    func add() {
+/// One models object's parallel steps, counted: how a test sees that they went through GCD and how many of a step's
+/// tasks ran at once (steps too small to split stay on the caller's thread and aren't counted). Any thread.
+private final class TinyASRParallelState: @unchecked Sendable {
+    let threads: Int
+    let parallelism: TinyASRParallelism
+    private let lock = NSLock()
+    private var steps = 0
+    private var running = 0
+    private var mostRunning = 0
+
+    init(threads: Int, parallelism: TinyASRParallelism) {
+        self.threads = threads
+        self.parallelism = parallelism
+    }
+
+    func stepStarted() {
         self.lock.lock()
-        self.value += 1
+        self.steps += 1
         self.lock.unlock()
     }
 
-    var count: Int {
+    func taskStarted() {
+        self.lock.lock()
+        self.running += 1
+        self.mostRunning = max(self.mostRunning, self.running)
+        self.lock.unlock()
+    }
+
+    func taskEnded() {
+        self.lock.lock()
+        self.running -= 1
+        self.lock.unlock()
+    }
+
+    var stepCount: Int {
         self.lock.lock()
         defer {
             self.lock.unlock()
         }
-        return self.value
+        return self.steps
+    }
+
+    var mostTasksAtOnce: Int {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        return self.mostRunning
+    }
+}
+
+/// The tasks of one capped step, for its workers to take one at a time until none is left: a worker on a fast core takes
+/// more of them than one on a slow core (a phone's efficiency core), so the step doesn't wait on a fixed share. Any
+/// thread.
+private final class TinyASRTaskCursor: @unchecked Sendable {
+    private let lock = NSLock()
+    private let count: Int
+    private var next = 0
+
+    init(count: Int) {
+        self.count = count
+    }
+
+    func take() -> Int? {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        guard self.next < self.count else {
+            return nil
+        }
+        let index = self.next
+        self.next += 1
+        return index
     }
 }
 
@@ -57,19 +122,26 @@ public final class TinyASRModels {
     public let chunkMilliseconds: Int
     /// How many threads tinyasr splits its bigger steps over; 1, only the calling one.
     public let threads: Int
-    private let steps: TinyASRParallelSteps?
+    private let parallel: TinyASRParallelState?
 
     /// The steps split over threads so far, by every session and file of these models (0 on one thread). Any thread.
     public var parallelSteps: Int {
-        return self.steps?.count ?? 0
+        return self.parallel?.stepCount ?? 0
     }
 
-    /// `asr`: the pack (`.tzf`); `vad`: `silero_vad.onnx`. The bytes are copied. `threads` (more than 1): tinyasr's
-    /// bigger steps (matrix products, attention heads, a layer's row blocks) run as that many tasks on GCD
-    /// (`concurrentPerform`, so on the caller's thread and GCD's workers, at the caller's QoS; a thread tinyasr started
-    /// itself would run at `default`, as Darwin's pthreads don't inherit it), with the same results to the bit. Set
-    /// here, once, as tinyasr.h asks: before any session or file of these models runs.
-    public init(asr: Data, vad: Data, threads: Int = 1) throws {
+    /// The most tasks of one step seen running at once so far (0 on one thread). Any thread.
+    public var mostTasksAtOnce: Int {
+        return self.parallel?.mostTasksAtOnce ?? 0
+    }
+
+    /// `asr`: the pack (`.tzf`); `vad`: `silero_vad.onnx`. The bytes are copied. `threads` (more than 1): tinyasr splits
+    /// its bigger steps (matrix products, attention heads, a layer's row blocks) into about four tasks a thread, which
+    /// run on GCD (`concurrentPerform`, so on the caller's thread and GCD's workers, at the caller's QoS; a thread tinyasr
+    /// started itself would run at `default`, as Darwin's pthreads don't inherit it), at most `threads` at once
+    /// (`.capped`; the review of the threads change, I1). GCD still picks the cores. A file is written the same to the
+    /// bit; a stream's partials can differ, as its re-decodes are timed by the wall clock (`TinyASRClock`). Set here,
+    /// once, as tinyasr.h asks: before any session or file of these models runs.
+    public init(asr: Data, vad: Data, threads: Int = 1, parallelism: TinyASRParallelism = .capped) throws {
         var error = [CChar](repeating: 0, count: 256)
         let errorCount = error.count
         let handle: OpaquePointer? = asr.withUnsafeBytes { asrRaw in
@@ -87,28 +159,53 @@ public final class TinyASRModels {
         let threads = max(1, threads)
         self.threads = threads
         if threads > 1 {
-            let steps = TinyASRParallelSteps()
-            self.steps = steps
-            // `user` is the counter, which these models keep for as long as tinyasr may call this.
+            let parallel = TinyASRParallelState(threads: threads, parallelism: parallelism)
+            self.parallel = parallel
+            // `user` is the state, which these models keep for as long as tinyasr may call this.
             tinyasr_set_parallel_for(handle, { user, count, task, context in
-                guard let task else {
+                guard let task, let user else {
                     return
                 }
-                if let user {
-                    Unmanaged<TinyASRParallelSteps>.fromOpaque(user).takeUnretainedValue().add()
+                let parallel = Unmanaged<TinyASRParallelState>.fromOpaque(user).takeUnretainedValue()
+                parallel.stepStarted()
+                switch parallel.parallelism {
+                case .capped:
+                    // tinyasr splits a step into about four tasks a thread (`par.rs`'s `block_rows`), so they balance:
+                    // `threads` workers (the caller and GCD's) take them in turn.
+                    let cursor = TinyASRTaskCursor(count: count)
+                    DispatchQueue.concurrentPerform(iterations: min(count, parallel.threads)) { _ in
+                        parallel.taskStarted()
+                        while let index = cursor.take() {
+                            task(context, index)
+                        }
+                        parallel.taskEnded()
+                    }
+                case .uncapped:
+                    DispatchQueue.concurrentPerform(iterations: count) { index in
+                        parallel.taskStarted()
+                        task(context, index)
+                        parallel.taskEnded()
+                    }
                 }
-                DispatchQueue.concurrentPerform(iterations: count) { index in
-                    task(context, index)
-                }
-            }, Unmanaged.passUnretained(steps).toOpaque(), UInt32(threads))
+            }, Unmanaged.passUnretained(parallel).toOpaque(), UInt32(threads))
         } else {
-            self.steps = nil
+            self.parallel = nil
         }
     }
 
     deinit {
         tinyasr_free(self.handle)
     }
+}
+
+/// The clock a stream times its re-decodes by: it re-decodes the open sentence again after twice as much audio as the
+/// last re-decode took on this clock, so its partials depend on how fast the device is.
+public enum TinyASRClock {
+    /// The wall clock (tinyasr's own, `Instant`): the app's.
+    case wall
+    /// A clock that never moves: re-decodes are paced by the audio alone, so a stream writes the same events however
+    /// long decoding takes (tests).
+    case frozen
 }
 
 /// One live recognition in one or more languages (with several, every full-context pass decodes in each and keeps the
@@ -122,13 +219,20 @@ public final class TinyASRStream {
     /// Starts in `startLanguage`. `beam`: the full-context passes' beam width (`DictationDeviceCapability.beamWidth`).
     /// Nil when tinyasr doesn't start in one of `languages`: it falls back to the pack's own languages otherwise
     /// (writing Spanish speech in Russian would be the worst result there is).
-    public init?(models: TinyASRModels, languages: [String], startLanguage: String, beam: UInt32) {
+    public init?(models: TinyASRModels, languages: [String], startLanguage: String, beam: UInt32, clock: TinyASRClock = .wall) {
         guard !languages.isEmpty else {
             return nil
         }
+        let clockFunction: (@convention(c) () -> Double)?
+        switch clock {
+        case .wall:
+            clockFunction = nil
+        case .frozen:
+            clockFunction = { 0.0 }
+        }
         guard let session = languages.joined(separator: ",").withCString({ codes in
             startLanguage.withCString { start in
-                tinyasr_session_new(models.handle, codes, start, nil, beam)
+                tinyasr_session_new(models.handle, codes, start, clockFunction, beam)
             }
         }) else {
             return nil

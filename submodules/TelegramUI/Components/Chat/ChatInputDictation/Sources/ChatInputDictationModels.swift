@@ -171,6 +171,49 @@ public enum ChatInputDictationModels {
     private static var reservationsDisposable: Disposable?
     private static var loggedList: [SpeechModelRecord]?
 
+    #if DEBUG
+    /// Debug builds launched with `-tinyasr-benchmark` (the review of the threads change; the engine's guide): once the
+    /// account's list is read and a pack writing Russian and Silero VAD are on the device (a Russian dictation downloads
+    /// them), `TinyASRBenchmark` over `Documents/tinyasr-benchmark.wav` (16 kHz mono 16-bit Russian speech, copied in with
+    /// `devicectl`), 3 rounds, a 20 s stream paced in real time, logged (`TG_LOG_TO_CONSOLE=1` prints it). Waits up to
+    /// 2 minutes for the files, then logs why it can't run. Once a launch.
+    public static func runBenchmarkIfAsked() {
+        guard CommandLine.arguments.contains("-tinyasr-benchmark") else {
+            return
+        }
+        let clipURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("tinyasr-benchmark.wav")
+        func attempt(_ remaining: Int) {
+            let locations = ChatInputDictationModels.store.locations
+            guard let vad = locations.voiceActivity, let pack = locations.packs.first(where: { $0.key.languages.contains("ru") }) else {
+                if remaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        attempt(remaining - 1)
+                    }
+                } else {
+                    dictationLog("TinyASRBenchmark: no pack writing ru and Silero VAD on the device after 2 minutes (dictate in Russian once first)")
+                }
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let wav = try? Data(contentsOf: clipURL), let samples = TinyASRBenchmark.samples(wav: wav) else {
+                    dictationLog("TinyASRBenchmark: no 16 kHz mono 16-bit WAV at \(clipURL.path)")
+                    return
+                }
+                guard let asr = try? Data(contentsOf: pack.value, options: .mappedIfSafe), let vadData = try? Data(contentsOf: vad, options: .mappedIfSafe) else {
+                    dictationLog("TinyASRBenchmark: can't read the models")
+                    return
+                }
+                dictationLog("TinyASRBenchmark: \(pack.key.name), clip \(clipURL.lastPathComponent), performance cores \(DictationDeviceCapability.tinyASRThreads)")
+                TinyASRBenchmark.run(asr: asr, vad: vadData, samples: samples, language: "ru", threads: DictationDeviceCapability.tinyASRThreads, beam: DictationDeviceCapability.beamWidth, rounds: 3, streamSeconds: 20.0, paced: true, log: { line in
+                    dictationLog(line)
+                })
+                dictationLog("TinyASRBenchmark: done")
+            }
+        }
+        attempt(60)
+    }
+    #endif
+
     /// The library follows a production account's stored list (`CachedTranscriptionModels`; the primary when it is
     /// one) and downloads through it; files no production account's list names are pruned. Updates to files already here
     /// wait for Wi-Fi with auto-download on. Once, at launch.

@@ -125,26 +125,34 @@ public final class SpeechAnalyzerReservationRecord {
     }
 }
 
+/// Why Apple's recognizer in a language didn't run: it failed (couldn't be made, or its pass failed), or it ran out of
+/// time (not made in `systemMakeTimeout`, or a pass that went without progress).
+public enum SpeechAnalyzerMiss: Equatable {
+    case failed
+    case timedOut
+}
+
 /// Locales whose `assetInstallationRequest(supporting:)` answered nil, nothing to install, counted as installed for the
 /// launch where `AssetInventory.status` reads `.supported` (the device finding of the review of "Force SpeechAnalyzer": on
 /// macOS 27 the status read `.supported` for an en_US model that transcribed, so `.installed` alone could leave the flag
 /// doing nothing). The installed lookups take them as installed locales too (`identifiers(language:)`), since the
 /// install picks its locale among the supported ones (the device's region, say) and the lookups otherwise see only the
-/// given locale and `installedLocales`. A language whose recognizer or pass then fails loses its marks (`unmark`), and
-/// isn't marked again in the launch (`mark`). Any queue.
+/// given locale and `installedLocales`. A language whose recognizer or pass then fails or times out loses its marks
+/// (`unmark`); after a failure it isn't marked again in the launch (`mark`). Any queue.
 public final class SpeechAnalyzerInstallMarks: @unchecked Sendable {
     private let lock = NSLock()
     private var marked: [String] = []
-    /// Languages (tinylid labels) whose marks `unmark` let go in this launch: never marked again in it.
+    /// Languages (tinylid labels) whose marks `unmark` let go in this launch for a definite failure: never marked again
+    /// in it.
     private var healed: Set<String> = []
 
     public init() {
     }
 
     /// Counts `identifier`'s locale as installed; true when it is marked (now or before). False, marking nothing, when
-    /// its language lost its marks in this launch (`unmark`): the heal happens at most once per language a launch (the
-    /// review of fix pass 2, I2), so a later "nothing to install" answer doesn't make every other dictation and message
-    /// in it pay a failed make again.
+    /// its language lost its marks in this launch for a definite failure (`unmark` with `.failed`): that heal happens at
+    /// most once per language a launch (the review of fix pass 2, I2), so a later "nothing to install" answer doesn't
+    /// make every other dictation and message in it pay a failed make again. A timeout's heal doesn't stop it.
     @discardableResult
     public func mark(_ identifier: String) -> Bool {
         self.lock.lock()
@@ -178,11 +186,13 @@ public final class SpeechAnalyzerInstallMarks: @unchecked Sendable {
     }
 
     /// The mark heals itself (the review of the flag's fix pass, M-b): Apple's recognizer in `language` (a tinylid label)
-    /// wasn't made, or a pass in it failed, so a mark of that language was wrong. Every marked locale of it goes, and
-    /// the language isn't marked again in the launch (`mark`); returns them, in the order marked (none: nothing was
-    /// marked, nothing changes, and the language may still be marked).
+    /// didn't run (`miss`), so a mark of that language may be wrong. Every marked locale of it goes; returns them, in the
+    /// order marked (none: nothing was marked, nothing changes). After a definite failure the language isn't marked again
+    /// in the launch (`mark`; the review of fix pass 2, I2). After a timeout it may be: a model that runs can miss a limit
+    /// on a cold start, and for a language no pack writes (Polish) a heal that stuck would leave no dictation in it until
+    /// the app restarts (the review of fix pass 3, finding 1; the user, 2026-11-21).
     @discardableResult
-    public func unmark(language: String) -> [String] {
+    public func unmark(language: String, miss: SpeechAnalyzerMiss) -> [String] {
         self.lock.lock()
         defer {
             self.lock.unlock()
@@ -190,7 +200,9 @@ public final class SpeechAnalyzerInstallMarks: @unchecked Sendable {
         let unmarked = self.marked.filter { DictationLanguageLabel.label(forIdentifier: $0) == language }
         if !unmarked.isEmpty {
             self.marked.removeAll(where: { DictationLanguageLabel.label(forIdentifier: $0) == language })
-            self.healed.insert(language)
+            if miss == .failed {
+                self.healed.insert(language)
+            }
         }
         return unmarked
     }
