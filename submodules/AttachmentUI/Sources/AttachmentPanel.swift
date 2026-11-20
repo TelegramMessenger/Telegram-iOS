@@ -42,6 +42,13 @@ private let smallPanelWidth: CGFloat = 240.0
 // Two tabs (e.g. gallery + file while editing a message) keep the 3-tab spacing: 3 + 72 + 82 + 3.
 private let twoButtonPanelWidth: CGFloat = 160.0
 
+// A drag that starts on the caption panel (a selection handle, the loupe, a long caption's scroll) belongs to its text
+// view, so the window's interactive keyboard drag must not arm from it: it moved the keyboard and the panel on it with
+// the finger (#287). A drag on the media grid above still drags the keyboard. The panel's view spans only the panel.
+func attachmentPanelConfigureCaptionPanelView(_ view: UIView) {
+    view.disablesInteractiveKeyboardGestureRecognizer = true
+}
+
 private func glassTabBarFrame(layout: ContainerViewLayout, buttonCount: Int) -> CGRect {
     // The bottom tab bar spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
     let bottomInsets = layout.bottomEdgeSideInsets()
@@ -2442,6 +2449,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             }
             self.addSubnode(textInputPanelNode)
             self.textInputPanelNode = textInputPanelNode
+            attachmentPanelConfigureCaptionPanelView(textInputPanelNode.view)
 
             textInputPanelNode.alpha = self.isSelecting ? 1.0 : 0.0
             textInputPanelNode.isUserInteractionEnabled = self.isSelecting
