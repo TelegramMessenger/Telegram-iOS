@@ -282,10 +282,11 @@ private final class VideoRecorderImpl {
                     currentChannelLayoutData = Data()
                 }
                 
-                // A USB microphone's format may be one the AAC encoder does not take (#288): see `CameraAudioWriterFormat`.
+                // A USB microphone's format or channel layout may be one the AAC encoder does not take (#288): see
+                // `CameraAudioWriterFormat`.
                 let candidates: [CameraAudioWriterFormat?]
                 if let currentAudioStreamBasicDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription) {
-                    Logger.shared.log("VideoRecorder", "Microphone format: \(Int(currentAudioStreamBasicDescription.pointee.mSampleRate)) Hz, \(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame) ch")
+                    Logger.shared.log("VideoRecorder", "Microphone format: \(Int(currentAudioStreamBasicDescription.pointee.mSampleRate)) Hz, \(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame) ch, \(currentAudioStreamBasicDescription.pointee.mBitsPerChannel) bit, layout tag \(currentChannelLayout.map { String($0.pointee.mChannelLayoutTag) } ?? "none")")
                     candidates = CameraAudioWriterFormat(inputSampleRate: currentAudioStreamBasicDescription.pointee.mSampleRate, inputChannelCount: Int(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame)).candidates
                 } else {
                     candidates = [nil, CameraAudioWriterFormat.fallback]

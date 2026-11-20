@@ -60,7 +60,7 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let singleCameraSwitchGeneration = Atomic<Int>(value: 0)
     private let recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
     private let captureInitializationStatus = Atomic<CaptureInitializationStatus>(value: .pending)
-    /// The session was configured without its microphone, which could not be added with a USB audio device (#288).
+    /// The session was configured without its microphone, which could not be added with a USB or wired headset audio device (#288).
     private let isAudioSkipped = Atomic<Bool>(value: false)
 
     private var mainVideoOutput: CameraVideoOutput?
@@ -619,10 +619,10 @@ final class CameraNeo: NSObject, CameraProtocol {
         var audioConfigured = !self.configuration.audio || self.configureAudio()
         var isAudioSkipped = false
         if !audioConfigured {
-            // A USB microphone that cannot be added no longer stops the camera: the recording goes on without audio
+            // A USB or wired headset microphone that cannot be added no longer stops the camera: the recording goes on without audio
             // (#288). The built-in and Bluetooth routes fail as before.
             let route = CameraAudioRoute.current
-            if route.hasUSBAudio {
+            if route.hasWiredAudio {
                 self.log?("audio input not configured, recording without audio: \(route.description)")
                 audioConfigured = true
                 isAudioSkipped = true

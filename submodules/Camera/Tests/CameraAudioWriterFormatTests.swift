@@ -47,12 +47,20 @@ final class CameraAudioWriterFormatTests: XCTestCase {
         XCTAssertEqual(CameraAudioWriterFormat.fallback, CameraAudioWriterFormat(sampleRate: 48000.0, channelCount: 1, isInputFormat: false))
     }
 
-    /// The formats a writer tries, in order: the chosen one, then the fallback unless it is the same.
-    func testCandidatesEndWithTheFallbackOnce() {
+    /// The formats a writer tries, in order: the input's format with its own layout, the same rate and channels with a
+    /// plain mono or stereo layout (a USB device's discrete layout is one AAC rejects at any rate, which USB-C EarPods
+    /// on the legacy recorder hit for every buffer), then the fallback; none twice.
+    func testCandidatesTryAPlainLayoutBeforeTheFallback() {
         let builtIn = CameraAudioWriterFormat(inputSampleRate: 48000.0, inputChannelCount: 1)
         XCTAssertEqual(builtIn.candidates, [builtIn, .fallback])
+        let stereo = CameraAudioWriterFormat(inputSampleRate: 48000.0, inputChannelCount: 2)
+        XCTAssertEqual(stereo.candidates, [stereo, CameraAudioWriterFormat(sampleRate: 48000.0, channelCount: 2, isInputFormat: false), .fallback])
+        let headset = CameraAudioWriterFormat(inputSampleRate: 44100.0, inputChannelCount: 1)
+        XCTAssertEqual(headset.candidates, [headset, CameraAudioWriterFormat(sampleRate: 44100.0, channelCount: 1, isInputFormat: false), .fallback])
         let usb = CameraAudioWriterFormat(inputSampleRate: 96000.0, inputChannelCount: 1)
         XCTAssertEqual(usb.candidates, [.fallback])
+        let usbStereo = CameraAudioWriterFormat(inputSampleRate: 96000.0, inputChannelCount: 2)
+        XCTAssertEqual(usbStereo.candidates, [usbStereo, .fallback])
         let invalid = CameraAudioWriterFormat(inputSampleRate: 0.0, inputChannelCount: 0)
         XCTAssertEqual(invalid.candidates, [.fallback])
     }

@@ -209,9 +209,9 @@ final class VideoRecorder {
     private static let maximumPendingAudioDuration: Double = 1.0
     private static let transitionDuration: Double = 0.2
     private static let singleCameraRetimingTimeout: Double = 0.5
-    /// With a USB audio device, a microphone that has delivered nothing by then no longer holds the recording back
+    /// With a USB or wired headset audio device, a microphone that has delivered nothing by then no longer holds the recording back
     /// (#288): after the start watchdog's audio session reacquire (2 s), before its give-up (5 s), both counted from the
-    /// screen's request, a little before this recorder exists. A USB microphone that the reacquire brings back later
+    /// screen's request, a little before this recorder exists. Such a microphone that the reacquire brings back later
     /// than this is not waited for: the recording goes on without audio rather than being given up.
     private static let usbMicrophoneStartTimeout: Double = 3.5
 
@@ -219,7 +219,7 @@ final class VideoRecorder {
     private let processor: RoundVideoFrameProcessor
     private let statistics: VideoRecordingStatistics
     private let url: URL
-    /// Off only before writing starts, when the microphone cannot be used with a USB audio device (#288).
+    /// Off only before writing starts, when the microphone cannot be used with a USB or wired headset audio device (#288).
     private var hasAudio: Bool
     private let log: ((String) -> Void)?
     private let durationUpdated: (Double) -> Void
@@ -293,7 +293,7 @@ final class VideoRecorder {
         }
     }
 
-    /// The writer waits for the microphone's first sample, which gives the audio track its format. A USB microphone
+    /// The writer waits for the microphone's first sample, which gives the audio track its format. A USB or wired microphone
     /// that delivers nothing would hold the recording back until the screen gives it up (#288).
     private func checkMicrophoneStarted() {
         dispatchPrecondition(condition: .onQueue(self.mediaQueue))
@@ -302,7 +302,7 @@ final class VideoRecorder {
         }
         let route = CameraAudioRoute.current
         let reason = "no microphone samples \(Self.usbMicrophoneStartTimeout)s after the recorder's start, \(route.description)"
-        if route.hasUSBAudio {
+        if route.hasWiredAudio {
             self.continueWithoutAudio(reason)
         } else {
             self.log?("\(reason): waiting for the microphone")
@@ -779,7 +779,7 @@ final class VideoRecorder {
 
         let route = CameraAudioRoute.current
         let reason = "no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(route.description)"
-        if route.hasUSBAudio {
+        if route.hasWiredAudio {
             self.continueWithoutAudio(reason)
         } else {
             self.log?(reason)
