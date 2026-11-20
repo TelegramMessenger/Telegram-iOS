@@ -55,16 +55,17 @@ func videoMessageCameraPhonePreviewFrame(size: CGSize, safeInsets: UIEdgeInsets,
 /// in the list's pane, out of sight (c/68104). There they keep to the chat's pane (`chatPaneMinX`, in the screen's
 /// coordinates), and clear of a side strip whose corner block reaches their rows `minY..maxY`. The round preview there
 /// sits by the window rather than the pane, and above a keyboard the buttons' rows can cross it (landscape-right puts
-/// it at the window's left): the buttons, `controlsWidth` wide from the edge, then start after `previewFrame`. A
-/// compact screen keeps the window's edge, as before.
-func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
+/// it at the window's left): the buttons, `controlsWidth` wide from the edge, then start after `previewFrame` where they
+/// still fit in `containerWidth`, else stay at the pane's edge over it. A compact screen keeps the window's edge, as
+/// before.
+func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerWidth: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
     if !isRegularWidth {
         return 0.0
     }
     let stripInset = bandSideInsets(forBandFrom: minY, to: maxY, containerHeight: containerHeight, safeInsets: safeInsets, reservedCorners: reservedCorners).left
     let inset = max(0.0, chatPaneMinX ?? 0.0, stripInset)
     let controlsFrame = CGRect(x: inset, y: minY, width: controlsWidth, height: maxY - minY)
-    if controlsFrame.intersects(previewFrame) {
+    if controlsFrame.intersects(previewFrame) && previewFrame.maxX + controlsWidth <= containerWidth {
         return max(inset, previewFrame.maxX)
     }
     return inset

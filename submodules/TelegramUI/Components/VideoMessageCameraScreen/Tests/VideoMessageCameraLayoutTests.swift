@@ -129,7 +129,7 @@ final class VideoMessageCameraLayoutTests: XCTestCase {
         let panelTop: CGFloat = 610.0
         // The circle in landscape-left: 44pt from the strip, vertically centred.
         let circle = CGRect(x: 454.0, y: 150.0, width: 369.0, height: 369.0)
-        let inset = videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: panelTop - 48.0, maxY: panelTop - 8.0, containerHeight: 669.0, safeInsets: safeInsets, reservedCorners: corners, previewFrame: circle, controlsWidth: 26.0 + 40.0 + 11.0 + 40.0)
+        let inset = videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: panelTop - 48.0, maxY: panelTop - 8.0, containerWidth: 951.0, containerHeight: 669.0, safeInsets: safeInsets, reservedCorners: corners, previewFrame: circle, controlsWidth: 26.0 + 40.0 + 11.0 + 40.0)
         XCTAssertEqual(inset, 320.0)
         let size = CGSize(width: 40.0, height: 40.0)
         let frames = videoMessageCameraLeadingControlFrames(containerHeight: panelTop, leadingInset: inset, sideInset: 26.0, flipSize: size, flashSize: size)
@@ -150,13 +150,24 @@ final class VideoMessageCameraLayoutTests: XCTestCase {
         let chatPane = CGRect(x: 320.0, y: 0.0, width: 704.0, height: 768.0)
         let circle = CGRect(x: 44.0, y: 199.0, width: 369.0, height: 369.0)
         let size = CGSize(width: 40.0, height: 40.0)
-        let keyboardInset = videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: 272.0, maxY: 312.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: circle, controlsWidth: 8.0 + 40.0)
+        let keyboardInset = videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: 272.0, maxY: 312.0, containerWidth: 1024.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: circle, controlsWidth: 8.0 + 40.0)
         XCTAssertEqual(keyboardInset, 413.0)
         let keyboardFrames = videoMessageCameraLeadingControlFrames(containerHeight: 320.0, leadingInset: keyboardInset, sideInset: 8.0, flipSize: size, flashSize: size)
         XCTAssertFalse(keyboardFrames.flip.intersects(circle))
         XCTAssertTrue(chatPane.contains(keyboardFrames.flip))
         XCTAssertLessThanOrEqual(keyboardFrames.flip.maxY, 320.0)
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: 652.0, maxY: 692.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: circle, controlsWidth: 26.0 + 40.0), 320.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: chatPane.minX, minY: 652.0, maxY: 692.0, containerWidth: 1024.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: circle, controlsWidth: 26.0 + 40.0), 320.0)
+    }
+
+    // A regular-width window too narrow to pass the circle (683pt, an iPad in a half Split View, landscape-left: the
+    // circle at x 270..639, 44pt from the right edge), the keyboard up: the buttons stay at the pane's edge, over the
+    // circle but on screen, rather than past the window's edge.
+    func testRegularWidthLeadingButtonsStayOnScreenBesideACircleOnTheRight() {
+        let circle = CGRect(x: 270.0, y: 199.0, width: 369.0, height: 369.0)
+        let inset = videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 320.0, minY: 272.0, maxY: 312.0, containerWidth: 683.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: circle, controlsWidth: 8.0 + 40.0)
+        XCTAssertEqual(inset, 320.0)
+        let flip = videoMessageCameraLeadingControlFrames(containerHeight: 320.0, leadingInset: inset, sideInset: 8.0, flipSize: CGSize(width: 40.0, height: 40.0), flashSize: CGSize(width: 40.0, height: 40.0)).flip
+        XCTAssertLessThanOrEqual(flip.maxX, 683.0)
     }
 
     // The chat's pane as the screen reads it: the chat's node beside a 320pt chat list, inside the split container, read
@@ -178,18 +189,18 @@ final class VideoMessageCameraLayoutTests: XCTestCase {
     // A regular-width layout with the chat at the window's left edge (iPad without the chat list) keeps the buttons
     // there. A left strip keeps them clear where its corner block reaches their rows, and lets them in elsewhere.
     func testRegularWidthLeadingButtonsKeepClearOfALeftStrip() {
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 600.0, maxY: 640.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: nil, minY: 600.0, maxY: 640.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: -40.0, minY: 600.0, maxY: 640.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 600.0, maxY: 640.0, containerWidth: 1024.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: nil, minY: 600.0, maxY: 640.0, containerWidth: 1024.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: -40.0, minY: 600.0, maxY: 640.0, containerWidth: 1024.0, containerHeight: 768.0, safeInsets: .zero, reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
         let insets = UIEdgeInsets(top: 0.0, left: 84.0, bottom: 0.0, right: 0.0)
         let bottomLeftBlock = ContainerViewLayoutCorners(topLeft: nil, topRight: nil, bottomLeft: CGSize(width: 84.0, height: 82.0), bottomRight: nil)
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 380.0, maxY: 420.0, containerHeight: 466.0, safeInsets: insets, reservedCorners: bottomLeftBlock, previewFrame: self.distantCircle, controlsWidth: 117.0), 84.0)
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 200.0, maxY: 240.0, containerHeight: 466.0, safeInsets: insets, reservedCorners: bottomLeftBlock, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 380.0, maxY: 420.0, containerWidth: 678.0, containerHeight: 466.0, safeInsets: insets, reservedCorners: bottomLeftBlock, previewFrame: self.distantCircle, controlsWidth: 117.0), 84.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: true, chatPaneMinX: 0.0, minY: 200.0, maxY: 240.0, containerWidth: 678.0, containerHeight: 466.0, safeInsets: insets, reservedCorners: bottomLeftBlock, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
     }
 
     // A compact screen keeps the buttons at the window's left edge, as before, wherever the chat's node reports itself.
     func testCompactLeadingButtonsUnchanged() {
-        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: false, chatPaneMinX: 120.0, minY: 750.0, maxY: 790.0, containerHeight: 874.0, safeInsets: UIEdgeInsets(top: 62.0, left: 0.0, bottom: 34.0, right: 0.0), reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
+        XCTAssertEqual(videoMessageCameraLeadingControlInset(isRegularWidth: false, chatPaneMinX: 120.0, minY: 750.0, maxY: 790.0, containerWidth: 402.0, containerHeight: 874.0, safeInsets: UIEdgeInsets(top: 62.0, left: 0.0, bottom: 34.0, right: 0.0), reservedCorners: .none, previewFrame: self.distantCircle, controlsWidth: 117.0), 0.0)
         let size = CGSize(width: 40.0, height: 40.0)
         let frames = videoMessageCameraLeadingControlFrames(containerHeight: 798.0, leadingInset: 0.0, sideInset: 8.0, flipSize: size, flashSize: size)
         XCTAssertEqual(frames.flip, CGRect(x: 8.0, y: 750.0, width: 40.0, height: 40.0))
