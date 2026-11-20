@@ -999,6 +999,22 @@ public extension TelegramEngine {
             public let version: Int32
         }
 
+        /// The stored speech model list (`managedSynchronizeTranscriptionModels` keeps it fresh); updates as it changes.
+        public func cachedTranscriptionModels() -> Signal<CachedTranscriptionModels?, NoError> {
+            return _internal_cachedTranscriptionModels(postbox: self.account.postbox)
+        }
+
+        /// Asks for the list again as soon as the schedule allows (at most once a minute): the speech settings opened, or
+        /// a model download failed.
+        public func requestTranscriptionModelsRefresh() {
+            transcriptionModelsRefreshRequests.putNext(Void())
+        }
+
+        /// Asks for the list now (Debug Settings ▸ Speech Models ▸ Refresh List).
+        public func refreshTranscriptionModels() -> Signal<Never, NoError> {
+            return _internal_refreshTranscriptionModels(postbox: self.account.postbox, network: self.account.network)
+        }
+
         public func getTranscriptionModels(version: Int32) -> Signal<[TranscriptionModel], MTRpcError> {
             return self.account.network.request(Api.functions.messages.getTranscriptionModels(version: version), automaticFloodWait: false)
             |> map { models in
@@ -1029,6 +1045,24 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        /// Sets one key of the message's local derived data, keeping its other keys; nil removes the key. (The variant
+        /// below replaces all of it.)
+        public func storeLocallyDerivedData(messageId: MessageId, key: String, value: CodableEntry?) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction { transaction -> Void in
+                transaction.updateMessage(messageId, update: { currentMessage in
+                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                    var data = currentMessage.derivedDataAttribute?.data ?? [:]
+                    data[key] = value
+                    var attributes = currentMessage.attributes.filter { !($0 is DerivedDataMessageAttribute) }
+                    if !data.isEmpty {
+                        attributes.append(DerivedDataMessageAttribute(data: data))
+                    }
+                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                })
+            }
+            |> ignoreValues
+        }
+
         public func storeLocallyDerivedData(messageId: MessageId, data: [String: CodableEntry]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.updateMessage(messageId, update: { currentMessage in

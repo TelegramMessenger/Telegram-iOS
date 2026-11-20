@@ -172,6 +172,7 @@ public struct Namespaces {
         public static let shareThemeBackdrops: Int8 = 61
         public static let cachedUniqueStarGifts: Int8 = 62
         public static let cachedAgent: Int8 = 63
+        public static let transcriptionModels: Int8 = 64
     }
     
     public struct UnorderedItemList {

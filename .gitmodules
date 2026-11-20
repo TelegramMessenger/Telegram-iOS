@@ -35,3 +35,9 @@ url=../tgcalls.git
 [submodule "third-party/mtproto-engine"]
 	path = third-party/mtproto-engine
 	url = https://github.com/TelegramMessenger/mtproto-engine.git
+[submodule "third-party/tinyasr/tinyasr"]
+	path = third-party/tinyasr/tinyasr
+	url = https://github.com/dkaraush/tinyasr.git
+[submodule "third-party/tinylid/tinylid"]
+	path = third-party/tinylid/tinylid
+	url = https://github.com/dkaraush/tinylid.git

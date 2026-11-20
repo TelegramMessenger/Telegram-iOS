@@ -784,6 +784,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case enableUpdates(Bool)
     case pwa(Bool)
     case enableLocalTranslation(Bool)
+    case forceSpeechAnalyzer(Bool)
+    case speechModels
     case disableVideoAspectScaling(Bool)
     case enableNetworkFramework(Bool)
     case enableNetworkExperiments(Bool)
@@ -819,7 +821,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatDictation, .chatListV2, .settingsV2:
             return DebugControllerSection.experiments.rawValue
@@ -1028,6 +1030,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .settingsV2:
             // Appended right after `chatListV2`; see the ordering note above.
             return 94
+        case .forceSpeechAnalyzer:
+            // Appended right after `settingsV2`; see the ordering note above.
+            return 95
+        case .speechModels:
+            // Right after `forceSpeechAnalyzer`.
+            return 96
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1430,7 +1438,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 removeDownloadedCutoutModel()
                 removeDownloadedImageInpaintingModel()
                 removeDownloadedAgeVerificationModels()
-                ChatInputDictationLanguageIdentification.removeDownloadedModel()
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 arguments.presentController(OverlayStatusController(theme: presentationData.theme, type: .success), nil)
             })
@@ -2060,6 +2067,27 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .forceSpeechAnalyzer(value):
+            // Dictation and message transcription on Apple's SpeechAnalyzer for the languages it serves on the phone
+            // (iOS 26+); off defers to the app-config flag ios_dictation_speech_analyzer; the dictation killswitch wins
+            // (ChatInputDictationModels.isSpeechAnalyzerForced).
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Force SpeechAnalyzer", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.forceSpeechAnalyzer = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case .speechModels:
+            // The speech models from messages.getTranscriptionModels: what the server lists, what is downloaded.
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Speech Models", label: "", sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                arguments.pushController(speechModelsDebugController(context: context))
+            })
         case let .disableVideoAspectScaling(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Video Cropping Optimization", value: !value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -2504,6 +2532,8 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.chatDictation(experimentalSettings.chatDictation))
         entries.append(.chatListV2(experimentalSettings.chatListV2))
         entries.append(.settingsV2(experimentalSettings.settingsV2))
+        entries.append(.forceSpeechAnalyzer(experimentalSettings.forceSpeechAnalyzer))
+        entries.append(.speechModels)
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

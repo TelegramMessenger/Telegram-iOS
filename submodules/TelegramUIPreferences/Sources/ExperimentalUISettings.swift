@@ -74,6 +74,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
     public var enableLocalTranslation: Bool
+    /// Debug Settings ▸ "Force SpeechAnalyzer": dictation and message transcription use Apple's SpeechAnalyzer for the
+    /// languages it serves on the phone (iOS 26+), whatever the server's `ios_dictation_speech_analyzer` says; off defers
+    /// to the server. The dictation killswitch wins over both (`ChatInputDictationModels.isSpeechAnalyzerForced`).
+    public var forceSpeechAnalyzer: Bool
     public var autoBenchmarkReflectors: Bool?
     public var playerV2: Bool
     public var devRequests: Bool
@@ -112,7 +116,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
     public var profileV2: Bool
     /// Debug Settings ▸ "Chat: voice dictation": a voice recording in the composer can turn into dictation (and then
-    /// Enhance), off by default (`ChatTextInputPanelDictation.isEnabled`).
+    /// Edit / Enhance), on by default since 2026-11-20 (`ChatTextInputPanelDictation.isEnabled`). Stored as
+    /// "chatDictation_v2": the "chatDictation" that builds of 2026-11-18..19 wrote (off by default then) is not read.
     public var chatDictation: Bool
     /// Debug Settings ▸ "Chat List v2 [Restart App]": the chat list opens on `ChatListV2Screen`, off by default. Read
     /// once per process at launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch
@@ -164,6 +169,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             disableReloginTokens: false,
             dynamicStreaming: false,
             enableLocalTranslation: false,
+            forceSpeechAnalyzer: false,
             autoBenchmarkReflectors: nil,
             playerV2: false,
             devRequests: false,
@@ -193,7 +199,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             chatCompanion: false,
             fakeWalletTransfers: false,
             profileV2: false,
-            chatDictation: false,
+            chatDictation: true,
             chatListV2: false,
             settingsV2: false,
             useModernVideoMessagePipeline: nil,
@@ -238,6 +244,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
         enableLocalTranslation: Bool,
+        forceSpeechAnalyzer: Bool,
         autoBenchmarkReflectors: Bool?,
         playerV2: Bool,
         devRequests: Bool,
@@ -310,6 +317,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
         self.enableLocalTranslation = enableLocalTranslation
+        self.forceSpeechAnalyzer = forceSpeechAnalyzer
         self.autoBenchmarkReflectors = autoBenchmarkReflectors
         self.playerV2 = playerV2
         self.devRequests = devRequests
@@ -386,6 +394,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
         self.enableLocalTranslation = try container.decodeIfPresent(Bool.self, forKey: "enableLocalTranslation") ?? false
+        self.forceSpeechAnalyzer = try container.decodeIfPresent(Bool.self, forKey: "forceSpeechAnalyzer") ?? false
         self.autoBenchmarkReflectors = try container.decodeIfPresent(Bool.self, forKey: "autoBenchmarkReflectors")
         self.playerV2 = try container.decodeIfPresent(Bool.self, forKey: "playerV2") ?? false
         self.devRequests = try container.decodeIfPresent(Bool.self, forKey: "devRequests") ?? false
@@ -417,7 +426,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
         self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
-        self.chatDictation = try container.decodeIfPresent(Bool.self, forKey: "chatDictation") ?? false
+        self.chatDictation = try container.decodeIfPresent(Bool.self, forKey: "chatDictation_v2") ?? true
         self.chatListV2 = try container.decodeIfPresent(Bool.self, forKey: "chatListV2") ?? false
         self.settingsV2 = try container.decodeIfPresent(Bool.self, forKey: "settingsV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
@@ -464,6 +473,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
         try container.encode(self.enableLocalTranslation, forKey: "enableLocalTranslation")
+        try container.encode(self.forceSpeechAnalyzer, forKey: "forceSpeechAnalyzer")
         try container.encodeIfPresent(self.autoBenchmarkReflectors, forKey: "autoBenchmarkReflectors")
         try container.encodeIfPresent(self.playerV2, forKey: "playerV2")
         try container.encodeIfPresent(self.devRequests, forKey: "devRequests")
@@ -493,7 +503,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
         try container.encode(self.profileV2, forKey: "profileV2")
-        try container.encode(self.chatDictation, forKey: "chatDictation")
+        try container.encode(self.chatDictation, forKey: "chatDictation_v2")
         try container.encode(self.chatListV2, forKey: "chatListV2")
         try container.encode(self.settingsV2, forKey: "settingsV2")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")

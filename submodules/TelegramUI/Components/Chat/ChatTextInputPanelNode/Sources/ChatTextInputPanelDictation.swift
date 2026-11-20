@@ -10,6 +10,7 @@ import AccountContext
 import TextFormat
 import AppBundle
 import ChatPresentationInterfaceState
+import ChatInterfaceState
 import ChatInputDictation
 import UndoUI
 import ChatTextInputMediaRecordingButton
@@ -35,21 +36,26 @@ import TelegramUIPreferences
 /// the button with a light round its edge, the light goes through the glass and the letters, the new text is typed in
 /// word by word) and then sends it.
 ///
-/// Dictation (the target, the dictation and Enhance after it) is off unless Debug Settings ▸ "Chat: voice dictation" is
-/// on (`isEnabled`; the user, 2026-11-18). The send-time rewrite is the AI Editor's and is not behind it.
+/// A locked voice recording is written out live over the chat, in a second field over the composer
+/// (`ChatTextInputPanelDictationLive.swift`): its Edit and Enhance take the text into the field as a finished dictation.
+///
+/// Dictation (the live card, the dictation and Enhance after it) is on by default (the user, 2026-11-20; off by default
+/// from 2026-11-18); Debug Settings ▸ "Chat: voice dictation" turns it off (`isEnabled`), and so does the server's
+/// `ios_killswitch_disable_dictation`. The send-time rewrite is the AI Editor's and is not behind either.
 final class ChatTextInputPanelDictation {
-    /// Whether a voice recording can turn into dictation at all: Debug Settings ▸ "Chat: voice dictation".
+    /// Whether a voice recording can turn into dictation at all: Debug Settings ▸ "Chat: voice dictation" (on unless
+    /// turned off there).
     static func isEnabled(settings: ExperimentalUISettings) -> Bool {
         return settings.chatDictation
     }
 
-    private enum Phase {
+    enum Phase {
         case starting
         case listening
         case finishing
     }
 
-    private final class Session {
+    final class Session {
         var phase: Phase = .starting
         let session: ChatInputDictationSession
         /// The voice recorder goes on as the dictation's microphone; it is stopped, its recording unused, at the end.
@@ -62,6 +68,24 @@ final class ChatTextInputPanelDictation {
         var writtenPlainText: String
         /// Send the text once the recognizer has finalized it.
         var sendsWhenFinished = false
+        /// Enhance the text once the recognizer has finalized it (it came from the live card's Enhance).
+        var enhancesWhenFinished = false
+        /// The stop button, the bin and the send button's wave lines: not for a dictation taken over from the live card,
+        /// which has already stopped listening and only finishes its text in the field.
+        var showsListeningControls = true
+        /// Taken over from the live card and in the field: the caret is the user's from here on (put where the text was
+        /// tapped), and stays where it is as the recognizer finishes the text (`write`).
+        var keepsUserSelection = false
+        /// Taken over from the live card while it held its text over a resumed recording (`Live.heldText`): the
+        /// recognizer, hearing it again from its start, writes into the field only once its text has as many words, or it
+        /// is done (`chatInputDictationLiveHoldsText`). 0: the card's hold timed out with nothing written since
+        /// (`Live.heldTextTimedOut`): nothing is held, but the first update is let go by the release rule.
+        var heldWordCount: Int?
+        /// A replacement (Apple's stand-in's text giving way to the pack's) came while `heldWordCount` held: the text let
+        /// go comes in as a whole (`chatInputDictationLiveReleaseReplacesText`).
+        var heldReplacesText = false
+        /// 0...1 while the dictation's models download (the placeholder says so), nil otherwise.
+        var downloadProgress: Double?
 
         init(session: ChatInputDictationSession, recorder: ManagedAudioRecorder, composition: ChatInputDictationComposition) {
             self.session = session
@@ -77,6 +101,8 @@ final class ChatTextInputPanelDictation {
 
     final class Enhance {
         let view: ChatInputDictationEnhanceView
+        /// Enhance (or Edit) came from the live card over a voice draft: Undo brings the voice back.
+        var liveStash: LiveStash?
         var styles: [ChatInputDictationStyleItem] = []
         var stylesDisposable: Disposable?
         let processingDisposable = MetaDisposable()
@@ -183,6 +209,155 @@ final class ChatTextInputPanelDictation {
         case generic
     }
 
+    /// A voice draft traded for its text by Edit or Enhance on the live card: Undo trades it back, the second field
+    /// coming out of the field again with what it said.
+    struct LiveStash {
+        let draft: ChatInterfaceMediaDraftState
+        let fieldState: ChatTextInputState
+        let recorder: ManagedAudioRecorder
+        let source: ChatInputDictationRecordingTap
+        let languages: ChatInputDictationLanguages
+        let pickedLocale: Locale?
+        let heardLanguage: String?
+        let confirmedLanguage: String?
+        let transcript: ChatInputDictationSession.Transcript
+        let trimRange: Range<Double>?
+        let hasTrimFromHandles: Bool
+    }
+
+    /// A locked voice recording written out live over the chat (`ChatInputDictationLiveCard`). The recording stays
+    /// the chat's: the recognizer listens to a fork of what it hears, and the voice is sent as usual unless the text is
+    /// taken instead.
+    final class Live {
+        /// The recorder, and what it has heard from its first moment (each recognizer, one per language tried, gets a
+        /// fork): another pair when the recording goes on in a recorder made from its voice draft.
+        var recorder: ManagedAudioRecorder
+        var source: ChatInputDictationRecordingTap
+        let card: ChatInputDictationLiveCard
+        /// The live field's text and how its words come in: as in the field while dictating.
+        let text = ChatTextInputPanelLiveText()
+        let textEffect = ChatInputDictationTextEffect()
+        /// The dictation's candidates (the language menu lists them), and a language picked from the menu: the card is
+        /// heard in that one alone then, with no language identification.
+        let languages: ChatInputDictationLanguages
+        var pickedLocale: Locale?
+        /// The language the speech was last heard in (the menu's check), and the one tinylid was sure of (it leads the
+        /// next dictation once the text is sent or taken): kept past the session that found them.
+        var heardLanguage: String?
+        var confirmedLanguage: String?
+        var session: ChatInputDictationSession?
+        /// The card's transcript from what `session` reports: on a recording longer than the recording tap keeps, a
+        /// session started over (a resume, a language picked) hears only its last part, and the words already written
+        /// for the rest stay (`chatInputDictationLiveJoinedTranscript`).
+        var sessionTranscript: ((ChatInputDictationSession.Transcript) -> ChatInputDictationSession.Transcript)?
+        /// 0...1 while the session's models download (the card's placeholder says so), nil otherwise.
+        var downloadProgress: Double?
+        var transcript = ChatInputDictationSession.Transcript(finalized: "", volatile: "")
+        /// The recording was stopped and waits as a voice draft (or is about to): the card stays with what it heard.
+        var isRecordingOver = false
+        /// The draft of the stopped recording has shown up; the card goes with it.
+        var hasSeenDraft = false
+        /// The drop of glass the card comes up out of the field in, until it has its own.
+        var rise: ChatInputDictationLiveDrop?
+        /// The part of the stopped recording that is kept (its trim handles), whether they are being dragged, and
+        /// whether they have been moved here (from then on they, not the draft, say what is kept).
+        var trimRange: Range<Double>?
+        var isTrimming = false
+        var hasTrimFromHandles = false
+        /// Whether the trim reached the chat's recorder of this recording, the one a resumed recording goes on in: from
+        /// its start for a recording written out as it was made; for one Undo brought back (its recorder was dropped
+        /// with the draft), only once the handles have moved since (the chat then makes a recorder from the draft).
+        var trimReachedRecorder = true
+        /// What the text effect paints; the words the handles are cutting off (highlighted while they are dragged) and
+        /// the ones on their way out once they are let go.
+        var effectRuns: [ChatInputDictationTextColorRun] = []
+        var highlightedRanges: [NSRange] = []
+        var vanishingRanges: [NSRange] = []
+        /// The words shown (segment indices; nil: all of them), and where each one is in the text shown.
+        var displayedSegments: Set<Int>?
+        var displayedWordRanges: [Int: NSRange] = [:]
+        /// Each word shown with what follows it up to the next word (its comma, its space).
+        var displayedPieceRanges: [Int: NSRange] = [:]
+        /// The field's own send button is there, and its Enhance (out of a drop from the attachment button's island).
+        var didShowTextSend = false
+        var didShowEnhance = false
+        var enhanceDrop: ChatInputDictationEnhanceDrop?
+        /// A tap on it while it was still coming out of the field (Undo): done once it is out.
+        var pendingAction: (() -> Void)?
+        /// It is coming out of the field again (Undo): its send button waits until it is out.
+        var isSplitting = false
+        /// Copies of the words shown (by segment) on their way to where new lines put them, the text itself hidden
+        /// meanwhile (see `reflowLiveText`); the latest reflow's number, which lands them.
+        var wordFlight: [Int: CALayer] = [:]
+        var wordFlightGeneration = 0
+        /// Words the trim handles took back in are about to come back (see `scheduleLiveRestore`).
+        var isRestoreScheduled = false
+        /// The recording went on after a pause: the text shown then stays until the recognizer, hearing it all again
+        /// from the start, has caught up with it (it would go and come back); what it has heard meanwhile.
+        var heldText: String?
+        var heldTranscript: ChatInputDictationSession.Transcript?
+        /// A replacement (Apple's stand-in's text giving way to the pack's) came while the text was held: the text let go
+        /// comes in as a whole (`chatInputDictationLiveReleaseReplacesText`).
+        var heldReplacesText = false
+        var heldTextGeneration = 0
+        /// The hold's timer let the held text go before the recognizer had written anything: its first update is let go
+        /// over the text shown, by the same rule as a release from the hold (`chatInputDictationLiveUpdateReplacesText`).
+        var heldTextTimedOut = false
+        /// The voice draft's length: the recorder trims the draft to its trim handles when it goes on only if they cut
+        /// its end (`ManagedAudioRecorder.resume`).
+        var draftDuration: Double?
+        /// The recording circle's face while it is heard: the paper plane, the voice's lines while it is speaking (as
+        /// the field's send button has them).
+        var micFace: ChatInputDictationSendWaveView?
+        /// Where the field starts and ends while the voice is heard (short of the recording's blob), in the card; and
+        /// while record more comes up out of the pause button past the field's corner, the field stays there, both
+        /// edges.
+        var recordingFieldMinX: CGFloat?
+        var recordingFieldMaxX: CGFloat?
+        var keepsRecordingWidth = false
+
+        init(recorder: ManagedAudioRecorder, source: ChatInputDictationRecordingTap, card: ChatInputDictationLiveCard, languages: ChatInputDictationLanguages) {
+            self.recorder = recorder
+            self.source = source
+            self.card = card
+            self.languages = languages
+        }
+
+        deinit {
+            self.session?.cancel()
+        }
+    }
+
+    /// A text sent from the live card in place of its voice draft (`sendLiveText`): the draft is kept aside until the chat
+    /// shows whether the message went (`checkLiveSend`).
+    final class LiveSend {
+        let stash: LiveStash
+        /// The chat has taken the message to be sent (`liveTextEnqueued`).
+        var isEnqueued = false
+        /// The chat refused the message when asked to send it (`liveTextRefused`).
+        var isRefused = false
+        /// Seconds since the send was asked for, the chat not rewriting it meanwhile.
+        var waited: Double = 0.0
+
+        init(stash: LiveStash) {
+            self.stash = stash
+        }
+    }
+
+    /// What the second field comes up out of on Undo (`splitBackToVoice`): the field as it was (in its glass
+    /// container) and its text as it was drawn (in the overlay) with where the text's first and last characters were,
+    /// the field's Enhance control as it was, and the transition the chat changes back on.
+    struct LiveSplit {
+        var fieldRect: CGRect
+        var textSnapshot: UIView?
+        /// The text that goes up out of the field (a rewritten one dissolves into the voice's on the way).
+        var fieldText: String?
+        var fieldTextFrames: (first: CGRect, last: CGRect)?
+        var isFieldScrolled: Bool
+        var control: ChatInputDictationEnhanceView?
+        var transition: ContainedViewLayoutTransition
+    }
+
     private(set) weak var panel: ChatTextInputPanelNode?
     var typing: Typing?
 
@@ -207,9 +382,52 @@ final class ChatTextInputPanelDictation {
     /// more.
     var textFieldHeightFloor: CGFloat?
 
-    /// What the voice message being recorded has heard, kept in case the recording turns into dictation.
-    private var recordingTap: (recorder: ManagedAudioRecorder, tap: ChatInputDictationRecordingTap)?
-    private var current: Session? {
+    /// What the voice message being recorded has heard, kept in case the recording turns into dictation or is written
+    /// out live. `resumesUnheardDraft`: the recording goes on from a voice draft this tap never heard (no live card was
+    /// there to seed it), so its times would start at the draft's end and it would miss what the draft says: it is not
+    /// written out live.
+    var recordingTap: (recorder: ManagedAudioRecorder, tap: ChatInputDictationRecordingTap, resumesUnheardDraft: Bool)?
+    /// The chat held a voice draft at its last layout: a recording seen next goes on from it.
+    var hadVoiceDraft = false
+
+    // MARK: - The live card's state (`ChatTextInputPanelDictationLive.swift`)
+
+    /// A locked voice recording written out live over the chat.
+    var live: Live?
+    /// The recorder whose card went last (it failed, its text was taken, it was sent or thrown away): while that
+    /// recording goes on, no card comes up for it again.
+    weak var liveEndedRecorder: ManagedAudioRecorder?
+    /// The card's text was sent in place of its voice draft and the field does not show yet whether it went.
+    var liveSend: LiveSend?
+    /// The voice draft is going because Edit or Enhance took its text (the panel breaks its waveform up into dust, or
+    /// pushes it out of the field), or coming back because Undo returned it (the waveform gathers back). Read once.
+    var voiceDraftPushOut = false
+    var voiceDraftReturn = false
+    /// The voice draft's waveform as it was when it broke up into dust (its text took its place): Undo gathers it back
+    /// out of the same dust.
+    var voiceDraftPicture: UIImage?
+    /// The dust it is breaking up into or gathering back out of, while it does.
+    weak var voiceDraftDust: ChatInputDictationDustView?
+    /// Where the second field's Enhance was as the second field went into the input field (in the overlay), and the
+    /// transition it went on: the field's Enhance control sets off from there with it instead of coming out of the
+    /// attachment button.
+    var enhanceEntrance: (frame: CGRect, transition: ContainedViewLayoutTransition)?
+    /// When the field's text is still on its way in: how long its light waits before it crosses it.
+    var sweepDelay: Double?
+    /// The microphone's frame at the last layout, in the panel: the live field stops short of the recording's blob.
+    var lastMicFrame: CGRect?
+    /// A tap's text waiting for the chat to lay the panel out with the keyboard (`updateLayout` sees the panel's layout
+    /// change).
+    var keyboardAwait: (generation: Int, layoutKey: [CGFloat], run: () -> Void)?
+    var keyboardAwaitGeneration = 0
+    /// The second field is coming up out of the field (Undo), or going down into it.
+    var isSplittingBack = false
+    var isMergingIntoField = false
+    /// The second field is on its way down into the field; Undo pressed meanwhile waits for it to land.
+    var isLiveMergeLanding = false
+    var undoAfterMerge = false
+
+    var current: Session? {
         didSet {
             if (self.current != nil) != (oldValue != nil) {
                 self.allowHapticsWhileRecording(self.current != nil)
@@ -225,10 +443,10 @@ final class ChatTextInputPanelDictation {
     var enhance: Enhance?
 
     var glow: ChatInputDictationGlowView?
-    private var stopButton: ChatInputDictationStopButton?
+    var stopButton: ChatInputDictationStopButton?
     /// The stop button fading out once the dictation is over.
     private var dismissingStopButton: ChatInputDictationStopButton?
-    private var sendWave: ChatInputDictationSendWaveView?
+    var sendWave: ChatInputDictationSendWaveView?
     private var cancelIcon: UIImageView?
     let textEffect = ChatInputDictationTextEffect()
     let haptic = HapticFeedback()
@@ -243,8 +461,6 @@ final class ChatTextInputPanelDictation {
     /// in it, and the field then grows around it.
     private var isHoldingText = false
     private var chatLocation: ChatLocation?
-    /// The language of the text dictation left in the field, until it is sent or cleared.
-    private var dictatedLanguage: String?
     private weak var languageModelRecorder: ManagedAudioRecorder?
     #if DEBUG
     private weak var debugToast: UndoOverlayController?
@@ -266,6 +482,7 @@ final class ChatTextInputPanelDictation {
             current.session.cancel()
             current.recorder.stop()
         }
+        self.live?.session?.cancel()
         if let saved = self.savedAllowsHapticsWhileRecording {
             try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(saved)
         }
@@ -329,15 +546,18 @@ final class ChatTextInputPanelDictation {
         }
     }
 
-    /// While dictating the field is a text field with the send button in it, whatever it holds yet.
+    /// While dictating the field is a text field with the send button in it, whatever it holds yet, and the stop button
+    /// in its accessory buttons' place. Not while a text taken from the live card finishes in the field: that one is
+    /// no longer listened to, and the field is the user's (its buttons, its paperclip).
     var isDictating: Bool {
-        return self.current != nil
+        return self.current?.showsListeningControls ?? false
     }
 
     /// The Enhance control is up (it came out of the attachment button's island): the island keeps its AI button to
-    /// itself meanwhile.
+    /// itself meanwhile. Also while the second field goes into the field or comes up out of it: the long text there must
+    /// not grow it for a moment, before the Enhance control is there.
     var hidesAttachmentAIButton: Bool {
-        return self.enhance != nil
+        return self.enhance != nil || self.isMergingIntoField || self.isSplittingBack || self.isLiveMergeLanding
     }
 
     /// The attachment button's icon while dictating (the bin over the hidden paperclip), for its press highlight.
@@ -353,10 +573,25 @@ final class ChatTextInputPanelDictation {
         return enhance.view.frame
     }
 
-    /// The placeholder while listening and nothing has been heard yet.
-    func placeholderOverride(strings: PresentationStrings) -> String? {
-        guard self.current != nil else {
+    /// While a locked recording is written out over the field: how high (in the panel) the chat's bottom fade reaches,
+    /// so the messages give way under the text. Nil while nothing is written out over the field, which leaves the fade
+    /// where the input field puts it.
+    var raisedEdgeEffectTop: CGFloat? {
+        guard let live = self.live, let fieldFrame = self.lastFieldFrame else {
             return nil
+        }
+        return fieldFrame.minY - live.card.occupiedHeight
+    }
+
+    /// The placeholder while listening and nothing has been heard yet: "Downloading… N%" while the models download, where
+    /// the words will appear (spec 2026-11-16). With text written (a switch to another pack) the text stays and the
+    /// placeholder isn't seen.
+    func placeholderOverride(strings: PresentationStrings) -> String? {
+        guard let current = self.current, current.showsListeningControls else {
+            return nil
+        }
+        if let progress = current.downloadProgress {
+            return ChatInputDictationDownloadText.text(progress: progress, format: { strings.Chat_Dictation_Downloading($0).string })
         }
         return strings.Chat_Dictation_Listening
     }
@@ -372,7 +607,18 @@ final class ChatTextInputPanelDictation {
         guard ChatTextInputPanelDictation.isEnabled(settings: context.sharedContext.immediateExperimentalUISettings) else {
             return false
         }
-        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.systemTranscribedLanguages) else {
+        // The remote killswitch: dictation off entirely (Apple's recognizers are no fallback: they only stand in while
+        // a pack downloads, inside a dictation).
+        if panel.context?.getAppConfigValue(ChatInputDictationModels.killswitchKey) != nil {
+            return false
+        }
+        // "Force SpeechAnalyzer": the languages it supports are offered too (their list read in the background, ahead of
+        // a recording; until it is in, only the packs').
+        let speechAnalyzer = self.isSpeechAnalyzerForced()
+        if speechAnalyzer {
+            ChatInputDictationSpeechAnalyzer.warm()
+        }
+        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages(speechAnalyzer: speechAnalyzer)) else {
             return false
         }
         // Words are drawn into the field through the TextKit 1 text view.
@@ -385,28 +631,105 @@ final class ChatTextInputPanelDictation {
         return true
     }
 
-    /// A voice message is being recorded by someone who could dictate: the language model is got ready, for this
-    /// recording if it is on the device, and for the next ones if it has to be downloaded.
+    /// "Force SpeechAnalyzer" now (`ChatInputDictationModels.isSpeechAnalyzerForced`, the one place that answers it).
+    func isSpeechAnalyzerForced() -> Bool {
+        guard let context = self.panel?.context else {
+            return false
+        }
+        return ChatInputDictationModels.isSpeechAnalyzerForced(context: context)
+    }
+
+    /// A voice message is being recorded by someone who could dictate: tinylid, Silero VAD, and the recognizer of the
+    /// last dictation's language, are loaded ahead.
     func prepareLanguageModel(recorder: ManagedAudioRecorder) {
-        guard self.languageModelRecorder !== recorder, let context = self.panel?.context else {
+        guard self.languageModelRecorder !== recorder, let panel = self.panel else {
             return
         }
         self.languageModelRecorder = recorder
-        ChatInputDictationLanguageIdentification.prepare(context: context)
+        ChatInputDictationModels.prepare(leadingLanguage: panel.dictationLanguageUsage?.lastDictationLanguage)
     }
 
     /// The voice recording state as the panel lays it out: keeps what the recording hears while it is held, and once
-    /// it is locked (its round button can still turn it into dictation).
-    func recordingUpdated(recorder: ManagedAudioRecorder?, canDictate: Bool) {
+    /// it is locked writes it out live over the chat. A paused recording that goes on (`isLocked` from the start)
+    /// carries its live card on; a recording that stops leaves the card with what it heard, over its voice draft.
+    func recordingUpdated(recorder: ManagedAudioRecorder?, isLocked: Bool, canDictate: Bool) {
         guard let recorder, canDictate, self.current == nil else {
             self.recordingTap = nil
+            if recorder == nil, let live = self.live, !live.isRecordingOver {
+                self.liveRecordingStopped(live)
+            }
             return
         }
-        if self.recordingTap?.recorder === recorder {
-            return
+        if self.recordingTap?.recorder !== recorder {
+            var seed: ChatInputDictationRecordingTap.Seed?
+            var resumesUnheardDraft = false
+            if let live = self.live, live.isRecordingOver, live.hasSeenDraft, live.recorder !== recorder {
+                // The voice draft goes on in a recorder made from it (after Undo, say): the new tap has heard what the
+                // draft holds, trimmed as that recorder trims it.
+                seed = live.source.seed(keeping: chatInputDictationLiveSeedRange(trimRange: live.trimRange, draftDuration: live.draftDuration, trimReachedRecorder: live.trimReachedRecorder))
+            } else if self.live == nil, self.hadVoiceDraft {
+                // A voice draft no card heard goes on (the chat was opened with it).
+                resumesUnheardDraft = true
+            }
+            self.recordingTap = (recorder, ChatInputDictationRecordingTap(recorder: recorder, seed: seed), resumesUnheardDraft)
+            prewarmChatInputDictationGlow()
+            prewarmChatInputDictationDust()
         }
-        self.recordingTap = (recorder, ChatInputDictationRecordingTap(recorder: recorder))
-        prewarmChatInputDictationGlow()
+        if let live = self.live, live.isRecordingOver {
+            if live.recorder === recorder || (live.hasSeenDraft && isLocked) {
+                // A paused recording goes on (its voice draft went on in the same recorder, or in one made from it).
+                // `cut`: how the recording was trimmed as it went on (its time starts at the cut's start from here on);
+                // `trimAfter`: the part of it the card's words stay kept to.
+                let cut: Range<Double>?
+                let trimAfter: Range<Double>?
+                if live.recorder !== recorder, let recordingTap = self.recordingTap {
+                    // The new tap was seeded as the recorder made from the draft holds it.
+                    cut = chatInputDictationLiveSeedRange(trimRange: live.trimRange, draftDuration: live.draftDuration, trimReachedRecorder: live.trimReachedRecorder)
+                    trimAfter = chatInputDictationLiveTrimAfterResume(trimRange: live.trimRange, draftDuration: live.draftDuration, trimReachedRecorder: live.trimReachedRecorder)
+                    live.recorder = recorder
+                    live.source = recordingTap.tap
+                    // The handles' changes go to this recorder from here on.
+                    live.trimReachedRecorder = true
+                } else {
+                    cut = chatInputDictationLiveResumeTrim(trimRange: live.trimRange, draftDuration: live.draftDuration)
+                    trimAfter = chatInputDictationLiveTrimAfterResume(trimRange: live.trimRange, draftDuration: live.draftDuration, trimReachedRecorder: true)
+                    if let cut {
+                        live.source.cut(keeping: cut)
+                    }
+                }
+                live.source.setPaused(false)
+                self.resumeLive(live, cut: cut, trimAfter: trimAfter)
+            } else {
+                self.endLive(live)
+            }
+        }
+        if chatInputDictationLiveStarts(isLocked: isLocked, hasCard: self.live != nil, resumesUnheardDraft: self.recordingTap?.resumesUnheardDraft ?? false, cardEndedForRecorder: self.liveEndedRecorder === recorder) {
+            self.startLive()
+        }
+    }
+
+    /// The languages a dictation listens for: the guide's candidates (§6.1), or the enabled languages with Auto-Detect
+    /// off.
+    func dictationLanguages() -> ChatInputDictationLanguages {
+        guard let panel = self.panel, let interfaceState = panel.presentationInterfaceState else {
+            return ChatInputDictationLanguages(locales: [])
+        }
+        var inputLanguage: String?
+        if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
+            inputLanguage = richTextInputNode.primaryLanguage
+        }
+        if inputLanguage == nil {
+            inputLanguage = interfaceState.interfaceState.inputLanguage
+        }
+        let languages = ChatInputDictationLanguages.dictationCandidates(
+            remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
+            currentKeyboard: inputLanguage,
+            appLanguage: interfaceState.strings.baseLanguageCode,
+            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage },
+            speechAnalyzer: self.isSpeechAnalyzerForced()
+        )
+        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier))")
+        return languages
     }
 
     /// The recording was dragged to the dictation target, or the locked recording's round button was tapped.
@@ -421,30 +744,9 @@ final class ChatTextInputPanelDictation {
         self.dismissEnhance()
 
         let composition = ChatInputDictationComposition(initialState: panel.inputTextState)
-
-        var inputLanguage: String?
-        if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
-            inputLanguage = richTextInputNode.primaryLanguage
-        }
-        if inputLanguage == nil {
-            inputLanguage = interfaceState.interfaceState.inputLanguage
-        }
-        // The keyboard up says little about the language spoken: every keyboard's and the app's are heard at once.
-        let frequentLanguage = panel.dictationLanguageUsage.flatMap(ChatInputDictationLanguageUsage.frequentLanguage)
-        let languages = ChatInputDictationLanguages.candidates(
-            remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
-            frequent: frequentLanguage,
-            currentKeyboard: inputLanguage,
-            appLanguage: interfaceState.strings.baseLanguageCode,
-            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage },
-            transcribedLanguages: ChatInputDictationLanguages.systemTranscribedLanguages
-        )
-        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), frequent \(frequentLanguage ?? "-") \(panel.dictationLanguageUsage.map { $0.entries.map { "\($0.language) \(String(format: "%.1f", $0.weight))" } } ?? []), keyboard \(inputLanguage ?? "-") -> \(languages.locales.map(\.identifier))")
+        let languages = self.dictationLanguages()
 
         #if DEBUG
-        ChatInputDictationLanguageIdentification.debugResult = { [weak self] text in
-            self?.showDebugToast(text)
-        }
         let languageIdentifiers = languages.locales.map(\.identifier)
         // The chat dismisses every toast as the recording turns into dictation, just after this returns.
         Queue.mainQueue().after(0.3) { [weak self] in
@@ -452,44 +754,11 @@ final class ChatTextInputPanelDictation {
         }
         #endif
 
-        let session = ChatInputDictationSession(audio: recordingTap.tap, languages: languages)
+        // Debug builds: a launch-environment clip and candidate list can stand in for the microphone and the languages.
+        let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages), speechAnalyzer: self.isSpeechAnalyzerForced())
         let current = Session(session: session, recorder: recordingTap.recorder, composition: composition)
         self.current = current
-
-        session.started = { [weak self, weak current] in
-            guard let self, let current, self.current === current else {
-                return
-            }
-            if current.phase == .starting {
-                current.phase = .listening
-            }
-        }
-        session.levelUpdated = { [weak self, weak current] level in
-            guard let self, let current, self.current === current else {
-                return
-            }
-            self.glow?.setLevel(CGFloat(level))
-            self.sendWave?.setLevel(CGFloat(level))
-        }
-        session.transcriptUpdated = { [weak self, weak current] transcript in
-            guard let self, let current, self.current === current else {
-                return
-            }
-            self.write(transcript, session: current)
-        }
-        session.finished = { [weak self, weak current] transcript in
-            guard let self, let current, self.current === current else {
-                return
-            }
-            self.write(transcript, session: current)
-            self.finish(session: current)
-        }
-        session.failed = { [weak self, weak current] failure in
-            guard let self, let current, self.current === current else {
-                return
-            }
-            self.handleFailure(failure, session: current)
-        }
+        self.bind(session, to: current)
         // The recording can be cut off (a call, the audio session taken away): what was heard stays.
         current.recorderStateDisposable.set((recordingTap.recorder.recordingState
         |> deliverOnMainQueue).startStrict(next: { [weak self, weak current] state in
@@ -564,6 +833,57 @@ final class ChatTextInputPanelDictation {
         return true
     }
 
+    /// Hands the session's callbacks to `current`, the field's dictation (also one taken over from the live card, whose
+    /// transcripts `transform` makes the card's: `Live.sessionTranscript`).
+    func bind(_ session: ChatInputDictationSession, to current: Session, transform: ((ChatInputDictationSession.Transcript) -> ChatInputDictationSession.Transcript)? = nil) {
+        session.started = { [weak self, weak current] in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            if current.phase == .starting {
+                current.phase = .listening
+            }
+        }
+        session.downloadProgressUpdated = { [weak self, weak current] progress in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            // Relaid out only when the whole percent shown changes.
+            let percent = progress.map { Int((min(max($0, 0.0), 1.0) * 100.0).rounded(.down)) }
+            let previous = current.downloadProgress.map { Int((min(max($0, 0.0), 1.0) * 100.0).rounded(.down)) }
+            current.downloadProgress = progress
+            if percent != previous {
+                self.panel?.requestLayout(transition: .immediate)
+            }
+        }
+        session.levelUpdated = { [weak self, weak current] level in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            self.glow?.setLevel(CGFloat(level))
+            self.sendWave?.setLevel(CGFloat(level))
+        }
+        session.transcriptUpdated = { [weak self, weak current] transcript, replacesText in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            self.write(transform?(transcript) ?? transcript, session: current, replacesText: replacesText)
+        }
+        session.finished = { [weak self, weak current] transcript in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            self.write(transform?(transcript) ?? transcript, session: current, isFinal: true)
+            self.finish(session: current)
+        }
+        session.failed = { [weak self, weak current] failure in
+            guard let self, let current, self.current === current else {
+                return
+            }
+            self.handleFailure(failure, session: current)
+        }
+    }
+
     /// The send button while dictating: the text goes once the recognizer has finished it. Returns true when handled.
     func sendTapped() -> Bool {
         guard let current = self.current else {
@@ -574,9 +894,9 @@ final class ChatTextInputPanelDictation {
         return true
     }
 
-    /// A tap on the attachment button: while dictating it discards. Returns true when handled.
+    /// A tap on the attachment button: while dictating it discards (it is the bin then). Returns true when handled.
     func attachmentTapped() -> Bool {
-        guard self.current != nil else {
+        guard let current = self.current, current.showsListeningControls else {
             return false
         }
         self.discard()
@@ -597,22 +917,14 @@ final class ChatTextInputPanelDictation {
     }
     #endif
 
-    /// The language of the dictated text in the field, once: the send counts it.
-    func takeDictatedLanguage() -> String? {
-        let language = self.dictatedLanguage
-        self.dictatedLanguage = nil
-        return language
-    }
-
     /// The user typed or edited the text themselves.
     func userEditedText() {
         // The user changed the message while it was being rewritten: it stays theirs and does not go.
         self.cancelAISend()
+        // A text sent from the live card that is still there and now changed is theirs, as an edited one is: the voice it
+        // was sent in place of is not offered back (an Undo already up goes with the control, below).
+        self.liveSend = nil
         self.stopTyping()
-        if self.panel?.inputTextState.content.plainText.isEmpty ?? true {
-            // What is typed next is the user's own.
-            self.dictatedLanguage = nil
-        }
         if let current = self.current, current.phase != .finishing {
             // Typing ends the dictation; what was heard stays.
             self.stop()
@@ -644,6 +956,11 @@ final class ChatTextInputPanelDictation {
             current.session.cancel()
             current.recorder.stop()
         }
+        if let live = self.live {
+            self.endLive(live)
+        }
+        self.keyboardAwait = nil
+        self.liveSend = nil
         self.recordingTap = nil
         self.isHoldingText = false
         self.heldTranscript = nil
@@ -656,7 +973,7 @@ final class ChatTextInputPanelDictation {
 
     // MARK: - Dictation
 
-    private func stop() {
+    func stop() {
         guard let current = self.current, current.phase != .finishing else {
             return
         }
@@ -698,7 +1015,9 @@ final class ChatTextInputPanelDictation {
         self.endVisuals(sweep: false)
     }
 
-    private func write(_ transcript: ChatInputDictationSession.Transcript, session: Session) {
+    /// `isFinal`: the recognizer's last text (`finished`). `replacesText`: Apple's stand-in's text gives way to the pack's
+    /// in one piece (the session's hand-over): it blends in as a whole and no word of it comes in again.
+    func write(_ transcript: ChatInputDictationSession.Transcript, session: Session, isFinal: Bool = false, replacesText: Bool = false) {
         guard let panel = self.panel, let interfaceInteraction = panel.interfaceInteraction else {
             return
         }
@@ -711,18 +1030,75 @@ final class ChatTextInputPanelDictation {
             return
         }
         if self.isHoldingText {
+            // Before anything is written (the stop button is on its way): nothing shown that a replacement would retype,
+            // so what is held comes in as the first burst.
             session.transcript = transcript
             self.heldTranscript = (transcript, session)
             return
         }
 
+        if chatInputDictationLiveHoldsText(heldWordCount: session.heldWordCount, text: transcript.text, isFinal: isFinal) {
+            // Taken in from the live card while it held its text: the recognizer hearing the recording again from its
+            // start has not caught up with it yet. A replacement held is kept for the release.
+            session.heldReplacesText = session.heldReplacesText || replacesText
+            return
+        }
+        var replacesText = replacesText
+        if session.heldWordCount != nil {
+            // Let go over the text taken in (still `session.transcript`): as a whole when a replacement was held, or when
+            // it parts from that text before its last word; typed in, those words would go and come back.
+            replacesText = chatInputDictationLiveReleaseReplacesText(shownText: session.transcript.text, text: transcript.text, replacesText: replacesText || session.heldReplacesText)
+            session.heldReplacesText = false
+        }
+        session.heldWordCount = nil
         session.transcript = transcript
         let written = session.composition.written(transcript)
+        if session.keepsUserSelection {
+            // The caret (or a selection) stays where the user has it, with the words around it; a final text that reads
+            // as the field does changes nothing in it (the unsure word only stops being dimmed).
+            let fieldState = panel.inputTextState
+            let writtenPlainText = written.state.content.plainText
+            session.writtenPlainText = writtenPlainText
+            if writtenPlainText != fieldState.content.plainText {
+                if replacesText {
+                    self.crossfadeFieldText()
+                }
+                let state = ChatTextInputState(content: written.state.content, selectionRange: chatInputDictationMapSelection(fieldState.selectionRange, from: fieldState.content.plainText, to: writtenPlainText))
+                interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
+                    return (state, inputMode)
+                }
+            }
+            self.showWritten(written, location: session.composition.transcriptLocation, replacesText: replacesText)
+            return
+        }
+        if replacesText, written.state.content.plainText != panel.inputTextState.content.plainText {
+            self.crossfadeFieldText()
+        }
         session.writtenPlainText = written.state.content.plainText
         interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
             return (written.state, inputMode)
         }
-        self.textEffect.setText(written.text, volatileLength: written.volatileLength, location: session.composition.transcriptLocation)
+        self.showWritten(written, location: session.composition.transcriptLocation, replacesText: replacesText)
+    }
+
+    /// The text effect takes the written text: its new words come in, or, for a replacement, it is adopted as shown.
+    private func showWritten(_ written: ChatInputDictationComposition.Written, location: Int, replacesText: Bool) {
+        if replacesText {
+            self.textEffect.resetText(written.text, location: location)
+        } else {
+            self.textEffect.setText(written.text, volatileLength: written.volatileLength, location: location)
+        }
+    }
+
+    /// The field's text as it is now fades out over what replaces it, which is there at once at full strength (the
+    /// stand-in's hand-over, a held text let go): the user's own text around the dictation and the words both share
+    /// don't dim. Before the text changes.
+    private func crossfadeFieldText() {
+        guard let richTextInputNode = self.panel?.richTextInputNode else {
+            return
+        }
+        let textView: UIView = richTextInputNode.glyphHostTextView ?? richTextInputNode.asNode.view
+        chatInputDictationFadeOutText(of: textView)
     }
 
     /// The stop button has landed: the words heard meanwhile come in.
@@ -740,14 +1116,14 @@ final class ChatTextInputPanelDictation {
     }
 
     /// The field still holds what `session` last left in it: no one else has changed it since.
-    private func fieldIsAsWritten(by session: Session) -> Bool {
+    func fieldIsAsWritten(by session: Session) -> Bool {
         guard let panel = self.panel else {
             return false
         }
         return panel.inputTextState.content.plainText == session.writtenPlainText
     }
 
-    private func finish(session: Session) {
+    func finish(session: Session) {
         self.releaseHeldText()
         guard self.current === session, let panel = self.panel else {
             return
@@ -755,11 +1131,9 @@ final class ChatTextInputPanelDictation {
         self.current = nil
         session.recorder.stop()
         let ending = session.composition.ending(transcript: session.transcript, ownsField: self.fieldIsAsWritten(by: session), sendsWhenFinished: session.sendsWhenFinished, fieldText: panel.inputTextState.content.plainText)
-        if ending.sends || ending.keepsDictatedText {
-            self.dictatedLanguage = session.session.language
-            if let language = self.dictatedLanguage {
-                panel.recordDictationLanguage(language)
-            }
+        // The language tinylid was sure of leads the next dictation (the guide's "remembering").
+        if ending.sends || ending.keepsDictatedText, let language = session.session.confirmedLanguage {
+            panel.recordDictationLanguage(language)
         }
         if ending.sends {
             self.textEffect.clear()
@@ -782,6 +1156,10 @@ final class ChatTextInputPanelDictation {
             // Before the panel lays out without the dictation, so the attachment button's island does not grow its AI
             // button for a moment (it is usually out already, since the stop).
             self.showEnhance()
+            if session.enhancesWhenFinished {
+                // Taken from the live card by its Enhance: the text is fixed up at once.
+                self.applyAI(style: nil)
+            }
         } else {
             self.dismissEnhance()
         }
@@ -798,47 +1176,27 @@ final class ChatTextInputPanelDictation {
         }
         self.current = nil
         session.recorder.stop()
-        var hadText = !session.transcript.text.isEmpty
-        if case .unsupportedLanguage = failure {
-            // What a recognizer of another language made of the speech is no use.
-            if hadText && self.fieldIsAsWritten(by: session) {
-                let initialState = session.composition.initialState
-                panel.interfaceInteraction?.updateTextInputStateAndMode { _, inputMode in
-                    return (initialState, inputMode)
-                }
-            }
-            hadText = false
-        }
+        let hadText = !session.transcript.text.isEmpty
         if !hadText {
             self.textEffect.clear()
         }
         self.endVisuals(sweep: hadText)
 
-        let text: String
-        switch failure {
-        case .speechDenied:
-            text = strings.Chat_Dictation_ErrorSpeechDenied
-        case .unavailable:
-            text = strings.Chat_Dictation_ErrorUnavailable
-        case .generic:
-            text = strings.Chat_Dictation_ErrorGeneric
-        case let .unsupportedLanguage(language):
-            let name = Locale(identifier: strings.baseLanguageCode).localizedString(forLanguageCode: language) ?? language
-            text = strings.Chat_Dictation_ErrorUnsupportedLanguage(name).string
-        }
+        let text = chatInputDictationFailureText(failure, speechDenied: strings.Chat_Dictation_ErrorSpeechDenied, unavailable: strings.Chat_Dictation_ErrorUnavailable, generic: strings.Chat_Dictation_ErrorGeneric)
         self.haptic.error()
         panel.interfaceInteraction?.displayUndo(.info(title: nil, text: text, timeout: nil, customUndoText: nil))
     }
 
     /// Puts the composer back: the light fades (sweeping over what was written), the stop button and the bin go,
     /// and the send button gets its own glyph back once the wave lines have turned into it.
-    private func endVisuals(sweep: Bool) {
+    func endVisuals(sweep: Bool) {
         guard let panel = self.panel else {
             return
         }
         self.glow?.setListening(false)
         if sweep {
-            self.textEffect.playSweep(delay: 0.05)
+            // A text still on its way down from the live card is crossed once it is in.
+            self.textEffect.playSweep(delay: self.sweepDelay ?? 0.05)
         }
         self.showCancelIcon(false)
         if let stopButton = self.stopButton {
@@ -912,29 +1270,33 @@ final class ChatTextInputPanelDictation {
 
     /// Called from the panel's layout with the field's and the microphone's frames in the panel's coordinates and
     /// where the field's first accessory button goes (in the field), which the stop button takes while dictating.
-    func updateLayout(fieldFrame: CGRect, cornerRadius: CGFloat, accessoryFrame: CGRect, transition: ContainedViewLayoutTransition) {
+    func updateLayout(fieldFrame: CGRect, cornerRadius: CGFloat, micFrame: CGRect, accessoryFrame: CGRect, transition: ContainedViewLayoutTransition) {
         guard let panel = self.panel, let interfaceState = panel.presentationInterfaceState else {
             return
         }
         let previousFieldFrame = self.lastFieldFrame
         self.lastFieldFrame = fieldFrame
         self.lastCornerRadius = cornerRadius
+        self.lastMicFrame = micFrame
 
         let theme = interfaceState.theme
         let accentColor = theme.chat.inputPanel.panelControlAccentColor
         self.textEffect.updateColors(baseColor: theme.chat.inputPanel.primaryTextColor, accentColor: accentColor)
 
-        let isActive = self.current != nil
+        // The stop button and the wave lines while the voice is heard in the field; the light then, and for a text taken
+        // from the live card to be enhanced (not for one taken to be edited), and while Enhance rewrites the text.
+        let isListening = self.current?.showsListeningControls ?? false
+        let isLit = isListening || self.current?.enhancesWhenFinished == true || self.enhance?.isProcessing == true
         let fieldView = panel.textInputContainerBackgroundView
         self.textEffect.fieldView = fieldView
-        if isActive || self.glow != nil || self.aiSend != nil {
+        if isLit || self.glow != nil || self.aiSend != nil {
             // It starts where the field was, and moves on with it.
             let glow = self.makeGlowIfNeeded(fieldFrame: previousFieldFrame ?? fieldFrame, cornerRadius: cornerRadius, theme: theme)
             self.layoutGlow(glow, fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accentColor, isDark: theme.overallDarkAppearance, transition: transition)
         }
         self.updateSendButtonFace(interfaceState: interfaceState)
 
-        if isActive {
+        if isListening {
             let stopButton: ChatInputDictationStopButton
             var stopTransition = transition
             if let current = self.stopButton {
@@ -985,6 +1347,8 @@ final class ChatTextInputPanelDictation {
                 self.layoutEnhance(transition: transition)
             }
         }
+        self.layoutLive(transition: transition)
+        self.runMergeIfKeyboardLaidOut()
     }
 
     private func layoutGlow(_ glow: ChatInputDictationGlowView, fieldFrame: CGRect, cornerRadius: CGFloat, accentColor: UIColor, isDark: Bool, transition: ContainedViewLayoutTransition) {
@@ -1030,7 +1394,7 @@ final class ChatTextInputPanelDictation {
 
 /// The style menu's source: the Enhance control's glass, which the menu grows out of (upwards). The menu stays in the
 /// app's window with the control, under the keyboard if one is up, and leaves the keyboard alone.
-private func chatInputDictationOnScreenRect(_ rect: CGRect, of view: UIView, in target: UIView) -> CGRect {
+func chatInputDictationOnScreenRect(_ rect: CGRect, of view: UIView, in target: UIView) -> CGRect {
     func originInRoot(_ layer: CALayer) -> CGPoint {
         var origin = CGPoint()
         var current: CALayer? = layer
@@ -1050,6 +1414,34 @@ private func chatInputDictationOnScreenRect(_ rect: CGRect, of view: UIView, in 
     let viewOrigin = originInRoot(view.layer)
     let targetOrigin = originInRoot(target.layer)
     return rect.offsetBy(dx: viewOrigin.x - targetOrigin.x, dy: viewOrigin.y - targetOrigin.y)
+}
+
+/// The tag of `chatInputDictationFadeOutText`'s snapshot inside the text view.
+private let chatInputDictationFadeSnapshotTag = 0x7D1C_FADE
+
+/// A text replaced as a whole (Apple's stand-in's text giving way to the pack's, a held text let go, a trim from the voice
+/// draft): its view as it is now fades out over the new text, which is laid out at once at full strength. Words the two
+/// share stay as they are (no dip); the ones that differ show both for `duration`, the old fading. The snapshot rides
+/// inside `textView` at its bounds (it scrolls), so it moves with it when the new text moves it (the card's text going up
+/// a line) or scrolls it (the field), and is clipped where the text view or its container clips. Call before the text
+/// changes. A fade still running when another starts (two swaps within `duration`) loses its snapshot first, so the two
+/// don't stack into a doubled ghost (the review of stand-in fix pass 2, M4).
+func chatInputDictationFadeOutText(of textView: UIView, duration: Double = 0.22) {
+    // Before the new snapshot is taken, so that it isn't stacked under it. (Whether a snapshot taken without a screen
+    // update still shows the removed one, half faded, is a device check.)
+    for subview in textView.subviews where subview.tag == chatInputDictationFadeSnapshotTag {
+        subview.removeFromSuperview()
+    }
+    guard textView.window != nil, let snapshot = textView.snapshotView(afterScreenUpdates: false) else {
+        return
+    }
+    snapshot.tag = chatInputDictationFadeSnapshotTag
+    snapshot.isUserInteractionEnabled = false
+    snapshot.frame = textView.bounds
+    textView.addSubview(snapshot)
+    snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, removeOnCompletion: false, completion: { [weak snapshot] _ in
+        snapshot?.removeFromSuperview()
+    })
 }
 
 /// The color the send button draws its glyph in (`PresentationResourcesChat.chatInputPanelSendIconImage`).

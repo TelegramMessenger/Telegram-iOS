@@ -72,6 +72,8 @@ Host `swift_test`s run the same way (`… bazel-9.2.0-darwin-arm64 test //submod
 via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported): `MetalPipelineCacheTests` (runs
 on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests`,
 `//submodules/UrlWhitelist:UrlWhitelistTests`, `//third-party/widget-sandbox:WidgetSandboxIntlTests`,
+`//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests` (tinyasr + tinylid with
+their real models: the dictation's language choice, coordinator and replayed clips),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
 `//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
 `//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules).
@@ -332,6 +334,12 @@ subsystem from elsewhere.
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
   `submodules/TelegramUIPreferences/CLAUDE.md`.
+- **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
+  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`: tinyasr for the languages the server's packs list,
+  tinylid's verdicts and routes, Settings ▸ Language ▸ Speech Recognition; the models download from
+  `messages.getTranscriptionModels` on use):
+  `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
+  `third-party/tinylid/`.
 - **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
   resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
 - **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound

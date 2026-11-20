@@ -21,13 +21,13 @@ public final class ChatInputDictationEnhanceDrop: UIView {
     /// The pull to the start of the control, as springs (response, damping fraction). Sideways it is held back until
     /// it rises past the field's top edge (from `sideOnset.start` below it to `sideOnset.end` above it), which takes
     /// it round the field's corner.
-    private static let verticalSpring: (response: CGFloat, damping: CGFloat) = (0.4, 0.74)
-    private static let horizontalSpring: (response: CGFloat, damping: CGFloat) = (0.34, 0.5)
+    private static let verticalSpring: (response: CGFloat, damping: CGFloat) = (0.4, 1.0)
+    private static let horizontalSpring: (response: CGFloat, damping: CGFloat) = (0.34, 1.0)
     private static let sideOnset: (start: CGFloat, end: CGFloat) = (6.0, 18.0)
     /// Spreading out into the capsule: each edge on a spring to the control's, the far one loosest.
-    private static let leadingSpring: (response: CGFloat, damping: CGFloat) = (0.3, 0.82)
-    private static let trailingSpring: (response: CGFloat, damping: CGFloat) = (0.36, 0.66)
-    private static let edgeSpring: (response: CGFloat, damping: CGFloat) = (0.28, 0.75)
+    private static let leadingSpring: (response: CGFloat, damping: CGFloat) = (0.3, 1.0)
+    private static let trailingSpring: (response: CGFloat, damping: CGFloat) = (0.36, 1.0)
+    private static let edgeSpring: (response: CGFloat, damping: CGFloat) = (0.28, 1.0)
     private static let maximumDuration: Double = 1.4
     /// How much it draws out along a fast flight.
     private static let maximumStretch: CGFloat = 0.14
