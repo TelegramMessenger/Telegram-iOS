@@ -264,8 +264,9 @@ other device stays byte-identical; the band helpers above are built that way.
   caption panel: a caption above the media keeps clear of folded portrait's status corner; it parks off-screen in a
   compact landscape only),
   `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` (the round video
-  message preview kept above the input panel, its trailing buttons clear of the status corner, touches reaching the
-  panel above a bot keyboard),
+  message preview kept above the input panel, on the Duo even when its layout reports no corner blocks, its trailing
+  buttons clear of the status corner, the flip and flash buttons in the chat's pane beside the chat list, touches
+  reaching the panel above a bot keyboard),
   `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`
   (the emoji / stickers / GIFs keyboard's grid, headers and switcher on the band),
   `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` (the story viewer takes

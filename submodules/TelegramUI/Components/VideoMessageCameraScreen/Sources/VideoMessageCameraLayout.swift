@@ -19,6 +19,58 @@ func videoMessageCameraPreviewFrameAbovePanel(frame: CGRect, bandMinX: CGFloat, 
     return CGRect(origin: CGPoint(x: x, y: maxY - side), size: CGSize(width: side, height: side))
 }
 
+/// Whether the round preview on a phone fits above the input panel (`videoMessageCameraPreviewFrameAbovePanel`): on
+/// iPhone Duo, whose folded screen is too short for the phone placement above a keyboard. The device decides, not only
+/// the corner blocks its layout reports: on a device the folded layout came without them (c/68104), and the circle
+/// covered the panel's Cancel. Every other phone keeps the phone placement, as before.
+func videoMessageCameraPreviewFitsAbovePanel(deviceMetrics: DeviceMetrics, reservedCorners: ContainerViewLayoutCorners) -> Bool {
+    if reservedCorners != .none {
+        return true
+    }
+    if case .iPhoneDuo = deviceMetrics {
+        return true
+    }
+    return false
+}
+
+/// The round preview's frame on a phone: as wide as the band beside a side strip allows (at most 369pt), centred on the
+/// band at 40% of the height above the keyboard, below the status bar. With `fitsAbovePanel` it then keeps above the
+/// input panel, whose top is `panelTop`.
+func videoMessageCameraPhonePreviewFrame(size: CGSize, safeInsets: UIEdgeInsets, statusBarHeight: CGFloat?, inputHeight: CGFloat, panelTop: CGFloat, fitsAbovePanel: Bool) -> CGRect {
+    let availableHeight = size.height - inputHeight
+    // iPhone Duo: the circle keeps to the band beside the side strip (folded portrait: clear of the status
+    // corner at the strip's top). Equal insets keep it centred on the full width.
+    let previewBandInsets: (left: CGFloat, right: CGFloat) = safeInsets.left != safeInsets.right ? (safeInsets.left, safeInsets.right) : (0.0, 0.0)
+    let previewBandWidth = size.width - previewBandInsets.left - previewBandInsets.right
+    let previewSide = min(369.0, previewBandWidth - 24.0)
+    var previewFrame = CGRect(origin: CGPoint(x: previewBandInsets.left + floorToScreenPixels((previewBandWidth - previewSide) / 2.0), y: max(statusBarHeight ?? 0.0 + 24.0, availableHeight * 0.4 - previewSide / 2.0)), size: CGSize(width: previewSide, height: previewSide))
+    if fitsAbovePanel {
+        previewFrame = videoMessageCameraPreviewFrameAbovePanel(frame: previewFrame, bandMinX: previewBandInsets.left, bandMaxX: size.width - previewBandInsets.right, topY: max(statusBarHeight ?? 0.0, safeInsets.top) + 12.0, panelTop: panelTop)
+    }
+    return previewFrame
+}
+
+/// The left edge the flip and flash buttons keep to, each then `sideInset` in from it. On a regular-width screen the
+/// chat can sit in a pane beside the chat list (iPhone Duo unfolded, iPad): at the window's left edge the buttons were
+/// in the list's pane, out of sight (c/68104). There they keep to the chat's pane (`chatPaneMinX`, in the screen's
+/// coordinates), and clear of a side strip whose corner block reaches their rows `minY..maxY`. A compact screen keeps
+/// the window's edge, as before.
+func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners) -> CGFloat {
+    if !isRegularWidth {
+        return 0.0
+    }
+    let stripInset = bandSideInsets(forBandFrom: minY, to: maxY, containerHeight: containerHeight, safeInsets: safeInsets, reservedCorners: reservedCorners).left
+    return max(0.0, chatPaneMinX ?? 0.0, stripInset)
+}
+
+/// The flip and flash buttons' frames: side by side, 11pt apart, from `leadingInset + sideInset`, their bottoms 8pt
+/// above the bottom of a container `containerHeight` tall (the input panel's top).
+func videoMessageCameraLeadingControlFrames(containerHeight: CGFloat, leadingInset: CGFloat, sideInset: CGFloat, flipSize: CGSize, flashSize: CGSize) -> (flip: CGRect, flash: CGRect) {
+    let flip = CGRect(origin: CGPoint(x: leadingInset + sideInset, y: containerHeight - 8.0 - flipSize.height), size: flipSize)
+    let flash = CGRect(origin: CGPoint(x: flip.maxX + 11.0, y: containerHeight - 8.0 - flashSize.height), size: flashSize)
+    return (flip, flash)
+}
+
 /// The part of the right edge the trailing buttons' column in the rows `minY..maxY` keeps clear of: on iPhone Duo the
 /// side strip where its corner block reaches the rows (folded portrait's status corner is 170pt tall, so the view-once
 /// button above a bot keyboard's panel would sit under the clock), else none, as before on every other device.

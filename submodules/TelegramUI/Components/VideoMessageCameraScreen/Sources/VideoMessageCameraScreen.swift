@@ -140,6 +140,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
     let previewFrame: CGRect
     let safeInsets: UIEdgeInsets
     let layoutHeight: CGFloat
+    let chatPaneMinX: CGFloat?
     let isPreviewing: Bool
     let isMuted: Bool
     let totalDuration: Double
@@ -158,6 +159,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         previewFrame: CGRect,
         safeInsets: UIEdgeInsets,
         layoutHeight: CGFloat,
+        chatPaneMinX: CGFloat?,
         isPreviewing: Bool,
         isMuted: Bool,
         totalDuration: Double,
@@ -175,6 +177,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         self.previewFrame = previewFrame
         self.safeInsets = safeInsets
         self.layoutHeight = layoutHeight
+        self.chatPaneMinX = chatPaneMinX
         self.isPreviewing = isPreviewing
         self.isMuted = isMuted
         self.totalDuration = totalDuration
@@ -198,6 +201,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             return false
         }
         if lhs.layoutHeight != rhs.layoutHeight {
+            return false
+        }
+        if lhs.chatPaneMinX != rhs.chatPaneMinX {
             return false
         }
         if lhs.cameraState != rhs.cameraState {
@@ -742,13 +748,17 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     transition: context.transition
                 )
                 
+                // Beside the chat list (a regular-width screen) the buttons keep to the chat's pane.
+                let leadingInset = videoMessageCameraLeadingControlInset(isRegularWidth: environment.metrics.isTablet, chatPaneMinX: component.chatPaneMinX, minY: availableSize.height - 8.0 - flipButton.size.height, maxY: availableSize.height - 8.0, containerHeight: component.layoutHeight, safeInsets: component.safeInsets, reservedCorners: environment.reservedCorners)
+                let flipFrame = videoMessageCameraLeadingControlFrames(containerHeight: availableSize.height, leadingInset: leadingInset, sideInset: sideInset, flipSize: flipButton.size, flashSize: flipButton.size).flip
+                
                 context.add(flipButtonBackground
-                    .position(CGPoint(x: flipButton.size.width / 2.0 + sideInset, y: availableSize.height - flipButton.size.height / 2.0 - 8.0))
+                    .position(flipFrame.center)
                     .appear(.default(scale: true, alpha: true))
                     .disappear(.default(scale: true, alpha: true))
                 )
                 context.add(flipButton
-                    .position(CGPoint(x: flipButton.size.width / 2.0 + sideInset, y: availableSize.height - flipButton.size.height / 2.0 - 8.0))
+                    .position(flipFrame.center)
                     .appear(.default(scale: true, alpha: true))
                     .disappear(.default(scale: true, alpha: true))
                 )
@@ -791,7 +801,12 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     )
                 }
                 
-                if !environment.metrics.isTablet {
+                // iPhone Duo's unfolded screen is regular-width too, but it is a phone with a flash.
+                var showFlash = !environment.metrics.isTablet
+                if case .iPhoneDuo = environment.deviceMetrics {
+                    showFlash = true
+                }
+                if showFlash {
                     let flashButton = flashButton.update(
                         component: CameraButton(
                             content: flashContentComponent,
@@ -821,14 +836,16 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                         transition: .immediate
                     )
                     
+                    let flashFrame = videoMessageCameraLeadingControlFrames(containerHeight: availableSize.height, leadingInset: leadingInset, sideInset: sideInset, flipSize: flipButton.size, flashSize: flashButton.size).flash
+                    
                     context.add(flashButtonBackground
-                        .position(CGPoint(x: flipButton.size.width + sideInset + flashButton.size.width / 2.0 + 11.0, y: availableSize.height - flashButton.size.height / 2.0 - 8.0))
+                        .position(flashFrame.center)
                         .appear(.default(scale: true, alpha: true))
                         .disappear(.default(scale: true, alpha: true))
                     )
                     
                     context.add(flashButton
-                        .position(CGPoint(x: flipButton.size.width + sideInset + flashButton.size.width / 2.0 + 11.0, y: availableSize.height - flashButton.size.height / 2.0 - 8.0))
+                        .position(flashFrame.center)
                         .appear(.default(scale: true, alpha: true))
                         .disappear(.default(scale: true, alpha: true))
                     )
@@ -1712,7 +1729,7 @@ public class VideoMessageCameraScreen: ViewController {
             let previewBandInsets: (left: CGFloat, right: CGFloat) = layout.safeInsets.left != layout.safeInsets.right ? (layout.safeInsets.left, layout.safeInsets.right) : (0.0, 0.0)
             let previewBandWidth = layout.size.width - previewBandInsets.left - previewBandInsets.right
             let previewSide = min(369.0, previewBandWidth - 24.0)
-            var previewFrame: CGRect
+            let previewFrame: CGRect
             if layout.metrics.isTablet {
                 // Use the scene this view actually lives in; `connectedScenes` is unordered and a
                 // tablet can have several window scenes. The first layout comes before the view is in a window.
@@ -1727,11 +1744,8 @@ public class VideoMessageCameraScreen: ViewController {
                     previewFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((layout.size.width - previewSide) / 2.0), y: max(layout.statusBarHeight ?? 0.0 + 24.0, availableHeight * 0.2 - previewSide / 2.0)), size: CGSize(width: previewSide, height: previewSide))
                 }
             } else {
-                previewFrame = CGRect(origin: CGPoint(x: previewBandInsets.left + floorToScreenPixels((previewBandWidth - previewSide) / 2.0), y: max(layout.statusBarHeight ?? 0.0 + 24.0, availableHeight * 0.4 - previewSide / 2.0)), size: CGSize(width: previewSide, height: previewSide))
                 // iPhone Duo: the folded screen is too short for the phone placement above a keyboard.
-                if layout.reservedCorners != .none {
-                    previewFrame = videoMessageCameraPreviewFrameAbovePanel(frame: previewFrame, bandMinX: previewBandInsets.left, bandMaxX: layout.size.width - previewBandInsets.right, topY: max(layout.statusBarHeight ?? 0.0, layout.safeInsets.top) + 12.0, panelTop: backgroundFrame.maxY)
-                }
+                previewFrame = videoMessageCameraPhonePreviewFrame(size: layout.size, safeInsets: layout.safeInsets, statusBarHeight: layout.statusBarHeight, inputHeight: layout.inputHeight ?? 0.0, panelTop: backgroundFrame.maxY, fitsAbovePanel: videoMessageCameraPreviewFitsAbovePanel(deviceMetrics: layout.deviceMetrics, reservedCorners: layout.reservedCorners))
             }
             if !self.animatingIn {
                 transition.setFrame(view: self.previewContainerView, frame: previewFrame)
@@ -1771,6 +1785,12 @@ public class VideoMessageCameraScreen: ViewController {
             self.previewSnapshotView?.center = previewBounds.center
             self.loadingView.update(size: previewBounds.size, transition: .immediate)
             
+            // Where the chat sits in the window: beside the chat list on a regular-width screen.
+            var chatPaneMinX: CGFloat?
+            if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded, chatNode.view.window != nil {
+                chatPaneMinX = chatNode.view.convert(chatNode.view.bounds, to: nil).minX
+            }
+            
             let componentSize = self.componentHost.update(
                 transition: transition,
                 component: AnyComponent(
@@ -1781,6 +1801,7 @@ public class VideoMessageCameraScreen: ViewController {
                         previewFrame: previewFrame,
                         safeInsets: layout.safeInsets,
                         layoutHeight: layout.size.height,
+                        chatPaneMinX: chatPaneMinX,
                         isPreviewing: self.previewState != nil || self.transitioningToPreview,
                         isMuted: self.previewState?.isMuted ?? true,
                         totalDuration: self.previewState?.composition.duration.seconds ?? 0.0,
