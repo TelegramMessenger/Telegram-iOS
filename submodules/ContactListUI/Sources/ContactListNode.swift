@@ -913,7 +913,15 @@ private func preparedContactListNodeTransition(context: AccountContext, presenta
         scrollToItem = ListViewScrollToItem(index: 0, position: .top(-50.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Up)
     }
     
-    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, scrollToItem: scrollToItem, animation: animation)
+    let hasContacts = toEntries.contains(where: { entry in
+        if case .peer = entry {
+            return true
+        } else {
+            return false
+        }
+    })
+    
+    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, hasContacts: hasContacts, scrollToItem: scrollToItem, animation: animation)
 }
 
 private struct ContactsListNodeTransition {
@@ -924,6 +932,7 @@ private struct ContactsListNodeTransition {
     let firstTime: Bool
     let isEmpty: Bool
     let hasOptions: Bool
+    let hasContacts: Bool
     let scrollToItem: ListViewScrollToItem?
     let animation: ContactListAnimation
 }
@@ -1175,6 +1184,10 @@ public final class ContactListNode: ASDisplayNode {
     
     public var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     public var contentScrollingEnded: ((ListView) -> Bool)?
+    
+    /// Whether the list shows a contact row (not counting the option and permission rows); nil until its first contents.
+    public private(set) var hasContacts: Bool?
+    public var hasContactsUpdated: ((_ isFirstContents: Bool) -> Void)?
     
     public var activateSearch: (() -> Void)?
     public var openPeer: ((ContactListPeer, ContactListAction, ASDisplayNode?, ContextGesture?) -> Void)?
@@ -2314,6 +2327,12 @@ public final class ContactListNode: ASDisplayNode {
                 
                 self.listNode.isHidden = self.displayPermissionPlaceholder && (transition.isEmpty && !transition.hasOptions)
                 self.authorizationNode.isHidden = !transition.isEmpty || !self.displayPermissionPlaceholder
+                
+                if self.hasContacts != transition.hasContacts {
+                    let isFirstContents = self.hasContacts == nil
+                    self.hasContacts = transition.hasContacts
+                    self.hasContactsUpdated?(isFirstContents)
+                }
             }
         }
     }
