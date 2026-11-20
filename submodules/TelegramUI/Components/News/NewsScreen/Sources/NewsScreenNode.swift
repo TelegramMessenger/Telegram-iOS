@@ -18,6 +18,7 @@ import EdgeEffect
 import CoreList
 import MotionBake
 import CoreListComponentHost
+import SideColumnLayout
 import NewsFeedSupport
 import NewsFeedComponents
 
@@ -1631,7 +1632,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             view.isUserInteractionEnabled = true
             transition.setAlpha(view: view, alpha: 1.0)
             // Additive, so an immediate update (a new count) leaves a header animation in flight running.
-            transition.setFrameWithAdditivePosition(view: view, frame: CGRect(origin: CGPoint(x: floor((layout.size.width - size.width) * 0.5), y: self.pillOriginY()), size: size))
+            // On the island's axis: the band's centre (`newsBandCenter`).
+            let centerX = newsBandCenter(width: layout.size.width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right)
+            transition.setFrameWithAdditivePosition(view: view, frame: CGRect(origin: CGPoint(x: floor(centerX - size.width * 0.5), y: self.pillOriginY()), size: size))
             // A recording asked for its layers once: one that appears, or one that recentres for a new width, is
             // recorded again with the header.
             if let bake = self.headerBake, newsHeaderRecordingTakesPillChange(isRecorded: bake.isBaked, pillIsNew: isNew, pillSizeChanged: changesSize) {
@@ -1839,6 +1842,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     private func updateHeader(layout: ContainerViewLayout, transition: ComponentTransition) -> NewsHeaderGeometry {
         transition.setFrame(view: self.headerView, frame: CGRect(origin: CGPoint(), size: layout.size))
+        // iPhone Duo: the "…" button goes into the side strip above the vertical tab bar, as Chats' buttons do.
+        var sideColumn: SideColumnRegion?
+        if let controller = self.controller {
+            let reservedBelow = (controller.parent as? TabBarController)?.verticalTabBarFrame(for: layout)
+            sideColumn = sideColumnRegion(layout: layout, minY: (layout.statusBarHeight ?? 0.0) + 8.0, reservedBelow: reservedBelow)
+        }
         return self.headerView.update(params: NewsHeaderView.Params(
             context: self.context,
             theme: self.presentationData.theme,
@@ -1847,7 +1856,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             isSearchActive: self.isSearchActive,
             selectedSegment: self.tappedSegment ?? self.selectedSegment,
             tabSwitchFraction: self.pagerFraction,
-            isSwitchingByDragging: self.isPagerDragging
+            isSwitchingByDragging: self.isPagerDragging,
+            sideColumn: sideColumn
         ), transition: transition)
     }
 

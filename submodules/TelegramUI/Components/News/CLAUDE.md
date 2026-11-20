@@ -233,6 +233,21 @@ instead (design: `docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-desi
   stuck avatars within 1 pt of the content in every frame of ten flings to the top, with a stall proof; the snaps;
   a fling's bounce growing the drop; ≤ 8 ms per recording) are the first check once News runs again.
 
+## The header's island and pills centre on the band (iPhone Duo, 2026-11-20)
+
+The tabs island and the New posts pills centre on the band between the side safe insets (`newsBandCenter`; the
+island's widest still ends 10 pt from the "…" button), not on the full width: beside iPhone Duo's 84 pt side strip the
+full width's centre is 42 pt toward the strip (docs/iphone-duo-layout.md, rule 2). With equal insets it is the same
+centre. The search field already took the side insets.
+
+**On iPhone Duo the "…" button is in the side strip**, above the vertical tab bar, as Chats' buttons are: NewsScreenNode
+asks `sideColumnRegion` for its place, `ChatListHeaderComponent` lays its right button into its `sideColumnView`
+(`sideColumnLength`), and NewsHeaderView hosts that view in a glass container of its own at the region (as
+`ChatListNavigationBar.updateSideColumn`): hidden with search open and while a transition draws the bar's glass, hit-tested
+before the header's own rules (only its capsules take touches), and handed to the navigation transition
+(`sideColumnFrame`). Its menu morphs out of the column's capsule. With the button out of the row the island keeps only the
+row's 16 pt margin from the band's edge (`newsHeaderRowTrailingObstacleX`).
+
 ## The header's search folds as the chat list's (2026-10-28)
 
 The search field sits 6 pt under the top row, where `ChatListNavigationBar` puts its own, and folds the same way as

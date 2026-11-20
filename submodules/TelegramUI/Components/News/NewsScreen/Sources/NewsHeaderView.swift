@@ -11,6 +11,7 @@ import ChatListHeaderComponent
 import NavigationBarComponent
 import GlassBackgroundComponent
 import EdgeEffect
+import SideColumnLayout
 import NewsFeedSupport
 
 /// The top row's content. It spans the header, above the search block, so its children keep the header's coordinates;
@@ -44,6 +45,9 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let selectedSegment: Int
         let tabSwitchFraction: CGFloat
         let isSwitchingByDragging: Bool
+        /// iPhone Duo: where the "…" button goes in the side strip (`sideColumnRegion`, above the vertical tab bar), as
+        /// Chats' buttons do; nil lays it out in the top row.
+        let sideColumn: SideColumnRegion?
     }
 
     /// The mockup's header gradient (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % → clear, from the
@@ -94,6 +98,11 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     /// on (`newsHeaderWholeSearchField`).
     private var wholeSearchFieldFrame: CGRect?
     private(set) var geometry: NewsHeaderGeometry?
+    /// iPhone Duo: hosts the header component's side column at its region, in a glass container of its own (as
+    /// `ChatListNavigationBar`): hidden with search open and while a transition draws the bar's glass.
+    private var sideColumnContainer: GlassBackgroundContainerView?
+    private var appliedSideColumn: SideColumnRegion?
+    private var sideColumnIsVisible = false
     private(set) var blockOffset: CGFloat = 0.0
     private var params: Params?
     private var searchTheme: PresentationTheme?
@@ -133,10 +142,22 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if self.glassHold.isHeld, event.flatMap({ $0.type == .touches }) ?? true, let geometry = self.geometry, newsHeaderTopBandContains(y: point.y, geometry: geometry) {
-            // A touch on the top row while the transition's glass finishes above it: it hands over now, so the touch
-            // finds the row's own capsule.
-            self.glassHold.interrupt()
+        if self.glassHold.isHeld, event.flatMap({ $0.type == .touches }) ?? true, let geometry = self.geometry {
+            var isOnHeader = newsHeaderTopBandContains(y: point.y, geometry: geometry)
+            if !isOnHeader, let sideColumnContainer = self.sideColumnContainer, self.sideColumnIsVisible, let columnView = self.headerComponentView?.sideColumnView {
+                isOnHeader = sideColumnContainer.frame.contains(point) && columnView.hitTest(self.convert(point, to: columnView), with: event) != nil
+            }
+            if isOnHeader {
+                // A touch on the top row or the side column while the transition's glass finishes above it: it hands
+                // over now, so the touch finds the header's own capsule.
+                self.glassHold.interrupt()
+            }
+        }
+        // iPhone Duo: the side column hangs in the strip; only its capsules take touches (`sideColumnView` is sparse).
+        if let sideColumnContainer = self.sideColumnContainer, sideColumnContainer.isUserInteractionEnabled, sideColumnContainer.alpha > 0.0, let headerView = self.headerComponentView, let columnView = headerView.sideColumnView {
+            if let result = headerView.navigationBarComponentView?.sideColumnHitTest(self.convert(point, to: columnView), with: event) {
+                return result
+            }
         }
         guard let result = super.hitTest(point, with: event) else {
             return nil
@@ -150,6 +171,10 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             return self
         }
         if result === self || result === self.shutterView || result === self.softEdgeView || result === self.gradientView {
+            return nil
+        }
+        if let sideColumnContainer = self.sideColumnContainer, result === sideColumnContainer || result.isDescendant(of: sideColumnContainer) {
+            // The column's capsules were asked above; the rest of the strip lets touches through.
             return nil
         }
         return result
@@ -251,17 +276,21 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
                 openStatusSetup: { _ in
                 },
                 toggleIsLocked: {
-                }
+                },
+                sideColumnLength: params.sideColumn?.frame.height
             )),
             environment: {},
             containerSize: CGSize(width: width, height: NewsHeaderMetrics.topRowHeight)
         )
-        // ChatListHeaderComponent puts its right buttons this far from the right edge.
-        let moreButtonMinX = width - rightInset - layout.navigationBarTrailingButtonsInset - 44.0
+        self.updateSideColumn(params: params, transition: transition)
+        // What the island keeps clear of at the row's end: the "…" button, or the band's edge once it is in the column.
+        let moreButtonMinX = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: layout.safeInsets.right, trailingButtonsInset: layout.navigationBarTrailingButtonsInset, moreButtonInSideColumn: params.sideColumn != nil)
 
         let geometry = newsHeaderGeometry(
             width: width,
             statusBarHeight: statusBarHeight,
+            leftInset: layout.safeInsets.left,
+            rightInset: layout.safeInsets.right,
             islandFittingWidth: self.segmentNode.fittingWidth(context: params.context, theme: theme, strings: params.strings),
             moreButtonMinX: moreButtonMinX,
             searchNodeHeight: navigationBarSearchContentHeight,
@@ -398,9 +427,65 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         return true
     }
 
-    private func applyGlassVisibility() {
+    /// iPhone Duo: the header component's side column at the region, in its own glass container (`ChatListNavigationBar`'s
+    /// `updateSideColumn`): it fades with search open, and a rotation or the strip switching sides fades it across.
+    private func updateSideColumn(params: Params, transition: ComponentTransition) {
+        self.sideColumnIsVisible = params.sideColumn != nil && !params.isSearchActive
+        let change = sideColumnPlacementChange(from: self.appliedSideColumn, to: params.sideColumn)
+        self.appliedSideColumn = params.sideColumn
+        guard let sideColumnView = self.headerComponentView?.sideColumnView else {
+            return
+        }
+        if params.sideColumn == nil && self.sideColumnContainer == nil {
+            return
+        }
+        let container: GlassBackgroundContainerView
+        if let current = self.sideColumnContainer {
+            container = current
+        } else {
+            container = GlassBackgroundContainerView()
+            container.alpha = 0.0
+            self.sideColumnContainer = container
+            // Above the edges and the shutter, with the top row.
+            self.insertSubview(container, aboveSubview: self.rowContentView)
+        }
+        if sideColumnView.superview !== container.contentView {
+            container.contentView.addSubview(sideColumnView)
+        }
+        if let region = params.sideColumn {
+            var frameTransition = transition
+            switch change {
+            case .appear:
+                frameTransition = .immediate
+            case .move:
+                frameTransition = .immediate
+                if case let .curve(duration, _) = transition.animation, container.alpha > 0.0, let snapshotView = container.snapshotView(afterScreenUpdates: false) {
+                    snapshotView.isUserInteractionEnabled = false
+                    snapshotView.frame = container.frame
+                    self.insertSubview(snapshotView, aboveSubview: container)
+                    snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration * 0.5, removeOnCompletion: false, completion: { [weak snapshotView] _ in
+                        snapshotView?.removeFromSuperview()
+                    })
+                    container.layer.animateAlpha(from: 0.0, to: 1.0, duration: duration * 0.5, delay: duration * 0.5)
+                }
+            case .none, .disappear, .animate:
+                break
+            }
+            frameTransition.setFrame(view: container, frame: region.frame)
+            container.update(size: region.frame.size, isDark: params.theme.overallDarkAppearance, transition: frameTransition)
+            frameTransition.setFrame(view: sideColumnView, frame: CGRect(origin: CGPoint(), size: region.frame.size))
+        }
+        self.applyGlassVisibility(transition: transition)
+    }
+
+    private func applyGlassVisibility(transition: ComponentTransition = .immediate) {
         let detached = self.transitionRole != nil || self.glassHold.isHeld
         self.headerComponentView?.navigationBarComponentView?.plattersDetached = detached
+        if let sideColumnContainer = self.sideColumnContainer {
+            let isVisible = self.sideColumnIsVisible && !detached
+            transition.setAlpha(view: sideColumnContainer, alpha: isVisible ? 1.0 : 0.0)
+            sideColumnContainer.isUserInteractionEnabled = isVisible
+        }
         self.segmentNode.isIslandDetached = detached && self.transitionTitlePill != nil
         if !detached {
             self.segmentNode.reclaimTabs()
@@ -449,7 +534,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             leftInset: layout.safeInsets.left + 16.0,
             rightInset: layout.safeInsets.right + 16.0,
             trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
-            sideColumnFrame: nil,
+            sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, geometry.edgeEffectHeight - 24.0),
             backdropColor: nil,

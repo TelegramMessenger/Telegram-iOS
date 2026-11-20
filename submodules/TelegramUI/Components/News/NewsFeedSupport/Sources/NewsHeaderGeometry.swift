@@ -48,17 +48,39 @@ public struct NewsHeaderGeometry: Equatable {
     }
 }
 
-/// - `islandFittingWidth`: the tabs' natural width. The island is at least 228 wide, centred, and never comes
-///   within 10 pt of the "…" button (`moreButtonMinX`).
+/// The centre of the band between the side insets, where the header centres what it centres (the island, the New
+/// posts pills): docs/iphone-duo-layout.md, rule 2. Beside iPhone Duo's side strip the full width's centre is half the
+/// strip off it; with equal insets they are the same.
+public func newsBandCenter(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat) -> CGFloat {
+    return leftInset + (width - leftInset - rightInset) * 0.5
+}
+
+/// What the island keeps 10 pt from at the top row's trailing end (`newsHeaderGeometry`'s `moreButtonMinX`): the "…"
+/// button, where ChatListHeaderComponent puts it (16 pt in from the safe inset, past an island's trailing inset), or,
+/// with the button in iPhone Duo's side column, a point 10 pt past the row's 16 pt margin from the band's edge.
+public func newsHeaderRowTrailingObstacleX(width: CGFloat, safeRightInset: CGFloat, trailingButtonsInset: CGFloat, moreButtonInSideColumn: Bool) -> CGFloat {
+    let bandEdge = width - safeRightInset
+    if moreButtonInSideColumn {
+        return bandEdge - 16.0 + NewsHeaderMetrics.islandToMoreButtonSpacing
+    }
+    return bandEdge - 16.0 - trailingButtonsInset - 44.0
+}
+
+/// - `leftInset`, `rightInset`: the safe insets, which differ beside iPhone Duo's side strip.
+/// - `islandFittingWidth`: the tabs' natural width. The island is at least 228 wide, centred on the band between the
+///   side insets (`newsBandCenter`), and never comes within 10 pt of the "…" button (`moreButtonMinX`).
 /// - `searchFieldFrameInNode`: where the search node lays out its field when whole (expansion 1), in the node's
 ///   coordinates. A folding node lays its field lower (`newsHeaderWholeSearchField`): never pass a folded node's frame.
-public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, islandFittingWidth: CGFloat, moreButtonMinX: CGFloat, searchNodeHeight: CGFloat, searchFieldFrameInNode: CGRect) -> NewsHeaderGeometry {
+public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, leftInset: CGFloat, rightInset: CGFloat, islandFittingWidth: CGFloat, moreButtonMinX: CGFloat, searchNodeHeight: CGFloat, searchFieldFrameInNode: CGRect) -> NewsHeaderGeometry {
     let metrics = NewsHeaderMetrics.self
     let topRow = CGRect(x: 0.0, y: statusBarHeight + metrics.topRowOffset, width: width, height: metrics.topRowHeight)
 
-    let maxIslandWidth = max(0.0, 2.0 * (moreButtonMinX - metrics.islandToMoreButtonSpacing) - width)
+    // Centred on the band between the side insets (docs/iphone-duo-layout.md, rule 2): beside iPhone Duo's side strip
+    // the full width's centre is half the strip off it. As wide as its tabs, at most until 10 pt from the "…" button.
+    let bandCenter = newsBandCenter(width: width, leftInset: leftInset, rightInset: rightInset)
+    let maxIslandWidth = max(0.0, 2.0 * (moreButtonMinX - metrics.islandToMoreButtonSpacing - bandCenter))
     let islandWidth = min(max(metrics.islandMinWidth, islandFittingWidth), maxIslandWidth)
-    let island = CGRect(x: floor((width - islandWidth) * 0.5), y: topRow.minY + floor((topRow.height - metrics.islandHeight) * 0.5), width: islandWidth, height: metrics.islandHeight)
+    let island = CGRect(x: floor(bandCenter - islandWidth * 0.5), y: topRow.minY + floor((topRow.height - metrics.islandHeight) * 0.5), width: islandWidth, height: metrics.islandHeight)
 
     let fieldTop = topRow.maxY + metrics.searchFieldGap
     let searchNodeAtRest = CGRect(x: 0.0, y: fieldTop - searchFieldFrameInNode.minY, width: width, height: searchNodeHeight)
