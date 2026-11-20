@@ -32,8 +32,9 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   a corrupt one, or one made for another version, makes `tinyasr_load` return NULL with the reason (the library's
   `fileDidNotLoad` then removes it and downloads it again, `maxBadCopies`). Every function accepts NULL and does
   nothing. The API is otherwise unchanged.
-- **License:** from `1e71924` the crate and its model files are GPL-3.0-or-later (`tinyasr/LICENSE`; before, no
-  license). Whether that fits the app's distribution is the user's call (raised 2026-11-18, not settled).
+- **License:** from `1e71924` the crate and its model files carry GPL-3.0-or-later (`tinyasr/LICENSE`; before, no
+  license). It is our own code, so the GPL does not bind the app (the user, 2026-11-21: "It's our own code. GPL does
+  not apply."); nothing to settle.
 - **`d5765bd` (the previous pin) added three things:**
   - `tinyasr_version()` (then 1);
   - a `beam` for the full-context passes: 4 by default, 1 greedy. The app passes `DictationDeviceCapability.beamWidth`:
