@@ -42,6 +42,12 @@ final class PeerInfoUnlockPanelLayoutTests: XCTestCase {
         XCTAssertEqual(layout.textFrame.maxY, screenBottom - self.bottomInset - 13.0)
     }
 
+    func test_screenBottomBelowThePane_sitsAtThePaneBottom() {
+        // Overscrolled past the profile's bottom: the screen ends below the pane, the panel stays at the pane's bottom.
+        let layout = self.layout(visibleHeight: 900.0)
+        XCTAssertEqual(layout.backgroundFrame.maxY, self.size.height)
+    }
+
     func test_paneBarelyOnScreen_staysBelowTheTabs() {
         // Only the tabs and a sliver of the rows are on screen: the panel rides under the tabs and goes below the
         // screen with the pane, never over the tabs or the profile's fields above them.

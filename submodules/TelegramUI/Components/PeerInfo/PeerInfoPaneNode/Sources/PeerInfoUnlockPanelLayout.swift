@@ -14,14 +14,13 @@ public struct PeerInfoUnlockPanelLayout: Equatable {
     public let listBottomInset: CGFloat
 }
 
-/// The unlock panel of a pane of `size` at `paneMinY` in its container, whose rows start at `contentTopInset` (under
-/// the tabs), `visibleHeight` of the container on screen, above a `bottomInset` home indicator.
+/// The unlock panel of a pane of `size` whose rows start at `contentTopInset` (under the tabs), above a `bottomInset`
+/// home indicator. `visibleHeight` is how much of the pane container is on screen, measured from the container's top;
+/// `paneMinY` is the pane's y in the container (negative: the pane reaches up under the navigation bar).
 ///
 /// The panel keeps to the bottom of the screen, which moves within the pane as the profile scrolls (the pane reaches
-/// below the screen until the profile is scrolled to it), and never rises above the rows: with only the tabs on screen
-/// it goes below the screen with the pane. The pane starts above its container's top (`paneMinY` is negative: it
-/// reaches up under the navigation bar), where `visibleHeight` counts from: read as the pane's own, it put the panel
-/// that much above the screen bottom, over the tabs and the rows (#283).
+/// below the screen until the profile is scrolled to it), but never below the pane's bottom, and never rises above the
+/// rows: with only the tabs on screen it goes below the screen with the pane.
 public func peerInfoUnlockPanelLayout(size: CGSize, paneMinY: CGFloat, contentTopInset: CGFloat, visibleHeight: CGFloat, bottomInset: CGFloat, sideInset: CGFloat, buttonSize: CGSize, textSize: CGSize) -> PeerInfoUnlockPanelLayout {
     let edgeEffectInset: CGFloat = 24.0
     let spacing: CGFloat = 13.0
