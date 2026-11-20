@@ -417,8 +417,7 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
             )
             
             // Pinned to the bottom of the screen (the pane may extend below it), not to the end of a short list.
-            // `visibleHeight` counts from the pane container's top, which is below the pane's own.
-            let panelLayout = peerInfoUnlockPanelLayout(size: size, contentTopInset: currentParams.topInset, visibleBottom: currentParams.visibleHeight - self.frame.minY, bottomInset: bottomInset, sideInset: sideInset, buttonSize: buttonSize, textSize: unlockSize)
+            let panelLayout = peerInfoUnlockPanelLayout(size: size, paneMinY: self.frame.minY, contentTopInset: currentParams.topInset, visibleHeight: currentParams.visibleHeight, bottomInset: bottomInset, sideInset: sideInset, buttonSize: buttonSize, textSize: unlockSize)
             
             if let view = unlockText.view {
                 if view.superview == nil {
@@ -428,7 +427,7 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 transition.updateFrame(view: view, frame: panelLayout.textFrame)
             }
             
-            let edgeEffectInset = panelLayout.buttonFrame.minY - panelLayout.backgroundFrame.minY
+            let edgeEffectInset = panelLayout.edgeEffectInset
             let edgeEffectFrame = panelLayout.backgroundFrame
             transition.updateFrame(view: unlockBackground, frame: edgeEffectFrame)
             unlockBackground.update(
