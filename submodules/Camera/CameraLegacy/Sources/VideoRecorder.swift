@@ -68,6 +68,8 @@ private final class VideoRecorderImpl {
     
     private var hasAllVideoBuffers = false
     private var hasAllAudioBuffers = false
+    /// No settings were accepted for the microphone's format: not tried again for every sample (#288).
+    private var isAudioInputRejected = false
     
     init?(configuration: VideoRecorder.Configuration, ciContext: CIContext, orientation: AVCaptureVideoOrientation, fileUrl: URL) {
         self.configuration = configuration
@@ -265,6 +267,9 @@ private final class VideoRecorderImpl {
             }
             
             var failed = false
+            if self.audioInput == nil && self.isAudioInputRejected {
+                return
+            }
             if self.audioInput == nil {
                 Logger.shared.log("VideoRecorder", "Try adding audio input")
                 
@@ -321,6 +326,7 @@ private final class VideoRecorderImpl {
                     }
                 }
                 if self.audioInput == nil {
+                    self.isAudioInputRejected = true
                     failed = true
                 }
             }

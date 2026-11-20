@@ -210,7 +210,9 @@ final class VideoRecorder {
     private static let transitionDuration: Double = 0.2
     private static let singleCameraRetimingTimeout: Double = 0.5
     /// With a USB audio device, a microphone that has delivered nothing by then no longer holds the recording back
-    /// (#288): after the start watchdog's audio session reacquire (2 s), before its give-up (5 s).
+    /// (#288): after the start watchdog's audio session reacquire (2 s), before its give-up (5 s), both counted from the
+    /// screen's request, a little before this recorder exists. A USB microphone that the reacquire brings back later
+    /// than this is not waited for: the recording goes on without audio rather than being given up.
     private static let usbMicrophoneStartTimeout: Double = 3.5
 
     private let mediaQueue: DispatchQueue

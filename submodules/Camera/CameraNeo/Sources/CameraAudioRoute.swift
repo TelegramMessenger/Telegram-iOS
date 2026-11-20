@@ -4,7 +4,9 @@ import AVFoundation
 /// The app's audio route, which the capture session's microphone follows (`usesApplicationAudioSession`).
 struct CameraAudioRoute {
     /// A USB audio device is an input or an output: the routes where a microphone that cannot be used no longer stops
-    /// the recording, which then goes on without audio (#288). The built-in and Bluetooth routes keep failing as before.
+    /// the recording, which then goes on without audio (#288). An output counts too, since the report names only "a
+    /// USB-C device" and a USB DAC moves the whole route (its sample rate included) with the built-in microphone still
+    /// the input. The built-in and Bluetooth routes keep failing as before.
     let hasUSBAudio: Bool
     let description: String
 
