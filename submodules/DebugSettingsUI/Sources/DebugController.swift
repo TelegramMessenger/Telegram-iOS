@@ -760,6 +760,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case profileV2(Bool)
     case chatDictation(Bool)
     case chatListV2(Bool)
+    case settingsV2(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -820,7 +821,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatDictation, .chatListV2:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatDictation, .chatListV2, .settingsV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -1024,6 +1025,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .chatListV2:
             // Appended right after `chatDictation`; see the ordering note above.
             return 93
+        case .settingsV2:
+            // Appended right after `chatListV2`; see the ordering note above.
+            return 94
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1660,6 +1664,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.chatListV2 = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .settingsV2(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Settings v2 [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.settingsV2 = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2489,6 +2503,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.profileV2(experimentalSettings.profileV2))
         entries.append(.chatDictation(experimentalSettings.chatDictation))
         entries.append(.chatListV2(experimentalSettings.chatListV2))
+        entries.append(.settingsV2(experimentalSettings.settingsV2))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

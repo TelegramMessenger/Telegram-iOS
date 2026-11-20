@@ -6,6 +6,7 @@ import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
+import ProfileScreen
 import ContactListUI
 import CallListUI
 import ChatListUI
@@ -241,14 +242,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             sharedContext.switchingData = (nil, nil, nil, nil)
         }
         
-        let accountSettingsController = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
+        // Settings v2 (`SettingsScreen`) when the process latched it (`SharedAccountContextImpl.latchSettingsV2`), else
+        // today's tab.
+        let accountSettingsController: PeerInfoScreen
+        if (self.context.sharedContext as? SharedAccountContextImpl)?.settingsV2Enabled == true {
+            let settingsScreen = SettingsScreen(context: self.context)
+            settingsScreen.parentController = self
+            accountSettingsController = settingsScreen
+        } else {
+            let peerInfoScreen = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
+            peerInfoScreen.parentController = self
+            accountSettingsController = peerInfoScreen
+        }
         accountSettingsController.tabBarItemDebugTapAction = { [weak self] in
             guard let strongSelf = self else {
                 return
             }
             strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
         }
-        accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
@@ -394,7 +405,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         self.popToRoot(animated: false)
         
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         
@@ -932,7 +943,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         let contactsController = ContactsController(context: self.context, mode: .navigation)
@@ -947,7 +958,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         self.popToRoot(animated: false)
     
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         

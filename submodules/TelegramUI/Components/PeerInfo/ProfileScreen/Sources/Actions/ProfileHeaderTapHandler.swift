@@ -178,7 +178,8 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
                         return profileGifts?.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities) ?? .never()
                     },
                     shareStory: { [weak environment] uniqueGift in
-                        guard let environment, let controller = environment.controller else {
+                        // The screen presenting: the profile, or another host (Settings v2).
+                        guard let environment, let controller = environment.viewController else {
                             return
                         }
                         Queue.mainQueue().after(0.15) {
@@ -191,7 +192,7 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
             }
         }
         context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://t.me/nft/\(slug)", forceExternal: false, presentationData: environment.presentationData, navigationController: environment.navigationController, dismissInput: { [weak environment] in
-            environment?.controller?.view.endEditing(true)
+            environment?.viewController?.view.endEditing(true)
         })
     }
 }

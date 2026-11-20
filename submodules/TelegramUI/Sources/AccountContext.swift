@@ -32,6 +32,7 @@ import AlertUI
 import MetalEngine
 import MessageWidget
 import ChatListV2Model
+import SettingsModel
 
 private final class DeviceSpecificContactImportContext {
     let disposable = MetaDisposable()
@@ -453,6 +454,12 @@ public final class AccountContextImpl: AccountContext {
                 return value.data?[key]
             }) {
                 ChatListV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
+            }
+            // Settings v2's killswitch, kept the same way (`SettingsV2SwitchMemory`).
+            if !temp, !account.testingEnvironment, let killswitch = SettingsV2Switch.serverKillswitch(hasServerConfiguration: value.data != nil, appConfigurationValue: { key in
+                return value.data?[key]
+            }) {
+                SettingsV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
             }
             
             // Read here once per configuration: bubble layout reads the flags on every pass, on any thread.

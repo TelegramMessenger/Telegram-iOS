@@ -438,6 +438,9 @@ final class ProfileInfoRowView: ContextControllerSourceView {
             guard let self, let row = self.row else {
                 return .fail
             }
+            if row.custom?.defersTaps == true {
+                return .fail
+            }
             if self.isOverIcon(point) || self.isOverMore(point) || self.isOverButton(point) {
                 return .fail
             }
@@ -1050,6 +1053,12 @@ class ProfileInfoRowCustomContent: Equatable {
 
     /// The content's own views take touches (the birthday picker's wheels, slice 7b); a row's content otherwise does not.
     var takesTouches: Bool {
+        return false
+    }
+
+    /// The row's tap gives way to the content's own touches for now (Settings' account row while its Log Out is revealed:
+    /// the item closes it, as today's `PeerInfoScreenMemberItem`).
+    var defersTaps: Bool {
         return false
     }
 

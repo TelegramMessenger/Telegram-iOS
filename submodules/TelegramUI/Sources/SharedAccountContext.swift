@@ -18,6 +18,7 @@ import ItemListUI
 import LegacyUI
 import ChatListUI
 import ChatListV2Model
+import SettingsModel
 import ChatListV2Screen
 import PeerInfoUI
 import SettingsUI
@@ -340,6 +341,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let chatListV2Latch = ChatListV2Latch()
     var chatListV2Enabled: Bool? {
         return self.chatListV2Latch.decision
+    }
+    /// Which Settings tab the root controller builds, decided once per process (`latchSettingsV2`). Nil (today's tab)
+    /// until decided.
+    private let settingsV2Latch = SettingsV2Latch()
+    var settingsV2Enabled: Bool? {
+        return self.settingsV2Latch.decision
     }
     public var immediateExperimentalUISettings: ExperimentalUISettings {
         return self.immediateExperimentalUISettingsValue.with { $0 }
@@ -2729,6 +2736,28 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
     }
     
+    /// Decides Settings v2 for this process as `latchChatListV2` decides the chat list (`SettingsV2Switch`); later calls
+    /// return the first decision.
+    func latchSettingsV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
+        return self.settingsV2Latch.decide {
+            var debugFlag = self.immediateExperimentalUISettings.settingsV2
+            #if DEBUG
+            // `SIMCTL_CHILD_TG_SETTINGS_V2=1 xcrun simctl launch …`: Settings v2 for this launch only, without the Debug
+            // Settings row (a shared simulator keeps its owner's flags).
+            if ProcessInfo.processInfo.environment["TG_SETTINGS_V2"] == "1" {
+                debugFlag = true
+            }
+            #endif
+            let serverKillswitch = SettingsV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
+                return appConfiguration.data?[key]
+            })
+            let rememberedKillswitch = SettingsV2SwitchMemory().remembered(accountId: accountId.int64)
+            let result = SettingsV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("SettingsV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            return result
+        }
+    }
+
     public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
         // The process's decision, never the passed context's configuration: a temporary context's is the default.
         if self.chatListV2Enabled == true {

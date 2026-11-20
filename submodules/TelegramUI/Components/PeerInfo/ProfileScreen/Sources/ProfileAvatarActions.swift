@@ -74,7 +74,14 @@ final class ProfileAvatarActions {
             })
         })
         controller.view.endEditing(true)
-        controller.present(gallery, in: .window(.root), with: arguments)
+        if controller.navigationController != nil {
+            controller.present(gallery, in: .window(.root), with: arguments)
+        } else {
+            // Off the screen (Settings v2 while another tab shows, the chat list's photo toast): the main window, as
+            // today's (`PeerInfoScreen.swift:6594-6599`).
+            gallery.presentationArguments = arguments
+            self.context.sharedContext.mainWindow?.present(gallery, on: .root)
+        }
     }
 
     /// Stories from the expanded photo's story-set indicator (today's `PeerInfoScreenOpenStories.swift:19-133`): the

@@ -15,6 +15,9 @@ import ProfileModel
 /// pose's corners. It is the scroll view's lowest content, under the buttons and the header.
 final class ProfilePhotoView: UIView {
     private(set) var listContainer: PeerInfoAvatarListContainerNode?
+    /// Settings v2's account photos (today's `isSettings` list): the public (fallback) photo is labelled "Public Photo",
+    /// and the first photo carries a label with its thumbnail that jumps to it. Set before the first update.
+    var isSettings = false
     /// The photo square: the stand-in, the list and the collapse's overlay, lent whole to the chat's expansion on the
     /// photo path, so a list still loading flies the stand-in (final review I3).
     let photoContentView = UIView()
@@ -123,7 +126,7 @@ final class ProfilePhotoView: UIView {
         if let current = self.listContainer {
             listContainer = current
         } else {
-            listContainer = PeerInfoAvatarListContainerNode(context: context)
+            listContainer = PeerInfoAvatarListContainerNode(context: context, isSettings: self.isSettings)
             self.listContainer = listContainer
             self.photoContentView.insertSubview(listContainer.view, aboveSubview: self.underlayView)
             self.photoContentView.insertSubview(self.collapseOverlayView, aboveSubview: listContainer.view)

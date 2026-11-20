@@ -422,3 +422,10 @@ final class ProfilePageContentView: UIView {
         return nil
     }
 }
+
+/// The page as its bake reads it (`ProfilePageMotion`).
+extension ProfilePageScroller: ProfilePageMotionSurface {
+    func layerNow() -> CFTimeInterval {
+        return self.contentView.layer.convertTime(CACurrentMediaTime(), from: nil)
+    }
+}

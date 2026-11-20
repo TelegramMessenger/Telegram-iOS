@@ -7,6 +7,107 @@ the debug page is armed; a bot not cached yet opens on today's screen). The serv
 (`ios_killswitch_disable_profile_v2`) still switches it all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
 on before checking anything here on a simulator or device.
 
+## The page core (2026-11-20)
+
+The page every profile-like screen shares lives in `Sources/PageCore/`, out of the profile's screen view, so the
+Settings tab (Settings v2) draws the same header with the same motion. The design is
+`docs/superpowers/specs/2026-11-20-settings-v2-design.md` §4.2; the move is plan 1 (`…-settings-v2-1-shared-core.md`).
+- **`ProfilePageCore`** (`ProfilePageCore.swift` and its extensions) owns:
+  - **state and views:** the scroller, the backdrop, the header, the photo, the top dimming, the content host
+    (`pageContentView`) and its pocket, the motion clock, the gifts on orbits, the pattern, the music island and the
+    club, the upload and the stories;
+  - **behaviour:**
+    - `+Pass`: the header's per-frame pass, the pattern, the orbits, the content shift, the cards' sampling;
+    - `+Gestures`: the pull, the release, the touches, `pageDidScroll`;
+    - `+Photo`, `+Music`, `+Avatar`;
+    - `+Layout`: the header's layout, the content size, the look's glass, the edit switch's slide and offset.
+- **`ProfilePageMotion`** is the bake's orchestration (flights, brakes, the photo's spring, re-bakes). It is tested on
+  synthetic inputs in `ProfilePageScrollerTests`.
+- **`ProfilePageCoreHost`** is what a screen's view gives: gates (lent, editing, searching, selecting), its tabs' pin
+  and scroll chain, its cards (`ProfilePageCard`), the island's anchor, layout requests, and the calls below.
+  `ProfilePageCoreController` is what a controller gives: gifts, music, avatar setup, menus, the bar's appearance,
+  routing of the core's `ProfileAction`s.
+- **Seams that must stay synchronous and in today's order:**
+  - the cards' sampling runs inside the pass's `CATransaction`, and in `.record` at every vertex;
+  - on each scroll, `pageCoreHoldsScroll()` (the loan's hold) runs before the photo's check and
+    `pageCoreWillApplyScroll()` (the tabs' container) right before the pass;
+  - `layOutHeader` runs where the header's steps ran in `layOutPage`, and the host lays its cards out with its result.
+- **Still the profile's** (they use the core's views through `core.`):
+  - the chat-title expansion's loan;
+  - the hit test;
+  - the status bar;
+  - edit mode's session and its builders;
+  - the action buttons;
+  - the tabs.
+
+  The profile's view keeps forwarding accessors for the moved state (`self.core.x`); unused ones are a pending cleanup.
+- **A new host without tabs, buttons or a loan:**
+  - pinned fraction: the header's own;
+  - pinned offset: nil;
+  - no chain;
+  - no glass views;
+  - an island anchor of nil;
+  - `reservesButtonsBand: false`.
+- **Checked against K2 recordings before and after each move** (`.superpowers/reference/settings-v2-core/`, git-ignored).
+  - The measures: end state, the follow curve against the card, the largest step, and gaps.
+  - When a scenario's end state differs, rebuild the previous commit and record it under the same load before blaming
+    the move. axe's swipe speed changes with the Mac's load, and S6's rest flipped between runs of the same build.
+
+## Settings v2 (2026-11-20)
+
+The Settings tab rebuilt on the page core: `Sources/Settings/` (`SettingsScreen`, `SettingsScreenComponent`), with its
+rules in `submodules/TelegramUI/Components/Settings/SettingsModel` (rows, the suggestion, the Add Account limit, the
+tab's badge, the switch; host tests). The spec is `docs/superpowers/specs/2026-11-20-settings-v2-design.md`, the parity
+list `docs/superpowers/reports/2026-11-10-profile-v2/Q-settings-inventory.md`.
+- **Off by default.** Debug Settings ▸ "Settings v2 [Restart App]" (`ExperimentalUISettings.settingsV2`); the server's
+  `ios_killswitch_disable_settings_v2` switches it off (`SettingsV2Switch`: the remembered killswitch wins until the
+  configuration arrives). Latched once per process at launch (`SharedAccountContextImpl.latchSettingsV2`, as chat list
+  v2's). `TelegramRootController` builds `SettingsScreen` or today's `PeerInfoScreenImpl(isSettings: true)`; the tab is
+  identified by identity (`=== accountSettingsController`), never by class. On a shared simulator use the DEBUG launch
+  override `SIMCTL_CHILD_TG_SETTINGS_V2=1 xcrun simctl launch …` (one launch, no persisted flag). With
+  `SIMCTL_CHILD_TG_SETTINGS_V2_FAKE_ROWS=1` as well (DEBUG) the page adds a password check's notice and this account again
+  as a fake other account whose switch, log out and dismiss only log (`SETTINGS-V2 fake …` through NSLog): the rows a
+  one-account simulator never shows. `…_FAKE_NO_BIRTHDAY=1` starts edit mode as for an account without a birthday (Done
+  then saves nothing), and `…_OFFSCREEN_PHOTO_SETUP=1` calls the chat list's photo suggestion 8 s after launch, while
+  Chats shows (check the picker from the accessibility tree: the chat list is behind it).
+  `…_FAKE_PENDING_UPLOAD=1|early` starts a fake accepted upload (40 %, nothing uploaded, ended after 30 s) 3 s after
+  launch or at once from the screen's init, before its page exists: the avatar's ring once Settings opens.
+  `…_FAKE_EMOJI_PHOTO=1` makes the shown photo one made from an emoji (a green-to-blue background) for the emoji
+  editor's start. Reach the public photo through the Settings row: the `tg://settings/privacy` link's Privacy screen
+  has no Set Public Photo callback (today's too).
+- **A tab off the screen has no navigation and no window.** A tab bar keeps only its shown tab in the hierarchy, so
+  while another tab shows (a chat accepting a suggested photo, the chat list's photo suggestion) Settings v2's
+  `navigationController` and `window` are nil and `push`/`present` do nothing. `ProfileActionEnvironment` falls back to
+  `fallbackNavigationController` (the root controller, `SettingsScreen.parentController`, as today's), and the photo
+  viewer to the main window. Its status bar style also reaches the screen only through the tab bar controller, which
+  copies it on a tab switch alone (`SettingsScreen.applyStatusBarStyle`).
+- **The docked title slides; it is never hidden** (the user, 2026-11-20): it stays centred while it fits the room between
+  the bar's keys and otherwise slides into it (`ProfileCollapse.titleShift`); a status line wider than the whole room
+  shrinks. Settings measures its keys (`SettingsBarKeys.titleRoomInsets`: the text Edit key, the Duo's side column and
+  status island).
+- **Other accounts' rows:** the card row takes the tap (switch) and the long press (the menu over that account's chat
+  list); the hosted `ItemListPeerItem` takes only its swipe (Log Out), and the card's tap gives way while it is revealed
+  (`ProfileInfoRowCustomContent.defersTaps`). An `ItemListPeerItem`'s `action` fires only from a list's selection, so
+  hosted outside a list it never handles a tap itself.
+- **What a host must write into the core itself** (plan 1's review, I-1): `snapshot` (with its own status line),
+  `cardColorAtScreenY` on a coloured look, `pocketHeight`, `avatarActions`, the header pattern (`updateHeaderPattern`),
+  `collapsedScroll`/`hiddenScroll` from `layOutHeader`'s result, and the gifts' gesture (`wireGifts(on:)`).
+  `layOutHeader` does not store the snapshot it is given.
+- **The page:** the cards are one `ProfileSectionStackView` passed to `layOutHeader` as its one leading card, so the
+  content bottom and the collapse stops are the header layout's. Rows come from `settingsSections(settingsFacts(...))`
+  and are drawn by `SettingsRowBuilder` with today's titles, icons and labels; each row's tap is a `SettingsRowAction`
+  (a destination, `switchAccount`, `dismissSuggestion`, `openBot`).
+- **Shared with profile v2, not copied:** My Profile's edit builders (`ProfileMyProfileEditPage`), the photo setup
+  (`ProfileAvatarSetup` over a `ProfileActionEnvironment` whose `hostController` is the Settings screen; with the
+  public photo `.fallback` and the accepted suggestion `.accept` modes), the header taps (`ProfileHeaderTapHandler`),
+  the gifts on orbits (`profileOrbitGiftsSignal`), the disclosure row's title pill, another account's member row.
+- **The chat accepts a suggested photo through `SettingsTabScreen`** (AccountContext), which both Settings tabs adopt;
+  `ChatController` never casts to a concrete class.
+- **Deliberate differences from today's:** the collapsed bar keeps the name and the status line (profile v2's look,
+  not today's fading subtitle); over a coloured look every card row takes the card style's colours (Log Out included),
+  the action icons are white and the status bar is white (dark in a regular-width split, as today's: the user's call);
+  the photo setup has no fly-in onto the avatar (profile v2's Decision 3).
+
 ## The page scrolls on CoreList's engine
 
 The page is not a `UIScrollView`. `ProfilePageScroller` (`Sources/ProfilePageScroller.swift`) owns a `PhysicsScrollEngine`
@@ -228,6 +329,8 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on K2 at
   250 ms (mid-open: the drops spring from nothing through the hand-off) and 600 ms (after it: they spring in live, no
   frame over 30 ms; with the full page layouts each delivery held the main thread 100–200 ms).
+  `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG) changes the gifts during a page flight ("Gifts changed during a page
+  motion", below).
 
 ## The gifts' baked motion (2026-11-18)
 
@@ -261,6 +364,16 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   header's transaction).
 - **Trap: the expansion's return relayout.** Handed off before the page's return, the live orbit froze for its ~100 ms
   layout (K2, debug) and jumped: the expansion's intro lands after it (`landsOnReturn`, above).
+- **Gifts changed during a page motion** (the final review's I1, fixed 2026-11-20):
+  - **The bake keeps the change** (`ProfileGiftOrbitBake.idsChanges`). A re-record (any layout during the motion) or
+    a brake's truncate applies it again. A re-record from a later begin takes its share (`idsChanges(after:)`).
+  - **`endMotion` gives the live orbit the shown gifts' ids** after restoring the bake's state.
+  - **Before the fix,** the change was lost: the removed gift's drop orbited on for good.
+  - **Reproducing it on a simulator:** `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG). On the first page flight after
+    the intro landed, the last gift is removed 0.1 s in and the page lays out again 0.05 s later.
+- **A grab during a page bake** (I2, fixed 2026-11-20 by inspection): `beginTouch` ends the bake and lays the drops out
+  in one transaction. In a touch's turn no transaction is open, so `endMotion`'s own committed alone and showed the
+  models parked at the bake's end. axe on a loaded Mac cannot time a grab inside a bake.
 - **Cost** (`TG_PROFILE_BAKE_LOG=1`: `drops_ms` beside the bake's `ms`), on K2 at `-Onone` with the Mac at load 600 from
   other builds: ten flings of 87–224 vertices, the bake 6.5–22.6 ms of which the drops 2.3–7.1 ms, a median 0.47 of the
   header's own time (0.43–0.55). Unmeasured on a device; if a device drops the lift's frame, record the drops on every

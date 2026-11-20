@@ -196,6 +196,7 @@ swift_library(
         "//submodules/CallListUI:CallListUI",
         "//submodules/ChatListUI:ChatListUI",
         "//submodules/TelegramUI/Components/ChatList/ChatListV2Model",
+        "//submodules/TelegramUI/Components/Settings/SettingsModel",
         "//submodules/TelegramUI/Components/ChatList/ChatListV2Screen",
         "//submodules/ChatTitleActivityNode:ChatTitleActivityNode",
         "//submodules/DeleteChatPeerActionSheetItem:DeleteChatPeerActionSheetItem",

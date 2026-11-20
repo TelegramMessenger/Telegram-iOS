@@ -1471,16 +1471,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         let controller = AvatarEditorScreen(context: self.context, inputData: AvatarEditorScreen.inputData(context: self.context, isGroup: false), peerType: .user, markup: emojiMarkup)
                                         controller.imageCompletion = { [weak self] image, commit in
                                             if let self {
-                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                    settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                    settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                                     commit()
                                                 }
                                             }
                                         }
                                         controller.videoCompletion = { [weak self] image, url, values, markup, commit in
                                             if let self {
-                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                    settingsController.updateProfileVideo(image, video: nil, values: nil, markup: markup, mode: .accept, uploadStatus: nil)
+                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                    settingsController.acceptSuggestedVideo(image, video: nil, values: nil, markup: markup, uploadStatus: nil)
                                                     commit()
                                                 }
                                             }
@@ -1505,14 +1505,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         }
                                         
                                         if self.context.routesToChatMediaEditorV2(.suggestedAvatar), let controller = self.context.sharedContext.makeSuggestedAvatarEditor(context: self.context, message: EngineMessage(message), image: image, senderName: senderName ?? "", sourceView: transitionView, completion: { [weak self] result, release in
-                                            guard let self, let result = result as? MediaEditorScreenImpl.MediaResult, let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl else {
+                                            guard let self, let result = result as? MediaEditorScreenImpl.MediaResult, let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen else {
                                                 release()
                                                 return
                                             }
                                             switch result {
                                             case let .image(image, _):
                                                 release()
-                                                settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                             case let .video(video, coverImage, values, _, _):
                                                 guard let coverImage else {
                                                     release()
@@ -1530,7 +1530,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                                 |> deliverOnMainQueue).startStandalone(next: { _ in
                                                     release()
                                                 })
-                                                settingsController.updateProfileVideo(coverImage, video: video, values: values, markup: nil, mode: .accept, uploadStatus: uploadStatus)
+                                                settingsController.acceptSuggestedVideo(coverImage, video: video, values: values, markup: nil, uploadStatus: uploadStatus)
                                             default:
                                                 release()
                                             }
@@ -1541,14 +1541,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                                 self?.present(c, in: .window(.root), with: a)
                                             }, imageCompletion: { [weak self] image in
                                                 if let self {
-                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                        settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                        settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                                     }
                                                 }
                                             }, videoCompletion: { [weak self] image, url, adjustments in
                                                 if let self {
-                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                        settingsController.oldUpdateProfileVideo(image, asset: AVURLAsset(url: url), adjustments: adjustments, mode: .accept)
+                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                        settingsController.acceptSuggestedLegacyVideo(image, asset: AVURLAsset(url: url), adjustments: adjustments)
                                                     }
                                                 }
                                             })
