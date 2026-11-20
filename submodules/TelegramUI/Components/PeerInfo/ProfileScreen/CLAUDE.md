@@ -186,6 +186,13 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **The pull is the engine's drag mapping** (`pullDragMapping`: `ProfilePull.offset(forRaw:)`/`raw(forOffset:)` over
   the live pull); its photo toggles come from the engine's `proposedDragOffset` on each drag frame (`pullDragged`).
   Without the pull (edit mode, search, a loan, a tab's navigation content) the drag is clamped to the page.
+- **A drag down from the expanded photo opens the gallery** (today's `canOpenAvatarByDragging`; the user, 2026-11-20):
+  armed at the drag's begin only on the expanded photo with a gallery to open (`canOpenGalleryFromPhoto`), it fires
+  once 32 pt of stretch below where the drag began (`ProfilePull.galleryStretch`, `ProfilePullStep.opensGallery`) and
+  is the drag's one action (no toggle at its release); a toggle in the drag disarms it. A medium impact in that frame;
+  the next turn the gallery opens on the shown photo and the drag ends with the finger down
+  (`ProfilePageScroller.endDrag`: the engine's pan off and on), its release returning the stretch to the top. Never end
+  the drag from inside a drag frame: the release would run inside the engine's `.changed`.
 - **One release rule**, `profilePageRelease` (ProfileModel): a stretch or an end overscroll returns from rest on
   `smooth(0.42)`; inside the header's range a settle springs from the release velocity on `smooth(0.45)`; above the
   hidden stop a snap decelerates onto its target keeping the release velocity (no jump at the lift); elsewhere the
@@ -230,6 +237,21 @@ Plan 3's final review (fix pass, 2026-11-16):
   a jump in it with the page below the pin pins the page first (`expandIfNeeded`); its top is final only once the
   newest messages are loaded (`chainTopIsFinal`). No velocity hand-off (`transferVelocity` is a no-op): the chain
   carries the motion.
+
+## The expanded photo's tail is today's (2026-11-21)
+
+The reflection under the expanded photo and the blur behind the titles are the photo list's own, as in today's profile
+(the user, 2026-11-21: "do the same thing we had in the old profile screen").
+- **The reflection** is the second instance of the list's content node, a `CAReplicatorLayer`
+  (`AvatarListContentNode`; `contentNode.update(size:)` sets its flip, the square's bottom stretched three times under
+  it).
+- **The blur** is the list's `bottomShadowNode`, a live variable blur with today's shading, laid out at the tail's bottom
+  (`ProfilePhotoView.layOutListTail`: 188 pt, 88 in Settings). The pass writes its opacity, the tail's, at every vertex,
+  except while the chat's expansion has the square: its flight drives it then, as one of `lendTail`'s tail layers.
+- **Both are the shown page**: a video avatar plays in them, and a page the gallery hides takes them with it.
+- **What it replaced:** v2 drew two still images from the page (`ProfilePhotoTail.make`, deleted). They stayed behind the
+  gallery and stood still under a video. Only the fade is still drawn (`ProfilePhotoTail.fade`).
+- **A list still loading has no reflection**: the stand-in is outside the replicator, as in today's profile.
 
 ## The suck-in into the island, on layers (2026-11-17)
 

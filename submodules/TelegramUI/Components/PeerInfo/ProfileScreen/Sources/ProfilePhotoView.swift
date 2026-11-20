@@ -22,25 +22,27 @@ final class ProfilePhotoView: UIView {
     /// photo path, so a list still loading flies the stand-in (final review I3).
     let photoContentView = UIView()
     /// The round avatar's image, unrounded, under the list: a photo still loading shows the small photo, never a blank
-    /// square (Decision 11).
+    /// square (Decision 11). It hands over to the list's first page once that page draws its own picture
+    /// (`updateStandIn`): one picture at a time, so a page the gallery hides leaves a hole, not a lower-quality copy.
     private let underlayView = UIImageView()
+    /// The page whose first picture the stand-in waits for, whether it has drawn one, and the wait.
+    private weak var standInWatchedPage: PeerInfoAvatarListItemNode?
+    private var standInPageHasPicture = false
+    private let standInPageReadyDisposable = MetaDisposable()
     /// The same image over the list while the photo collapses from a later page, so the circle lands on the avatar
     /// (today's `animateAvatarCollapse`).
     private let collapseOverlayView = UIImageView()
-    /// The tail (`ProfilePhotoTail`): the reflection under the photo, the blur band over it behind the titles.
-    private let reflectionView = UIImageView()
-    private let blurBandView = UIImageView()
-    private let blurBandMask = CAGradientLayer()
+    // The tail is today's (the user, 2026-11-21): the list's content node is a replicator whose second instance is the
+    // reflection under the photo (its bottom, flipped and stretched), and the list's `bottomShadowNode` blurs the photo's
+    // bottom and the reflection live behind the titles (`layOutListTail`). Both are the shown page itself, so they follow
+    // a video avatar and go with a page the gallery hides; v2 drew two still images from the page instead, which stayed
+    // behind the gallery and stood still under a video.
     /// The mask: the pose's shape at 1 − tail, plus the fade within the shape at tail (`ProfileMorph.swift:798-833`).
     private let maskContainer = CALayer()
     private let shapeMaskLayer = CAShapeLayer()
     private let fadeLayer = CALayer()
     private let fadeShapeLayer = CAShapeLayer()
     private var fadeWidth: CGFloat = 0.0
-    /// What the tail images were drawn from (the page's decoded image, or the stand-in's), held so a pass can tell it is
-    /// the same (final review I2).
-    private var tailSource: AnyObject?
-    private var tailGeneration = 0
     private let pagerArbiter = ProfilePhotoPagerArbiter()
     private var underlayDisposable: Disposable?
     private var readyDisposable: Disposable?
@@ -74,10 +76,6 @@ final class ProfilePhotoView: UIView {
         return true
     }
 
-    var underlayImage: UIImage? {
-        return self.underlayView.image
-    }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.isHidden = true
@@ -89,11 +87,7 @@ final class ProfilePhotoView: UIView {
         self.maskContainer.addSublayer(self.fadeLayer)
         self.maskContainer.addSublayer(self.shapeMaskLayer)
         self.layer.mask = self.maskContainer
-        self.addSubview(self.reflectionView)
         self.addSubview(self.photoContentView)
-        self.blurBandView.isUserInteractionEnabled = false
-        self.blurBandView.layer.mask = self.blurBandMask
-        self.blurBandMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
         self.underlayView.contentMode = .scaleAspectFill
         self.underlayView.clipsToBounds = true
         self.photoContentView.addSubview(self.underlayView)
@@ -110,6 +104,7 @@ final class ProfilePhotoView: UIView {
     deinit {
         self.underlayDisposable?.dispose()
         self.readyDisposable?.dispose()
+        self.standInPageReadyDisposable.dispose()
     }
 
     /// The expanded photo's story-set indicator (today's `storyParams`, `PeerInfoScreen.swift:2706-2712`): the first three
@@ -130,13 +125,18 @@ final class ProfilePhotoView: UIView {
             self.listContainer = listContainer
             self.photoContentView.insertSubview(listContainer.view, aboveSubview: self.underlayView)
             self.photoContentView.insertSubview(self.collapseOverlayView, aboveSubview: listContainer.view)
-            self.insertSubview(self.blurBandView, aboveSubview: self.photoContentView)
             self.addSubview(listContainer.controlsClippingOffsetNode.view)
-            // Today's reflection is the content node's second, flipped replica; the tail draws v2's instead.
-            (listContainer.contentNode.view.layer as? CAReplicatorLayer)?.instanceCount = 1
             listContainer.currentIndexUpdated = { [weak self] in
-                self?.refreshTail()
+                self?.updateStandIn()
                 self?.onListChanged?()
+            }
+            // A photo deleted on the shown page (the gallery's Delete) changes the items without moving the index. On the
+            // next turn: the list lays its new pages out right after reporting them.
+            listContainer.itemsUpdated = { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateStandIn()
+                    self?.onListChanged?()
+                }
             }
             listContainer.customCenterTapAction = { [weak self] in
                 self?.onCenterTap?()
@@ -148,10 +148,11 @@ final class ProfilePhotoView: UIView {
             |> filter { $0 }
             |> take(1)
             |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-                self?.refreshTail()
+                self?.updateStandIn()
                 self?.onListChanged?()
             })
-            // Today's list draws its own shadows; v2's tail and top dimming stand in for them.
+            // The list's top shadow: v2's top dimming stands in for it. Its bottom one is the tail's blur, at the tail's
+            // opacity (`apply`).
             listContainer.topShadowNode.alpha = 0.0
             listContainer.bottomShadowNode.alpha = 0.0
             // Its pan pages sideways only, so vertical drags on the photo pull and collapse (Review Focus 2).
@@ -183,20 +184,59 @@ final class ProfilePhotoView: UIView {
             listContainer.highlightContainerNode.frame = CGRect(origin: CGPoint(), size: size)
             listContainer.stripContainerNode.frame = CGRect(origin: CGPoint(x: 0.0, y: profilePhotoStripY(statusBarHeight: statusBarHeight, cutoutBottom: cutoutBottom)), size: CGSize(width: width, height: 2.0))
             let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
-            self.reflectionView.frame = CGRect(x: 0.0, y: width, width: width, height: ProfilePhotoMetrics.reflectionHeight)
-            self.blurBandView.frame = CGRect(x: 0.0, y: 0.0, width: width, height: fullHeight)
-            ProfilePhotoView.layOutBandMask(self.blurBandMask, width: width)
+            self.layOutListTail(listContainer, width: width)
             self.maskContainer.frame = CGRect(x: 0.0, y: 0.0, width: width, height: fullHeight)
             self.shapeMaskLayer.frame = self.maskContainer.bounds
             let fadeTop = ProfilePhotoTail.fadeTopInset(width: width)
             self.fadeLayer.frame = CGRect(x: 0.0, y: -fadeTop, width: width, height: fadeTop + fullHeight)
             self.fadeShapeLayer.frame = self.fadeLayer.bounds
-            self.tailSource = nil
-            self.refreshTail()
+            self.refreshFade()
         }
         // The container builds its pages for `peer`, which its host sets (today's header does, `PeerInfoHeaderNode`).
         listContainer.peer = peer
         listContainer.update(size: size, peer: peer, isExpanded: isExpanded, transition: .immediate)
+        // The update lays out the list's pages, making the first one once its photos are known.
+        self.updateStandIn()
+    }
+
+    /// Today's tail (`PeerInfoHeaderNode`): the content node's replica mirrors the square's bottom under it
+    /// (`contentNode.update(size:)` sets its flip), and the list's blur node takes today's height (88 pt in Settings, 188
+    /// elsewhere) at the bottom of the tail's reach, under the titles.
+    private func layOutListTail(_ listContainer: PeerInfoAvatarListContainerNode, width: CGFloat) {
+        let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
+        let shadowHeight: CGFloat = self.isSettings ? 88.0 : 188.0
+        let shadowFrame = CGRect(x: 0.0, y: fullHeight - shadowHeight, width: width, height: shadowHeight)
+        listContainer.bottomShadowNode.frame = shadowFrame
+        listContainer.bottomShadowNode.update(size: shadowFrame.size, transition: .immediate)
+    }
+
+    /// Shows the stand-in only while the list has no page or its first page has no picture yet
+    /// (`profilePhotoStandInShows`). A page tells it has drawn by its `isReady` (its first image, or its video or emoji
+    /// avatar ready), or by already having contents.
+    private func updateStandIn() {
+        let page = self.listContainer?.currentItemNode
+        if page !== self.standInWatchedPage {
+            self.standInWatchedPage = page
+            self.standInPageHasPicture = false
+            if let page {
+                self.standInPageReadyDisposable.set((page.isReady.get()
+                |> filter { $0 }
+                |> take(1)
+                |> deliverOnMainQueue).startStrict(next: { [weak self, weak page] _ in
+                    guard let self, let page, page === self.standInWatchedPage else {
+                        return
+                    }
+                    self.standInPageHasPicture = true
+                    self.updateStandIn()
+                }))
+            } else {
+                self.standInPageReadyDisposable.set(nil)
+            }
+        }
+        let shows = profilePhotoStandInShows(currentPageIndex: page == nil ? nil : self.listContainer?.currentIndex, currentPageHasPicture: self.standInPageHasPicture || self.currentPageContents() != nil)
+        if self.underlayView.isHidden == shows {
+            self.underlayView.isHidden = !shows
+        }
     }
 
     /// The round avatar's current photo, unrounded, from the cache the chat's avatar already filled.
@@ -222,23 +262,7 @@ final class ProfilePhotoView: UIView {
             }
             self.underlayView.image = image
             self.collapseOverlayView.image = image
-            // The tail draws from the underlay until the page's photo is there (a profile opened on its photo lends
-            // the square at once, `lendTail`).
-            if self.currentPageContents() == nil {
-                self.refreshTail()
-            }
         })
-    }
-
-    /// The band's mask: clear at 327·k, black by 35 % of the band, black to the end.
-    private static func layOutBandMask(_ mask: CAGradientLayer, width: CGFloat) {
-        let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
-        let scale = width / ProfilePhotoMetrics.referenceWidth
-        let bandTop = ProfilePhotoMetrics.blurBand.lowerBound * scale
-        let bandLength = (ProfilePhotoMetrics.blurBand.upperBound - ProfilePhotoMetrics.blurBand.lowerBound) * scale
-        let maskHeight = max(1.0, fullHeight - bandTop)
-        mask.frame = CGRect(x: 0.0, y: bandTop, width: width, height: maskHeight)
-        mask.locations = [0.0, NSNumber(value: Double(min(1.0, bandLength * 0.35 / maskHeight))), 1.0]
     }
 
     /// What the photo square carries while it flies on the chat's expansion (the photo path): the whole photo layer, as the
@@ -247,37 +271,33 @@ final class ProfilePhotoView: UIView {
     /// tail, `photoTailExtent`). The user, 2026-11-13: "When opening with expanded avatar, it's placed on top of the
     /// mirror, and top/bottom shadows", then "Opening profile from a photo is still wrong". The square takes a mask of its
     /// own (the fade under the sharp square, which fades out with the tail: (1 − t) + f·t, the prototype's plus-lighter
-    /// sum), copies of the reflection, the band and the top's dimming, and the strips between the band and the dimming, as
-    /// the page has them; meanwhile the page's own reflection and band are hidden, so nothing is drawn twice.
+    /// sum), a copy of the top's dimming, and the strips; the reflection and the blur are the list's own, so they fly in
+    /// the square already.
     private final class LentTail {
         let mask: CALayer
         let fade: CALayer
         /// Stands in for the fade until it is drawn: the square stays sharp.
         var fadeFallback: CALayer?
-        let reflection: UIImageView
-        let band: UIImageView
         let dimming: UIView
         /// The strips, carried in the square (both at the photo view's origin: their frame holds).
         let controls: UIView?
 
-        init(mask: CALayer, fade: CALayer, fadeFallback: CALayer?, reflection: UIImageView, band: UIImageView, dimming: UIView, controls: UIView?) {
+        init(mask: CALayer, fade: CALayer, fadeFallback: CALayer?, dimming: UIView, controls: UIView?) {
             self.mask = mask
             self.fade = fade
             self.fadeFallback = fadeFallback
-            self.reflection = reflection
-            self.band = band
             self.dimming = dimming
             self.controls = controls
         }
     }
     private var lentTail: LentTail?
-    /// The width a fade is being drawn for, alone (no photo yet to draw the rest of the tail from).
+    /// The width a fade is being drawn for.
     private var fadePendingWidth: CGFloat?
 
-    /// A profile opened on its photo lends the square before its tail is drawn (the images are drawn off the main
-    /// thread once a photo is there): what is missing fills in as it lands (`updateLentTail`), while the tail is still
-    /// low, so the square flies sharp until then. `tailLayers` take the tail as their opacity, `shapeLayers` its
-    /// complement; `extent`: how far the tail reaches below the square, in its points.
+    /// A profile opened on its photo may lend the square before its fade is drawn (off the main thread): it fills in as
+    /// it lands (`updateLentTail`), while the tail is still low, so the square flies sharp until then. `tailLayers` take
+    /// the tail as their opacity (the list's blur among them), `shapeLayers` its complement; `extent`: how far the tail
+    /// reaches below the square, in its points.
     func lendTail() -> (tailLayers: [CALayer], shapeLayers: [CALayer], extent: CGFloat)? {
         guard self.lentTail == nil, self.width > 0.0 else {
             return nil
@@ -310,18 +330,6 @@ final class ProfilePhotoView: UIView {
         mask.addSublayer(shape)
         self.photoContentView.layer.mask = mask
 
-        let reflection = UIImageView(image: self.reflectionView.image)
-        reflection.isUserInteractionEnabled = false
-        reflection.frame = CGRect(x: 0.0, y: width, width: width, height: ProfilePhotoMetrics.reflectionHeight)
-        self.photoContentView.insertSubview(reflection, at: 0)
-        let band = UIImageView(image: self.blurBandView.image)
-        band.isUserInteractionEnabled = false
-        band.frame = CGRect(x: 0.0, y: 0.0, width: width, height: fullHeight)
-        let bandMask = CAGradientLayer()
-        bandMask.colors = self.blurBandMask.colors
-        ProfilePhotoView.layOutBandMask(bandMask, width: width)
-        band.layer.mask = bandMask
-        self.photoContentView.addSubview(band)
         var controls: UIView?
         if let view = self.listContainer?.controlsClippingOffsetNode.view, view.superview === self {
             controls = view
@@ -331,30 +339,27 @@ final class ProfilePhotoView: UIView {
         let dimming = ProfileTopDimmingView(frame: CGRect(x: 0.0, y: 0.0, width: width, height: ProfileTopDimmingView.height))
         dimming.isUserInteractionEnabled = false
         self.photoContentView.addSubview(dimming)
-
-        self.reflectionView.isHidden = true
-        self.blurBandView.isHidden = true
         CATransaction.commit()
-        self.lentTail = LentTail(mask: mask, fade: fadeCopy, fadeFallback: fadeFallback, reflection: reflection, band: band, dimming: dimming, controls: controls)
-        // Nothing drawn yet: the fade needs only the width.
-        self.refreshTail()
+        self.lentTail = LentTail(mask: mask, fade: fadeCopy, fadeFallback: fadeFallback, dimming: dimming, controls: controls)
+        self.refreshFade()
 
-        var tailLayers = [band.layer, dimming.layer]
+        var tailLayers = [dimming.layer]
+        if let blur = self.listContainer?.bottomShadowNode.layer {
+            tailLayers.append(blur)
+        }
         if let controls {
             tailLayers.append(controls.layer)
         }
         return (tailLayers, [shape], ProfilePhotoMetrics.reflectionHeight)
     }
 
-    /// The tail's images landed: the lent square's copies take them.
+    /// The fade landed: the lent square's mask takes it.
     private func updateLentTail() {
         guard let lent = self.lentTail else {
             return
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        lent.reflection.image = self.reflectionView.image
-        lent.band.image = self.blurBandView.image
         if let fade = self.fadeLayer.contents {
             lent.fade.contents = fade
             lent.fadeFallback?.removeFromSuperlayer()
@@ -363,8 +368,8 @@ final class ProfilePhotoView: UIView {
         CATransaction.commit()
     }
 
-    /// The square is home again (the page puts it back right after): its own mask and the copies go, the strips go back
-    /// on top of the page's photo, the page's reflection and band show again.
+    /// The square is home again (the page puts it back right after): its own mask and the dimming's copy go, the strips go
+    /// back on top of the page's photo.
     func returnTail() {
         guard let lent = self.lentTail else {
             return
@@ -375,15 +380,11 @@ final class ProfilePhotoView: UIView {
         if self.photoContentView.layer.mask === lent.mask {
             self.photoContentView.layer.mask = nil
         }
-        lent.reflection.removeFromSuperview()
-        lent.band.removeFromSuperview()
         lent.dimming.removeFromSuperview()
         if let controls = lent.controls {
             controls.removeFromSuperview()
             self.addSubview(controls)
         }
-        self.reflectionView.isHidden = false
-        self.blurBandView.isHidden = false
         CATransaction.commit()
     }
 
@@ -412,13 +413,10 @@ final class ProfilePhotoView: UIView {
         writer.hidden(self.fadeLayer, pose.tail <= 0.0)
         var fadeOffset = CGAffineTransform(translationX: 0.0, y: -self.fadeLayer.frame.minY)
         writer.path(self.fadeShapeLayer, path.copy(using: &fadeOffset) ?? path)
-        writer.alpha(self.blurBandView, pose.tail)
-        writer.event {
-            if pose.tail > 0.0, let contents = self.currentPageContents(), contents !== self.tailSource {
-                // The page's photo arrived, or a fuller one replaced it (a thumbnail, then the full size), after the
-                // tail was drawn: a pointer compare per pass.
-                self.refreshTail()
-            }
+        // The list's blur comes in with the tail, as v2's band did; while the chat's expansion has the square, its flight
+        // sets it (`lendTail`'s tail layers).
+        if self.lentTail == nil, let blur = self.listContainer?.bottomShadowNode.view {
+            writer.alpha(blur, pose.tail)
         }
 
         if let controls = self.listContainer?.controlsContainerNode {
@@ -445,54 +443,7 @@ extension ProfilePhotoView {
         return (contents as! CGImage)
     }
 
-    /// Draws the tail from the current page's photo, or from the underlay until it loads (Review Focus 5), off the main
-    /// thread; the fade once per width.
-    fileprivate func refreshTail() {
-        let width = self.width
-        guard width > 0.0 else {
-            return
-        }
-        let pageContents = self.currentPageContents()
-        let identity: AnyObject
-        let source: UIImage
-        if let pageContents {
-            identity = pageContents
-            source = UIImage(cgImage: pageContents)
-        } else if let underlay = self.underlayImage {
-            identity = underlay
-            source = underlay
-        } else {
-            self.refreshFade()
-            return
-        }
-        if self.tailSource === identity {
-            return
-        }
-        self.tailSource = identity
-        self.tailGeneration += 1
-        let generation = self.tailGeneration
-        let needsFade = self.fadeWidth != width
-        Queue.concurrentDefaultQueue().async { [weak self] in
-            let tail = ProfilePhotoTail.make(photo: source, width: width)
-            let fade = needsFade ? ProfilePhotoTail.fade(width: width) : nil
-            Queue.mainQueue().async {
-                guard let self, self.tailGeneration == generation, self.width == width else {
-                    return
-                }
-                if let tail {
-                    self.reflectionView.image = tail.reflection
-                    self.blurBandView.image = tail.blurBand
-                }
-                if let fade {
-                    self.fadeLayer.contents = fade.cgImage
-                    self.fadeWidth = width
-                }
-                self.updateLentTail()
-            }
-        }
-    }
-
-    /// The fade alone, which needs only the width, while there is no photo to draw the rest of the tail from.
+    /// The fade (`ProfilePhotoTail.fade`), drawn off the main thread once per width.
     private func refreshFade() {
         let width = self.width
         guard width > 0.0, self.fadeWidth != width, self.fadePendingWidth != width else {

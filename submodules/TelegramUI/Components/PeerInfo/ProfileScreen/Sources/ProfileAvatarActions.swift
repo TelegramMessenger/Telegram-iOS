@@ -35,7 +35,8 @@ final class ProfileAvatarActions {
     /// Today's `openAvatarGallery` (`PeerInfoScreen.swift:6563-6596`) with slice 2c's Decision 4. From the expanded photo
     /// it opens on the shown page and closes onto it while the photo still shows that entry, else it fades; from the
     /// round avatar (where the photo does not fit) it fades. The photo stays as it is under it.
-    func openGallery(peer: EnginePeer, list: PeerInfoAvatarListContainerNode?, fromExpandedPhoto: Bool, isPhotoExpanded: @escaping () -> Bool) {
+    /// `allPhotosRemoved`: the gallery's Delete removed the last photo (the list is empty), so the page closes the photo.
+    func openGallery(peer: EnginePeer, list: PeerInfoAvatarListContainerNode?, fromExpandedPhoto: Bool, isPhotoExpanded: @escaping () -> Bool, allPhotosRemoved: @escaping () -> Void) {
         guard let controller = self.controller, let list, !list.galleryEntries.isEmpty else {
             return
         }
@@ -46,12 +47,18 @@ final class ProfileAvatarActions {
         if peer.id == self.context.account.peerId {
             // My Profile's gallery (slice 7b): a photo added from it, a removed one leaves the list.
             gallery.openAvatarSetup = { [weak controller] completion in
-                (controller as? ProfileScreen)?.avatarSetup?.openFromGallery()
+                if let profile = controller as? ProfileScreen {
+                    profile.avatarSetup?.openFromGallery()
+                } else if let settings = controller as? SettingsScreen {
+                    // Settings v2's photo setup (today's Settings: `openAvatarForEditing(fromGallery: true)`).
+                    settings.profileAvatarSetup?.openFromGallery()
+                }
                 completion()
             }
             gallery.removedEntry = { [weak list] entry in
-                if let item = PeerInfoAvatarListItem(entry: entry) {
-                    let _ = list?.deleteItem(item)
+                if let item = PeerInfoAvatarListItem(entry: entry), list?.deleteItem(item) == true {
+                    // The last photo left: nothing remains to show expanded.
+                    allPhotosRemoved()
                 }
             }
         }

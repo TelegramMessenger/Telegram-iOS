@@ -98,7 +98,15 @@ extension ProfilePageCore {
             // A pull may start on a stretch or an end overscroll still returning: it starts from where the page is.
             let startOffset = self.isPhotoExpanded ? min(offset, 0.0) : offset
             self.pullHapticPrepared = false
-            self.pull = ProfilePull(startOffset: startOffset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: endsWithItsContent)
+            // A drag down from the expanded photo opens the gallery (today's `canOpenAvatarByDragging`): armed only
+            // where it began expanded and a gallery can open.
+            let opensGallery = self.isPhotoExpanded && self.canOpenGalleryFromPhoto
+            if opensGallery {
+                let haptic = self.galleryHaptic ?? UIImpactFeedbackGenerator(style: .medium)
+                self.galleryHaptic = haptic
+                haptic.prepare()
+            }
+            self.pull = ProfilePull(startOffset: startOffset, maxOffset: self.pageScroller.maxOffset, rubberBandsAtEnd: endsWithItsContent, startsExpanded: opensGallery)
             self.lastPullRaw = self.pull?.raw(forOffset: startOffset) ?? startOffset
             self.pageScroller.dragMapping = self.pullDragMapping()
         } else {
@@ -122,6 +130,29 @@ extension ProfilePageCore {
             self.preparedHaptic(expand: !self.isPhotoExpanded).prepare()
         }
         self.applyPhotoToggle(step.toggle)
+        if step.opensGallery {
+            self.openGalleryFromPull()
+        }
+    }
+
+    /// Where a drag down from the expanded photo can open the gallery: photos in its list and a screen to present it.
+    var canOpenGalleryFromPhoto: Bool {
+        return self.peer != nil && self.avatarActions != nil && self.photoView.listContainer?.galleryEntries.isEmpty == false
+    }
+
+    /// The drag down from the expanded photo stretched it 32 pt (today's `canOpenAvatarByDragging` at `offsetY <= -32`):
+    /// an impact at once; then the gallery opens on the shown photo, and the drag ends, its release returning the stretch
+    /// to the top under the gallery (today's pan off and on). Both the next turn: this frame runs inside the engine's
+    /// drag, which the drag's release must not re-enter.
+    func openGalleryFromPull() {
+        self.galleryHaptic?.impactOccurred()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isPhotoExpanded else {
+                return
+            }
+            self.openGallery(fromExpandedPhoto: true)
+            self.pageScroller.endDrag()
+        }
     }
 
     func applyPhotoToggle(_ toggle: ProfilePhotoToggle?) {

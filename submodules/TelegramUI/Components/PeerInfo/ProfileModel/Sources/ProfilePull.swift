@@ -55,10 +55,13 @@ public struct ProfilePullStep: Equatable {
     /// where the page has no pin), a stretch (`−stretch`), or 0 where the page may not scroll.
     public var offset: CGFloat
     public var toggle: ProfilePhotoToggle?
+    /// A drag that began on the expanded photo stretched it `ProfilePull.galleryStretch`: the gallery opens (once).
+    public var opensGallery: Bool
 
-    public init(offset: CGFloat, toggle: ProfilePhotoToggle?) {
+    public init(offset: CGFloat, toggle: ProfilePhotoToggle?, opensGallery: Bool = false) {
         self.offset = offset
         self.toggle = toggle
+        self.opensGallery = opensGallery
     }
 }
 
@@ -87,6 +90,9 @@ public struct ProfilePull {
     public static let collapseDistance: CGFloat = -50.0
     /// The fling's projection, as the scroll snap's: `pull + 0.2·velocity`.
     public static let flingProjection: CGFloat = 0.2
+    /// The stretch (shown points) past which a drag that began on the expanded photo opens the gallery, counted from
+    /// where the drag began (today's `offsetY <= -32.0` with `canOpenAvatarByDragging`, `PeerInfoScreen.swift`).
+    public static let galleryStretch: CGFloat = 32.0
 
     /// The page offset at the start, in finger space: a stretch or an end overscroll still returning counts as the travel
     /// that made it.
@@ -97,17 +103,22 @@ public struct ProfilePull {
     /// page scrolls on from its top without a jump.
     private var top: CGFloat = 0.0
     private var didToggle = false
+    /// The offset at or below which this drag opens the gallery: set for a drag that began on the expanded photo, cleared
+    /// by a toggle and by the gallery opening.
+    private var galleryOffset: CGFloat?
 
     /// The overscroll a start past the end counts as at most, below the resistance's asymptote (330 pt): a page left far
     /// past its end (content that shrank) starts from it and can be brought back.
     public static let maximumStartOverscroll: CGFloat = 300.0
 
     /// `rubberBandsAtEnd`: false where the page ends at the tabs' pin, where today's profile stops dead (its bounce is off
-    /// with tabs).
-    public init(startOffset: CGFloat, maxOffset: CGFloat, rubberBandsAtEnd: Bool = true) {
+    /// with tabs). `startsExpanded`: the drag began on the expanded photo, with a gallery to open; `galleryStretch` further
+    /// down than where it began (a drag that catches a stretch still returning included) opens it.
+    public init(startOffset: CGFloat, maxOffset: CGFloat, rubberBandsAtEnd: Bool = true, startsExpanded: Bool = false) {
         let maxOffset = max(0.0, maxOffset)
         self.maxOffset = maxOffset
         self.rubberBandsAtEnd = rubberBandsAtEnd
+        self.galleryOffset = startsExpanded ? min(startOffset, 0.0) - ProfilePull.galleryStretch : nil
         if startOffset < 0.0 {
             self.start = -profilePullDistance(forStretch: -startOffset)
         } else if startOffset > maxOffset {
@@ -166,10 +177,17 @@ public struct ProfilePull {
             toggle = .collapse
             self.top = raw
         }
+        var opensGallery = false
         if toggle != nil {
             self.didToggle = true
+            self.galleryOffset = nil
+        } else if isExpanded, let galleryOffset = self.galleryOffset, offset <= galleryOffset {
+            // The drag's one action: the gallery opens once, and the release toggles nothing.
+            opensGallery = true
+            self.didToggle = true
+            self.galleryOffset = nil
         }
-        return ProfilePullStep(offset: offset, toggle: toggle)
+        return ProfilePullStep(offset: offset, toggle: toggle, opensGallery: opensGallery)
     }
 
     /// `end(translation:velocity:…)` from the engine's release: the proposed offset and the recognizer's offset-signed

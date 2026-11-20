@@ -174,7 +174,18 @@ extension ProfilePageCore {
         }
         self.avatarActions?.openGallery(peer: peer, list: self.photoView.listContainer, fromExpandedPhoto: fromExpandedPhoto, isPhotoExpanded: { [weak self] in
             return self?.isPhotoExpanded ?? false
+        }, allPhotosRemoved: { [weak self] in
+            self?.allPhotosRemoved()
         })
+    }
+
+    /// The gallery's Delete removed the last photo: an expanded photo closes at once, under the gallery, as the picker's
+    /// Delete closes it (`removeShownPhoto`); the gallery then fades out instead of closing onto a photo that is gone.
+    func allPhotosRemoved() {
+        if self.isPhotoExpanded || abs(self.motion.value(.expand)) > 0.0005 {
+            self.collapsePhoto(animated: false)
+        }
+        self.host?.pageCoreNeedsUpdate(transition: .immediate)
     }
 
     /// The expanded photo's story-set indicator's input (today's `storyParams`): the first three stories, the count,

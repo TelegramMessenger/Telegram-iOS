@@ -168,6 +168,8 @@ final class ProfilePageCore {
     var giftOrbitsVisible = true
     var expandHaptic: UIImpactFeedbackGenerator?
     var collapseHaptic: UIImpactFeedbackGenerator?
+    /// The impact of a drag down from the expanded photo opening the gallery (today's `hapticFeedback.impact()`, medium).
+    var galleryHaptic: UIImpactFeedbackGenerator?
 
     init() {
         self.pageScroller = ProfilePageScroller(frame: CGRect())

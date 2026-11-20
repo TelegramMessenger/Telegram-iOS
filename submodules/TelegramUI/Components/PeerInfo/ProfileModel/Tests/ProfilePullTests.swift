@@ -238,4 +238,64 @@ final class ProfilePullTests: XCTestCase {
             XCTAssertEqual(profileClampedDragOffset(raw: raw, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), offset, accuracy: 1e-9, "offset \(offset)")
         }
     }
+
+    // MARK: - A drag down from the expanded photo opens the gallery (today's `canOpenAvatarByDragging`, 2026-11-20)
+
+    // 32 pt of stretch is 64.4 pt of finger travel (0.55·d/(1 + d/600) = 32).
+    func test_pull_fromThePhoto_stretch32_opensTheGalleryOnce() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertFalse(pull.move(translation: 64.0, isExpanded: true).opensGallery)
+        let step = pull.move(translation: 65.0, isExpanded: true)
+        XCTAssertTrue(step.opensGallery)
+        XCTAssertNil(step.toggle)
+        XCTAssertEqual(step.offset, -profilePullResistance(65.0), accuracy: 1e-9)
+        XCTAssertFalse(pull.move(translation: 90.0, isExpanded: true).opensGallery)
+    }
+
+    func test_pull_fromRest_neverOpensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertFalse(pull.move(translation: 100.0, isExpanded: false).opensGallery)
+        // The photo opened in this drag: its stretch is not one from the expanded state.
+        XCTAssertEqual(pull.move(translation: 121.0, isExpanded: false).toggle, .expand)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    // The page arms the pull only where a gallery can open (photos in the list, a screen to present it).
+    func test_pull_fromThePhoto_withoutAGallery_neverOpensIt() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: false)
+        XCTAssertFalse(pull.move(translation: 100.0, isExpanded: true).opensGallery)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    func test_pull_fromThePhoto_afterItCloses_neverOpensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertEqual(pull.move(translation: -51.0, isExpanded: true).toggle, .collapse)
+        XCTAssertEqual(pull.move(translation: 120.0, isExpanded: false).toggle, .expand)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    // Held at the top while the finger goes up, the photo stays open: back down past 32 pt of stretch still opens the
+    // gallery.
+    func test_pull_fromThePhoto_upThenDown_opensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertEqual(pull.move(translation: -40.0, isExpanded: true), ProfilePullStep(offset: 0.0, toggle: nil))
+        XCTAssertTrue(pull.move(translation: 65.0, isExpanded: true).opensGallery)
+    }
+
+    // A drag that catches a stretch still returning (the pull that opened the photo, let go 40 pt down) opens the gallery
+    // 32 pt of stretch further than where it began, never at its first move.
+    func test_pull_fromThePhoto_caughtOnAStretch_opensTheGallery32Further() {
+        var pull = ProfilePull(startOffset: -40.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertFalse(pull.move(raw: pull.raw(forOffset: -41.0), isExpanded: true).opensGallery)
+        XCTAssertFalse(pull.move(raw: pull.raw(forOffset: -71.9), isExpanded: true).opensGallery)
+        XCTAssertTrue(pull.move(raw: pull.raw(forOffset: -72.1), isExpanded: true).opensGallery)
+    }
+
+    // The gallery is the drag's one action: its release toggles nothing, even flung up.
+    func test_pull_end_afterTheGallery_noToggle() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        let step = pull.move(translation: 65.0, isExpanded: true)
+        XCTAssertTrue(step.opensGallery)
+        XCTAssertNil(pull.end(translation: 65.0, velocity: -3000.0, offset: step.offset, isExpanded: true).toggle)
+    }
 }

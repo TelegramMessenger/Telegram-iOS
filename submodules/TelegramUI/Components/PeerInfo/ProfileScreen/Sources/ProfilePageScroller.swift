@@ -272,6 +272,22 @@ final class ProfilePageScroller: UIView {
         self.engine.play(motion)
     }
 
+    /// Ends the drag at once, the finger still down, as today's profile did for its gallery (its pan off and on, as
+    /// MediaGrid's rotation does): the release runs as a cancel's, through `releaseDecision`, and the rest of the touch
+    /// moves nothing. Never from inside a drag frame (`onDidScroll` under the engine's drag): the release would run
+    /// within it.
+    func endDrag() {
+        guard self.isDragging else {
+            return
+        }
+        // The recognizer itself, not the engine's `isScrollEnabled`, whose setter halts first and, on a chain, ends the
+        // drag its own way; the pan goes back to what it was.
+        let pan = self.engine.panGestureRecognizer
+        let isEnabled = pan.isEnabled
+        pan.isEnabled = false
+        pan.isEnabled = isEnabled
+    }
+
     /// Stops any motion where the content is. Nothing moves under a finger, and a halt must not end its drag.
     func haltMotion() {
         if self.isDragging {
