@@ -377,6 +377,11 @@ the chat a split view's detail pane shows. When the split goes away (folding iPh
 chat and progress 0; a progress without a chat must count as no selection in progress, or every row on screen takes
 `1 - 0` as its highlight and stays gray, and a pressed row shows none.
 
+`//submodules/ContactListUI:ContactListUITests` covers `contactsNavigationButtons`, the Contacts screen's navigation bar
+buttons: no sort button while the list shows no contact (the "Invite Friends" and permission rows are not contacts), and
+the button kept until the list has its first contents. `ContactListNode` publishes `hasContacts` before the list's
+transaction, whose completion can set `ready` and start a push that holds the bar as it is.
+
 `//submodules/PeerInfoUI:PeerInfoUITests` covers `channelVisibilityUsernameReleasedBySave`, which decides whether
 saving Channel/Group Type asks first: only a save that clears the chat's editable username (switching to Private, or
 emptying the link field) releases it for anyone to take; an already-private chat, private → public and a rename are not

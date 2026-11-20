@@ -95,6 +95,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
+`//submodules/ContactListUI:ContactListUITests`,
 `//submodules/PeerInfoUI:PeerInfoUITests`,
 `//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests`,
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests`,
