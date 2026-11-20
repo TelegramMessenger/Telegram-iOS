@@ -324,9 +324,10 @@ tokens keeps its zero offset.
 
 `//submodules/AttachmentUI:AttachmentUITests` covers the attach sheet's caption panel opting out of the window's
 interactive keyboard drag (`attachmentPanelConfigureCaptionPanelView`): a selection-handle drag that starts on the
-caption must not drag the keyboard and the panel with it (#287), while a drag on the media grid above still does. The
-test hit-tests from the sheet's root and asks `doesViewTreeDisableInteractiveTransitionGestureRecognizer` of the hit
-view, as `Window1` does.
+caption must not drag the keyboard and the panel with it (#287). The test applies it to a modelled sheet (a grid view
+above a caption panel view), hit-tests from its root and asks `doesViewTreeDisableInteractiveTransitionGestureRecognizer`
+of the hit view, as `Window1` does. It cannot build a real `AttachmentPanel` (that needs an `AccountContext`), so the
+call in `loadTextNodeIfNeeded` is checked on the simulator, not by the test.
 
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
 `ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The

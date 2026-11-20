@@ -10,6 +10,8 @@ final class AttachmentCaptionKeyboardGestureTests: XCTestCase {
     // #287: dragging a selection handle in the attach sheet's caption down into the keyboard also dragged the keyboard
     // and the caption panel on it. What `Window1` does: hit-test from the root, then ask whether the hit view's tree
     // opts out. Only a touch on the caption panel does; one on the media grid above it still arms the keyboard drag.
+    // The sheet is modelled with plain views (a real `AttachmentPanel` needs an `AccountContext`): this pins the helper,
+    // and its call in `AttachmentPanel.loadTextNodeIfNeeded` is checked on the simulator.
     func testOnlyTouchesOnCaptionPanelOptOutOfKeyboardDrag() {
         let sheetView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 400.0, height: 800.0))
         let gridView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 400.0, height: 400.0))
