@@ -21,6 +21,7 @@ import CoreListComponentHost
 import SideColumnLayout
 import NewsFeedSupport
 import NewsFeedComponents
+import UndoUI
 
 /// What a post row's context menu offers: For you's votes, and opening or forwarding the post.
 struct NewsPostMenu {
@@ -99,11 +100,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var foregroundDisposable: Disposable?
     var isScreenVisible = false
     private var isInForeground = true
+    /// Another screen is over News (the media viewer, the in-app browser): its reads end until it is back.
+    private var isCovered = false
     /// Actions for `messages.reportFeedEvents`; the lists' reads are their own (`NewsFeedListView.readMetrics`).
     private let feedEvents: NewsFeedEvents
-    /// An `open_media` timed by the media viewer: its token, and whether the viewer has shown the media yet.
-    private var mediaViewerEvent: (token: Int, sawViewer: Bool)?
-    private let mediaViewerDisposable = MetaDisposable()
     /// The page News opens on has shown what it starts with: its stored posts, or the skeleton when nothing is stored
     /// (`NewsScreen.ready`). Latched: later passes never take it back.
     private let readyValue = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -220,7 +220,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }
         self.forYouList.onWillBeginDragging = { [weak self] in
-            self?.userIsBack()
+            self?.feedEvents.end()
         }
         self.forYouList.readMetrics = self.makeReadMetrics(list: self.forYouList)
         self.bindScrolling(of: self.forYouList)
@@ -339,12 +339,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             self.isInForeground = inForeground
             self.updateReadMetricsState()
-            if inForeground {
+            if !inForeground {
+                self.feedEvents.cover()
+            } else {
                 // Only while News is on screen; didAppear revalidates when the user comes back to it.
                 if self.isScreenVisible {
                     self.added.feed.revalidate()
                     self.forYou.refreshOnOpen()
-                    self.userIsBack()
+                    self.feedEvents.uncover()
                 }
             }
         })
@@ -378,7 +380,6 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.foregroundDisposable?.dispose()
         self.settingsDisposable?.dispose()
         self.accountPeerDisposable?.dispose()
-        self.mediaViewerDisposable.dispose()
     }
 
     // MARK: Display mode (the "…" menu's Compact / Expanded)
@@ -485,17 +486,24 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             accountPeer: self.accountPeer,
             isTextExpanded: self.expandedTextPosts.contains(identity),
             toggleTextExpanded: { [weak self] in
-                self?.toggleTextExpanded(identity)
+                guard let self else {
+                    return
+                }
+                if !self.expandedTextPosts.contains(identity) {
+                    self.feedEvents.report(self.feedAction(.expand, messageId: postId, analytics: analytics))
+                }
+                self.toggleTextExpanded(identity)
             },
             openUrl: { [weak self] url in
                 guard let self else {
                     return
                 }
-                self.openUrl(url, resolved: { [weak self] linkKind in
+                self.openUrl(url, resolved: { [weak self] action in
                     guard let self else {
                         return
                     }
-                    self.feedEvents.beginTimed(self.feedAction(.openLink(linkKind), messageId: postId, analytics: analytics))
+                    let feedAction = self.feedAction(action, messageId: postId, analytics: analytics)
+                    self.beginTimed(feedAction)
                 })
             },
             openMedia: { [weak self] message, _, transition in
@@ -506,18 +514,31 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     return false
                 }
                 if let kind = newsOpenMediaKind(message) {
-                    self.trackMediaViewer(action: self.feedAction(.openMedia(kind), messageId: postId, analytics: analytics))
+                    self.beginTimed(self.feedAction(.openMedia(kind), messageId: postId, analytics: analytics))
                 }
                 return true
             },
             openPeer: { [weak self] peer in
-                self?.openPeer(peer)
+                guard let self else {
+                    return
+                }
+                // A forward's header: a source channel's is open_channel of the source, its post when known, with the
+                // list's surface and no slate; another source's, nothing. Any other peer is a mention, an in-app link
+                // (reads.md §5).
+                if let forwardInfo = message.forwardInfo, (forwardInfo.source ?? forwardInfo.author)?.id == peer.id {
+                    if case let .channel(channel) = peer, case .broadcast = channel.info {
+                        self.context.engine.feed.reportEvent(peerId: peer.id, messageId: forwardInfo.sourceMessageId?.id ?? 0, action: .openChannel, surface: analytics.surface, via: postId)
+                    }
+                } else {
+                    self.beginTimed(self.feedAction(.openLink(.inApp), messageId: postId, analytics: analytics))
+                }
+                self.openPeer(peer)
             },
             openInstantPage: { [weak self] message in
                 guard let self else {
                     return
                 }
-                self.feedEvents.beginTimed(self.feedAction(.openInstantView, messageId: postId, analytics: analytics))
+                self.beginTimed(self.feedAction(.openInstantView, messageId: postId, analytics: analytics))
                 self.openInstantPage(message: message)
             },
             openMessage: { [weak self] messageId in
@@ -537,8 +558,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         })
     }
 
-    /// `resolved` learns, before the link opens, whether it leaves Telegram (`external`) or opens inside it (`in_app`).
-    private func openUrl(_ url: String, resolved reportResolved: ((EngineFeedLinkKind) -> Void)? = nil) {
+    /// `resolved` learns, before the link opens, its action: `open_iv` for a page with Instant View (telegra.ph),
+    /// otherwise `open_link` that leaves Telegram (`external`) or opens inside it (`in_app`). What it presents over News covers it (reads.md §3, a sheet: an invite, a sticker pack, an
+    /// alert), a toast does not.
+    private func openUrl(_ url: String, resolved reportResolved: ((EngineFeedAction) -> Void)? = nil) {
         guard let controller = self.controller else {
             return
         }
@@ -551,13 +574,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             switch resolved {
             case .externalUrl, .urlAuth:
-                reportResolved?(.external)
+                reportResolved?(.openLink(.external))
+            case .instantView:
+                reportResolved?(.openInstantView)
             default:
-                reportResolved?(.inApp)
+                reportResolved?(.openLink(.inApp))
             }
             context.sharedContext.openResolvedUrl(resolved, context: context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { [weak self] peer, _ in
                 self?.openPeer(peer)
             }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: nil, present: { [weak controller] c, a in
+                c.acceptsFocusWhenInOverlay = !(c is UndoOverlayController)
                 controller?.present(c, in: .window(.root), with: a)
             }, dismissInput: {
             }, contentContext: nil, progress: nil, completion: nil)
@@ -602,11 +628,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard let controller = self.controller else {
             return
         }
-        controller.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .messages(messages.map { $0._asMessage() }), showInChat: nil, externalShare: true, onMediaTimestampLinkCopied: { _ in
+        let shareScreen = self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .messages(messages.map { $0._asMessage() }), showInChat: nil, externalShare: true, onMediaTimestampLinkCopied: { _ in
             shared(.copyLink)
         }, externalShareStarted: {
             shared(.external)
-        })), in: .window(.root))
+        }))
+        // A sheet covers News (reads.md §3): taking the focus, it ends News' reads until it closes (`setCovered`).
+        shareScreen.acceptsFocusWhenInOverlay = true
+        controller.present(shareScreen, in: .window(.root))
     }
 
     private func openInstantPage(message: EngineMessage) {
@@ -828,13 +857,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         // For you fetches a new batch, put above the rows under its New posts pill.
         self.forYou.refreshOnOpen()
         self.updateReadMetricsState()
-        self.userIsBack()
+        self.feedEvents.uncover()
     }
 
     func didDisappear() {
         self.isScreenVisible = false
         self.refreshController.isScreenVisible = false
         self.updateReadMetricsState()
+        self.feedEvents.cover()
     }
 
     /// The tab bar's scroll to top, and a tap on the selected tab.
@@ -993,14 +1023,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     // MARK: Analytics (read metrics and `messages.reportFeedEvents`)
 
     /// A list's surface and the recommendations of its posts: For you's and the search's come from their answers,
-    /// Added's posts have none. Both feeds are the `feed` surface; the search is `search`.
+    /// Added's posts have none. For you is `feed`, Added `added`, the search `search`.
     private func analytics(of list: NewsFeedListView) -> NewsListAnalytics {
         if list === self.forYouList {
             return NewsListAnalytics(surface: .feed, recommendation: { [weak self] messageId in
                 return self?.forYou.recommendation(for: messageId)
             })
         } else if list === self.addedList {
-            return NewsListAnalytics(surface: .feed, recommendation: { _ in
+            return NewsListAnalytics(surface: .added, recommendation: { _ in
                 return nil
             })
         } else {
@@ -1015,10 +1045,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return NewsReadMetrics(engine: self.context.engine, surface: analytics.surface, recommendation: analytics.recommendation)
     }
 
-    /// Reads count while News is on screen with the app in the foreground, in the list it shows: the search's while
-    /// it is open, otherwise the selected page's. The other lists' posts have left the viewport.
+    /// Reads count while News is on screen, uncovered, with the app in the foreground, in the list it shows: the
+    /// search's while it is open, otherwise the selected page's. The other lists' posts have left the viewport.
     private func updateReadMetricsState() {
-        let isActive = self.isScreenVisible && self.isInForeground
+        let isActive = self.isScreenVisible && self.isInForeground && !self.isCovered
         self.forYouList.readMetrics?.setState(isActive: isActive, isShown: !self.isSearchActive && self.selectedSegment == 0)
         self.addedList.readMetrics?.setState(isActive: isActive, isShown: !self.isSearchActive && self.selectedSegment == 1)
         self.searchContentNode?.setReadMetricsActive(isActive && self.isSearchActive)
@@ -1028,40 +1058,33 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return NewsFeedAction(peerId: messageId.peerId, messageId: messageId.id, action: action, surface: analytics.surface, attribution: newsFeedAttribution(analytics.recommendation(messageId)), eventTime: Int32(Date().timeIntervalSince1970))
     }
 
-    /// The user is back in News (it appeared again, the app came back while it shows, a list was dragged): the timed
-    /// action waiting for that ends. Not while the media viewer times its own.
-    private func userIsBack() {
-        if self.mediaViewerEvent == nil {
-            self.feedEvents.endTimed()
+    /// An action timed until News is back (`NewsFeedEvents`): a screen presented synchronously has covered News already.
+    private func beginTimed(_ action: NewsFeedAction) {
+        self.feedEvents.beginTimed(action)
+        if self.isCovered {
+            self.feedEvents.cover()
         }
     }
 
-    /// `open_media`, timed by the media viewer: from the open until the viewer gives the media back (the gallery's
-    /// hidden media goes empty). Media no viewer shows within 2 s (audio, a file) is sent without a duration.
-    private func trackMediaViewer(action: NewsFeedAction) {
-        let token = self.feedEvents.beginTimed(action)
-        self.mediaViewerEvent = (token, false)
-        self.mediaViewerDisposable.set((self.context.sharedContext.mediaManager.galleryHiddenMediaManager.hiddenIds()
-        |> deliverOnMainQueue).start(next: { [weak self] ids in
-            guard let self, let current = self.mediaViewerEvent, current.token == token else {
-                return
-            }
-            if !ids.isEmpty {
-                self.mediaViewerEvent = (token, true)
-            } else if current.sawViewer {
-                self.mediaViewerEvent = nil
-                self.mediaViewerDisposable.set(nil)
-                self.feedEvents.endTimed(token: token)
-            }
-        }))
-        Queue.mainQueue().after(2.0, { [weak self] in
-            guard let self, let current = self.mediaViewerEvent, current.token == token, !current.sawViewer else {
-                return
-            }
-            self.mediaViewerEvent = nil
-            self.mediaViewerDisposable.set(nil)
-            self.feedEvents.endTimed(token: token, measured: false)
-        })
+    /// News is no longer the selected tab, perhaps with a viewer still over it: the timed action ends now, with the time
+    /// so far if something covered News, rather than at the return to News or never.
+    func leftTab() {
+        self.feedEvents.end()
+    }
+
+    /// Another screen came over News (the media viewer, the in-app browser) or went away: News' reads end while it is
+    /// there, and the timed action's measure runs until it closes.
+    func setCovered(_ isCovered: Bool) {
+        guard self.isCovered != isCovered else {
+            return
+        }
+        self.isCovered = isCovered
+        self.updateReadMetricsState()
+        if isCovered {
+            self.feedEvents.cover()
+        } else {
+            self.feedEvents.uncover()
+        }
     }
 
     // MARK: Lists
@@ -1145,6 +1168,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         case .interesting:
             self.castVote(.like, messageId: messageId)
         case .expand, .collapse:
+            let list = segment == 0 ? self.forYouList : self.addedList
+            if action == .expand {
+                self.feedEvents.report(self.feedAction(.expand, messageId: messageId, analytics: self.analytics(of: list)))
+            }
             var overrides = self.rowModeOverrides[segment] ?? []
             if overrides.contains(post) {
                 overrides.remove(post)
@@ -1155,7 +1182,6 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self.modeHaptic.impact(.medium)
             // The rows the swiped one pushes away stay loaded and the rows it pulls in are laid out first, so every row
             // it moves slides.
-            let list = segment == 0 ? self.forYouList : self.addedList
             list.prepareHeightChange(screens: 1.5, preloadsRows: action == .collapse, duration: NewsScreenNode.displayModeTransition.duration)
             let anchorMode = self.rowModeAnchor(post: post, in: list)
             // Only the swiped list's rows change height, so the other list keeps its own anchor.
@@ -1328,7 +1354,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         list.onWillBeginDragging = { [weak self] in
             self?.addedUserScrolledSinceReposition = true
-            self?.userIsBack()
+            self?.feedEvents.end()
         }
         list.readMetrics = self.makeReadMetrics(list: list)
         self.updateReadMetricsState()
@@ -2007,7 +2033,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return self?.itemEnvironment(list: list)
         })
         contentNode.willBeginDragging = { [weak self] in
-            self?.userIsBack()
+            self?.feedEvents.end()
         }
         self.searchContentNode = contentNode
         self.updateReadMetricsState()

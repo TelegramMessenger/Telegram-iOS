@@ -323,6 +323,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         if let _selectedIndex = self._selectedIndex, _selectedIndex < self.controllers.count {
             self.currentController = self.controllers[_selectedIndex]
         }
+        // The tab shown takes the tab bar's focus (`inFocusUpdated`). The tab left is told nothing: it disappears, and
+        // News must not read leaving it as a viewer over it.
+        self.currentController?.inFocusUpdated(isInFocus: self.isInFocus)
 
         if let currentController = self.currentController {
             currentController.willMove(toParent: self)
@@ -460,6 +463,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         if let currentController = self.currentController {
             currentController.viewDidDisappear(animated)
         }
+    }
+
+    // The tab on screen learns when another screen covers it (News ends its reads under the media viewer).
+    override open func inFocusUpdated(isInFocus: Bool) {
+        super.inFocusUpdated(isInFocus: isInFocus)
+        self.currentController?.inFocusUpdated(isInFocus: isInFocus)
     }
         
     public func setControllers(_ controllers: [ViewController], selectedIndex: Int?) {

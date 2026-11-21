@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import Display
 import TelegramPresentationData
 import TelegramUIPreferences
@@ -84,6 +85,8 @@ final class NewsFeedListView: UIView {
                 guard let self else {
                     return ([], CGRect())
                 }
+                // The area no bar covers: `viewport` starts at the header's edge as it is now, which rises as the
+                // search folds.
                 return (self.readMetricsRows(), self.viewport)
             }
             self.readMetrics?.update()
@@ -205,6 +208,11 @@ final class NewsFeedListView: UIView {
             self?.onWillBeginDragging?()
             self?.onDragBegan?()
         }
+        let touchInput = NewsTouchInputRecognizer(target: nil, action: nil)
+        touchInput.touched = { [weak self] in
+            self?.readMetrics?.reportUserActivity()
+        }
+        self.addGestureRecognizer(touchInput)
     }
 
     required init?(coder: NSCoder) {
@@ -672,7 +680,7 @@ final class NewsFeedListView: UIView {
             guard let view = self.coreList.loadedItemView(at: index), let subject = self.postRow(view)?.readMetricsSubject else {
                 continue
             }
-            result.append(NewsReadMetricsRow(messageId: subject.messageId, frame: self.coreList.presentedFrame(of: view), showsWholePost: subject.showsWholePost))
+            result.append(NewsReadMetricsRow(messageId: subject.messageId, frame: self.coreList.presentedFrame(of: view), layout: subject.layout))
         }
         return result
     }
@@ -735,5 +743,17 @@ final class NewsFeedListView: UIView {
         // The default spring: at 0.5 s CoreList and ComponentFlow emit the same system spring, so the header,
         // which unfolds on the pass's transition, keeps pace. ComponentFlow has no UIKit smooth deceleration.
         self.scroll(toIndex: 0, pointOffset: 0.0, transition: .spring(duration: 0.5))
+    }
+}
+
+/// Any touch on a list is the user's input for its reads (reads.md §4): a tap resumes a parked read. It fails at the
+/// touch's start, so it holds nothing back from the rows, the scroll or the pager.
+private final class NewsTouchInputRecognizer: UIGestureRecognizer {
+    var touched: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        self.touched?()
+        self.state = .failed
     }
 }

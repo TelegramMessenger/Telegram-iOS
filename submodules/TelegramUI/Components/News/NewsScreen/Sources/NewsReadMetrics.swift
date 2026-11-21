@@ -8,7 +8,7 @@ import NewsFeedSupport
 /// One News list's read metrics (`messages.reportReadMetrics`), on the phases of `MessageReadMetricsTracker` as in a
 /// channel. Its list feeds it the post rows on screen (`NewsFeedListView.readMetrics`); the screen says whether the
 /// list is the one shown and whether News is on screen at all. The finished reads are sent a second after the first
-/// one, per channel. A read keeps the attribution its post had when the read began (a phase holds it), so a search's
+/// one, per channel, and at once when the list closes (News left, or the other tab shown: reads.md §5). A read keeps the attribution its post had when the read began (a phase holds it), so a search's
 /// results may change before their reads end. Released, it ends the reads under way and sends them.
 final class NewsReadMetrics {
     private let engine: TelegramEngine
@@ -20,7 +20,7 @@ final class NewsReadMetrics {
 
     /// The list's post rows and its viewport, now.
     var rows: (() -> (rows: [NewsReadMetricsRow], viewport: CGRect))?
-    /// News is on screen and the app in the foreground; reads pause otherwise.
+    /// News is on screen, uncovered, with the app in the foreground; otherwise the reads under way end and are sent.
     private var isActive = false
     /// The list is the one News shows: its posts leave the viewport otherwise.
     private var isShown = false
@@ -48,8 +48,16 @@ final class NewsReadMetrics {
         if self.isActive == isActive && self.isShown == isShown {
             return
         }
+        let closes = self.isActive && self.isShown && !(isActive && isShown)
         self.isActive = isActive
         self.isShown = isShown
+        if closes {
+            self.sendTimer?.invalidate()
+            self.sendTimer = nil
+            let metrics = self.pending + self.tracker.endAllPhases()
+            self.pending.removeAll()
+            NewsReadMetrics.send(engine: self.engine, metrics: metrics)
+        }
         self.update()
     }
 

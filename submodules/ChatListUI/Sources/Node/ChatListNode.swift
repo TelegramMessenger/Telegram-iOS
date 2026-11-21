@@ -1552,6 +1552,37 @@ public final class ChatListNode: ListViewImpl {
     
     public let isMainTab = ValuePromise<Bool>(false, ignoreRepeated: true)
     
+    private lazy var listViewTracker = ChatListViewTracker(accountId: self.context.account.id.int64, report: { [weak self] messageId, durationMs, eventTime in
+        self?.context.engine.feed.reportEvent(peerId: messageId.peerId, messageId: messageId.id, action: .listView, surface: .chatList, durationMs: durationMs, eventTime: eventTime)
+    })
+    /// The list is the chat list on screen, in front, with the app in the foreground: its controller says so. Only
+    /// then its channel rows give `list_view` events (`ChatListViewTracker`).
+    public var reportsListViews = false {
+        didSet {
+            if self.reportsListViews != oldValue {
+                self.updateListViews()
+            }
+        }
+    }
+    
+    /// The channel rows with an unread post whole on screen while the list stands still, by their previewed post.
+    private func updateListViews() {
+        var rows: Set<EngineMessage.Id>?
+        if self.reportsListViews && !self.isDragging && !self.isDeceleratingAfterTracking {
+            var result = Set<EngineMessage.Id>()
+            // Not a range: before the first layout the bottom can be above the top.
+            let top = self.insets.top, bottom = self.visibleSize.height - self.insets.bottom
+            self.forEachVisibleItemNode { node in
+                guard let node = node as? ChatListItemNode, let item = node.item, case let .peer(data) = item.content, case let .channel(channel) = data.peer.peer, case .broadcast = channel.info, let combinedReadState = data.combinedReadState, combinedReadState.count > 0, let messageId = data.messages.map(\.id).min(), node.frame.minY >= top, node.frame.maxY <= bottom else {
+                    return
+                }
+                result.insert(messageId)
+            }
+            rows = result
+        }
+        self.listViewTracker.update(rows: rows, now: CACurrentMediaTime())
+    }
+    
     public var synchronousDrawingWhenNotAnimated: Bool = false
     
     public init(context: AccountContext, location: ChatListControllerLocation, chatListFilter: ChatListFilter? = nil, previewing: Bool, fillPreloadItems: Bool, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)? = nil, theme: PresentationTheme, fontSize: PresentationFontSize, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, disableAnimations: Bool, isInlineMode: Bool, isSideList: Bool = false, autoSetReady: Bool, isMainTab: Bool?) {
@@ -2882,6 +2913,7 @@ public final class ChatListNode: ListViewImpl {
         }
         
         self.displayedItemRangeChanged = { [weak self] range, transactionOpaqueState in
+            self?.updateListViews()
             if let strongSelf = self, let chatListView = (transactionOpaqueState as? ChatListOpaqueTransactionState)?.chatListView {
                 let originalList = chatListView.originalList
                 if let range = range.loadedRange {
@@ -3289,6 +3321,7 @@ public final class ChatListNode: ListViewImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.updateListViews()
             switch strongSelf.visibleContentOffset() {
             case .none, .unknown:
                 strongSelf.startedScrollingAtUpperBound = false
@@ -3311,6 +3344,7 @@ public final class ChatListNode: ListViewImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.updateListViews()
             let _ = strongSelf.contentScrollingEnded?(strongSelf)
             let revealHiddenItems: Bool
             switch strongSelf.visibleContentOffset() {

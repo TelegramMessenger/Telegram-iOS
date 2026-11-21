@@ -34,6 +34,7 @@ swift_library(
         "//submodules/TelegramUI/Components/MotionBake:MotionBake",
         "//submodules/TelegramUI/Components/News/NewsFeedSupport",
         "//submodules/TelegramUI/Components/News/NewsFeedComponents",
+        "//submodules/UndoUI",
     ],
     visibility = [
         "//visibility:public",

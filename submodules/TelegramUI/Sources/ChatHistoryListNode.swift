@@ -7,6 +7,7 @@ import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
 import MediaResources
+import UniversalMediaPlayer
 import AccountContext
 import TemporaryCachedPeerDataManager
 import Emoji
@@ -738,7 +739,18 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var messageReadMetricsTrackerDisposable: Disposable?
     private var messageReadMetricsTrackerPendingMetrics: [TelegramMessageReadMetric] = []
     private var messageReadMetricsTrackerPendingMetricTimer: Foundation.Timer?
+    /// Outside channels, a chat message for each forwarded post read (by its source id): the source channel's peer
+    /// when its access hash is missing (reads.md §6).
+    private var feedForwardVia: [EngineMessage.Id: EngineMessage.Id] = [:]
     private var messageReadMetricsEnded: Bool = false
+    /// Another screen is over the chat (the media viewer, the in-app browser): its reads end until it is in focus again.
+    var isCoveredByAnotherScreen = false {
+        didSet {
+            if self.isCoveredByAnotherScreen != oldValue {
+                self.updateMessageReadTracker()
+            }
+        }
+    }
     /// The recommendation the chat was opened for from News: its reads carry it
     /// (`EngineFeedRecommendationVisit.attribution`). The app coming back after more than
     /// `EngineFeedRecommendationVisit.backgroundLimit` in the background ends it.
@@ -774,6 +786,124 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     private var feedRecommendationVisitForegroundDisposable: Disposable?
     private var feedRecommendationVisitBackgroundSince: Double?
+    /// A visit's timed action on one of its posts (`open_link`, `open_iv`, `open_media`; `EngineFeedTimedAction`). It
+    /// goes out when the chat reads again after leaving (its cover closed, the app came back), or when its voice message
+    /// or round stops playing in place, with the time from the tap; untimed if neither came (a file). The next action or
+    /// the chat's close ends it too. One dropped because nothing opened stays here inert until then.
+    private var feedVisitAction: EngineFeedTimedAction?
+    /// The chat stopped reading since the action (`updateMessageReadTracker`).
+    private var feedVisitAway = false
+    private let feedVisitPlayback = MetaDisposable()
+
+    /// The user opened a link, Instant View or media of a post (reads.md §5, §6). In a channel: its post, surface
+    /// `channel`, with the visit's attribution if any (none for a channel opened by itself). Elsewhere: a forwarded
+    /// channel post's action, under the source channel and post with the place's surface; a chat's own message, nothing.
+    @discardableResult
+    func beginFeedVisitAction(_ action: EngineFeedAction, messageId: EngineMessage.Id) -> EngineFeedTimedAction? {
+        self.endFeedVisitAction()
+        // An ad or a message not yet on the server is no post.
+        guard messageId.namespace == Namespaces.Message.Cloud else {
+            return nil
+        }
+        let feed = self.context.engine.feed
+        if let channel = self.feedChatPeer as? TelegramChannel, case .broadcast = channel.info {
+            self.feedVisitAction = feed.reportTimedEvent(peerId: messageId.peerId, messageId: messageId.id, action: action, surface: .channel, attribution: self.feedRecommendationVisit?.attribution(for: messageId))
+        } else if let surface = self.feedForwardSurface, let message = self.messageInCurrentHistoryView(messageId)?._asMessage(), let source = forwardedFeedPostId(message.forwardInfo, getPeer: { message.peers[$0] }) {
+            self.feedVisitAction = feed.reportTimedEvent(peerId: source.peerId, messageId: source.id, action: action, surface: surface, via: messageId)
+        }
+        // Played in place: timed until the play stops (reads.md §5).
+        if let timed = self.feedVisitAction, case let .openMedia(kind) = action, kind == .voice || kind == .round {
+            var started = false
+            self.feedVisitPlayback.set((self.context.sharedContext.mediaManager.globalMediaPlayerState
+            |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+                var playing = false
+                if case let (_, .state(state), _)? = value, (state.item.id as? PeerMessagesMediaPlaylistItemId)?.messageId == messageId {
+                    if case .paused = state.status.status {
+                    } else {
+                        playing = true
+                    }
+                }
+                if playing && !started {
+                    started = true
+                    timed.cover()
+                } else if !playing && started {
+                    timed.end()
+                    self?.feedVisitPlayback.set(nil)
+                }
+            }))
+        }
+        return self.feedVisitAction
+    }
+
+    /// A forward's header opened its source (reads.md §5): a source broadcast channel's is `open_channel` of the source,
+    /// its post when known, untimed and with no slate. In a channel: surface `channel`, the visit's attribution (none for
+    /// a channel opened by itself). Elsewhere: the place's surface; nothing in Saved Messages. It opens another screen, so
+    /// it ends a timed action. Only an open calls it (a private source's tooltip does not); a source peer missing from
+    /// the store, which navigation refuses, leaves the forward no peer object, so nothing is sent; nor does a header that
+    /// only scrolls. Left: an open with no source post cancelled at the voice-recording or age prompt is still sent.
+    func reportFeedForwardHeaderTap(messageId: EngineMessage.Id) {
+        let forwardInfo = self.messageInCurrentHistoryView(messageId)?._asMessage().forwardInfo
+        let source = forwardInfo?.source ?? forwardInfo?.author
+        // A repost of this chat's own post only scrolls to it: nothing opens.
+        if source?.id == self.chatLocation.peerId {
+            return
+        }
+        // Nor does the channel post atop its comments: navigation maps it to the thread's top message.
+        if case let .replyThread(thread) = self.chatLocation, thread.effectiveMessageId != nil, let sourceMessageId = forwardInfo?.sourceMessageId, sourceMessageId == thread.channelMessageId {
+            return
+        }
+        self.endFeedVisitAction()
+        guard let forwardInfo, let source = source as? TelegramChannel, case .broadcast = source.info else {
+            return
+        }
+        var surface = self.feedForwardSurface
+        var attribution: EngineFeedAttribution?
+        if let channel = self.feedChatPeer as? TelegramChannel, case .broadcast = channel.info {
+            surface = .channel
+            attribution = self.feedRecommendationVisit?.attribution(for: messageId)
+        }
+        if let surface, surface != .saved {
+            self.context.engine.feed.reportEvent(peerId: source.id, messageId: forwardInfo.sourceMessageId?.id ?? 0, action: .openChannel, surface: surface, attribution: attribution, via: messageId)
+        }
+    }
+
+    /// The chat's peer, as its history view carries it.
+    private var feedChatPeer: Peer? {
+        for entry in self.historyView?.originalView.additionalData ?? [] {
+            if case let .peer(id, peer) = entry, id == self.chatLocation.peerId {
+                return peer
+            }
+        }
+        return nil
+    }
+
+    /// The surface of a forwarded channel post in this chat (reads.md §6): nil in a channel (its posts are its own) and
+    /// in a secret chat.
+    private var feedForwardSurface: EngineFeedSurface? {
+        if case let .replyThread(message) = self.chatLocation, message.isChannelPost {
+            return .discussion
+        }
+        switch self.feedChatPeer {
+        case let user as TelegramUser:
+            return user.id == self.context.account.peerId ? .saved : (user.botInfo != nil ? .bot : .chat)
+        case is TelegramGroup:
+            return .group
+        case let channel as TelegramChannel:
+            if case .group = channel.info {
+                return .group
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private func endFeedVisitAction() {
+        self.feedVisitPlayback.set(nil)
+        self.feedVisitAction?.end()
+        self.feedVisitAction = nil
+        self.feedVisitAway = false
+    }
     
     public private(set) var hasAnyMessages: Bool = false
     public var hasAnyMessagesUpdated: ((Bool) -> Void)?
@@ -1275,7 +1405,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 
                 strongSelf.updateMaxVisibleReadIncomingMessageIndexFromVisibleItems()
                 
-                strongSelf.messageReadMetricsTracker?.reportUserActivity()
+                // Input only while a finger drags the list: every history transaction (a view count, a reaction) reports
+                // an offset too, and counting it would keep an idle visit's read active past its cap (P8).
+                if strongSelf.listView.scrollGestureHostView.gestureRecognizers?.contains(where: { $0.state == .began || $0.state == .changed }) == true {
+                    strongSelf.messageReadMetricsTracker?.reportUserActivity()
+                }
                 strongSelf.updateMessageReadTracker()
             }
         }
@@ -1431,6 +1565,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     /// come much later: an accessibility client (VoiceOver, Switch Control, a UI test driver) keeps a closed chat's
     /// view tree in UIKit's element cache until the next navigation. No read starts afterwards.
     func endMessageReadMetrics() {
+        self.endFeedVisitAction()
         self.messageReadMetricsEnded = true
         self.messageReadMetricsTrackerPendingMetricTimer?.invalidate()
         self.messageReadMetricsTrackerPendingMetricTimer = nil
@@ -1445,9 +1580,19 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if !self.messageReadMetricsTrackerPendingMetrics.isEmpty {
             let metrics = self.messageReadMetricsTrackerPendingMetrics
             self.messageReadMetricsTrackerPendingMetrics.removeAll()
-            if let peerId = self.chatLocation.peerId {
-                let _ = self.context.engine.messages.reportPeerReadMetrics(peerId: peerId, metrics: metrics).startStandalone()
-            }
+            self.sendReadMetrics(metrics)
+        }
+    }
+
+    /// One call per peer: the channel's own posts, or a forward's source channel, with a chat message for its peer.
+    private func sendReadMetrics(_ metrics: [TelegramMessageReadMetric]) {
+        var byPeer: [EnginePeer.Id: [TelegramMessageReadMetric]] = [:]
+        for metric in metrics {
+            byPeer[metric.messageId.peerId, default: []].append(metric)
+        }
+        for (peerId, peerMetrics) in byPeer {
+            let via = peerMetrics.lazy.compactMap({ self.feedForwardVia[$0.messageId] }).first
+            let _ = self.context.engine.messages.reportPeerReadMetrics(peerId: peerId, via: via, metrics: peerMetrics).startStandalone()
         }
     }
     
@@ -2747,7 +2892,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     strongSelf.canReadHistoryValue = value
                     strongSelf.controllerInteraction.canReadHistory = value
                     strongSelf.updateReadHistoryActions()
-                    strongSelf.messageReadMetricsTracker?.setIsActive(strongSelf.canReadHistoryValue)
+                    strongSelf.updateMessageReadTracker()
                     
                     strongSelf.attemptReadingMentions()
                     strongSelf.attemptReadingReactions()
@@ -3879,26 +4024,31 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if self.messageReadMetricsEnded {
             return
         }
-        guard let historyView = self.historyView?.originalView else {
-            return
-        }
-        var channelPeer: TelegramChannel?
-        for entry in historyView.additionalData {
-            if case let .peer(_, value) = entry {
-                if let channel = value as? TelegramChannel, case .broadcast = channel.info {
-                    channelPeer = channel
-                }
+        let away = !self.canReadHistoryValue || self.isCoveredByAnotherScreen
+        if away != self.feedVisitAway {
+            self.feedVisitAway = away
+            if away {
+                self.feedVisitAction?.cover()
+            } else {
+                self.endFeedVisitAction()
             }
         }
-        guard let channelPeer else {
+        // A channel's posts; elsewhere only forwarded channel posts, under their source, by the place's surface; none
+        // in Saved (reads.md §6).
+        let surface: EngineFeedSurface
+        if let channel = self.feedChatPeer as? TelegramChannel, case .broadcast = channel.info {
+            surface = .channel
+        } else if let forwardSurface = self.feedForwardSurface, forwardSurface != .saved {
+            surface = forwardSurface
+        } else {
             return
         }
-        
+
         let messageReadMetricsTracker: MessageReadMetricsTracker
         if let current = self.messageReadMetricsTracker {
             messageReadMetricsTracker = current
         } else {
-            messageReadMetricsTracker = MessageReadMetricsTracker(surface: .channel)
+            messageReadMetricsTracker = MessageReadMetricsTracker(surface: surface)
             self.messageReadMetricsTracker = messageReadMetricsTracker
             
             self.messageReadMetricsTrackerDisposable = (messageReadMetricsTracker.completedMetrics |> deliverOnMainQueue).startStrict(next: { [weak self] metric in
@@ -3919,14 +4069,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         self.messageReadMetricsTrackerPendingMetrics.removeAll()
                         
                         if !metrics.isEmpty {
-                            let _ = self.context.engine.messages.reportPeerReadMetrics(peerId: channelPeer.id, metrics: metrics).startStandalone()
+                            self.sendReadMetrics(metrics)
                         }
                     })
                 }
             })
         }
         
-        messageReadMetricsTracker.setIsActive(self.canReadHistoryValue)
+        messageReadMetricsTracker.setIsActive(self.canReadHistoryValue && !self.isCoveredByAnotherScreen)
         
         var visibleMessages: [MessageReadMetricsTracker.VisibleMessageEntry] = []
         let viewportMinY = self.insets.top
@@ -3936,14 +4086,25 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             guard let item = itemView.item else {
                 return
             }
-            let messageId = item.message.id
+            var messageId = item.message.id
             if messageId.namespace != Namespaces.Message.Cloud {
                 return
             }
-            let frame = itemView.frame
+            if surface != .channel {
+                guard let source = forwardedFeedPostId(item.message.forwardInfo, getPeer: { item.message.peers[$0] }) else {
+                    return
+                }
+                self.feedForwardVia[source] = messageId
+                messageId = source
+            }
+            // In list space: under CoreList the node's own frame is (0, 0, w, h) in its host.
+            guard let frame = self.listView.itemNodeFrame(itemView) else {
+                return
+            }
             let visibleStart = max(frame.minY, viewportMinY)
             let visibleEnd = min(frame.maxY, viewportMaxY)
-            if visibleStart >= visibleEnd {
+            // In view while half of the post shows, or half of the viewport for a post taller than it.
+            if visibleStart >= visibleEnd || visibleEnd - visibleStart < min(frame.height, viewportHeight) / 2.0 {
                 return
             }
             visibleMessages.append(MessageReadMetricsTracker.VisibleMessageEntry(
@@ -3952,7 +4113,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 visibleBottomPx: visibleEnd - frame.minY,
                 postHeightPx: frame.height,
                 viewportHeightPx: viewportHeight,
-                attribution: self.feedRecommendationVisit?.attribution(for: messageId)
+                attribution: surface == .channel ? self.feedRecommendationVisit?.attribution(for: messageId) : nil
             ))
         }
         messageReadMetricsTracker.updateVisibleMessages(visibleMessages)

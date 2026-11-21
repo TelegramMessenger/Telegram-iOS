@@ -15,8 +15,8 @@ final class RecommendationMetricsTests: XCTestCase {
 
     func testPreviewUsesFullHeightAndCarriesPhaseAttribution() {
         let tracker = MessageReadMetricsTracker(surface: .feed)
+        // Post 2 has no measured height: it sends no read (every entry is measured, reads.md §5).
         let complete = expectation(description: "read metrics")
-        complete.expectedFulfillmentCount = 2
         let subscription = tracker.completedMetrics.start(next: { metric in
             XCTAssertGreaterThanOrEqual(metric.timeInViewMs, 300)
             XCTAssertEqual(metric.attribution?.recommendation.id, 551)
@@ -32,8 +32,7 @@ final class RecommendationMetricsTests: XCTestCase {
                     print("NEWS_PROOF|Full-height ratios|250 px seen / 1,000 px post / 500 px viewport → 250 and 2,000 permille")
                 }
             } else {
-                XCTAssertEqual(metric.heightToViewportRatio, 0)
-                XCTAssertEqual(metric.seenRangeRatio, 0)
+                XCTFail("an entry with no height sent a read")
             }
             complete.fulfill()
         })
@@ -61,9 +60,11 @@ final class RecommendationMetricsTests: XCTestCase {
         subscription.dispose()
     }
 
+    // Leaving ends the read and sends it; the return starts a new one. The time away is in neither.
     func testShortPhasesDiscardedAndBackgroundDoesNotCount() {
         let tracker = MessageReadMetricsTracker(surface: .feed)
-        let complete = expectation(description: "only the longer phase is delivered")
+        let complete = expectation(description: "the longer post's read before and after the background")
+        complete.expectedFulfillmentCount = 2
         let entry = self.entry(id: 2)
         let subscription = tracker.completedMetrics.start(next: { metric in
             XCTAssertEqual(metric.messageId.id, 2)
@@ -78,7 +79,7 @@ final class RecommendationMetricsTests: XCTestCase {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                 tracker.setIsActive(true)
                 tracker.updateVisibleMessages([entry])
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     tracker.finalizeAll()
                 }
             }

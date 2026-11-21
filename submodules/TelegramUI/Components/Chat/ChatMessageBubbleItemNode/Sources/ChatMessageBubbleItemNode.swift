@@ -6867,9 +6867,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                     }
                                 }
                                 if let forwardInfoNode {
+                                    item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                     item.controllerInteraction.navigateToMessage(item.message.id, sourceMessageId, NavigateToMessageParams(timestamp: nil, quote: nil, progress: forwardInfoNode.makeActivate()?()))
                                 }
                             } else if let peer = forwardInfo.source ?? forwardInfo.author {
+                                item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                 item.controllerInteraction.openPeer(EnginePeer(peer), peer is TelegramUser ? .info(nil) : .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
                             } else if let _ = forwardInfo.authorSignature {
                                 if let forwardInfoNode {
@@ -6995,6 +6997,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     case let .peerMention(peerId, _, openProfile):
                         return .action(InternalBubbleTapAction.Action { [weak self] in
                             if let item = self?.item {
+                                item.controllerInteraction.feedMentionTapped?(item.message.id)
                                 let _ = (item.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                                 |> deliverOnMainQueue).startStandalone(next: { peer in
                                     if let self = self, let item = self.item, let peer = peer {
@@ -7005,6 +7008,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         })
                     case let .textMention(name):
                         return .action(InternalBubbleTapAction.Action {
+                            if let item = self.item {
+                                item.controllerInteraction.feedMentionTapped?(item.message.id)
+                            }
                             self.item?.controllerInteraction.openPeerMention(name, tapAction.activate?())
                         })
                     case let .botCommand(command):

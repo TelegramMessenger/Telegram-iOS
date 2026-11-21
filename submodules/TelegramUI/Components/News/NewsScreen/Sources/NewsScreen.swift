@@ -139,6 +139,22 @@ public final class NewsScreen: ViewController {
         self.newsNode.didDisappear()
     }
 
+    /// News is no longer the selected tab (`TabBarControllerImpl` takes it out): a timed action ends now.
+    override public func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil && self.isNodeLoaded {
+            self.newsNode.leftTab()
+        }
+    }
+
+    /// The tab bar's focus (`TabBarControllerImpl`): out of it while the media viewer or the in-app browser covers News.
+    override public func inFocusUpdated(isInFocus: Bool) {
+        super.inFocusUpdated(isInFocus: isInFocus)
+        if self.isNodeLoaded {
+            self.newsNode.setCovered(!isInFocus)
+        }
+    }
+
     private func searchContentNode() -> NavigationBarSearchContentNode? {
         return self.newsNode.headerView.searchContentNode
     }

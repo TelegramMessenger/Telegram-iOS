@@ -9,6 +9,12 @@ import XCTest
 final class FeedEventReporterTests: XCTestCase {
     private let peer = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(77))
 
+    // The reporter logs through `Logger.shared`, which traps until a logger is set: do not depend on another class's order.
+    override func setUp() {
+        super.setUp()
+        Logger.setSharedLogger(ReadMetricsContractTests.logger)
+    }
+
     private func event(_ id: Int64, messageId: Int32 = 12, action: EngineFeedAction = .openLink(.external), attribution: EngineFeedAttribution? = nil) -> PendingFeedEvent? {
         return PendingFeedEvent(peerId: self.peer, messageId: messageId, action: action, surface: .feed, attribution: attribution, durationMs: nil, eventTime: 1_800_000_000, randomId: id)
     }
@@ -45,7 +51,9 @@ final class FeedEventReporterTests: XCTestCase {
             (.hideChannel, "hide_channel", nil),
             (.openChannel, "open_channel", nil),
             (.openPost, "open_post", nil),
-            (.openInstantView, "open_iv", nil)
+            (.openInstantView, "open_iv", nil),
+            (.expand, "expand", nil),
+            (.listView, "list_view", nil)
         ]
         for (action, name, kind) in cases {
             let event = try XCTUnwrap(self.event(1, action: action))
@@ -54,11 +62,25 @@ final class FeedEventReporterTests: XCTestCase {
             }
             XCTAssertEqual(value.action, name)
             XCTAssertEqual(value.kind, kind)
-            XCTAssertEqual(value.recommendationRank, 0)
+            XCTAssertNil(value.recommendationRank)
             XCTAssertNil(value.recommendationId)
             XCTAssertNil(value.recommendationRole)
             XCTAssertEqual(value.randomId, 1)
         }
+
+        let listView = try XCTUnwrap(PendingFeedEvent(peerId: self.peer, messageId: 12, action: .listView, surface: .chatList, attribution: nil, durationMs: 2_500, eventTime: 1_800_000_000, randomId: 2))
+        guard case let .inputFeedEvent(value) = listView.apiEvent(peer: .inputPeerSelf) else {
+            return XCTFail("Expected a feed event")
+        }
+        XCTAssertEqual(value.surface, "chat_list")
+        XCTAssertEqual(value.durationMs, 2_500)
+
+        let added = try XCTUnwrap(PendingFeedEvent(peerId: self.peer, messageId: 12, action: .openPost, surface: .added, attribution: nil, durationMs: nil, eventTime: 1_800_000_000, randomId: 3))
+        guard case let .inputFeedEvent(addedValue) = added.apiEvent(peer: .inputPeerSelf) else {
+            return XCTFail("Expected a feed event")
+        }
+        XCTAssertEqual(addedValue.surface, "added")
+        XCTAssertNil(addedValue.recommendationId)
     }
 
     func testPreservesAttributionThroughPersistence() throws {
@@ -125,7 +147,7 @@ final class FeedEventReporterTests: XCTestCase {
         }
     }
 
-    func testIsolatesInvalidPeerWithoutDroppingGoodEvents() throws {
+    func testIsolatesABadPeerWithoutDroppingGoodEvents() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -134,9 +156,9 @@ final class FeedEventReporterTests: XCTestCase {
         let valid = self.expectation(description: "valid events delivered")
         valid.expectedFulfillmentCount = 2
         let delivered = Atomic<[Int64]>(value: [])
-        let reporter = FeedEventReporter(file: file, send: { events in
+        let reporter = FeedEventReporter(file: file, retryDelay: 0.01, send: { events in
             let ids = events.map(\.randomId)
-            if ids.contains(2) { return .single(.invalidPeer) }
+            if ids.contains(2) { return .single(.refused) }
             _ = delivered.modify { $0 + ids }
             valid.fulfill()
             return .single(.accepted)
@@ -144,6 +166,27 @@ final class FeedEventReporterTests: XCTestCase {
         wait(for: [valid], timeout: 3)
         withExtendedLifetime(reporter) { self.assertOutboxDrained(file) }
         XCTAssertEqual(delivered.with { $0 }, [1, 3])
+    }
+
+    // A hold found past T ends at T, with T as its duration; one 30 days old (past Int32 in ms) is dropped, no trap.
+    func testHoldEndsAtMaxAge() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("outbox.json")
+        let now: Int32 = 1_800_000_000
+        let held = { (id: Int64, age: Int32) in try XCTUnwrap(PendingFeedEvent(peerId: self.peer, messageId: 12, action: .openLink(.external), surface: .feed, attribution: nil, durationMs: nil, eventTime: now - age, randomId: id, held: true)) }
+        let sent = self.expectation(description: "the hold at T sent")
+        let reporter = FeedEventReporter(file: file, batchDelay: 0, clock: { now }, send: { events in
+            XCTAssertEqual(events.map(\.randomId), [1])
+            XCTAssertEqual(events.map(\.durationMs), [FeedEventReporter.maxAge * 1000])
+            sent.fulfill()
+            return .single(.accepted)
+        })
+        reporter.enqueue(try held(1, FeedEventReporter.maxAge + 1))
+        reporter.enqueue(try held(2, 30 * 86_400))
+        wait(for: [sent], timeout: 3)
+        withExtendedLifetime(reporter) { self.assertOutboxDrained(file) }
     }
 }
 #endif

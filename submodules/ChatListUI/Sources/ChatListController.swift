@@ -239,6 +239,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     private(set) var tabContainerData: ([ChatListFilterTabEntry], Bool, Int32?)?
     private var lastCurrentItemFilter: ChatListFilterTabEntryId?
+    // list_view (reads.md N29): only the current tab of the main list reports, while on screen in the foreground.
+    private var isOnScreenForListViews = false
+    private var isInForeground = true
+    private var inForegroundDisposable: Disposable?
+    private weak var listViewsNode: ChatListNode?
     var hasTabs: Bool {
         if let tabContainerData = self.tabContainerData {
             let isEmpty = tabContainerData.0.count <= 1 || tabContainerData.1
@@ -614,6 +619,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 // itself (the mode would have nothing to add) or that has nothing unread.
                 let previousCurrentItemFilter = strongSelf.lastCurrentItemFilter
                 strongSelf.lastCurrentItemFilter = filter
+                strongSelf.updateListViewsNode()
                 let containerNode = strongSelf.chatListDisplayNode.mainContainerNode
                 if previousCurrentItemFilter != filter, containerNode.isUnreadOnly, containerNode.tabShowsOnlyUnread(filter) || containerNode.currentItemIsUnreadOnlyEmpty {
                     strongSelf.setIsUnreadOnly(false)
@@ -666,6 +672,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
         self.passcodeLockTooltipDisposable.dispose()
+        self.inForegroundDisposable?.dispose()
         self.suggestLocalizationDisposable.dispose()
         self.suggestAutoarchiveDisposable.dispose()
         self.dismissAutoarchiveDisposable.dispose()
@@ -2241,8 +2248,31 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     public static var sharedPreviousPowerSavingEnabled: Bool?
     
+    private func updateListViewsNode() {
+        let node: ChatListNode? = self.isOnScreenForListViews && self.isInForeground ? self.chatListDisplayNode.mainContainerNode.currentItemNode : nil
+        if self.listViewsNode !== node {
+            self.listViewsNode?.reportsListViews = false
+            self.listViewsNode = node
+        }
+        node?.reportsListViews = true
+    }
+    
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if case .chatList(.root) = self.location, !self.previewing, !self.isSideList {
+            self.isOnScreenForListViews = true
+            if self.inForegroundDisposable == nil {
+                self.inForegroundDisposable = (self.context.sharedContext.applicationBindings.applicationInForeground
+                |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+                    guard let self else {
+                        return
+                    }
+                    self.isInForeground = value
+                    self.updateListViewsNode()
+                })
+            }
+            self.updateListViewsNode()
+        }
         // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
         // every open of the side list.
         self.updateSideListTopicIcons()
@@ -2727,6 +2757,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.isOnScreenForListViews = false
+        self.updateListViewsNode()
         
         self.chatListDisplayNode.mainContainerNode.updateEnableAdjacentFilterLoading(false)
         

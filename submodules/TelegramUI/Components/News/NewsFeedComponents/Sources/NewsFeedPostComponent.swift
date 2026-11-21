@@ -717,17 +717,17 @@ public final class NewsFeedPostComponent: Component {
             self.component?.action()
         }
 
-        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and whether the
-        /// row shows the whole post (an expanded row whose text is not cut), so its height is the post's full height.
-        public var readMetricsSubject: (messageId: EngineMessage.Id, showsWholePost: Bool)? {
+        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and its layout:
+        /// a compact `card`, an expanded post `cut` before Show more, or the `whole` post.
+        public var readMetricsSubject: (messageId: EngineMessage.Id, layout: EngineFeedRecommendationRole)? {
             guard let component = self.component, let first = component.messages.first else {
                 return nil
             }
-            var showsWholePost = false
-            if component.displayMode == .expanded, let contentView = self.expandedContentView, contentView.superview != nil {
-                showsWholePost = !contentView.hasShowMore
+            guard component.displayMode == .expanded else {
+                return (first.id, .card)
             }
-            return (first.id, showsWholePost)
+            let isCut = self.expandedContentView.map { $0.superview != nil && $0.hasShowMore } ?? false
+            return (first.id, isCut ? .cut : .whole)
         }
 
         /// How much taller this post grows once Show more is tapped, for the list to keep the rows under it loaded while

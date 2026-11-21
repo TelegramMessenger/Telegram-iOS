@@ -220,6 +220,8 @@ extension ChatControllerImpl {
             })
         }, shareStory: shareStory, parentNavigationController: self.navigationController as? NavigationController))
         self.chatDisplayNode.dismissInput()
+        // A sheet covers the chat (reads.md §3): taking the focus, it ends the chat's reads until it closes.
+        shareController.acceptsFocusWhenInOverlay = true
         self.shareSheetController = shareController
         self.context.sharedContext.mainWindow?.present(shareController, on: .root, blockInteraction: true)
     }

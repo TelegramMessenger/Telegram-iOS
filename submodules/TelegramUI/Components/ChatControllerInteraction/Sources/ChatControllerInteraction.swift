@@ -383,6 +383,10 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public var focusedTextInputIsMedia: Bool = false
     public var focusedPollAddOptionMessageId: EngineMessage.Id?
     public var isAwaitingWalletTransferFlight: ((EngineRawMessage) -> Bool)?
+    /// A mention in this message was tapped (reads.md §5: an in-app `open_link` of a channel post).
+    public var feedMentionTapped: ((EngineMessage.Id) -> Void)?
+    /// This message's forward header opened its source (reads.md §5: `open_channel` of a source channel).
+    public var feedForwardHeaderTapped: ((EngineMessage.Id) -> Void)?
     
     private var isOpeningMediaValue: Bool = false
     public var isOpeningMedia: Bool {

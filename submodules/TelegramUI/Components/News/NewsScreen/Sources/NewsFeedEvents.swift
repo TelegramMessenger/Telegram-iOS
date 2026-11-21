@@ -1,5 +1,4 @@
 import Foundation
-import QuartzCore
 import TelegramCore
 
 /// An action on a News post, for `messages.reportFeedEvents`.
@@ -13,49 +12,43 @@ struct NewsFeedAction {
     let eventTime: Int32
 }
 
-/// News' actions, handed to the engine's event reporter (which batches, persists and retries them).
-///
-/// An action timed until the user is back (a link, Instant View, the media viewer: `beginTimed`) waits for that, and
-/// is then reported with its `duration_ms`. Back is News appearing again, the app returning to the foreground while News
-/// shows, a drag of a News list, the media viewer closing, or the next action, whichever comes first (`endTimed`). A
-/// timed action still waiting when the app is killed is lost.
+/// News' actions, handed to the engine's event reporter (which batches, persists and retries them). One timed action
+/// at a time (`EngineFeedTimedAction`): a link, Instant View, the media viewer, from the tap until News is back; the next
+/// action ends it.
 final class NewsFeedEvents {
     private let engine: TelegramEngine
-    private var timed: (action: NewsFeedAction, start: Double, token: Int)?
-    private var nextToken = 0
+    private var timed: EngineFeedTimedAction?
 
     init(engine: TelegramEngine) {
         self.engine = engine
     }
 
-    /// An action that has no duration. A timed one still waiting ends here.
+    /// An action that has no duration.
     func report(_ action: NewsFeedAction) {
-        self.endTimed()
-        self.send(action, durationMs: nil)
+        self.end()
+        self.engine.feed.reportEvent(peerId: action.peerId, messageId: action.messageId, action: action.action, surface: action.surface, attribution: action.attribution, eventTime: action.eventTime)
     }
 
-    /// An action whose duration runs until the user is back; a timed one still waiting ends here. The token ends only
-    /// this one (`endTimed(token:)`).
-    @discardableResult
-    func beginTimed(_ action: NewsFeedAction) -> Int {
-        self.endTimed()
-        self.nextToken += 1
-        self.timed = (action, CACurrentMediaTime(), self.nextToken)
-        return self.nextToken
+    /// An action timed until News is back.
+    func beginTimed(_ action: NewsFeedAction) {
+        self.end()
+        self.timed = self.engine.feed.reportTimedEvent(peerId: action.peerId, messageId: action.messageId, action: action.action, surface: action.surface, attribution: action.attribution, eventTime: action.eventTime)
     }
 
-    /// The user is back: the waiting action is reported, with its duration unless `measured` is false. With a token,
-    /// only that action.
-    func endTimed(token: Int? = nil, measured: Bool = true) {
-        guard let timed = self.timed, token == nil || token == timed.token else {
-            return
-        }
+    /// Something came over News: the timed action's measure runs.
+    func cover() {
+        self.timed?.cover()
+    }
+
+    /// News is back from under it: a measured timed action is sent.
+    func uncover() {
+        self.timed?.uncover()
+    }
+
+    /// The user is back in News without a cover closing (a drag, leaving the tab): the timed action is sent, untimed if
+    /// nothing covered News.
+    func end() {
+        self.timed?.end()
         self.timed = nil
-        let durationMs: Int32? = measured ? Int32(clamping: Int64(max(0.0, CACurrentMediaTime() - timed.start) * 1000.0)) : nil
-        self.send(timed.action, durationMs: durationMs)
-    }
-
-    private func send(_ action: NewsFeedAction, durationMs: Int32?) {
-        self.engine.feed.reportEvent(peerId: action.peerId, messageId: action.messageId, action: action.action, surface: action.surface, attribution: action.attribution, durationMs: durationMs, eventTime: action.eventTime)
     }
 }
