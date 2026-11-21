@@ -437,14 +437,21 @@ as without the flag.
 - **Beam:** 4 with `dotprod`, 2 without (`DictationDeviceCapability.beamWidth`); iOS has no device tiering.
 - **Threads:** the store loads every pack with the performance cores' count (`DictationDeviceCapability.tinyASRThreads`,
   2 on an iPhone). tinyasr splits its bigger steps into about four tasks a thread, which run on GCD at the caller's
-  QoS, **at most that many at once** (`TinyASRParallelism.capped`; the review of the threads change, I1, the user's
-  call of 2026-11-21: uncapped, 2 threads ran up to 11 tasks at once on the host, `testAtMostThreadsTasksRunAtOnce`).
-  GCD still picks the cores, so one of the two may be an efficiency core; its worker then takes fewer tasks (they
-  are taken one at a time). A file is written the same to the bit as on one thread; a live stream's partials depend
-  on how long its re-decodes take on the wall clock, threads or not (`TinyASRClock`; tests use `.frozen`). Details and
-  why GCD: `third-party/tinyasr/CLAUDE.md`. The recognizer's ready line and the message line log the count. On the
-  host, capped at 6: file mode (the stop's pass, messages) 1.45x, streaming (the live dictation) 1.19x
-  (`testTimings`); a phone's numbers come from the debug benchmark (below).
+  QoS, **at most that many of a step's at once** (`TinyASRParallelism.capped`; the review of the threads change, I1,
+  the user's call of 2026-11-21: uncapped, 2 threads ran up to 11 tasks at once on the host,
+  `testAtMostThreadsTasksRunAtOnce`). Per step: two sessions of a pack stepping at once (a stand-in's catch-up beside
+  the live stream, a file pass) each run theirs. GCD still picks the cores, so one of the two may be an efficiency
+  core; its worker then takes fewer tasks (they are taken one at a time). The app's models count nothing; tests ask
+  for the counters (`countsTasks`). A file is written the same to the bit as on one thread; a live stream's partials
+  depend on how long its re-decodes take on the wall clock, threads or not (`TinyASRClock`; tests use `.frozen`).
+  Details and why GCD: `third-party/tinyasr/CLAUDE.md`. The recognizer's ready line and the message line log the
+  count. On the host, capped at 6: file mode (the stop's pass, messages) about 1.45–1.5x, streaming (the live
+  dictation) about 1.2x (`testTimings`, two runs). **On the iPhone Duo** (2 performance cores, debug build, the
+  benchmark below, 2 rounds, 2026-11-21): a 30 s file in 0.54 s on one thread, **0.34 s capped** (same CPU: 0.58 s
+  against 0.54–0.73) and 0.31 s uncapped (CPU 0.92 s, 60% more); a 20 s live stream's 100 ms pushes: p50 about 1 ms
+  and p95 about 21 ms in all three, max 170–192 ms on one thread, 136 ms capped, 121 ms and once 978 ms uncapped
+  (pushes over 100 ms: 7, 5, 4–10). Capped is the default for that: nearly uncapped's speed at one thread's CPU, and
+  no stall.
 - **`dotprod` gate (provisional):** without it, tinyasr isn't offered at all (`supportsTinyASR`); the host's slow path
   was 2.5x the fast one (floats). Since tinyasr `054bd19` a phone without `dotprod` gets a plain-NEON integer kernel
   instead (`TINYASR_KERNEL=neon` on the host: about 1.4x `dotprod`, measured on a loaded Mac), so the gate may be too
@@ -463,8 +470,10 @@ as without the flag.
   pushes over 100 ms), wall and process CPU time, the thermal state. On a phone: `xcrun devicectl device copy to
   --device <udid> --domain-type appDataContainer --domain-identifier ph.telegra.Telegraph --source <16 kHz mono 16-bit
   WAV> --destination Documents/tinyasr-benchmark.wav`, then `xcrun devicectl device process launch --console
-  --terminate-existing --device <udid> -e '{"TG_LOG_TO_CONSOLE":"1"}' ph.telegra.Telegraph -- -tinyasr-benchmark`
-  and read the `TinyASRBenchmark` lines (about 4 minutes; keep the phone unlocked).
+  --terminate-existing --device <udid> ph.telegra.Telegraph -- -tinyasr-benchmark` and read the `TinyASRBenchmark`
+  lines, which it writes to stdout itself (no `TG_LOG_TO_CONSOLE`: the app log would load the timed run; `dictationLog`
+  is `NSLog`). About 4 minutes; keep the phone unlocked. The arms differ only in their width: the app's models count
+  nothing, and the uncapped arm is the body before the review.
 - Debug builds: `TG_DICTATION_REPLAY_CLIP` (a 16 kHz WAV played as the microphone) and `TG_DICTATION_CANDIDATES`
   (`de-DE,ru-RU`) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
   "Input V3" off), where dictation is off by design.
@@ -711,8 +720,10 @@ In the frames, the English recognizer's gibberish for the Russian speech drops a
   shown now (M1); `resetText` clears the unsure-word dimming, now on more releases (M3); the locale tie-break (M5); a
   same-route confirmation during the catch-up (M6); test gaps: a switch or `cancel` during the catch-up, the session's
   `replacesText` forwarding (M7).
-- **Not measured on a phone:** tinyasr's real-time factor at beam 4, and what its 2 threads gain (live and file);
-  tinylid's ms per verdict; the replay time of a switch late in a long dictation (the whole capture is re-read).
+- **Measured on a phone** (the iPhone Duo, 2026-11-21, a debug build): tinyasr at beam 4 writes a 30 s file at a
+  real-time factor of 0.018 on one thread, 0.011 on two capped (Rules, "Threads"). **Not yet:** tinylid's ms per
+  verdict; the replay time of a switch late in a long dictation (the whole capture is re-read); the benchmark's third
+  round (the phone locked mid-run).
 - **No FLEURS numbers for the guide's rules on iOS** (the energy trim and the bars); Android's are the guide's.
 - **Deferred minors:** speech permission denied with mixed candidates; a switch target that fails before its first
   update; the no-answer timer has no total cap; a no-speech message still goes to the server. From the review of

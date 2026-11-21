@@ -197,8 +197,9 @@ public enum ChatInputDictationSpeechAnalyzer {
     /// and the request is made once more; with none to release, nothing is installed. Any other error, or a failed
     /// download, releases nothing. The reservations the request made are recorded as this app's (released when the flag
     /// is off, `releaseOurReservations`). A request that answers nil (nothing to install) makes the locale count as
-    /// installed from the next dictation (`isInstalled`), unless its language's mark healed in this launch
-    /// (`nothingToInstallFailed`). Logged at each step. Main queue.
+    /// installed from the next dictation (`isInstalled`), unless its language's mark healed for a definite failure in this
+    /// launch (`nothingToInstallFailed` with `.failed`; a timeout's heal doesn't stop it). Logged at each step. Main
+    /// queue.
     @available(iOS 26.0, *)
     static func requestInstall(language: String, locale: Locale?, asker: SpeechAnalyzerGate.InstallAsker) {
         guard !ChatInputDictationSpeechAnalyzer.requestedInstalls.contains(language) else {

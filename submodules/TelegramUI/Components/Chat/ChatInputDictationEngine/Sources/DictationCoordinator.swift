@@ -697,7 +697,7 @@ public final class DictationCoordinator {
                         self.deferredMakeFailure = (route, failure)
                         self.giveUpOnOverdueStandIn(because: "the pack's recognizer failed")
                     } else {
-                        self.makeFailed(route: route, failure: failure)
+                        self.makeFailed(route: route, failure: failure, miss: .failed)
                     }
                 }
             }
@@ -731,7 +731,7 @@ public final class DictationCoordinator {
 
     /// `miss`: why a system route's recognizer didn't run, as the session's heal of a "nothing to install" mark needs it
     /// (only a definite failure keeps the language unmarked for the launch).
-    private func makeFailed(route: SpeechRoute, failure: DictationFailure, miss: SpeechAnalyzerMiss = .failed) {
+    private func makeFailed(route: SpeechRoute, failure: DictationFailure, miss: SpeechAnalyzerMiss) {
         if case let .system(language) = route, self.configuration.speechAnalyzer != nil, !self.failedSystemLanguages.contains(language) {
             // SpeechAnalyzer couldn't be made (no audio format, it didn't start): this dictation routes the language as
             // if Apple didn't serve it. At the start that is the starting route; at a switch the language's pack (or,
@@ -1086,7 +1086,8 @@ public final class DictationCoordinator {
         self.publishStandingIn()
         if let deferred = self.deferredMakeFailure {
             self.deferredMakeFailure = nil
-            self.makeFailed(route: deferred.route, failure: deferred.failure)
+            // The pack's recognizer failed while the stand-in was asked for: a failure, never a timeout.
+            self.makeFailed(route: deferred.route, failure: deferred.failure, miss: .failed)
         } else {
             self.continueFinishing()
         }

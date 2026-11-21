@@ -175,39 +175,44 @@ public enum ChatInputDictationModels {
     /// Debug builds launched with `-tinyasr-benchmark` (the review of the threads change; the engine's guide): once the
     /// account's list is read and a pack writing Russian and Silero VAD are on the device (a Russian dictation downloads
     /// them), `TinyASRBenchmark` over `Documents/tinyasr-benchmark.wav` (16 kHz mono 16-bit Russian speech, copied in with
-    /// `devicectl`), 3 rounds, a 20 s stream paced in real time, logged (`TG_LOG_TO_CONSOLE=1` prints it). Waits up to
-    /// 2 minutes for the files, then logs why it can't run. Once a launch.
+    /// `devicectl`), 3 rounds, a 20 s stream paced in real time. Its lines go to stdout, line by line, which `devicectl
+    /// device process launch --console` streams (no `TG_LOG_TO_CONSOLE`, whose app log would load the timed run; the
+    /// review of fix pass 4, M-6). en-ru-uk when both Russian packs are here. Waits up to 2 minutes for the files, then
+    /// says why it can't run. Once a launch.
     public static func runBenchmarkIfAsked() {
         guard CommandLine.arguments.contains("-tinyasr-benchmark") else {
             return
         }
+        let say: (String) -> Void = { line in
+            fputs(line + "\n", stdout)
+            fflush(stdout)
+        }
         let clipURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("tinyasr-benchmark.wav")
         func attempt(_ remaining: Int) {
             let locations = ChatInputDictationModels.store.locations
-            guard let vad = locations.voiceActivity, let pack = locations.packs.first(where: { $0.key.languages.contains("ru") }) else {
+            let russian = locations.packs.filter { $0.key.languages.contains("ru") }.sorted { ($0.key.name == "en-ru-uk" ? 0 : 1, $0.key.name) < ($1.key.name == "en-ru-uk" ? 0 : 1, $1.key.name) }
+            guard let vad = locations.voiceActivity, let pack = russian.first else {
                 if remaining > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                         attempt(remaining - 1)
                     }
                 } else {
-                    dictationLog("TinyASRBenchmark: no pack writing ru and Silero VAD on the device after 2 minutes (dictate in Russian once first)")
+                    say("TinyASRBenchmark: no pack writing ru and Silero VAD on the device after 2 minutes (dictate in Russian once first)")
                 }
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let wav = try? Data(contentsOf: clipURL), let samples = TinyASRBenchmark.samples(wav: wav) else {
-                    dictationLog("TinyASRBenchmark: no 16 kHz mono 16-bit WAV at \(clipURL.path)")
+                    say("TinyASRBenchmark: no 16 kHz mono 16-bit WAV at \(clipURL.path)")
                     return
                 }
                 guard let asr = try? Data(contentsOf: pack.value, options: .mappedIfSafe), let vadData = try? Data(contentsOf: vad, options: .mappedIfSafe) else {
-                    dictationLog("TinyASRBenchmark: can't read the models")
+                    say("TinyASRBenchmark: can't read the models")
                     return
                 }
-                dictationLog("TinyASRBenchmark: \(pack.key.name), clip \(clipURL.lastPathComponent), performance cores \(DictationDeviceCapability.tinyASRThreads)")
-                TinyASRBenchmark.run(asr: asr, vad: vadData, samples: samples, language: "ru", threads: DictationDeviceCapability.tinyASRThreads, beam: DictationDeviceCapability.beamWidth, rounds: 3, streamSeconds: 20.0, paced: true, log: { line in
-                    dictationLog(line)
-                })
-                dictationLog("TinyASRBenchmark: done")
+                say("TinyASRBenchmark: \(pack.key.name), clip \(clipURL.lastPathComponent), performance cores \(DictationDeviceCapability.tinyASRThreads)")
+                TinyASRBenchmark.run(asr: asr, vad: vadData, samples: samples, language: "ru", threads: DictationDeviceCapability.tinyASRThreads, beam: DictationDeviceCapability.beamWidth, rounds: 3, streamSeconds: 20.0, paced: true, log: say)
+                say("TinyASRBenchmark: done")
             }
         }
         attempt(60)

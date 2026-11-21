@@ -19,7 +19,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   how many run at once**: that is the parallel-for's. **The app uses `tinyasr_set_parallel_for` on GCD**
   (`TinyASRModels(threads:)`), with n = the performance cores (`DictationDeviceCapability.tinyASRThreads`,
   `hw.perflevel0.physicalcpu`: 2 on an iPhone, 6 on the M5 Max), set in the models' init, as the header advises for
-  Apple, and **runs at most n tasks at once** (`TinyASRParallelism.capped`: `concurrentPerform` over n workers, the
+  Apple, and **runs at most n of a step's tasks at once** (per step: two sessions stepping at once each run theirs;
+  `TinyASRParallelism.capped`: `concurrentPerform` over n workers, the
   caller among them, each taking the step's tasks one at a time; the review of the threads change, I1). The header's
   own GCD sample (`dispatch_apply_f` over all the tasks) ran up to 11 at once at n = 2 on the host, on any free core,
   which on a phone means efficiency cores too (`testAtMostThreadsTasksRunAtOnce`). GCD still picks the cores. Why not
@@ -28,8 +29,10 @@ transcription use it, instead of Apple's recognizers, for every language a serve
     `default` (probe, 2026-11-19), and a step waits for its slowest part. `dispatch_apply`'s workers run at the caller's
     QoS (user-initiated → user-initiated, utility → utility). Every caller of tinyasr is user-initiated.
   - **Speed:** the same on the host, uncapped. Alternating in one process, best of 3, at load average 50–64: file mode
-    1.8–2.3x with either; streaming 1.0–1.5x with either (its steps are small). Capped at 6: file 1.45x, streaming
-    1.19x. The phone's numbers come from the debug benchmark (the engine's guide).
+    1.8–2.3x with either; streaming 1.0–1.5x with either (its steps are small). Capped at 6: file about 1.45–1.5x,
+    streaming about 1.2x. On the iPhone Duo at n = 2 (the engine guide's benchmark): a 30 s file 0.54 s on one
+    thread, 0.34 s capped at the same CPU, 0.31 s uncapped at 60% more CPU, which also once held a live push for
+    978 ms.
   - A dictation cancels a message transcription when it starts (`LocalMessageTranscription`), so the two rarely run
     together; GCD would let each split its steps, where the library's own threads run one parallel step at a time.
 - **A stream's partials depend on the wall clock:** a session re-decodes the open sentence again after twice the audio

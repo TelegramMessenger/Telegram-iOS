@@ -38,19 +38,23 @@ public enum TinyASRParallelism {
     case uncapped
 }
 
-/// One models object's parallel steps, counted: how a test sees that they went through GCD and how many of a step's
-/// tasks ran at once (steps too small to split stay on the caller's thread and aren't counted). Any thread.
+/// One models object's parallel-for: its width, and with `countsTasks` (tests only) its steps counted, so a test sees
+/// that they went through GCD and how many tasks (capped: workers) ran at once. Counting takes a lock per step and two
+/// per worker, which the app and the benchmark don't pay (the review of fix pass 4, I-1 and M-1). Steps too small to
+/// split stay on the caller's thread and aren't counted. Any thread.
 private final class TinyASRParallelState: @unchecked Sendable {
     let threads: Int
     let parallelism: TinyASRParallelism
+    let countsTasks: Bool
     private let lock = NSLock()
     private var steps = 0
     private var running = 0
     private var mostRunning = 0
 
-    init(threads: Int, parallelism: TinyASRParallelism) {
+    init(threads: Int, parallelism: TinyASRParallelism, countsTasks: Bool) {
         self.threads = threads
         self.parallelism = parallelism
+        self.countsTasks = countsTasks
     }
 
     func stepStarted() {
@@ -90,21 +94,28 @@ private final class TinyASRParallelState: @unchecked Sendable {
 }
 
 /// The tasks of one capped step, for its workers to take one at a time until none is left: a worker on a fast core takes
-/// more of them than one on a slow core (a phone's efficiency core), so the step doesn't wait on a fixed share. Any
-/// thread.
+/// more of them than one on a slow core (a phone's efficiency core), so the step doesn't wait on a fixed share. An
+/// `os_unfair_lock` (held for an increment; steps are 10–35 µs) rather than `NSLock`'s mutex. Any thread.
 private final class TinyASRTaskCursor: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock: UnsafeMutablePointer<os_unfair_lock>
     private let count: Int
     private var next = 0
 
     init(count: Int) {
         self.count = count
+        self.lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+        self.lock.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        self.lock.deinitialize(count: 1)
+        self.lock.deallocate()
     }
 
     func take() -> Int? {
-        self.lock.lock()
+        os_unfair_lock_lock(self.lock)
         defer {
-            self.lock.unlock()
+            os_unfair_lock_unlock(self.lock)
         }
         guard self.next < self.count else {
             return nil
@@ -124,12 +135,15 @@ public final class TinyASRModels {
     public let threads: Int
     private let parallel: TinyASRParallelState?
 
-    /// The steps split over threads so far, by every session and file of these models (0 on one thread). Any thread.
+    /// The steps split over threads so far, by every session and file of these models; 0 on one thread or without
+    /// `countsTasks`. Any thread.
     public var parallelSteps: Int {
         return self.parallel?.stepCount ?? 0
     }
 
-    /// The most tasks of one step seen running at once so far (0 on one thread). Any thread.
+    /// The most tasks (capped: workers) of these models seen running at once so far, over all their sessions and files:
+    /// a step's are at most `threads`, but two sessions stepping at once each have theirs. 0 on one thread or without
+    /// `countsTasks`. Any thread.
     public var mostTasksAtOnce: Int {
         return self.parallel?.mostTasksAtOnce ?? 0
     }
@@ -138,10 +152,11 @@ public final class TinyASRModels {
     /// its bigger steps (matrix products, attention heads, a layer's row blocks) into about four tasks a thread, which
     /// run on GCD (`concurrentPerform`, so on the caller's thread and GCD's workers, at the caller's QoS; a thread tinyasr
     /// started itself would run at `default`, as Darwin's pthreads don't inherit it), at most `threads` at once
-    /// (`.capped`; the review of the threads change, I1). GCD still picks the cores. A file is written the same to the
-    /// bit; a stream's partials can differ, as its re-decodes are timed by the wall clock (`TinyASRClock`). Set here,
-    /// once, as tinyasr.h asks: before any session or file of these models runs.
-    public init(asr: Data, vad: Data, threads: Int = 1, parallelism: TinyASRParallelism = .capped) throws {
+    /// (`.capped`; the review of the threads change, I1), per step: two sessions stepping at once each run theirs. GCD
+    /// still picks the cores. A file is written the same to the bit; a stream's partials can differ, as its re-decodes
+    /// are timed by the wall clock (`TinyASRClock`). Set here, once, as tinyasr.h asks: before any session or file of
+    /// these models runs. `countsTasks`: tests only (`parallelSteps`, `mostTasksAtOnce`).
+    public init(asr: Data, vad: Data, threads: Int = 1, parallelism: TinyASRParallelism = .capped, countsTasks: Bool = false) throws {
         var error = [CChar](repeating: 0, count: 256)
         let errorCount = error.count
         let handle: OpaquePointer? = asr.withUnsafeBytes { asrRaw in
@@ -159,32 +174,53 @@ public final class TinyASRModels {
         let threads = max(1, threads)
         self.threads = threads
         if threads > 1 {
-            let parallel = TinyASRParallelState(threads: threads, parallelism: parallelism)
+            let parallel = TinyASRParallelState(threads: threads, parallelism: parallelism, countsTasks: countsTasks)
             self.parallel = parallel
             // `user` is the state, which these models keep for as long as tinyasr may call this.
             tinyasr_set_parallel_for(handle, { user, count, task, context in
-                guard let task, let user else {
+                guard let task else {
+                    return
+                }
+                guard let user else {
+                    // Never (`user` is these models' state), but tinyasr.h asks for every task whatever happens.
+                    for index in 0 ..< count {
+                        task(context, index)
+                    }
                     return
                 }
                 let parallel = Unmanaged<TinyASRParallelState>.fromOpaque(user).takeUnretainedValue()
-                parallel.stepStarted()
+                let counts = parallel.countsTasks
+                if counts {
+                    parallel.stepStarted()
+                }
                 switch parallel.parallelism {
                 case .capped:
                     // tinyasr splits a step into about four tasks a thread (`par.rs`'s `block_rows`), so they balance:
                     // `threads` workers (the caller and GCD's) take them in turn.
                     let cursor = TinyASRTaskCursor(count: count)
                     DispatchQueue.concurrentPerform(iterations: min(count, parallel.threads)) { _ in
-                        parallel.taskStarted()
+                        if counts {
+                            parallel.taskStarted()
+                        }
                         while let index = cursor.take() {
                             task(context, index)
                         }
-                        parallel.taskEnded()
+                        if counts {
+                            parallel.taskEnded()
+                        }
                     }
                 case .uncapped:
-                    DispatchQueue.concurrentPerform(iterations: count) { index in
-                        parallel.taskStarted()
-                        task(context, index)
-                        parallel.taskEnded()
+                    // The body before the review, exactly, unless counted.
+                    if counts {
+                        DispatchQueue.concurrentPerform(iterations: count) { index in
+                            parallel.taskStarted()
+                            task(context, index)
+                            parallel.taskEnded()
+                        }
+                    } else {
+                        DispatchQueue.concurrentPerform(iterations: count) { index in
+                            task(context, index)
+                        }
                     }
                 }
             }, Unmanaged.passUnretained(parallel).toOpaque(), UInt32(threads))

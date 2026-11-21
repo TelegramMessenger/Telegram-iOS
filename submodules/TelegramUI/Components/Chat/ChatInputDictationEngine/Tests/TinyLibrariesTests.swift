@@ -65,7 +65,7 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertEqual(single.parallelSteps, 0)
         XCTAssertGreaterThanOrEqual(reference.count, 10)
         for setup in TinyLibrariesTests.threadedSetups {
-            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism)
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism, countsTasks: true)
             XCTAssertEqual(models.threads, setup.threads)
             XCTAssertEqual(try write(models), reference, "\(setup)")
             XCTAssertGreaterThan(models.parallelSteps, 0, "\(setup)")
@@ -93,7 +93,7 @@ final class TinyLibrariesTests: XCTestCase {
         let reference = try write(try TinyASRModels(asr: asr, vad: vad, threads: 1))
         XCTAssertTrue(reference.contains("\"commit\""), reference)
         for setup in TinyLibrariesTests.threadedSetups {
-            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism)
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism, countsTasks: true)
             XCTAssertEqual(try write(models), reference, "\(setup)")
             XCTAssertGreaterThan(models.parallelSteps, 0, "\(setup)")
         }
@@ -107,7 +107,7 @@ final class TinyLibrariesTests: XCTestCase {
         let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
         let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
         for threads in [2, 3] {
-            let models = try TinyASRModels(asr: asr, vad: vad, threads: threads)
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: threads, countsTasks: true)
             let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru-long.wav"), languages: ["ru"], beam: 4))
             while file.next() != nil {
             }
@@ -124,6 +124,17 @@ final class TinyLibrariesTests: XCTestCase {
             XCTAssertLessThanOrEqual(models.mostTasksAtOnce, threads, "threads \(threads)")
             XCTAssertGreaterThanOrEqual(models.mostTasksAtOnce, 1)
         }
+    }
+
+    /// The app's models count nothing (the review of fix pass 4, M-1): the counters take a lock per step and two per
+    /// worker, so only tests ask for them (`countsTasks`), and the benchmark's arms differ only in their width (I-1).
+    func testOnlyTestsCountTheSteps() throws {
+        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL), threads: 2)
+        let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru.wav"), languages: ["ru"], beam: 4))
+        while file.next() != nil {
+        }
+        XCTAssertEqual(models.parallelSteps, 0)
+        XCTAssertEqual(models.mostTasksAtOnce, 0)
     }
 
     /// The app's thread count is the performance cores, `hw.perflevel0.physicalcpu` (2 on an iPhone; every Apple silicon
