@@ -166,6 +166,28 @@ final class SpeechAnalyzerGateTests: XCTestCase {
         XCTAssertFalse(marks.contains("pl_PL"))
     }
 
+    /// Deferred minor 1 (the review of fix pass 3, finding 4; the user, 2026-11-21: "Do the deferred minors"): a read
+    /// of the installed languages that began before a heal saw the mark, so it must leave out what was healed since,
+    /// unless it was marked again. The marks count their heals (`unmarkCount`, only those that let something go) and
+    /// say which languages lost their marks after a count and still have none.
+    func testAReadLeavesOutWhatWasHealedWhileItRan() {
+        let marks = SpeechAnalyzerInstallMarks()
+        marks.mark("pl_PL")
+        marks.mark("de_DE")
+        let atStart = marks.unmarkCount
+        XCTAssertEqual(marks.unmark(language: "it", miss: .failed), [])
+        XCTAssertEqual(marks.unmarkCount, atStart)
+        XCTAssertEqual(marks.languagesUnmarked(since: atStart), [])
+        XCTAssertEqual(marks.unmark(language: "pl", miss: .timedOut), ["pl_PL"])
+        XCTAssertEqual(marks.unmark(language: "de", miss: .failed), ["de_DE"])
+        XCTAssertEqual(marks.unmarkCount, atStart + 2)
+        XCTAssertEqual(marks.languagesUnmarked(since: atStart), ["pl", "de"])
+        XCTAssertEqual(marks.languagesUnmarked(since: atStart + 1), ["de"])
+        // Marked again after a timeout's heal: installed again, not left out.
+        XCTAssertTrue(marks.mark("pl_PL"))
+        XCTAssertEqual(marks.languagesUnmarked(since: atStart), ["de"])
+    }
+
     /// Below iOS 26 the flag does nothing.
     func testNothingWithoutTheAnalyzer() {
         XCTAssertFalse(self.forced(debug: true, config: true, hasAnalyzer: false))

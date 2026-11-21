@@ -20,11 +20,11 @@ enum TestResources {
     static let packLanguages: [String: [String]] = [
         "en-ru-uk": ["en", "ru", "uk"],
         "en-es-it-pt": ["es", "it", "pt"],
-        "en-ru-uz": ["uz"],
+        "uz": ["uz"],
         "en-fa": ["fa"],
         "en-km": ["km"]
     ]
-    static let packNames = ["en-ru-uk", "en-es-it-pt", "en-ru-uz", "en-fa", "en-km"]
+    static let packNames = ["en-ru-uk", "en-es-it-pt", "uz", "en-fa", "en-km"]
 
     static func pack(_ name: String) -> TinyASRPack {
         return TinyASRPack(name: name, languages: TestResources.packLanguages[name] ?? [])

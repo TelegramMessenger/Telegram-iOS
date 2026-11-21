@@ -83,7 +83,8 @@ public enum ChatInputDictationSpeechAnalyzer {
 
     /// The "nothing to install" mark heals itself (the review of the flag's fix pass, M-b): Apple's recognizer in
     /// `language` (a tinylid label) wasn't made, or not in time (a dictation's system route: the coordinator's
-    /// `speechAnalyzerNotMade`), or a pass in it (a message's, the stop's) failed or went without progress. When the
+    /// `speechAnalyzerNotMade`), or a pass in it (a message's, the stop's) failed or went without progress having written
+    /// nothing (`missAfterNoProgress`). When the
     /// language counted as installed only through a mark, the mark was wrong (its model doesn't run): every mark of the
     /// language goes, so does its asked-for install (`requestedInstalls`), so a later dictation asks iOS again, and so
     /// does its place among `installedLanguages`, so the live card's menu stops offering it (the review of fix pass 2,
@@ -106,6 +107,20 @@ public enum ChatInputDictationSpeechAnalyzer {
         case .timedOut:
             dictationLog("SpeechAnalyzer \(language): \(why), counted as installed only for nothing to install (\(unmarked)): not any more; a later dictation asks iOS again, and another such answer counts it again")
         }
+    }
+
+    /// What a read of the installed languages lands with: what it found, less a language a heal let go while it ran
+    /// (it saw the mark) that hasn't been marked again (deferred minor 1; the review of fix pass 3, finding 4: the menu
+    /// offered it again until the next read). `healsBeforeRead`: `installMarks.unmarkCount` as the read began. Any queue.
+    static func installedAfterRead(_ found: Set<String>, healsBeforeRead: Int) -> Set<String> {
+        return found.subtracting(ChatInputDictationSpeechAnalyzer.installMarks.languagesUnmarked(since: healsBeforeRead))
+    }
+
+    /// A pass that went its no-progress limit without progress: its model may not run (`.timedOut`, healing its mark),
+    /// unless it had written words before it stalled: then it ran (Apple's answer to the finish sometimes never comes
+    /// after silence), and its mark stays (deferred minor 2; the review of fix pass 3, finding 5).
+    static func missAfterNoProgress(wroteSomething: Bool) -> SpeechAnalyzerMiss? {
+        return wroteSomething ? nil : .timedOut
     }
 
     /// The reservations this app made for the flag (persisted; the review's M4). Main queue.
@@ -144,6 +159,8 @@ public enum ChatInputDictationSpeechAnalyzer {
             ChatInputDictationSpeechAnalyzer.setSupported(supportedLocales)
         }
         let supported = Set(supportedLocales.map { DictationLanguageLabel.label(forIdentifier: $0.identifier) })
+        // Heals while this read runs leave their languages out of what it lands with (`installedAfterRead`).
+        let healsBeforeRead = ChatInputDictationSpeechAnalyzer.installMarks.unmarkCount
         var toCheck: [(label: String, locale: Locale)] = candidates.filter { supported.contains($0.label) }
         // The locales a request found nothing to install for, of languages outside the candidates too (a sure one).
         let marked = ChatInputDictationSpeechAnalyzer.installMarks.all.map { Locale(identifier: $0) }
@@ -159,11 +176,12 @@ public enum ChatInputDictationSpeechAnalyzer {
                 installed[item.label] = locale
             }
         }
-        let installedLabels = Set(installed.keys)
+        let installedLabels = ChatInputDictationSpeechAnalyzer.installedAfterRead(Set(installed.keys), healsBeforeRead: healsBeforeRead)
         DispatchQueue.main.async {
-            ChatInputDictationSpeechAnalyzer.installedLanguages = installedLabels
+            // Again on main, where heals happen: one between the line above and this one counts too.
+            ChatInputDictationSpeechAnalyzer.installedLanguages = ChatInputDictationSpeechAnalyzer.installedAfterRead(installedLabels, healsBeforeRead: healsBeforeRead)
         }
-        return (SpeechAnalyzerLanguages(supported: supported, installed: installedLabels), installed)
+        return (SpeechAnalyzerLanguages(supported: supported, installed: installedLabels), installed.filter { installedLabels.contains($0.key) })
     }
 
     /// `languages(candidates:)`, answered on the main queue.
@@ -342,8 +360,9 @@ public enum ChatInputDictationSpeechAnalyzer {
         watchdog.setEventHandler {
             if CFAbsoluteTimeGetCurrent() - run.lastProgress > noProgressTimeout {
                 dictationLog("SpeechAnalyzer pass \(language): no progress in \(noProgressTimeout) s: given up on")
-                if !run.isDone {
-                    ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass went \(noProgressTimeout) s without progress", miss: .timedOut)
+                // One that wrote words before it stalled ran: its mark stays (deferred minor 2).
+                if !run.isDone, let miss = ChatInputDictationSpeechAnalyzer.missAfterNoProgress(wroteSomething: !(run.latest?.text.isEmpty ?? true)) {
+                    ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "its pass went \(noProgressTimeout) s without progress", miss: miss)
                 }
                 end(nil)
             }

@@ -91,6 +91,18 @@ public struct ChatInputDictationLanguages: Equatable {
         return nil
     }
 
+    /// The pack codes a dictation or a message asks tinyasr for where one language has several (`TinyASRLanguageCodes`):
+    /// tinyasr 3's Uzbek pack writes "uz-Latn", "uz-Cyrl" or "uz-Latin-Russian" for tinylid's "uz". By keyboard, else
+    /// Latin (the user, 2026-11-21): the current keyboard if it is Uzbek, else the first enabled Uzbek one, Cyrillic when
+    /// that keyboard is (a "Cyrl" script subtag), else Latin. `currentKeyboard`: the focused field's (nil for messages).
+    public static func preferredPackCodes(currentKeyboard: String?, keyboards: [String]) -> [String: String] {
+        let uzbek = ([currentKeyboard].compactMap { $0 } + keyboards).first(where: { DictationLanguageLabel.label(forIdentifier: $0) == "uz" })
+        let isCyrillic = uzbek.map { identifier in
+            identifier.split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst().contains(where: { $0.lowercased() == "cyrl" })
+        } ?? false
+        return ["uz": isCyrillic ? "uz-Cyrl" : "uz-Latn"]
+    }
+
     /// Whether a keyboard's `primaryLanguage` (or a preferred language) names a language: a two- or three-letter
     /// language code, not "emoji" or "dictation", nor the codes for no particular language.
     private static func isLanguage(_ identifier: String) -> Bool {

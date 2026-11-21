@@ -24,6 +24,42 @@ final class TinyLibrariesTests: XCTestCase {
         return try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("\(name).tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL))
     }
 
+    /// tinyasr 3: each pack names its languages; the Uzbek one has no plain "uz", only its scripts.
+    func testEveryPackNamesItsLanguages() throws {
+        XCTAssertEqual(try self.models("en-ru-uk").languages, ["en", "ru", "uk"])
+        XCTAssertEqual(try self.models("en-es-it-pt").languages, ["en", "es", "it", "pt"])
+        XCTAssertEqual(try self.models("uz").languages, ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"])
+        XCTAssertEqual(try self.models("en-fa").languages, ["en", "fa"])
+        XCTAssertEqual(try self.models("en-km").languages, ["en", "km"])
+    }
+
+    /// The dictation's "uz" runs in the script asked for (the person's keyboard), Latin otherwise, a stream and a file
+    /// alike, and reads back as "uz".
+    func testUzbekRunsInTheScriptAsked() throws {
+        let uzbek = try self.models("uz")
+        let latin = try XCTUnwrap(TinyASRStream(models: uzbek, languages: ["uz"], startLanguage: "uz", beam: 4))
+        XCTAssertEqual(latin.currentLanguage, "uz")
+        XCTAssertEqual(latin.currentCode, "uz-Latn")
+        let cyrillic = try XCTUnwrap(TinyASRStream(models: uzbek, languages: ["uz"], startLanguage: "uz", beam: 4, preferredCodes: ["uz": "uz-Cyrl"]))
+        XCTAssertEqual(cyrillic.currentLanguage, "uz")
+        XCTAssertEqual(cyrillic.currentCode, "uz-Cyrl")
+        // A file too, and the script reaches tinyasr (the review of the update, M1): the same speech written in
+        // Cyrillic when asked, in Latin otherwise (Russian speech here, the clips have no Uzbek).
+        var texts: [String: String] = [:]
+        for preferred in ["uz-Cyrl", "uz-Latn"] {
+            let file = try XCTUnwrap(TinyASRFile(models: uzbek, samples: TestResources.clip("ru.wav"), languages: ["uz"], beam: 1, preferredCodes: ["uz": preferred]))
+            XCTAssertEqual(file.language, "uz")
+            var words: [TinyASRWord] = []
+            while let piece = file.next() {
+                words += piece
+            }
+            texts[preferred] = TinyASRWord.joinedText(words)
+        }
+        let cyrillicFileShare = TinyLibrariesTests.cyrillicShare(texts["uz-Cyrl"] ?? "")
+        let latinFileShare = TinyLibrariesTests.cyrillicShare(texts["uz-Latn"] ?? "")
+        XCTAssertGreaterThan(cyrillicFileShare, latinFileShare + 0.5, "\(texts)")
+    }
+
     /// The five packs the server lists (2026-11-16), upstream tinyasr's own files.
     func testEveryServerPackLoads() throws {
         XCTAssertEqual(TinyASRLibrary.languages, ["en", "ru", "uk", "es", "it", "pt", "uz", "fa", "km"])
@@ -36,10 +72,10 @@ final class TinyLibrariesTests: XCTestCase {
         return TinyASRStream(models: models, languages: languages, startLanguage: languages[0], beam: 4)
     }
 
-    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 2 since upstream 1e71924,
-    /// whose loader rejects model files made for another version.
-    func testVersionIsTwo() {
-        XCTAssertEqual(TinyASRLibrary.version, 2)
+    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 3 since upstream 5807974
+    /// (TZF3 files, which name their languages; it still reads version 2's), 2 from 1e71924.
+    func testVersionIsThree() {
+        XCTAssertEqual(TinyASRLibrary.version, 3)
     }
 
     /// The thread counts the app runs with: 2 (an iPhone's performance cores) and 6 (this Mac's), and 4. Also the old,
@@ -172,7 +208,7 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertNil(self.stream(try self.models("en-es-it-pt"), ["ru"]))
         XCTAssertNotNil(self.stream(try self.models("en-km"), ["km"]))
         XCTAssertNotNil(self.stream(try self.models("en-fa"), ["fa"]))
-        XCTAssertNotNil(self.stream(try self.models("en-ru-uz"), ["uz"]))
+        XCTAssertNotNil(self.stream(try self.models("uz"), ["uz"]))
     }
 
     private static func cyrillicShare(_ text: String) -> Double {

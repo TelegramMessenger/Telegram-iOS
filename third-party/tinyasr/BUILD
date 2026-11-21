@@ -58,9 +58,9 @@ filegroup(
         "tinyasr/models/en-fa.tzf.gz",
         "tinyasr/models/en-km.tzf.gz",
         "tinyasr/models/en-ru-uk.tzf.gz",
-        "tinyasr/models/en-ru-uz.tzf.gz",
         "tinyasr/models/silero_vad.onnx.gz",
         "tinyasr/models/tinylid.bin.gz",
+        "tinyasr/models/uz.tzf.gz",
     ],
     visibility = ["//visibility:public"],
 )

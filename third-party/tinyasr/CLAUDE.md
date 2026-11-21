@@ -6,10 +6,39 @@ transcription use it, instead of Apple's recognizers, for every language a serve
 `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine` (`TinyASR.swift` is the Swift side of
 `tinyasr/include/tinyasr.h`).
 
-- **Pinned:** `054bd19` (2026-11-19, "multi-threading: 1.5-2x faster", after `c46d0d5` "1.5x faster, 40% less ram
-  usage"). Its languages: en, ru, uk, es, it, pt, uz, fa, km (`TinyASRLibrary.languages` mirrors them; a server pack in
-  any other language is ignored). Still version 2, same model files: the server's list and downloaded packs are as
-  they were.
+- **Pinned:** `5a2c076` (2026-11-21, x86_64 kernels; streaming's delay from a spoken word to its text 0.57 s →
+  0.14 s), after `5807974` (2026-11-19, "new uzbek models"). **Version 3** (below). The dictation's languages: en, ru,
+  uk, es, it, pt, uz, fa, km (tinylid's labels; `TinyASRLibrary.languages`; a server pack in any other is ignored).
+- **`5807974` and `5a2c076` (version 3, 2026-11-21 bump):**
+  - **A pack names its languages** (TZF3 files; the library knows none of its own): `tinyasr_lang_count` /
+    `tinyasr_lang`, `TinyASRModels.languages`. en-ru-uk is `en, ru, uk`, en-es-it-pt `en, es, it, pt`, en-fa `en, fa`,
+    en-km `en, km`; **the Uzbek pack `uz` (replacing `en-ru-uz`, no Russian) is `en, uz-Latn, uz-Latin-Russian,
+    uz-Cyrl`**: Latin, its "Mixed" (Latin with Russian words), Cyrillic. There is no plain `uz`, and tinyasr ignores
+    codes a pack lacks (falling back to all of its own), so tinylid's "uz" must become one of them:
+    `TinyASRLanguageCodes` maps a label to the pack's code (the label itself where the pack has it; else the person's
+    preference; else the Latin one) and a code back to its label ("uz-Cyrl" → "uz": language events, the current
+    language). Uzbek by keyboard, else Latin (the user, 2026-11-21): `ChatInputDictationLanguages.preferredPackCodes`,
+    the current keyboard if Uzbek, else the first enabled Uzbek one, "uz-Cyrl" when it is Cyrillic. A server record
+    listing the scripts reads as "uz" (`SpeechModelRecord.labels`). Tests: `TinyLibrariesTests
+    .testEveryPackNamesItsLanguages`, `testUzbekRunsInTheScriptAsked`, `EngineValuesTests.testALabelIsThePacksCode`.
+  - **A last word cut off mid-thought ends "..."**: in a pause where the end-of-turn head says the speaker goes on
+    (partials), and at the end of a recording whose last sentence it takes as unfinished (a stream's finish, a file),
+    which a recording stopped right after the last word often is: the English test clip, one whole sentence, now ends
+    "…read a book...". Kept as tinyasr writes it, in dictation and messages (the user, 2026-11-21: "Keep tinyasr's
+    '...'").
+  - The version-2 files (TZF1, TZF2) still load. The app now asks the server for the version-3 list (`registerClient`
+    sends `tinyasr_version()`); a server without a version-3 line serves version 2's, which this library reads.
+  - Two C functions more (18, from `5807974`). The threads' spin between steps changed, and live sessions run their
+    re-decodes' beam search on the calling thread.
+  - **A live stream works harder for its lower latency** (`5a2c076`, `session.rs`; the review of the update, I2): the
+    open sentence is re-decoded every 0.32 s of new speech (was 2.5 s), capped by the gap rule at about a third of the
+    audio's time, and a sentence's words are final only after 1.5 s more audio and two re-decodes that agree (so they
+    stay dimmed longer); a stream's finish and a file's end run one more end-of-turn pass. More CPU and heat while
+    dictating, and a switch's replay or a stand-in's catch-up of a long capture takes longer. The host's and the Duo's
+    numbers in these guides were measured on `054bd19`; the benchmark (`-tinyasr-benchmark`) measures the new cost.
+  - A record's line is its labels' (`SpeechModelRecord.line`), so a version-3 record listing the Uzbek scripts is the
+    line of version 2's en-ru-uz: a downloaded en-ru-uz serves until the new file is in, as any update of a line does.
+- **`054bd19` (2026-11-19):** multi-threading, below; `c46d0d5` "1.5x faster, 40% less ram usage".
 - **`c46d0d5`:** the integer kernel is picked at runtime, `i8mm` (`smmla`), else `dotprod`, else plain NEON (before:
   `dotprod`, else floats); int4 weights stay int4 in memory (~46 MB loaded for a 38 MB model). Nothing to call.
 - **`054bd19`, threads (opt-in):** `tinyasr_set_threads(m, n)` (the library's own n - 1 extra threads) or
@@ -39,8 +68,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   its last re-decode took (`session.rs`), timed by the clock `tinyasr_session_new` is given (NULL: `Instant`). So how
   fast the device is, threads or not, changes the partials a stream writes, though not a file. `TinyASRStream`'s
   `clock: .frozen` (a clock that returns 0) paces re-decodes by the audio alone, for tests that compare streams.
-- **Version 2** (`tinyasr_version()`, `TinyASRLibrary.version`, what the app sends for the model list, so the app
-  asks for the version-2 list by itself; `TinyLibrariesTests.testVersionIsTwo`). Model files are checked when loaded:
+- **Version 3** (`tinyasr_version()`, `TinyASRLibrary.version`, what the app sends for the model list, so the app
+  asks for the version-3 list by itself; `TinyLibrariesTests.testVersionIsThree`; 2 from `1e71924` to `054bd19`). Model files are checked when loaded:
   a corrupt one, or one made for another version, makes `tinyasr_load` return NULL with the reason (the library's
   `fileDidNotLoad` then removes it and downloads it again, `maxBadCopies`). Every function accepts NULL and does
   nothing. The API is otherwise unchanged.
@@ -54,10 +83,12 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   - an en-ru-uk retrained as TDT with an LSTM decoder (33.4 MB gzipped), which the earlier pin likely can't read.
 - **Several languages per session or file** (`"ru,en"`): every full-context pass decodes in each and keeps the surest,
   that many times the cost.
-- **A pack's languages** are read from the file (`lang.K` codes, from `en-ru-uz` on); older files by their count. The
-  version before this one (`d9acbd3`) knew only the count, so it would load `en-ru-uz` as en-ru-uk.
-- **A session in languages its pack lacks** silently runs in the pack's own languages: `TinyASRStream` and
-  `TinyASRFile` check `tinyasr_session_lang` / `tinyasr_file_lang` and refuse it.
+- **A pack's languages** are read from the file: TZF3's named codes (version 3, above); before, `lang.K` codes (from
+  `en-ru-uz` on), and older files by their count (`d9acbd3` knew only the count, so it would load `en-ru-uz` as
+  en-ru-uk).
+- **A session in languages its pack lacks** silently runs in the pack's own languages (codes it lacks are ignored):
+  `TinyASRStream` and `TinyASRFile` map the labels to the pack's codes first (none: refused) and check
+  `tinyasr_session_lang` / `tinyasr_file_lang` against those codes.
 - **Words may carry `"join": true`:** written without a space before them (Khmer syllables, each with its own times;
   `TinyASRWord.joinsPrevious`).
 - **Build flags** (`BUILD` explains each): `-Copt-level=3 -Ccodegen-units=1 -Cpanic=abort`, no LTO, features
@@ -67,8 +98,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   ignored), and `INT8_DOT=0` now means `f32`, not the path of a phone without `dotprod` (that is `neon`).
 - **A panic aborts the app.** Model files that aren't valid are rejected with an error (`tinyasr_load` returns NULL;
   `TinyLibrariesTests.testTruncatedModelIsRejectedNotFatal`), but a bug inside the library is a crash.
-- **Models** (`tinyasr/models/`, exposed as `:models`, gzipped): `en-ru-uk`, `en-es-it-pt`, `en-ru-uz`, `en-fa`,
-  `en-km` (`.tzf.gz`, 30–33 MB each, 35–39 MB unzipped), `silero_vad.onnx.gz` (every pack needs it) and
+- **Models** (`tinyasr/models/`, exposed as `:models`, gzipped, listed by name in `BUILD`): `en-ru-uk`,
+  `en-es-it-pt`, `uz` (since `5807974`; `en-ru-uz` before), `en-fa`, `en-km` (`.tzf.gz`, 30–35 MB each), `silero_vad.onnx.gz` (every pack needs it) and
   `tinylid.bin.gz`. They are the same files the server lists (`messages.getTranscriptionModels`,
   `docs/superpowers/specs/2026-11-16-tinyasr-server-models-design.md`). **No build embeds them**: the app downloads
   them, and only the engine's host tests read them here (unzipped with the engine's `Gunzip`).
@@ -82,7 +113,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   sessions.
 - **Check after any BUILD change:** `./build-input/bazel-9.2.0-darwin-arm64 build //third-party/tinyasr:tinyasr_archive`,
   then `nm --no-llvm-bc -gU bazel-bin/third-party/tinyasr/libtinyasr.a | grep ' T _tinyasr_' | sort -u | wc -l`.
-  Expect all 16 functions of `tinyasr.h` (14 before `054bd19`'s two thread setters). Apple's `nm` needs `--no-llvm-bc`
+  Expect all 18 functions of `tinyasr.h` (16 before `5807974`'s `tinyasr_lang_count` / `tinyasr_lang`, 14 before
+  `054bd19`'s thread setters). Apple's `nm` needs `--no-llvm-bc`
   for Rust 1.98's objects.
 
 ## Timings (host, Apple M5 Max, `TinyLibrariesTests.testTimings`, single thread)

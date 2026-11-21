@@ -28,6 +28,29 @@ final class SpeechModelCatalogTests: XCTestCase {
         XCTAssertEqual(catalog.pack(for: "ru")?.line, "en,ru,uk")
     }
 
+    /// tinyasr 3's Uzbek pack names its scripts; should the server's record list them ("uz-Latn", "uz-Cyrl",
+    /// "uz-Latin-Russian") rather than "uz", the pack is still Uzbek's, its languages the dictation's labels.
+    func testARecordListingScriptsIsItsLanguagesPack() {
+        let uzbek = SpeechModelRecord(documentId: 1, languages: ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], version: 3, size: 34_192_850, fileName: "uz.tzf.gz")
+        XCTAssertEqual(uzbek.labels, ["uz"])
+        XCTAssertEqual(uzbek.pack, TinyASRPack(name: "uz", languages: ["uz"]))
+        let catalog = SpeechModelCatalog(records: [uzbek])
+        XCTAssertEqual(catalog.packs, [uzbek])
+        XCTAssertEqual(catalog.packLanguages, ["uz"])
+        XCTAssertEqual(catalog.listedPackLanguages, ["uz"])
+        XCTAssertEqual(catalog.pack(for: "uz")?.fileName, "uz.tzf.gz")
+        // Its line is the labels' (the review of the tinyasr 3 update, I1): the same line as version 2's en-ru-uz
+        // record, so a downloaded en-ru-uz serves until the new file is in, as any update of a line does, rather
+        // than being pruned as a line no longer listed.
+        let older = SpeechModelRecord(documentId: 2, languages: ["uz"], version: 2, size: 31_070_412, fileName: "en-ru-uz.tzf.gz")
+        XCTAssertEqual(uzbek.line, "uz")
+        XCTAssertEqual(uzbek.line, older.line)
+        // The markers' lines stay as listed: "silero-vad" is no language, so not "silero".
+        XCTAssertEqual(SpeechModelCatalogTests.serverRecords[1].line, "silero-vad")
+        XCTAssertEqual(SpeechModelCatalogTests.serverRecords[0].line, "tinylid")
+        XCTAssertEqual(SpeechModelCatalogTests.serverRecords[2].line, "en,ru,uk")
+    }
+
     func testALanguagesPackIsTheRecordListingIt() {
         let catalog = SpeechModelCatalog(records: SpeechModelCatalogTests.serverRecords)
         XCTAssertEqual(catalog.pack(for: "en")?.fileName, "en-ru-uk.tzf.gz")

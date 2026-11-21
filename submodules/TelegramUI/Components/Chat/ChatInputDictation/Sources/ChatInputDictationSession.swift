@@ -54,6 +54,11 @@ public final class ChatInputDictationSession {
     /// The keyboard up and the enabled keyboards, for what tinylid's `other` counts for.
     private let currentKeyboard: String?
     private let keyboards: [String]
+    /// The pack codes this dictation asks tinyasr for where one language has several (tinyasr 3's Uzbek: by keyboard,
+    /// else Latin; `ChatInputDictationLanguages.preferredPackCodes`).
+    private var preferredPackCodes: [String: String] {
+        return ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards)
+    }
 
     /// "Force SpeechAnalyzer" as it was when the dictation was made (`ChatInputDictationModels.isSpeechAnalyzerForced`).
     private let forcesSpeechAnalyzer: Bool
@@ -361,8 +366,9 @@ public final class ChatInputDictationSession {
                 var value = false
             }
             let cancelled = Cancelled()
+            let preferredCodes = self?.preferredPackCodes ?? [:]
             DispatchQueue.global(qos: .userInitiated).async {
-                let transcript = DictationFilePass.run(pack: pack, languages: languages, samples: samples, store: store, beam: DictationDeviceCapability.beamWidth, isCancelled: {
+                let transcript = DictationFilePass.run(pack: pack, languages: languages, samples: samples, store: store, beam: DictationDeviceCapability.beamWidth, preferredCodes: preferredCodes, isCancelled: {
                     cancelled.lock.lock()
                     defer {
                         cancelled.lock.unlock()
@@ -499,7 +505,7 @@ public final class ChatInputDictationSession {
                     completion(.failure(.unavailable))
                     return
                 }
-                TinyASRRecognizer.make(languages: languages, pack: pack, store: ChatInputDictationModels.store, beam: DictationDeviceCapability.beamWidth, callbacks: callbacks, completion: completion)
+                TinyASRRecognizer.make(languages: languages, pack: pack, store: ChatInputDictationModels.store, beam: DictationDeviceCapability.beamWidth, preferredCodes: self.preferredPackCodes, callbacks: callbacks, completion: completion)
             })
             holder.request = request
             self.modelRequests.append(request)

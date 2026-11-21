@@ -147,8 +147,33 @@ public final class SpeechAnalyzerInstallMarks: @unchecked Sendable {
     /// Languages (tinylid labels) whose marks `unmark` let go in this launch for a definite failure: never marked again
     /// in it.
     private var healed: Set<String> = []
+    /// Every heal that let something go, by language, in order (`unmarkCount`, `languagesUnmarked(since:)`).
+    private var unmarks: [String] = []
 
     public init() {
+    }
+
+    /// How many heals have let marks go so far: a read of the installed languages notes it as it starts.
+    public var unmarkCount: Int {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        return self.unmarks.count
+    }
+
+    /// The languages whose marks a heal let go after `count` heals and that have none now (not marked again since): a
+    /// read that began at `count` saw their marks and leaves them out (deferred minor 1, the review of fix pass 3's
+    /// finding 4: otherwise the live card's menu offered a healed language again until the next read).
+    public func languagesUnmarked(since count: Int) -> Set<String> {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        let since = Set(self.unmarks.dropFirst(max(0, count)))
+        return since.filter { language in
+            !self.marked.contains(where: { DictationLanguageLabel.label(forIdentifier: $0) == language })
+        }
     }
 
     /// Counts `identifier`'s locale as installed; true when it is marked (now or before). False, marking nothing, when
@@ -202,6 +227,7 @@ public final class SpeechAnalyzerInstallMarks: @unchecked Sendable {
         let unmarked = self.marked.filter { DictationLanguageLabel.label(forIdentifier: $0) == language }
         if !unmarked.isEmpty {
             self.marked.removeAll(where: { DictationLanguageLabel.label(forIdentifier: $0) == language })
+            self.unmarks.append(language)
             if miss == .failed {
                 self.healed.insert(language)
             }

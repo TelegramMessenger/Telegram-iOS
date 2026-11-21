@@ -33,6 +33,9 @@ public final class MessageTranscriber {
         /// The first time, how long tinylid's download is waited for before the default route is taken.
         public var identifierWait: Double = 30.0
         public var beam: UInt32 = DictationDeviceCapability.beamWidth
+        /// The pack's code for a label that has several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's
+        /// keyboards); none: the Latin one.
+        public var preferredCodes: [String: String] = [:]
         /// The text so far is reported at most this often (seconds).
         public var updateInterval: Double = 0.5
         /// Tests: tinylid's scores for the speech, in place of the model.
@@ -340,7 +343,7 @@ public final class MessageTranscriber {
             self.log?("\(pack.name) doesn't load → server")
             return .server(.noModel)
         }
-        guard let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: self.configuration.beam) else {
+        guard let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: self.configuration.beam, preferredCodes: self.configuration.preferredCodes) else {
             self.log?("tinyasr refused \(languages.joined(separator: ",")) → server")
             return .server(.failed)
         }

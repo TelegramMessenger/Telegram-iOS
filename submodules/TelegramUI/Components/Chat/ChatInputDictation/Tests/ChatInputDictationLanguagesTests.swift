@@ -131,6 +131,39 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         }
     }
 
+    /// tinyasr 3's Uzbek pack writes Latin, Cyrillic or Mixed ("uz-Latn", "uz-Cyrl", "uz-Latin-Russian"), tinylid says
+    /// only "uz". The user, 2026-11-21: "By keyboard, else Latin": the current keyboard if it is Uzbek, else the first
+    /// enabled Uzbek one; Cyrillic when that keyboard is, else Latin.
+    func testUzbekIsWrittenInTheKeyboardsScript() {
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Cyrl", keyboards: ["en-US", "uz-Cyrl"]), ["uz": "uz-Cyrl"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "en-US", keyboards: ["en-US", "ru-RU", "uz-Cyrl-UZ"]), ["uz": "uz-Cyrl"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Latn", keyboards: ["uz-Cyrl"]), ["uz": "uz-Latn"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: ["uz_UZ"]), ["uz": "uz-Latn"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "ru-RU", keyboards: ["en-US", "ru-RU"]), ["uz": "uz-Latn"])
+    }
+
+    /// Deferred minor 1 (the user, 2026-11-21: "Do the deferred minors"): a read of the installed languages that began
+    /// before a heal leaves the healed language out of what it lands with (it saw the mark), so the menu doesn't offer it
+    /// again until the next read; one marked again since stays.
+    func testARunningReadLeavesOutALanguageHealedMeanwhile() {
+        self.withOwnMarks {
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "ko_KR")))
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "pl_PL")))
+            let atStart = ChatInputDictationSpeechAnalyzer.installMarks.unmarkCount
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "ko", why: "a test", miss: .failed)
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: "pl", why: "a test", miss: .timedOut)
+            XCTAssertTrue(ChatInputDictationSpeechAnalyzer.markInstalled(Locale(identifier: "pl_PL")))
+            XCTAssertEqual(ChatInputDictationSpeechAnalyzer.installedAfterRead(["ko", "pl", "ja"], healsBeforeRead: atStart), ["pl", "ja"])
+        }
+    }
+
+    /// Deferred minor 2: a pass that went without progress after it had written words ran (Apple's answer to the finish
+    /// sometimes never comes after silence), so it heals nothing; one that wrote nothing heals as a timeout.
+    func testAPassThatWroteBeforeItStalledHealsNothing() {
+        XCTAssertNil(ChatInputDictationSpeechAnalyzer.missAfterNoProgress(wroteSomething: true))
+        XCTAssertEqual(ChatInputDictationSpeechAnalyzer.missAfterNoProgress(wroteSomething: false), .timedOut)
+    }
+
     /// The review of fix pass 3, finding 1 (the user, 2026-11-21): a timeout's heal leaves the menu and the asked-for
     /// installs as a failure's does, but the next "nothing to install" answer counts the language as installed again.
     func testATimedOutHealCountsTheLanguageAgainAtTheNextAnswer() {

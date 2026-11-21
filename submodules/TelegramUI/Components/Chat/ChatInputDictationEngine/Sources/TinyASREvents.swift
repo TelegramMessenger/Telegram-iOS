@@ -59,8 +59,9 @@ public enum TinyASREvent: Equatable {
             case "partial":
                 events.append(.partial(open: TinyASREvent.words(object["open"]), tail: TinyASREvent.words(object["tail"])))
             case "language":
+                // The pack's code ("uz-Cyrl"), read as the dictation's label ("uz").
                 if let language = object["lang"] as? String {
-                    events.append(.language(language))
+                    events.append(.language(TinyASRLanguageCodes.label(of: language)))
                 }
             case "eou":
                 if let at = (object["at"] as? NSNumber)?.doubleValue, let probability = (object["p"] as? NSNumber)?.doubleValue {

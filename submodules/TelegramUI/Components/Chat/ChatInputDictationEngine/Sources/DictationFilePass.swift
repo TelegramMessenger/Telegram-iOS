@@ -8,8 +8,9 @@ public typealias DictationFileTranscriber = (_ route: SpeechRoute, _ samples: [F
 /// tinyasr's whole-file mode over a dictation's capture.
 public enum DictationFilePass {
     /// Blocks the caller (never the store's queue) until done. Nil when the pack doesn't load, tinyasr won't take the
-    /// languages, or `isCancelled` turns true between pieces.
-    public static func run(pack: TinyASRPack, languages: [String], samples: [Float], store: DictationModelStore, beam: UInt32, isCancelled: () -> Bool) -> DictationTranscript? {
+    /// languages, or `isCancelled` turns true between pieces. `preferredCodes`: the pack's code for a label that has
+    /// several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's keyboard).
+    public static func run(pack: TinyASRPack, languages: [String], samples: [Float], store: DictationModelStore, beam: UInt32, preferredCodes: [String: String] = [:], isCancelled: () -> Bool) -> DictationTranscript? {
         final class Box: @unchecked Sendable {
             var value: TinyASRModels?
         }
@@ -20,7 +21,7 @@ public enum DictationFilePass {
             semaphore.signal()
         }
         semaphore.wait()
-        guard let models = box.value, let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: beam) else {
+        guard let models = box.value, let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: beam, preferredCodes: preferredCodes) else {
             return nil
         }
         var words: [TinyASRWord] = []

@@ -20,9 +20,15 @@ public struct SpeechModelRecord: Codable, Hashable {
         self.fileName = fileName
     }
 
-    /// The record's line: one record per set of languages, the newest the client can take.
+    /// The record's line: one record per set of languages, the newest the client can take. A pack's is its labels' (the
+    /// review of the tinyasr 3 update, I1): a version-3 record listing the Uzbek scripts is the line of version 2's
+    /// en-ru-uz ("uz"), so a downloaded en-ru-uz serves until the new file is in rather than being pruned. tinylid's and
+    /// the VAD's markers stay as listed ("silero-vad" is no language).
     public var line: String {
-        return self.languages.joined(separator: ",")
+        if self.isLanguageIdentifier || self.isVoiceActivity {
+            return self.languages.joined(separator: ",")
+        }
+        return self.labels.joined(separator: ",")
     }
 
     /// The file as the libraries read it: the name without its ".gz".
@@ -38,13 +44,20 @@ public struct SpeechModelRecord: Codable, Hashable {
         return self.languages == [SpeechModelCatalog.voiceActivityMarker]
     }
 
+    /// The pack's languages as the dictation's labels, each once, in order: a listed code reads as its label
+    /// ("uz-Latn" → "uz"; tinyasr 3's packs name their scripts, and a record might list them).
+    public var labels: [String] {
+        var seen = Set<String>()
+        return self.languages.map { TinyASRLanguageCodes.label(of: $0) }.filter { seen.insert($0).inserted }
+    }
+
     /// The tinyasr pack this record is; nil for tinylid and the VAD.
     public var pack: TinyASRPack? {
         if self.isLanguageIdentifier || self.isVoiceActivity || self.languages.isEmpty {
             return nil
         }
         let name = self.unzippedFileName.hasSuffix(".tzf") ? String(self.unzippedFileName.dropLast(4)) : self.unzippedFileName
-        return TinyASRPack(name: name, languages: self.languages)
+        return TinyASRPack(name: name, languages: self.labels)
     }
 }
 
@@ -78,26 +91,26 @@ public struct SpeechModelCatalog: Equatable {
     /// The packs this build can use: every language known.
     public var packs: [SpeechModelRecord] {
         return self.usable.filter { record in
-            record.pack != nil && record.languages.allSatisfy { self.knownPackLanguages.contains($0) }
+            record.pack != nil && record.labels.allSatisfy { self.knownPackLanguages.contains($0) }
         }
     }
 
     /// The languages tinyasr writes with these packs.
     public var packLanguages: Set<String> {
-        return Set(self.packs.flatMap(\.languages))
+        return Set(self.packs.flatMap(\.labels))
     }
 
     /// The languages of every pack this build knows: Apple's recognizers write none of them.
     public var listedPackLanguages: Set<String> {
         let known = self.records.filter { record in
-            record.pack != nil && record.languages.allSatisfy { self.knownPackLanguages.contains($0) }
+            record.pack != nil && record.labels.allSatisfy { self.knownPackLanguages.contains($0) }
         }
-        return Set(known.flatMap(\.languages))
+        return Set(known.flatMap(\.labels))
     }
 
     /// The record that lists `language`.
     public func pack(for language: String) -> SpeechModelRecord? {
-        return self.packs.first(where: { $0.languages.contains(language) })
+        return self.packs.first(where: { $0.labels.contains(language) })
     }
 
     /// tinylid and the VAD are listed: every dictation and every local transcription needs both.

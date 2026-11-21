@@ -309,10 +309,13 @@ guide says.
   region, say), which the given locale may not map to. **The mark heals itself** (the review of the flag's fix pass,
   M-b): when Apple's recognizer for a marked language can't be made or isn't made in 3 s (a dictation's system route:
   the coordinator's `speechAnalyzerNotMade`, once per language a dictation), or when a pass in it (a message's, the
-  stop's) finds no recognizer, fails or goes 5 s without progress, every mark of the language goes, so does its
-  asked-for install (`ChatInputDictationSpeechAnalyzer.nothingToInstallFailed`,
+  stop's) finds no recognizer, fails or goes 5 s without progress having written nothing (one that wrote words before
+  it stalled ran, so it heals nothing: `missAfterNoProgress`, deferred minor 2), every mark of the language goes, so
+  does its asked-for install (`ChatInputDictationSpeechAnalyzer.nothingToInstallFailed`,
   `SpeechAnalyzerInstallMarks.unmark(language:miss:)`, host-tested), and so does its place among `installedLanguages`,
-  so the live card's menu stops offering it (the review of fix pass 2, M3). A later dictation then asks iOS again; a
+  so the live card's menu stops offering it (the review of fix pass 2, M3); a read of the installed languages already
+  running leaves it out of what it lands with too, unless it was marked again (`unmarkCount`, `installedAfterRead`,
+  deferred minor 1: before, such a read put it back in the menu until the next one). A later dictation then asks iOS again; a
   language with no mark is left alone. **After a definite failure, at most once per language a launch** (the review of
   fix pass 2, I2; `SpeechAnalyzerMiss.failed`: no model for it on the device, or its pass failed after it started;
   `SpeechAnalyzerInstallMarks.mark` answers false, host-tested): a later "nothing to install" answer for
@@ -320,7 +323,8 @@ guide says.
   marks nothing, and its install stays asked for, so later dictations and messages in it don't pay the failed make
   again. A pack language then goes to its pack; **one no pack writes (Polish, German, French) has no dictation until
   the app restarts**, and a message in it goes to the server. **After a timeout it doesn't stick** (the review of fix
-  pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress), **nor when
+  pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress having written
+  nothing), **nor when
   Apple's recognizer wasn't made for now** (the user, 2026-11-21: "Count as timeouts": the analyzer didn't start, no
   audio format, its model downloading; `.unavailableNow` refusals, `DictationFailure.unavailableNow` on the live
   route, `testASystemRecognizerNotMadeForNowIsReportedAsATimeout`): the next answer counts it again, since a model
@@ -383,8 +387,13 @@ guide says.
   capture, a message or a switch's replay is never converted on the main queue), at `.userInitiated` (the review of
   the flag's fix pass, M-d: the person watches the live words). One that can't be made (no audio
   format, no start, not made in 3 s) drops that language from Apple's for the dictation and routes it again without
-  Apple: at the start the starting route, at a switch its pack, or back to the route that worked; when that route's pack
-  writes the language (ru on en-ru-uk [en, ru]) the language stays confirmed (the review's M1).
+  Apple: at a switch its pack, or back to the route that worked; before any route has worked, the starting route, with
+  its siblings when it writes the dictation's language (Russian sure while Apple's is made, then the limit: en-ru-uk
+  [ru, en], `testAConfirmedLanguageTheStartingRouteWritesKeepsItsSiblings`), else the language's own route when the
+  dictation is in it (confirmed, `other`'s too: a Russian keyboard's `other` while the English pack still downloads
+  goes to en-ru-uk [ru], not [en], `testAConfirmedLanguageWhoseAppleRouteFailsFirstGoesToItsOwnRoute`; deferred minor
+  3), and the starting route otherwise (a language not confirmed, or one with no route of its own); when that route's
+  pack writes the language (ru on en-ru-uk [en, ru]) the language stays confirmed (the review's M1).
 - **The stand-in** is never asked for a language Apple serves (its route is Apple's; nothing downloads); it stays for
   the rest, as step 6 says, its SpeechAnalyzer path still refusing a model that isn't installed.
 - **The stop's pass on a system route:** SpeechAnalyzer over the whole capture
@@ -402,7 +411,7 @@ guide says.
 - **No permission prompt anywhere;** `SFSpeechRecognizer` is never a route.
 - **Logs:** one line per recognizer made (one per dictation unless it switches): `route de: SpeechAnalyzer de_DE
   installed (forced)`, `route ru: SpeechAnalyzer ru installing; tinyasr en-ru-uk meanwhile (forced)`, `route uz: tinyasr
-  en-ru-uz (SpeechAnalyzer doesn't support uz; forced)`, `route en: tinyasr en-ru-uk (SpeechAnalyzer: flag off)`; and at
+  uz (SpeechAnalyzer doesn't support uz; forced)`, `route en: tinyasr en-ru-uk (SpeechAnalyzer: flag off)`; and at
   the start what it serves.
 - **Messages:** below.
 
@@ -437,6 +446,17 @@ as without the flag.
   dictation" turns it off (`ExperimentalUISettings.chatDictation`, stored as `chatDictation_v2` so the "off" that the
   off-by-default builds of 2026-11-18..19 stored isn't read; `ChatTextInputPanelDictation.isEnabled`,
   `ChatInputDictationFlagTests`). Message transcription has no such flag: the speech settings' switch decides.
+- **Labels and a pack's codes** (tinyasr 3, 2026-11-21): routes, candidates and tinylid speak labels ("uz"); a pack
+  names its own codes, and the Uzbek pack has only its scripts (`uz-Latn`, `uz-Latin-Russian`, `uz-Cyrl`).
+  `TinyASRStream` / `TinyASRFile` take labels and start tinyasr in the pack's codes (`TinyASRLanguageCodes`), with the
+  person's preference where a label has several: Uzbek by keyboard, else Latin (the user, 2026-11-21;
+  `ChatInputDictationLanguages.preferredPackCodes`, the dictation's current keyboard, else its first Uzbek one; a
+  message's enabled keyboards, `MessageTranscriber.Configuration.preferredCodes`). Codes read back as labels (language
+  events, `currentLanguage`, a file's `language`), and a server record listing codes reads as its labels
+  (`SpeechModelRecord.labels`). Details: `third-party/tinyasr/CLAUDE.md`.
+- **A last word cut off mid-thought ends "..."** (tinyasr 3), in partials during a pause and in the final text when
+  the recording stops before its last sentence seems finished; kept as is in dictation and messages (the user,
+  2026-11-21: "Keep tinyasr's '...'").
 - **Beam:** 4 with `dotprod`, 2 without (`DictationDeviceCapability.beamWidth`); iOS has no device tiering.
 - **Threads:** the store loads every pack with the performance cores' count (`DictationDeviceCapability.tinyASRThreads`,
   2 on an iPhone). tinyasr splits its bigger steps into about four tasks a thread, which run on GCD at the caller's
@@ -449,7 +469,7 @@ as without the flag.
   depend on how long its re-decodes take on the wall clock, threads or not (`TinyASRClock`; tests use `.frozen`).
   Details and why GCD: `third-party/tinyasr/CLAUDE.md`. The recognizer's ready line and the message line log the
   count. On the host, capped at 6: file mode (the stop's pass, messages) about 1.45–1.5x, streaming (the live
-  dictation) about 1.2x (`testTimings`, two runs). **On the iPhone Duo** (2 performance cores, debug build, the
+  dictation) about 1.2x (`testTimings`, two runs). **On the iPhone Duo** (tinyasr `054bd19`, before version 3's busier streams; 2 performance cores, debug build, the
   benchmark below, 2 rounds, 2026-11-21): a 30 s file in 0.54 s on one thread, **0.34 s capped** (same CPU: 0.58 s
   against 0.54–0.73) and 0.31 s uncapped (CPU 0.92 s, 60% more); a 20 s live stream's 100 ms pushes: p50 about 1 ms
   and p95 about 21 ms in all three, max 170–192 ms on one thread, 136 ms capped, 121 ms and once 978 ms uncapped
@@ -724,7 +744,7 @@ In the frames, the English recognizer's gibberish for the Russian speech drops a
   shown now (M1); `resetText` clears the unsure-word dimming, now on more releases (M3); the locale tie-break (M5); a
   same-route confirmation during the catch-up (M6); test gaps: a switch or `cancel` during the catch-up, the session's
   `replacesText` forwarding (M7).
-- **Measured on a phone** (the iPhone Duo, 2026-11-21, a debug build): tinyasr at beam 4 writes a 30 s file at a
+- **Measured on a phone** (the iPhone Duo, 2026-11-21, a debug build, tinyasr `054bd19`: version 3 re-decodes a stream more often, unmeasured): tinyasr at beam 4 writes a 30 s file at a
   real-time factor of 0.018 on one thread, 0.011 on two capped (Rules, "Threads"). **Not yet:** tinylid's ms per
   verdict; the replay time of a switch late in a long dictation (the whole capture is re-read); the benchmark's third
   round (the phone locked mid-run).

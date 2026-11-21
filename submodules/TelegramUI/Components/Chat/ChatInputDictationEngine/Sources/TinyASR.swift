@@ -1,9 +1,11 @@
 import Foundation
 import TinyASR
 
-/// What this build's tinyasr knows (`third-party/tinyasr`, its `Lang`).
+/// What this build's tinyasr knows (`third-party/tinyasr`).
 public enum TinyASRLibrary {
-    /// Its languages: a pack the server lists for any other is ignored (this tinyasr couldn't read it).
+    /// The languages the app writes with tinyasr, as the dictation's labels (tinylid's): a pack the server lists for any
+    /// other is ignored. Since version 3 a pack names its own codes ("uz-Latn"; `TinyASRModels.languages`), which
+    /// `TinyASRLanguageCodes` maps to and from these.
     public static let languages: Set<String> = ["en", "ru", "uk", "es", "it", "pt", "uz", "fa", "km"]
 
     /// The library's version (its API and the model files it reads, `tinyasr_version()`): what the app asks the server's
@@ -11,9 +13,10 @@ public enum TinyASRLibrary {
     public static let version: UInt32 = tinyasr_version()
 }
 
-/// A tinyasr model pack, as the server lists it (`messages.getTranscriptionModels`): `languages` are its record's, the
-/// line's own languages (English is listed only by en-ru-uk, though every pack writes it), and the caller picks the
-/// pack for a language from those. `name` ("en-ru-uk", the file's name without ".tzf") is for logs.
+/// A tinyasr model pack, as the server lists it (`messages.getTranscriptionModels`): `languages` are its record's as the
+/// dictation's labels (`SpeechModelRecord.labels`: "uz" for a record listing the Uzbek scripts), the line's own
+/// languages (English is listed only by en-ru-uk, though every pack writes it), and the caller picks the pack for a
+/// language from those. `name` ("en-ru-uk", the file's name without ".tzf") is for logs.
 public struct TinyASRPack: Hashable {
     public let name: String
     public let languages: [String]
@@ -133,6 +136,9 @@ public final class TinyASRModels {
     public let chunkMilliseconds: Int
     /// How many threads tinyasr splits its bigger steps over; 1, only the calling one.
     public let threads: Int
+    /// The pack's languages, as its file names them (`tinyasr_lang`, since version 3: "en", "uz-Latn", "uz-Cyrl", ...),
+    /// in its order: the library knows none of its own. Codes, not the dictation's labels (`TinyASRLanguageCodes`).
+    public let languages: [String]
     private let parallel: TinyASRParallelState?
 
     /// The steps split over threads so far, by every session and file of these models; 0 on one thread or without
@@ -171,6 +177,9 @@ public final class TinyASRModels {
         }
         self.handle = handle
         self.chunkMilliseconds = Int(tinyasr_chunk_ms(handle))
+        self.languages = (0 ..< tinyasr_lang_count(handle)).compactMap { index in
+            tinyasr_lang(handle, index).map { String(cString: $0) }
+        }
         let threads = max(1, threads)
         self.threads = threads
         if threads > 1 {
@@ -232,6 +241,22 @@ public final class TinyASRModels {
     deinit {
         tinyasr_free(self.handle)
     }
+
+    /// The pack's codes for the dictation's labels (`TinyASRLanguageCodes`), in order; nil when it has none for one of
+    /// them. A pack that names no languages takes the labels as they are.
+    fileprivate func codes(for labels: [String], preferred: [String: String]) -> [String]? {
+        guard !self.languages.isEmpty else {
+            return labels
+        }
+        var codes: [String] = []
+        for label in labels {
+            guard let code = TinyASRLanguageCodes.code(for: label, in: self.languages, preferred: preferred) else {
+                return nil
+            }
+            codes.append(code)
+        }
+        return codes
+    }
 }
 
 /// The clock a stream times its re-decodes by: it re-decodes the open sentence again after twice as much audio as the
@@ -252,13 +277,16 @@ public final class TinyASRStream {
     /// The languages it may write.
     public let languages: [String]
 
-    /// Starts in `startLanguage`. `beam`: the full-context passes' beam width (`DictationDeviceCapability.beamWidth`).
-    /// Nil when tinyasr doesn't start in one of `languages`: it falls back to the pack's own languages otherwise
-    /// (writing Spanish speech in Russian would be the worst result there is).
-    public init?(models: TinyASRModels, languages: [String], startLanguage: String, beam: UInt32, clock: TinyASRClock = .wall) {
-        guard !languages.isEmpty else {
+    /// Starts in `startLanguage`. `languages` are the dictation's labels ("uz"), run in the pack's codes for them
+    /// (`TinyASRLanguageCodes`; `preferredCodes`: the person's keyboard's, "uz": "uz-Cyrl"). `beam`: the full-context
+    /// passes' beam width (`DictationDeviceCapability.beamWidth`). Nil when the pack has no code for one of them, or
+    /// tinyasr doesn't start in one: it ignores codes its pack lacks and falls back to all of its own (writing Spanish
+    /// speech in Russian would be the worst result there is).
+    public init?(models: TinyASRModels, languages: [String], startLanguage: String, beam: UInt32, clock: TinyASRClock = .wall, preferredCodes: [String: String] = [:]) {
+        guard !languages.isEmpty, let codes = models.codes(for: languages, preferred: preferredCodes) else {
             return nil
         }
+        let startCode = models.codes(for: [startLanguage], preferred: preferredCodes)?.first ?? codes[0]
         let clockFunction: (@convention(c) () -> Double)?
         switch clock {
         case .wall:
@@ -266,14 +294,14 @@ public final class TinyASRStream {
         case .frozen:
             clockFunction = { 0.0 }
         }
-        guard let session = languages.joined(separator: ",").withCString({ codes in
-            startLanguage.withCString { start in
-                tinyasr_session_new(models.handle, codes, start, clockFunction, beam)
+        guard let session = codes.joined(separator: ",").withCString({ joined in
+            startCode.withCString { start in
+                tinyasr_session_new(models.handle, joined, start, clockFunction, beam)
             }
         }) else {
             return nil
         }
-        guard let current = tinyasr_session_lang(session).map({ String(cString: $0) }), languages.contains(current) else {
+        guard let current = tinyasr_session_lang(session).map({ String(cString: $0) }), codes.contains(current) else {
             tinyasr_session_free(session)
             return nil
         }
@@ -282,8 +310,14 @@ public final class TinyASRStream {
         self.languages = languages
     }
 
-    /// The language it writes now: the start one, or the one its last full-context pass found surest.
+    /// The language it writes now, as the dictation's label ("uz"): the start one, or the one its last full-context
+    /// pass found surest.
     public var currentLanguage: String {
+        return TinyASRLanguageCodes.label(of: self.currentCode)
+    }
+
+    /// The pack's code it writes in now ("uz-Cyrl").
+    public var currentCode: String {
         return tinyasr_session_lang(self.session).map { String(cString: $0) } ?? ""
     }
 
@@ -324,14 +358,15 @@ public final class TinyASRFile {
     private let models: TinyASRModels
     private let file: OpaquePointer
 
-    /// Nil when tinyasr won't take it (none of `languages` is the pack's). The samples (16 kHz mono) are copied.
-    public init?(models: TinyASRModels, samples: [Float], languages: [String], beam: UInt32) {
-        guard !languages.isEmpty else {
+    /// Nil when tinyasr won't take it (the pack has no code for one of `languages`, the dictation's labels, or doesn't
+    /// start in one). `preferredCodes` as for a stream. The samples (16 kHz mono) are copied.
+    public init?(models: TinyASRModels, samples: [Float], languages: [String], beam: UInt32, preferredCodes: [String: String] = [:]) {
+        guard !languages.isEmpty, let codes = models.codes(for: languages, preferred: preferredCodes) else {
             return nil
         }
         let handle: OpaquePointer? = samples.withUnsafeBufferPointer { audio in
-            languages.joined(separator: ",").withCString { codes in
-                tinyasr_file_new(models.handle, audio.baseAddress, audio.count, codes, beam)
+            codes.joined(separator: ",").withCString { joined in
+                tinyasr_file_new(models.handle, audio.baseAddress, audio.count, joined, beam)
             }
         }
         guard let handle else {
@@ -339,7 +374,7 @@ public final class TinyASRFile {
         }
         // tinyasr doesn't refuse a language its pack lacks: it falls back to all of the pack's. Only the ones asked
         // for are wanted (writing Spanish speech in Russian would be the worst result there is).
-        guard let language = tinyasr_file_lang(handle).map({ String(cString: $0) }), languages.contains(language) else {
+        guard let language = tinyasr_file_lang(handle).map({ String(cString: $0) }), codes.contains(language) else {
             tinyasr_file_free(handle)
             return nil
         }
@@ -347,9 +382,9 @@ public final class TinyASRFile {
         self.file = handle
     }
 
-    /// The language it writes (with several, the surest so far).
+    /// The language it writes (with several, the surest so far), as the dictation's label ("uz").
     public var language: String {
-        return tinyasr_file_lang(self.file).map { String(cString: $0) } ?? ""
+        return TinyASRLanguageCodes.label(of: tinyasr_file_lang(self.file).map { String(cString: $0) } ?? "")
     }
 
     deinit {

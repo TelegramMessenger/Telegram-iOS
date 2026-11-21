@@ -2550,6 +2550,39 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.queue.sync { coordinator.route }, .system("pl"))
     }
 
+    /// Deferred minor 3 (the review of fix pass 3, finding 7; the user, 2026-11-21: "Do the deferred minors"): Apple's
+    /// route for a confirmed language that can't be made, before any route has worked, goes to that language's route
+    /// without Apple, as it does after one has: not the starting route, which ignored it. A Russian keyboard's `other`
+    /// confirms Russian at 1 s while the English pack still downloads; Apple's Russian fails; the dictation goes to
+    /// en-ru-uk [ru] with Russian still confirmed (before: en-ru-uk [en], the confirmation dropped).
+    func testAConfirmedLanguageWhoseAppleRouteFailsFirstGoesToItsOwnRoute() {
+        self.downloading = ["en-ru-uk"]
+        self.failingSystemRoutes = ["ru"]
+        let identifier = FakeIdentifier { call, _ in call == 0 ? ["other": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en"], identifier: identifier, system: [], otherFallback: "ru", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
+        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
+        self.waitUntil { self.makeRoutes.count == 3 }
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .system("ru"), .pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.notMade, ["ru"])
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+        XCTAssertEqual(self.queue.sync { coordinator.language }, "ru")
+        XCTAssertEqual(self.confirmed, [])
+    }
+
+    /// The review of deferred minor 3: when the starting route already writes the confirmed language, it is still the
+    /// route taken, with its siblings. Russian sure at 1 s while Apple's Russian is being made, then the make limit: the
+    /// starting route without Apple, en-ru-uk [ru, en], not en-ru-uk [ru] (English later would need a switch).
+    func testAConfirmedLanguageTheStartingRouteWritesKeepsItsSiblings() {
+        self.heldSystemRoutes = ["ru"]
+        let identifier = FakeIdentifier { call, _ in call == 0 ? ["ru": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: identifier, system: [], systemMakeTimeout: 1.5, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
+        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
+        self.waitUntil { self.makeRoutes.count == 2 }
+        XCTAssertEqual(self.makeRoutes, [.system("ru"), .pack(self.enru, languages: ["ru", "en"])])
+        XCTAssertEqual(self.notMadeMisses, [.timedOut])
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+    }
+
     // MARK: - The review of fix pass 2 (fix pass 3)
 
     /// M1: an `other`-made confirmation goes with a route that can't be made only when the route taken instead doesn't

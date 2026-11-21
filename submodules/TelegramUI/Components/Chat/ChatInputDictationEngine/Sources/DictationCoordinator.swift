@@ -741,12 +741,27 @@ public final class DictationCoordinator {
     private func makeFailed(route: SpeechRoute, failure: DictationFailure, miss: SpeechAnalyzerMiss) {
         if case let .system(language) = route, self.configuration.speechAnalyzer != nil, !self.failedSystemLanguages.contains(language) {
             // SpeechAnalyzer couldn't be made (no audio format, it didn't start): this dictation routes the language as
-            // if Apple didn't serve it. At the start that is the starting route; at a switch the language's pack (or,
-            // with none, back to the route that worked, below).
+            // if Apple didn't serve it. At the start that is the starting route (or the language's own, below); at a
+            // switch the language's pack (or, with none, back to the route that worked, below).
             self.failedSystemLanguages.insert(language)
             self.failedRoutes.append(route)
             self.speechAnalyzerNotMade?(language, miss)
-            let alternative = self.workingRoute.map { self.routing.route(for: language, current: $0, isSure: true) } ?? self.routing.startingRoute()
+            // The language's route without Apple: from the route that worked; before any has, the starting route, unless
+            // the dictation is in the language (confirmed, `other`'s too) and the starting route doesn't write it: then
+            // its own route, as a switch's would be (deferred minor 3, the review of fix pass 3's finding 7: the starting
+            // route alone dropped a language `other` confirmed while the first pack was still downloading). A starting
+            // route that writes it keeps its siblings (en-ru-uk [ru, en], not [ru]: the review of minor 3).
+            let alternative: SpeechRoute?
+            if let working = self.workingRoute {
+                alternative = self.routing.route(for: language, current: working, isSure: true)
+            } else {
+                let starting = self.routing.startingRoute()
+                if self.confirmedLanguage == language, !(starting?.languages.contains(language) ?? false), let own = self.routing.route(for: language, current: route, isSure: true), !self.failedRoutes.contains(own) {
+                    alternative = own
+                } else {
+                    alternative = starting
+                }
+            }
             if let alternative, !self.failedRoutes.contains(alternative), self.workingRoute.map({ alternative.differs(from: $0) }) ?? true {
                 if self.isConfirmedFromOther, self.confirmedLanguage == language, !alternative.languages.contains(language) {
                     // `other` stood for this language on its own route (Apple's Polish, which tinylid can't name) while it

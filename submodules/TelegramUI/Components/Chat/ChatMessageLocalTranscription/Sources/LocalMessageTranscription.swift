@@ -258,6 +258,10 @@ public final class LocalMessageTranscription {
         }
         let packRecords = DictationDeviceCapability.supportsTinyASR ? catalog.packs : []
         let routing = SpeechRouting(packs: packRecords.compactMap(\.pack), downloaded: Set(packRecords.filter { library.isDownloaded($0) }.compactMap(\.pack)), candidates: candidates, systemLanguages: [], siblingRule: false)
+        // Where a pack writes one language several ways (tinyasr 3's Uzbek: Latin, Cyrillic, Mixed), the enabled
+        // keyboards decide, else Latin (the user, 2026-11-21); a message has no keyboard up.
+        var configuration = MessageTranscriber.Configuration()
+        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage })
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in
@@ -296,7 +300,7 @@ public final class LocalMessageTranscription {
             preparation.semaphore = nil
             preparation.lock.unlock()
             return answer.success
-        }, analyzer: speechAnalyzer.analyzer, log: { line in
+        }, configuration: configuration, analyzer: speechAnalyzer.analyzer, log: { line in
             transcriptionLog("\(id.id): \(line)")
         })
 

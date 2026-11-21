@@ -128,7 +128,7 @@ private enum SpeechRecognitionSettingsEntry: ItemListNodeEntry {
 private func speechPackLanguages(_ catalog: SpeechModelCatalog) -> [String] {
     var result: [String] = []
     for record in catalog.packs {
-        for language in record.languages where !result.contains(language) {
+        for language in record.labels where !result.contains(language) {
             result.append(language)
         }
     }

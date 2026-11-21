@@ -23,6 +23,28 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(TinyASREvent.parse("not json"), [])
     }
 
+    /// tinyasr 3's packs name their languages ("uz-Latn", "uz-Cyrl", "uz-Latin-Russian"): a language event says the
+    /// dictation's label, "uz".
+    func testALanguageEventSaysTheLabel() {
+        XCTAssertEqual(TinyASREvent.parse(#"[{"type":"language","lang":"uz-Cyrl"}]"#), [.language("uz")])
+        XCTAssertEqual(TinyASREvent.parse(#"[{"type":"language","lang":"uk"}]"#), [.language("uk")])
+    }
+
+    /// A label is its own code where the pack has it; else the code the person's keyboard asks for (the user,
+    /// 2026-11-21: Uzbek by keyboard, else Latin), else the Latin one, else the first; nil where the pack has none.
+    func testALabelIsThePacksCode() {
+        let uzbek = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ru", in: ["en", "ru", "uk"], preferred: [:]), "ru")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: [:]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-Cyrl"]), "uz-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-Arab"]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: ["en", "uz-Cyrl", "uz-Arab"], preferred: [:]), "uz-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "en", in: uzbek, preferred: ["uz": "uz-Cyrl"]), "en")
+        XCTAssertNil(TinyASRLanguageCodes.code(for: "km", in: ["en", "ru", "uk"], preferred: [:]))
+        XCTAssertEqual(TinyASRLanguageCodes.label(of: "uz-Latin-Russian"), "uz")
+        XCTAssertEqual(TinyASRLanguageCodes.label(of: "ru"), "ru")
+    }
+
     func testBuilderAppendsCommitsAndReplacesPartials() {
         var builder = TinyASRTranscriptBuilder()
         XCTAssertEqual(self.text(builder.apply([.partial(open: [w("Hello")], tail: [])])), DictationTranscript(finalized: "", volatile: "Hello"))
