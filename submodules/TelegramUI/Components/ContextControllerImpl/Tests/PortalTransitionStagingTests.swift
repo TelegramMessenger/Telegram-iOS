@@ -53,6 +53,8 @@ final class PortalTransitionStagingTests: XCTestCase {
             targetScreenRect: CGRect(x: 10.0, y: 100.0, width: 300.0, height: 180.0)
         )
         guard layer != nil else {
+            // Without the private portal view the app takes the non-portal path, and these tests cover nothing: a
+            // skip on the pinned runner is lost coverage, not a pass.
             throw XCTSkip("_UIPortalView is unavailable")
         }
         XCTAssertNotIdentical(self.contentNode.view.superview, self.containingNode.view)
@@ -103,8 +105,10 @@ final class PortalTransitionStagingTests: XCTestCase {
         self.assertContentIsBackInTheChat()
     }
 
-    // A dismiss tapped while the open still travels: the open's staging is settled into the menu first, then the
-    // dismiss stages the content from there; the open's travel completion, arriving later, must not move it (#290).
+    // A dismiss tapped while the open still travels, in the order the presentation node hands the content over: the
+    // open's staging is settled into the menu first, then the dismiss stages the content from there. A settle of the
+    // open's staging arriving later (its travel completion) leaves the content in the dismiss's (#290). That the
+    // completion settles the open's staging and not the current one is the presentation node's, not tested here.
     func testDismissDuringTheOpenSettlesTheContentBackIntoTheChat() throws {
         let open = PortalTransitionStaging()
         try self.enter(open)

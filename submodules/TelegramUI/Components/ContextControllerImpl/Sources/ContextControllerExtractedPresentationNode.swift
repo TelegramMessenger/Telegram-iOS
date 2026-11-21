@@ -1995,8 +1995,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             case let .extracted(source):
                 // A dismiss during the open: finish the open's hand-over first, so that the dismiss starts from the
                 // content in the menu, as after a completed open. The open's own completion then has nothing left to
-                // settle.
-                if let contentNode = itemContentNode, let openPortalStaging = contentNode.portalStaging {
+                // settle. Only the open's: a staging current when a dismiss is already running is that dismiss's own.
+                if self.animatingOutState == nil, let contentNode = itemContentNode, let openPortalStaging = contentNode.portalStaging {
                     openPortalStaging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
                     contentNode.portalStaging = nil
                 }
