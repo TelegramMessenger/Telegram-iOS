@@ -87,11 +87,12 @@ public enum ChatInputDictationSpeechAnalyzer {
     /// language counted as installed only through a mark, the mark was wrong (its model doesn't run): every mark of the
     /// language goes, so does its asked-for install (`requestedInstalls`), so a later dictation asks iOS again, and so
     /// does its place among `installedLanguages`, so the live card's menu stops offering it (the review of fix pass 2,
-    /// M3). After a definite failure (`miss` `.failed`: not made, its pass failed) at most once per language a launch: a
-    /// later "nothing to install" answer marks nothing (I2). After a timeout (not made in time, a pass without progress)
-    /// the next answer counts it again: a model that runs can miss a limit on a cold start, and a language no pack writes
-    /// would otherwise have no dictation until the app restarts (the review of fix pass 3, finding 1; the user,
-    /// 2026-11-21). Nothing for a language with no mark (its model reads installed, or isn't). Main queue.
+    /// M3). After a definite failure (`miss` `.failed`: no model for it on the device, its pass failed after it started)
+    /// at most once per language a launch: a later "nothing to install" answer marks nothing (I2). After a timeout (not
+    /// made in time or for now: the analyzer didn't start, no audio format, its model downloading; a pass without
+    /// progress) the next answer counts it again: a model that runs can miss a limit or a start on a cold start, and a
+    /// language no pack writes would otherwise have no dictation until the app restarts (the review of fix pass 3,
+    /// finding 1; the user, 2026-11-21: "Count as timeouts"). Nothing for a language with no mark (its model reads installed, or isn't). Main queue.
     static func nothingToInstallFailed(language: String, why: String, miss: SpeechAnalyzerMiss) {
         let unmarked = ChatInputDictationSpeechAnalyzer.installMarks.unmark(language: language, miss: miss)
         guard !unmarked.isEmpty else {
@@ -353,9 +354,11 @@ public enum ChatInputDictationSpeechAnalyzer {
             let made = await AnalyzerRecognizer.make(language: language, locale: locale, callbacks: callbacks)
             DispatchQueue.main.async {
                 guard let recognizer = made.recognizer else {
-                    dictationLog("SpeechAnalyzer pass \(language): no recognizer")
+                    dictationLog("SpeechAnalyzer pass \(language): no recognizer (\(String(describing: made.refusal)))")
                     if !run.isDone {
-                        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "no recognizer for its pass", miss: .failed)
+                        // Not made for now (the analyzer didn't start, no audio format): a timeout, which doesn't stick
+                        // for the launch (the user, 2026-11-21: "Count as timeouts"); no model for it: a failure.
+                        ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: language, why: "no recognizer for its pass", miss: made.refusal == .unavailableNow ? .timedOut : .failed)
                     }
                     end(nil)
                     return

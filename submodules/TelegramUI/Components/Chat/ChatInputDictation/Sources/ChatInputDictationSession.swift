@@ -412,7 +412,7 @@ public final class ChatInputDictationSession {
             // Apple's recognizer for a system route wasn't made, or not in time: a language counted as installed only
             // because its install request found nothing to install may not run, so it isn't counted any more (M-b);
             // after a timeout the next such answer counts it again.
-            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: label, why: miss == .failed ? "its recognizer wasn't made" : "its recognizer wasn't made in time", miss: miss)
+            ChatInputDictationSpeechAnalyzer.nothingToInstallFailed(language: label, why: miss == .failed ? "its recognizer wasn't made" : "its recognizer wasn't made in time or for now", miss: miss)
         }
         coordinator.recognizerStarted = { [weak self] in
             self?.reportStarted()
@@ -528,7 +528,9 @@ public final class ChatInputDictationSession {
                         completion(.success(recognizer))
                     } else {
                         dictationLog("route \(language): SpeechAnalyzer couldn't be made (\(String(describing: made.refusal)))")
-                        completion(.failure(.unavailable))
+                        // Not made for now (the analyzer didn't start, no audio format, its model downloading): the heal
+                        // of a "nothing to install" mark counts it as a timeout (the user, 2026-11-21).
+                        completion(.failure(made.refusal == .unavailableNow ? .unavailableNow : .unavailable))
                     }
                 }
             }
@@ -582,7 +584,7 @@ public final class ChatInputDictationSession {
         switch failure {
         case .speechDenied:
             return .speechDenied
-        case .unavailable:
+        case .unavailable, .unavailableNow:
             return .unavailable
         case .generic:
             return .generic

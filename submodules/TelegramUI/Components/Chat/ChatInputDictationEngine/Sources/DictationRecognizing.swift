@@ -6,6 +6,10 @@ public enum DictationFailure: Error, Equatable {
     case speechDenied
     /// No recognizer could be made (no model, or the system has none for the language).
     case unavailable
+    /// No recognizer now, though one may be made later: Apple's model being downloaded, an analyzer that didn't start
+    /// (no audio format, its start threw). As `unavailable` but for the heal of a "nothing to install" mark, which it
+    /// doesn't make stick for the launch (`SpeechAnalyzerMiss.timedOut`; the user, 2026-11-21: "Count as timeouts").
+    case unavailableNow
     case generic
 }
 

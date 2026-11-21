@@ -314,16 +314,19 @@ guide says.
   `SpeechAnalyzerInstallMarks.unmark(language:miss:)`, host-tested), and so does its place among `installedLanguages`,
   so the live card's menu stops offering it (the review of fix pass 2, M3). A later dictation then asks iOS again; a
   language with no mark is left alone. **After a definite failure, at most once per language a launch** (the review of
-  fix pass 2, I2; `SpeechAnalyzerMiss.failed`: the recognizer couldn't be made, its pass failed or found no
-  recognizer; `SpeechAnalyzerInstallMarks.mark` answers false, host-tested): a later "nothing to install" answer for
+  fix pass 2, I2; `SpeechAnalyzerMiss.failed`: no model for it on the device, or its pass failed after it started;
+  `SpeechAnalyzerInstallMarks.mark` answers false, host-tested): a later "nothing to install" answer for
   that language is logged ("its model didn't run after such an answer in this launch: not counted as installed") and
   marks nothing, and its install stays asked for, so later dictations and messages in it don't pay the failed make
   again. A pack language then goes to its pack; **one no pack writes (Polish, German, French) has no dictation until
   the app restarts**, and a message in it goes to the server. **After a timeout it doesn't stick** (the review of fix
-  pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress): the next
-  answer counts it again, since a model that runs can miss a limit on a cold start
-  (`testATimedOutLanguageIsMarkedAgainAtTheNextAnswer`, `testATimedOutHealCountsTheLanguageAgainAtTheNextAnswer`). A
-  model that keeps timing out then costs a missed limit every other dictation in it. Every SpeechAnalyzer path (the status check, the install, the live recognizer,
+  pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress), **nor when
+  Apple's recognizer wasn't made for now** (the user, 2026-11-21: "Count as timeouts": the analyzer didn't start, no
+  audio format, its model downloading; `.unavailableNow` refusals, `DictationFailure.unavailableNow` on the live
+  route, `testASystemRecognizerNotMadeForNowIsReportedAsATimeout`): the next answer counts it again, since a model
+  that runs can miss a limit or a start on a cold start (`testATimedOutLanguageIsMarkedAgainAtTheNextAnswer`,
+  `testATimedOutHealCountsTheLanguageAgainAtTheNextAnswer`). A model that keeps timing out or not starting then costs
+  a missed make every other dictation in it. Every SpeechAnalyzer path (the status check, the install, the live recognizer,
   the stop's pass, messages) uses the same transcriber configuration (`AnalyzerRecognizer.transcriber(locale:)`), so
   "installed" means one thing. The supported locales are also kept for the synchronous reads (`supportedIdentifiers`,
   warmed by `canDictate` and at launch with the debug switch on): before the first read ends, those reads answer as

@@ -125,8 +125,10 @@ public final class SpeechAnalyzerReservationRecord {
     }
 }
 
-/// Why Apple's recognizer in a language didn't run: it failed (couldn't be made, or its pass failed), or it ran out of
-/// time (not made in `systemMakeTimeout`, or a pass that went without progress).
+/// Why Apple's recognizer in a language didn't run: it failed (no model for it on the device, or its pass failed after
+/// it started), or it may run later (not made in `systemMakeTimeout`, a pass that went without progress, or not made for
+/// now: the analyzer didn't start, no audio format, `DictationFailure.unavailableNow`; the user, 2026-11-21: "Count as
+/// timeouts"), `timedOut`.
 public enum SpeechAnalyzerMiss: Equatable {
     case failed
     case timedOut

@@ -406,8 +406,8 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
     enum LocaleChoice {
         /// A locale whose model is installed, with why it was chosen.
         case chosen(Locale, String)
-        /// None installed for the language: `notOnDevice`; or only the given one's model being downloaded (by the
-        /// system, for its own dictation: it may be in later in this launch): `unavailableNow`. With why.
+        /// None installed for the language: `notOnDevice`; or the given one's model, or the other one chosen, being
+        /// downloaded (it may be in later in this launch): `unavailableNow`. With why.
         case refused(ChatInputDictationStandInRefusal, String)
     }
 
@@ -416,7 +416,8 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
     /// language (`DictationStandInLocale`: the candidate's region, the device's, then any).
     static func standInLocale(language: String, locale: Locale) async -> LocaleChoice {
         var given = "\(locale.identifier) unsupported"
-        var isGivenDownloading = false
+        // The given locale's model, or the other one chosen below, being downloaded: it may be in later (`unavailableNow`).
+        var isDownloading = false
         if let supportedLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
             let status = await AssetInventory.status(forModules: [AnalyzerRecognizer.transcriber(locale: supportedLocale)])
             // `.supported` for a locale whose install request found nothing to install counts too (the device finding).
@@ -424,7 +425,7 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
                 return .chosen(supportedLocale, status == .installed ? "the given locale" : "the given locale, nothing to install")
             }
             given = "\(supportedLocale.identifier) \(status)"
-            isGivenDownloading = status == .downloading
+            isDownloading = status == .downloading
         }
         // With the locales an install request found nothing to install for (its region may not be the given one's).
         let installed = await DictationTranscriber.installedLocales + ChatInputDictationSpeechAnalyzer.installMarks.identifiers(language: language).map { Locale(identifier: $0) }
@@ -434,12 +435,14 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
                 return .chosen(choice.locale, "\(choice.reason.rawValue); \(given)")
             }
             given += ", \(choice.locale.identifier) \(status)"
+            isDownloading = isDownloading || status == .downloading
         }
-        return .refused(isGivenDownloading ? .unavailableNow : .notOnDevice, "none installed; \(given)")
+        return .refused(isDownloading ? .unavailableNow : .notOnDevice, "none installed; \(given)")
     }
 
-    /// No recognizer when no locale of the language has Apple's model installed: `notOnDevice`; or when the given one's
-    /// is being downloaded, or the analyzer didn't start: `unavailableNow`.
+    /// No recognizer when no locale of the language has Apple's model installed: `notOnDevice`; or when the one it would
+    /// use is being downloaded, or the analyzer didn't start (no audio format, its start threw): `unavailableNow`, which
+    /// the heal of a "nothing to install" mark counts as a timeout (the user, 2026-11-21).
     static func make(language: String, locale: Locale, callbacks: DictationRecognizerCallbacks) async -> (recognizer: AnalyzerRecognizer?, refusal: ChatInputDictationStandInRefusal?) {
         let chosenLocale: Locale
         switch await AnalyzerRecognizer.standInLocale(language: language, locale: locale) {

@@ -133,8 +133,8 @@ public final class DictationCoordinator {
     /// and this dictation goes on without it.
     public var speechAnalyzerModelWanted: ((String) -> Void)?
     /// SpeechAnalyzer forced: Apple's recognizer for a system route in this language couldn't be made (`.failed`), or
-    /// wasn't made in `systemMakeTimeout` (`.timedOut`), once per language a dictation, as it is dropped from Apple's for
-    /// the dictation. The session lets a "nothing to install" mark of the language go, so a later dictation asks iOS
+    /// wasn't made for now (`DictationFailure.unavailableNow`) or in `systemMakeTimeout` (both `.timedOut`), once per
+    /// language a dictation, as it is dropped from Apple's for the dictation. The session lets a "nothing to install" mark of the language go, so a later dictation asks iOS
     /// again (the review of the flag's fix pass, M-b); after `.failed` that answer doesn't count it again in the launch.
     public var speechAnalyzerNotMade: ((String, SpeechAnalyzerMiss) -> Void)?
     /// The first recognizer is ready and has the recording.
@@ -697,7 +697,7 @@ public final class DictationCoordinator {
                         self.deferredMakeFailure = (route, failure)
                         self.giveUpOnOverdueStandIn(because: "the pack's recognizer failed")
                     } else {
-                        self.makeFailed(route: route, failure: failure, miss: .failed)
+                        self.makeFailed(route: route, failure: failure, miss: DictationCoordinator.miss(failure))
                     }
                 }
             }
@@ -727,6 +727,13 @@ public final class DictationCoordinator {
         self.cancelMake = nil
         self.generation += 1
         self.makeFailed(route: route, failure: .unavailable, miss: .timedOut)
+    }
+
+    /// What a make that answered a failure counts as for the heal: a recognizer not made for now (`.unavailableNow`:
+    /// Apple's analyzer didn't start, no audio format, its model downloading) as a timeout (the user, 2026-11-21:
+    /// "Count as timeouts"), anything else as a failure.
+    private static func miss(_ failure: DictationFailure) -> SpeechAnalyzerMiss {
+        return failure == .unavailableNow ? .timedOut : .failed
     }
 
     /// `miss`: why a system route's recognizer didn't run, as the session's heal of a "nothing to install" mark needs it
@@ -1086,8 +1093,8 @@ public final class DictationCoordinator {
         self.publishStandingIn()
         if let deferred = self.deferredMakeFailure {
             self.deferredMakeFailure = nil
-            // The pack's recognizer failed while the stand-in was asked for: a failure, never a timeout.
-            self.makeFailed(route: deferred.route, failure: deferred.failure, miss: .failed)
+            // A make that failed while the stand-in was asked for, as it failed.
+            self.makeFailed(route: deferred.route, failure: deferred.failure, miss: DictationCoordinator.miss(deferred.failure))
         } else {
             self.continueFinishing()
         }

@@ -97,8 +97,11 @@ final class DictationCoordinatorTests: XCTestCase {
     private var holdMakes = false
     /// Routes (by their first language) whose make fails.
     private var failingRoutes: Set<String> = []
-    /// System routes (by language) whose recognizer can't be made (SpeechAnalyzer with no audio format, say).
+    /// System routes (by language) whose recognizer can't be made (`.unavailable`: no model for it on the device).
     private var failingSystemRoutes: Set<String> = []
+    /// System routes whose recognizer isn't made for now (`.unavailableNow`: Apple's analyzer didn't start, no audio
+    /// format).
+    private var transientlyFailingSystemRoutes: Set<String> = []
     /// System routes (by language) whose making never answers until the test releases it (`heldMakes`).
     private var heldSystemRoutes: Set<String> = []
     /// The stop's file pass answers only when the test releases it (`heldFilePasses`); its cancels are counted.
@@ -182,9 +185,11 @@ final class DictationCoordinatorTests: XCTestCase {
             let name = route.languages.joined(separator: ",")
             self.makeEvents.append("make \(name)")
             var failing = self.failingRoutes.contains(route.firstLanguage)
+            var failsForNow = false
             var isHeld = self.holdMakes
             if case let .system(language) = route {
                 failing = failing || self.failingSystemRoutes.contains(language)
+                failsForNow = self.transientlyFailingSystemRoutes.contains(language)
                 isHeld = isHeld || self.heldSystemRoutes.contains(language)
             }
             var isDownloading = false
@@ -192,6 +197,10 @@ final class DictationCoordinatorTests: XCTestCase {
                 isDownloading = self.downloading.contains(pack.name)
             }
             let make = { [unowned self] in
+                if failsForNow {
+                    completion(.failure(.unavailableNow))
+                    return
+                }
                 if failing {
                     completion(.failure(.unavailable))
                     return
@@ -2443,6 +2452,24 @@ final class DictationCoordinatorTests: XCTestCase {
         // The limit, not a failure: a later "nothing to install" answer counts the language again (finding 1).
         XCTAssertEqual(self.notMadeMisses, [.timedOut])
         XCTAssertEqual(self.finished, ["live ru"])
+    }
+
+    /// The user, 2026-11-21 ("Count as timeouts"): Apple's recognizer not made for now (its analyzer didn't start, no
+    /// audio format; `.unavailableNow`) is reported as a timeout, so a "nothing to install" mark it heals doesn't stick
+    /// for the launch: a cold start's failure must not leave a language no pack writes without dictation until the app
+    /// restarts. The dictation goes on as after any failed make: the starting route without Apple.
+    func testASystemRecognizerNotMadeForNowIsReportedAsATimeout() {
+        self.transientlyFailingSystemRoutes = ["ru"]
+        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
+        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.notMade, ["ru"])
+        XCTAssertEqual(self.notMadeMisses, [.timedOut])
+        XCTAssertEqual(self.makeRoutes.first, .system("ru"))
+        XCTAssertEqual(self.makeRoutes.count, 2, "\(self.makeRoutes)")
     }
 
     /// A pack's recognizer that can't be made reports nothing.
