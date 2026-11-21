@@ -134,6 +134,19 @@ final class ProfilePageMotionTests: XCTestCase {
         XCTAssertEqual(f.stub.recorded - recorded, 3)
     }
 
+    func testARecordAfterALayoutIsAnnouncedBeforeItsPasses() {
+        // The cards' cache is cleared then (a card left out of a recording must show what the new pass would sample).
+        let f = self.make()
+        f.motion.flightChanged(self.flight([0, 10, 20]))
+        var recordedAtAnnouncement: [Int] = []
+        f.motion.onPassInputsChanged = { recordedAtAnnouncement.append(f.stub.recorded) }
+        let recorded = f.stub.recorded
+        f.motion.apply(afterLayout: true)
+        XCTAssertEqual(recordedAtAnnouncement, [recorded], "once, before the re-record's passes")
+        f.motion.inputsChanged()
+        XCTAssertEqual(recordedAtAnnouncement, [recorded, recorded + 3], "an input changed outside a layout too")
+    }
+
     func testThePhotosSpringIsBakedAloneWithTheOffsetHeld() {
         let f = self.make()
         f.expand.isRunning = true

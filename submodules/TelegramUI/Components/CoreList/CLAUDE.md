@@ -787,6 +787,12 @@ clock); `TestScrollEngine` has no render server.
     `isComplete`, `beginTick`, `braked(stoppingAt:)` and `multiplierResetTime` use. Implicit would drift with
     the release turn's cost. `localNow()` from the top of the touch turn is vsync-locked, and right because
     the trajectory's `t = 0` (last drag update) and first presentation are each one frame off and cancel.
+    **So the release turn must commit within its frame**: the first frame shows the path at that frame's time
+    whenever the turn commits, so every frame it overruns is a frame of travel the content jumps at the lift
+    (2026-11-21: a header recorded on the whole flight held Settings v2's release turn 35–65 ms; chat history,
+    recording nothing, commits in about 1 ms). A host that records onto a launch (`MotionBake`,
+    `ProfileHeaderBake`) records its head in that turn and the whole timeline after the commit
+    (`MotionBakeStaging`, `MotionBakeStagingTests`).
   - **Accepted residual:** the model LEADS the screen by the commit delay δ (unbounded, measured only on the
     demo) for model-vs-screen queries (`presentedFrame(of:)`); unresumed properties lose
     `velocity × (δ_new − δ_old)` per retarget, and an equal-endpoint track finishes δ early. Don't "fix" it by

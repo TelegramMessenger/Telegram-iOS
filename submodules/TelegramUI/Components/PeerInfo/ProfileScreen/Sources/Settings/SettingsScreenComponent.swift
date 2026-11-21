@@ -230,8 +230,9 @@ final class SettingsScreenComponent: Component {
             let cardBackground: (CGFloat, CGFloat) -> UIColor
             if let gradient, let style = profileCardStyle(look) {
                 cardColors = ProfileInfoCardView.Colors(label: UIColor(style.label), value: UIColor(style.value), extra: UIColor(style.label), accentAction: UIColor(style.actionColor(isDestructive: false)), destructiveAction: UIColor(style.actionColor(isDestructive: true)), icon: UIColor(style.value), separator: UIColor(white: 1.0, alpha: style.separatorAlpha), highlight: UIColor(white: 1.0, alpha: 0.1), linkHighlight: UIColor(white: 1.0, alpha: 0.2))
+                let colorCache = core.cardColorCache
                 let colorAtScreenY: (CGFloat) -> UIColor = { y in
-                    return UIColor(style.cardColor(over: gradient.color(atY: y)))
+                    return colorCache.color(style.cardColor(over: gradient.color(atY: y)))
                 }
                 core.cardColorAtScreenY = colorAtScreenY
                 let scroll = core.pageScroller.offset

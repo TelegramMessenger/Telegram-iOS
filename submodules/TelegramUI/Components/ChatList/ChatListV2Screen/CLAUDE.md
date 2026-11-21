@@ -71,6 +71,16 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   edit mode, pinned order, selection, the archive's and hidden topics' reveal, and the row a user action names
   (`setCurrentRemovingItemId`, bracketing the action's data change), with ListView's 0.4 s spring; data traffic applies
   at once. A new action that removes or inserts a row brackets its change the same way, or it will not animate.
+- **A running header recording is made again only when an update changed what the header draws**
+  (`ChatListV2PassInputs`: the bar's component, its size, the stories' expansion). The chat list's data (folder counts,
+  the chat-list state, stories) re-renders the screen several times a second on a busy account. Re-recording at every
+  update cost 9-14 whole recordings per flight toward the top; now those updates skip it (`CHATLIST-BAKE skipped` with
+  `TG_CHATLIST_BAKE_LOG=1`). Anything new the header's pass reads joins those inputs, or a recording keeps it stale.
+- **The header's recording captures masks** (`MotionBake.Captures.masks`): the bar's soft bottom edge
+  (`EdgeEffectView`) fades through a layer mask that the pass resizes as the search field folds. Not recorded, the mask
+  stayed laid out for the flight's end, and a flight to the top drew the tint at full strength under the folded tabs,
+  ending in a hard line (2026-11-21). A recording keeps only what it captures: anything the pass changes outside the
+  captured keys stays at the last vertex for the whole flight.
 - **Keyboard and iPad**: `keyShortcuts` (`ChatListV2ScreenKeyboard.swift`) and `updateNavigationCustomData` (the split
   screen's open chat, highlighted on every page and in the side list).
 

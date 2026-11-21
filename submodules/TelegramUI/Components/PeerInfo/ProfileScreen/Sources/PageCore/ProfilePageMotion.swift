@@ -51,6 +51,9 @@ final class ProfilePageMotion {
     var onFlightStarted: (() -> Void)?
     /// The drops' share of a bake's main-thread time, for the `TG_PROFILE_BAKE_LOG` line.
     var debugExtraMilliseconds: (() -> Double)?
+    /// The pass's functions or inputs changed (a layout, an input outside one), before anything records or applies with
+    /// them: the cards' resample cache is cleared then, so no recording leaves out a card on stale colours.
+    var onPassInputsChanged: (() -> Void)?
 
     /// The header's pass recorded on each flight of the page and each run of the photo's spring.
     private(set) lazy var headerBake: ProfileHeaderBake = {
@@ -97,6 +100,9 @@ final class ProfilePageMotion {
     /// The pass at the state now: through the running bake's events, or at once. A drag ends the bake (a finger owns the
     /// page), an offset moved at once under a baked photo motion re-bakes, and a layout records the running timeline again.
     func apply(afterLayout: Bool) {
+        if afterLayout {
+            self.onPassInputsChanged?()
+        }
         let state = self.state
         if self.headerBake.isBaked {
             if self.surface.isDragging {
@@ -116,6 +122,7 @@ final class ProfilePageMotion {
     /// An input of the header's pass changed outside a layout (the open tab's status, the story viewer's avatar): a bake
     /// records the running motion again with it, or its events alone would leave the old values playing.
     func inputsChanged() {
+        self.onPassInputsChanged?()
         if self.headerBake.isBaked, !self.surface.isDragging, !self.isHeld() {
             self.headerBake.rebake()
         }
@@ -177,7 +184,7 @@ final class ProfilePageMotion {
     #if DEBUG
     /// The bake's cost (plan 3's review I2): `TG_PROFILE_BAKE_LOG=1` logs each bake's vertices and main-thread time, and
     /// the gifts' drops' share of it (`drops_ms`).
-    private static let debugLogsBakes = ProcessInfo.processInfo.environment["TG_PROFILE_BAKE_LOG"] == "1"
+    static let debugLogsBakes = ProcessInfo.processInfo.environment["TG_PROFILE_BAKE_LOG"] == "1"
     #endif
 
     func endBake() {

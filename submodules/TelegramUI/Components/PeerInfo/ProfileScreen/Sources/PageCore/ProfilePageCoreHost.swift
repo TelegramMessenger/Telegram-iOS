@@ -72,9 +72,25 @@ extension ProfileInfoCardView: ProfilePageCard {
     }
 }
 
-extension ProfileSectionStackView: ProfilePageCard {
+/// A card made of cards, each sampled on its own place (Settings' section stack): a recording leaves out the parts it
+/// cannot change (`resampleCardBackgrounds`).
+protocol ProfilePageCardParts: ProfilePageCard {
+    /// The visible parts and their tops in the card.
+    var pageCardParts: [(id: ObjectIdentifier, minY: CGFloat)] { get }
+    func updatePageBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter, skipping: Set<ObjectIdentifier>)
+}
+
+extension ProfileSectionStackView: ProfilePageCardParts {
     func updatePageBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter) {
         self.updateBackground(background, writer: writer)
+    }
+
+    var pageCardParts: [(id: ObjectIdentifier, minY: CGFloat)] {
+        return self.backgroundParts
+    }
+
+    func updatePageBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter, skipping: Set<ObjectIdentifier>) {
+        self.updateBackground(background, writer: writer, skipping: skipping)
     }
 }
 

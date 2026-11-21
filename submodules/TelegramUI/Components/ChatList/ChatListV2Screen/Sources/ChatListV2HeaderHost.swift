@@ -81,6 +81,17 @@ final class ChatListV2HeaderHost {
     var sideColumn: SideColumnRegion?
     var onOpenSideColumnOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?
 
+    private struct HeaderPassInputs: Equatable {
+        let component: AnyComponent<Empty>
+        let size: CGSize
+        let allowsAvatarsExpansion: Bool
+    }
+
+    private var passInputs = ChatListV2PassInputs<HeaderPassInputs>()
+    /// Whether the last `update` changed what the header's pass draws: a running recording is made again only then
+    /// (`ChatListV2PassInputs`).
+    private(set) var updateChangedPass = true
+
     func update(environment: ViewControllerComponentContainer.Environment, size: CGSize, headerPanels: AnyComponent<Empty>?, searchAccessory: AnyComponent<Empty>? = nil, transition: ComponentTransition) -> CGFloat {
         let theme = environment.theme
         let strings = environment.strings
@@ -115,9 +126,7 @@ final class ChatListV2HeaderHost {
         default:
             storySubscriptions = self.storySubscriptions ?? EngineStorySubscriptions(accountItem: nil, items: [], hasMoreToken: nil)
         }
-        let headerSize = self.view.update(
-            transition: transition,
-            component: AnyComponent(ChatListNavigationBar(
+        let headerComponent = AnyComponent(ChatListNavigationBar(
                 context: self.context,
                 theme: theme,
                 strings: strings,
@@ -168,7 +177,13 @@ final class ChatListV2HeaderHost {
                 openSideColumnOverflow: { [weak self] sourceView, items in
                     self?.onOpenSideColumnOverflow?(sourceView, items)
                 }
-            )),
+            ))
+        // What the pass draws: the bar's component (closures aside, its `==` compares everything it lays out), its size
+        // and the stories' expansion, which the pass reads beside them.
+        self.updateChangedPass = self.passInputs.update(HeaderPassInputs(component: headerComponent, size: size, allowsAvatarsExpansion: self.currentAllowsAvatarsExpansion))
+        let headerSize = self.view.update(
+            transition: transition,
+            component: headerComponent,
             environment: {},
             containerSize: size
         )
@@ -177,6 +192,10 @@ final class ChatListV2HeaderHost {
             if self.bake == nil {
                 self.bake = MotionBake(
                     roots: { [weak headerView] in headerView.flatMap { [$0.layer] } ?? [] },
+                    // The bar's soft bottom edge fades through a mask (`EdgeEffectView`'s content mask) that the pass
+                    // resizes as the search field folds. Unrecorded, it stayed laid out for where the flight ends, so a
+                    // flight to the top showed the tint at full strength under the folded tabs, ending in a hard line.
+                    captures: [.masks],
                     inputKey: { offset in
                         return chatListV2HeaderInput(.known(offset))
                     },

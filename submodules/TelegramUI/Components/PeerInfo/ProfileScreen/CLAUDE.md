@@ -162,8 +162,20 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **The bake's cost** (`SIMCTL_CHILD_TG_PROFILE_BAKE_LOG=1`, DEBUG: each bake's vertices and main-thread ms through
   NSLog, `log stream --predicate 'eventMessage CONTAINS "PROFILE-BAKE"'`): on K2 (debug, `-Onone`) 2.8–5.9 ms for
   84–219 vertices, about half the pass and half building the keyframe animations; a fling bakes once or twice (a
-  splice re-bakes). Unmeasured on a device. If a device drops the lift's frame, halve the vertices (the header's poses
-  are smooth between 120 Hz samples) before anything else.
+  splice re-bakes). Settings v2 on the iPhone 18 Pro simulator, 2026-11-21: 24–46 ms for 215–423 vertices, which held
+  the release turn's commit 35–65 ms and made the content jump at the lift (CoreList's guide, "A flight's LAUNCH is
+  explicit"). **A launch records in two turns** (`MotionBakeStaging`): the head up to 0.25 s past now in the release
+  turn (33 vertices, 4.5–8.3 ms; the turn commits in 7–12 ms), the whole timeline right after that commit (41–72 ms,
+  landing 49–80 ms after the launch), on the same begin time and vertices, so the swap is exact. Splices, brakes and
+  re-records stay whole. `PROFILE-BAKE` reports the head. Unmeasured on a device.
+  A recording leaves out a card (or a section of Settings' stack, `ProfilePageCardParts`) below the gradient's edge at
+  every vertex that shows its below-edge colours (`ProfileCardResampleCache.skipsRecording`; `PROFILE-BAKE-CARDS`
+  counts them). The cache is cleared when the pass's inputs change (`onPassInputsChanged`, a new colour function).
+  Settings v2 has about ten sections; a fling of 1,000 pt leaves out 2–4 in the head and 1–2 in the tail.
+  The cards' colours come from `ProfileCardColorCache` (one `UIColor` per exact colour, whose `CGColor` UIKit keeps).
+  Creating a `CGColor` costs about 0.3 µs with any constructor, mostly Core Graphics' colour-space check. Above the
+  screen and below the edge every stop asks for the same colour, so CGColor creation fell from half the cards' time to
+  about a sixth.
 - The photo's mask path has the same elements at radius 0 (`ProfilePhotoMaskPathTests`): its `path` keyframes
   interpolate through the open spring's overshoot.
 

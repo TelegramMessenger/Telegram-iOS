@@ -278,21 +278,92 @@ extension ProfilePageCore {
         // The host's cards, in its order (the profile's: leading cards, the personal channel's, the info card, the
         // stack, the edit cards).
         let cards = self.host?.pageCoreCards() ?? []
+        var scrollBound: CGFloat?
+        var recordingSkips: [ObjectIdentifier: Set<ObjectIdentifier>]?
+        if case let .record(recording, _) = writer.mode {
+            if let current = self.cardRecordingBound, current.recording === recording {
+                scrollBound = current.bound
+            } else {
+                scrollBound = ProfileCardResampleCache.recordingScrollBound(recording.timeline)
+                self.cardRecordingBound = (recording, scrollBound)
+            }
+            if let current = self.cardRecordingSkips, current.recording === recording {
+                recordingSkips = current.skips
+            } else {
+                self.cardRecordingSkips = (recording, [:])
+                recordingSkips = [:]
+            }
+        }
+        #if DEBUG
+        var debugRecorded = 0
+        var debugSkipped = 0
+        defer {
+            if case .record(_, 0) = writer.mode, ProfilePageMotion.debugLogsBakes {
+                NSLog("PROFILE-BAKE-CARDS recorded=%ld skipped=%ld", debugRecorded, debugSkipped)
+            }
+        }
+        #endif
         for card in cards where !card.isHidden && card.superview != nil {
             let minY = card.frame.minY - scroll
             let key = ObjectIdentifier(card)
+            let background: (CGFloat) -> UIColor = { y in
+                return colorAtScreenY(minY + y)
+            }
+            // A card of cards (Settings' section stack: every section in one) is sampled whole, but each part on its own
+            // place: a recording takes or leaves out each part as a card.
+            let partsCard = card as? ProfilePageCardParts
             if writer.isApplying {
                 if !self.cardResample.needsResample(key, minY: minY, force: force) {
                     continue
                 }
-            } else {
-                // A bake records every vertex (a key recorded at some only is dropped) and parks the card's colours at
-                // its destination: the next apply samples it again.
+                card.updatePageBackground(background, writer: writer)
+                if let partsCard {
+                    for part in partsCard.pageCardParts {
+                        self.cardResample.noteSampled(part.id, minY: minY + part.minY)
+                    }
+                }
+                continue
+            }
+            // A bake records every vertex (a key recorded at some only is dropped) and parks a recorded card's colours at
+            // its destination: the next apply samples it again. A card below the gradient's edge at every vertex, showing
+            // its below-edge colours, is left out: its colours would be the same at each.
+            if let partsCard {
+                // Decided at the recording's first vertex, as a single card's is (its parts are forgotten there): listing
+                // the parts at every vertex was a sixth of the cards' cost.
+                let skipping: Set<ObjectIdentifier>
+                if let decided = recordingSkips?[key] {
+                    skipping = decided
+                } else {
+                    let parts = partsCard.pageCardParts
+                    var decided = Set<ObjectIdentifier>()
+                    for part in parts {
+                        if self.cardResample.skipsRecording(part.id, contentMinY: card.frame.minY + part.minY, scrollBound: scrollBound) {
+                            decided.insert(part.id)
+                        } else {
+                            self.cardResample.forget(part.id)
+                        }
+                    }
+                    skipping = decided
+                    self.cardRecordingSkips?.skips[key] = decided
+                    #if DEBUG
+                    debugSkipped += decided.count
+                    debugRecorded += parts.count - decided.count
+                    #endif
+                }
                 self.cardResample.forget(key)
+                partsCard.updatePageBackground(background, writer: writer, skipping: skipping)
+                continue
             }
-            let background: (CGFloat) -> UIColor = { y in
-                return colorAtScreenY(minY + y)
+            if self.cardResample.skipsRecording(key, contentMinY: card.frame.minY, scrollBound: scrollBound) {
+                #if DEBUG
+                debugSkipped += 1
+                #endif
+                continue
             }
+            #if DEBUG
+            debugRecorded += 1
+            #endif
+            self.cardResample.forget(key)
             card.updatePageBackground(background, writer: writer)
         }
     }

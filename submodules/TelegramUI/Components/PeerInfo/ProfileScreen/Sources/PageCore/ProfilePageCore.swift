@@ -58,6 +58,10 @@ final class ProfilePageCore {
         pageMotion.onLanded = { [weak self] arrivalVelocity in
             self?.host?.pageCoreMotionLanded(arrivalVelocity: arrivalVelocity)
         }
+        // A card a recording leaves out must show what the new pass would sample: none is, until sampled again.
+        pageMotion.onPassInputsChanged = { [weak self] in
+            self?.cardResample.forgetAll()
+        }
         #if DEBUG
         pageMotion.onFlightStarted = { [weak self] in
             self?.controller?.debugPageFlightStarted()
@@ -114,12 +118,23 @@ final class ProfilePageCore {
     var hiddenScroll: CGFloat = 0.0
     /// The coloured look's card colour at a screen y (nil on the standard look), and where each card was last
     /// re-sampled on screen.
-    var cardColorAtScreenY: ((CGFloat) -> UIColor)?
+    var cardColorAtScreenY: ((CGFloat) -> UIColor)? {
+        didSet {
+            self.cardResample.forgetAll()
+        }
+    }
     /// The club's night as the cards' and the islands' colours took it (`profileClubDimmed`), boxed for the stored
     /// sampler; the scroll their colours were last sampled at.
     let clubCardNight = ProfileClubNightBox()
+    /// The cards' colours, one object per colour: each stop below the gradient's edge (and above the screen's top) asks
+    /// for the same one again, at every vertex of a recording.
+    let cardColorCache = ProfileCardColorCache()
     var lastCardResampleScroll: CGFloat = 0.0
     var cardResample = ProfileCardResampleCache(edgeY: ProfileGradient.edgeY)
+    /// The farthest scroll of the recording the cards are recorded into, and the parts of each card of cards it leaves
+    /// out, worked out at the recording's first vertex: both hold over it.
+    var cardRecordingBound: (recording: MotionRecording, bound: CGFloat?)?
+    var cardRecordingSkips: (recording: MotionRecording, skips: [ObjectIdentifier: Set<ObjectIdentifier>])?
     var ignoreScrolling = false
     /// The profile's motion clock (slice 2b): the photo's expansion, the pull's stretch, its overscroll past the page's
     /// end and a release's settle.

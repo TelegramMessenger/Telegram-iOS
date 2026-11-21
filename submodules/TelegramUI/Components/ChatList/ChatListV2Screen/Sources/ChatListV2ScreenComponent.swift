@@ -461,9 +461,15 @@ final class ChatListV2ScreenComponent: Component {
             }
             (environment.controller() as? ChatListV2Screen)?.setupStoryActions()
             if let bake = headerHost.bake, bake.isBaked {
-                // The header's pass changed (a layout, its stories): the running recording records it again.
-                bake.rebake()
-                self.logBake(bake)
+                if headerHost.updateChangedPass {
+                    // The header's pass changed (a layout, its stories, its content): the running recording records it
+                    // again.
+                    bake.rebake()
+                    self.logBake(bake)
+                } else if ChatListV2DebugSwitches.logsBakes {
+                    // An update that changed nothing it draws (most of the chat list's data traffic) records nothing.
+                    NSLog("CHATLIST-BAKE skipped: the update changed nothing the header draws")
+                }
             }
 
             let insets = UIEdgeInsets(top: headerHeight, left: environment.safeInsets.left, bottom: environment.safeInsets.bottom, right: environment.safeInsets.right)

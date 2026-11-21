@@ -220,6 +220,7 @@ swift_library(
         "Sources/PageCore/ProfilePageMotion.swift",
         "Sources/ProfilePhotoMaskPath.swift",
         "Sources/ProfileCardResampleCache.swift",
+        "Sources/ProfileCardColorCache.swift",
     ] + glob([
         "Tests/**/*.swift",
     ]),

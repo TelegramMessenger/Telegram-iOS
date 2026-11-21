@@ -1178,8 +1178,9 @@ final class ProfileScreenComponent: Component {
                     // pass re-samples it as the card moves (`resampleCardBackgrounds`).
                     // In the club the backdrop under the cards is the dimmed one (the user's report of 2026-11-13).
                     let clubNight = self.clubCardNight
+                    let colorCache = self.core.cardColorCache
                     let colorAtScreenY: (CGFloat) -> UIColor = { y in
-                        return UIColor(style.cardColor(over: profileClubDimmed(gradient.color(atY: y), night: clubNight.value)))
+                        return colorCache.color(style.cardColor(over: profileClubDimmed(gradient.color(atY: y), night: clubNight.value)))
                     }
                     // The tabs below the cards: no background of their own (the gradient shows through), the cards' text.
                     self.controller?.setPaneLook(.colored(ProfilePaneColors(value: cardColors.value, label: cardColors.label, accent: cardColors.accentAction, destructive: cardColors.destructiveAction, separator: cardColors.separator, highlight: cardColors.highlight, card: UIColor(style.cardColor(over: gradient.bottom)))))
