@@ -127,14 +127,31 @@ final class TinyLibrariesTests: XCTestCase {
     }
 
     /// The app's models count nothing (the review of fix pass 4, M-1): the counters take a lock per step and two per
-    /// worker, so only tests ask for them (`countsTasks`), and the benchmark's arms differ only in their width (I-1).
+    /// worker, so only tests ask for them (`countsTasks`). The branches the app and the benchmark run, uncounted, write
+    /// what one thread writes (the review of its follow-up, M1: the other equality tests run the counted ones), and the
+    /// clip does reach the parallel-for (a counted control), so the zeros aren't vacuous.
     func testOnlyTestsCountTheSteps() throws {
-        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL), threads: 2)
-        let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru.wav"), languages: ["ru"], beam: 4))
-        while file.next() != nil {
+        let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
+        let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
+        let samples = TestResources.clip("ru-long.wav")
+        let write: (TinyASRModels) throws -> [TinyASRWord] = { models in
+            let file = try XCTUnwrap(TinyASRFile(models: models, samples: samples, languages: ["ru"], beam: 4))
+            var words: [TinyASRWord] = []
+            while let piece = file.next() {
+                words += piece
+            }
+            return words
         }
-        XCTAssertEqual(models.parallelSteps, 0)
-        XCTAssertEqual(models.mostTasksAtOnce, 0)
+        let reference = try write(try TinyASRModels(asr: asr, vad: vad, threads: 1))
+        let control = try TinyASRModels(asr: asr, vad: vad, threads: 2, countsTasks: true)
+        XCTAssertEqual(try write(control), reference)
+        XCTAssertGreaterThan(control.parallelSteps, 0)
+        for parallelism in [TinyASRParallelism.capped, .uncapped] {
+            let models = try TinyASRModels(asr: asr, vad: vad, threads: 2, parallelism: parallelism)
+            XCTAssertEqual(try write(models), reference, "\(parallelism)")
+            XCTAssertEqual(models.parallelSteps, 0)
+            XCTAssertEqual(models.mostTasksAtOnce, 0)
+        }
     }
 
     /// The app's thread count is the performance cores, `hw.perflevel0.physicalcpu` (2 on an iPhone; every Apple silicon

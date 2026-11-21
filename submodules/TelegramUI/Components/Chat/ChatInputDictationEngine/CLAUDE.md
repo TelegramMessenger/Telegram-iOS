@@ -472,8 +472,9 @@ as without the flag.
   WAV> --destination Documents/tinyasr-benchmark.wav`, then `xcrun devicectl device process launch --console
   --terminate-existing --device <udid> ph.telegra.Telegraph -- -tinyasr-benchmark` and read the `TinyASRBenchmark`
   lines, which it writes to stdout itself (no `TG_LOG_TO_CONSOLE`: the app log would load the timed run; `dictationLog`
-  is `NSLog`). About 4 minutes; keep the phone unlocked. The arms differ only in their width: the app's models count
-  nothing, and the uncapped arm is the body before the review.
+  is `NSLog`). About 4 minutes; keep the phone unlocked. The arms differ in their width and what the width costs (the
+  capped arm's per-step cursor and its lock a task): no arm counts anything, and the uncapped arm is the body before
+  the review less its one uncontended lock a step.
 - Debug builds: `TG_DICTATION_REPLAY_CLIP` (a 16 kHz WAV played as the microphone) and `TG_DICTATION_CANDIDATES`
   (`de-DE,ru-RU`) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
   "Input V3" off), where dictation is off by design.

@@ -142,8 +142,8 @@ public final class TinyASRModels {
     }
 
     /// The most tasks (capped: workers) of these models seen running at once so far, over all their sessions and files:
-    /// a step's are at most `threads`, but two sessions stepping at once each have theirs. 0 on one thread or without
-    /// `countsTasks`. Any thread.
+    /// capped, at most `threads` a step, but two sessions stepping at once each have theirs; uncapped, up to a step's
+    /// whole task count. 0 on one thread or without `countsTasks`. Any thread.
     public var mostTasksAtOnce: Int {
         return self.parallel?.mostTasksAtOnce ?? 0
     }
@@ -210,7 +210,7 @@ public final class TinyASRModels {
                         }
                     }
                 case .uncapped:
-                    // The body before the review, exactly, unless counted.
+                    // The body before the review, unless counted (less its one uncontended lock a step, the old count).
                     if counts {
                         DispatchQueue.concurrentPerform(iterations: count) { index in
                             parallel.taskStarted()
