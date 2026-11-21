@@ -372,6 +372,13 @@ opening picker's content: it opens on its own a frame or two after the glass bar
 bar's animation only for a bar that starts before that. Content that waited for a bar delayed by a busy main queue left
 an empty bar for up to 2 s (#207, the Saved Messages tag picker under the "Forwarded to Saved Messages" toast).
 
+`//submodules/TelegramUI/Components/ContextControllerImpl:ContextControllerImplTests` covers `PortalTransitionStaging`,
+which hands a message's content between the chat and its context menu: the open stages it from the chat and settles it
+into the menu, the dismiss stages it from there and settles it back. Staging moves only the content's view, so content
+staged straight from the chat (a dismiss tapped before the open had settled) still has the chat's node as its parent,
+and `addSubnode` would leave its view in the staging's wrapper, which is then removed: the message vanished from the
+chat and its area stopped taking touches until the item was recycled (#290).
+
 `//submodules/ContactsPeerItem:ContactsPeerItemTests` covers `ContactItemHighlighting`, the Contacts list's highlight of
 the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no
 chat and progress 0; a progress without a chat must count as no selection in progress, or every row on screen takes

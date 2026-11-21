@@ -125,7 +125,7 @@ private extension ContextControllerTakeViewInfo.ContainingItem {
     }
 }
 
-private final class PortalTransitionStaging {
+final class PortalTransitionStaging {
     enum SettleDestination {
         case offsetContainer(ASDisplayNode)
         case original
@@ -216,7 +216,7 @@ private final class PortalTransitionStaging {
         case let .offsetContainer(offsetContainerNode):
             switch containingItem {
             case let .node(containingNode):
-                offsetContainerNode.addSubnode(containingNode.contentNode)
+                PortalTransitionStaging.reparent(containingNode.contentNode, into: offsetContainerNode)
             case let .view(containingView):
                 offsetContainerNode.view.addSubview(containingView.contentView)
             }
@@ -228,7 +228,7 @@ private final class PortalTransitionStaging {
             // which gets torn down with CCEPN — leaving the bubble parentless.
             switch containingItem {
             case let .node(containingNode):
-                containingNode.addSubnode(containingNode.contentNode)
+                PortalTransitionStaging.reparent(containingNode.contentNode, into: containingNode)
             case let .view(containingView):
                 containingView.addSubview(containingView.contentView)
             }
@@ -244,6 +244,18 @@ private final class PortalTransitionStaging {
         self.wrapper = nil
         self.clone = nil
         self.containingItem = nil
+    }
+
+    /// `enter` moves only the content's view into the wrapper, so the node tree still names the content's previous
+    /// parent: the chat's containing node when the content was staged from the chat. When `parent` is that node,
+    /// `addSubnode` is a no-op (ASDK skips a node that is already its subnode) and would leave the view in the wrapper
+    /// that `settle` then removes, taking the message out of the chat (#290). Move the view back instead.
+    private static func reparent(_ node: ASDisplayNode, into parent: ASDisplayNode) {
+        if node.supernode === parent {
+            parent.view.addSubview(node.view)
+        } else {
+            parent.addSubnode(node)
+        }
     }
 }
 
@@ -1749,6 +1761,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     )
                 }
 
+                // Settle the staging this open entered, not whichever is current: a dismiss that begins before this
+                // travel ends restages the content for its own travel (see `animateOut`), and settling that one here
+                // would pull the content into the closing menu mid-dismiss.
+                let enteredPortalStaging = contentNode.portalStaging
                 animateLayer.animateSpring(
                     from: -animationInContentYDistance as NSNumber, to: 0.0 as NSNumber,
                     keyPath: "position.y",
@@ -1758,9 +1774,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     damping: springDamping,
                     additive: true,
                     completion: { [weak contentNode] _ in
-                        guard let contentNode else { return }
-                        if let staging = contentNode.portalStaging {
-                            staging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                        guard let contentNode, let enteredPortalStaging else { return }
+                        enteredPortalStaging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                        if contentNode.portalStaging === enteredPortalStaging {
                             contentNode.portalStaging = nil
                         }
                     }
@@ -1977,6 +1993,14 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     return
                 }
             case let .extracted(source):
+                // A dismiss during the open: finish the open's hand-over first, so that the dismiss starts from the
+                // content in the menu, as after a completed open. The open's own completion then has nothing left to
+                // settle.
+                if let contentNode = itemContentNode, let openPortalStaging = contentNode.portalStaging {
+                    openPortalStaging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                    contentNode.portalStaging = nil
+                }
+
                 let putBackInfo = source.putBack()
 
                 if let putBackInfo = putBackInfo,
