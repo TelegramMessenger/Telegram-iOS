@@ -483,7 +483,7 @@ func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Ne
                         updatedState.addPreCachedStory(id: id, story: story)
                     }
                 }
-                updatedState.addMessages([message], location: .UpperHistoryBlock)
+                updatedState.addMessages([message], location: .InOrder)
                 if case let .Id(id) = message.id {
                     updatedState.updateChannelSynchronizedUntilMessage(id.peerId, id: id.id)
                     
@@ -664,14 +664,18 @@ func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Ne
                     let location: AddMessagesLocation
                     if case let .Id(id) = message.id, id.id == topMessage {
                         location = .UpperHistoryBlock
-                        updatedState.updateChannelSynchronizedUntilMessage(id.peerId, id: id.id)
                     } else {
                         location = .Random
                     }
                     updatedState.addMessages([message], location: location)
                 }
             }
-            
+            // The anchor is the answer's top (the no-hidden-gap design's R1), stored or not: the answer's hole covers
+            // what lies below it, and in-order delivery from the answer's pts would clear it down to the old anchor.
+            if topMessage != 0 {
+                updatedState.updateChannelSynchronizedUntilMessage(peer.peerId, id: topMessage)
+            }
+
             updatedState.resetReadState(peer.peerId, namespace: Namespaces.Message.Cloud, maxIncomingReadId: readInboxMaxId, maxOutgoingReadId: readOutboxMaxId, maxKnownId: topMessage, count: unreadCount, markedUnread: nil)
             
             // The counter index: every message the answer carried is one its counts covered.

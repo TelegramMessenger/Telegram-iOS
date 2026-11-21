@@ -4,7 +4,7 @@ import SwiftSignalKit
 @testable import Postbox
 
 /// A hole added under an open chat (a channel's too-long answer, a reset) leaves the open view as it is: a loaded view
-/// does not take in holes added after it was made. The update is a `.FillHole` one, and the chat answers it by making
+/// clips nothing by a hole added after it was made. The update is a `.FillHole` one, and the chat answers it by making
 /// a new view around what it shows, which takes the hole from the table: with its anchor inside, it is empty and
 /// loading until the hole is filled, and the chat blinks empty. `keepingMessageIdsUnderHoles` is how the chat hands the
 /// new view the messages it was showing: a hole never clips them, and the view still reports the hole for its fill.

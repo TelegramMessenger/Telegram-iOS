@@ -42,12 +42,33 @@ None of these shows up as a build error:
   topic messages are not filtered yet. A debug reset that removes a chat's messages only locally forgets them
   (`Transaction.forgetRecentlyDeletedMessages`), or the next fills would leave them out. An answer message edited
   after the request went out is stored as that edit, stored or not before (`RecentlyEditedMessages`,
-  `fetchedMessagesWithRecentEdits`, applied wherever the deletion filter is).
-- **The `differenceTooLong` reset** deletes every stored message above a fetched dialog's top message without asking;
-  the chat-list fill leaves them, a private chat's or basic group's under a hole for its next history fill to confirm
-  (after a reset, a chat beyond its first page keeps a message deleted during the gap otherwise). A cleared chat is not
-  listed with `top_message` 0: the server keeps its old top id as
-  a `messageActionHistoryClear` service message, so the history fill's confirmation empties it.
+  `fetchedMessagesWithRecentEdits`, applied wherever the deletion filter is). A message delivered in order with an
+  edit date is recorded as an edit too: a difference folds the edit of a message created in its range into
+  `new_messages`, with no `updateEditMessage`.
+- **The `differenceTooLong` reset** deletes every stored message above a fetched dialog's top message without asking,
+  except in a channel, which keeps them (one may be a post a fill stored after the answer; the history validation its
+  `invalidatedPts` asks for removes one deleted during the gap, and a channel without a state that stores messages
+  gets that mark too), and, on the core path, whose reset keeps a higher account pts, in a private chat or basic group
+  when the account's stored pts is past the reset's (another writer moved it), anchored at its newest stored message,
+  since nothing would deliver one newer than the answer again; both keep them under the reset's hole for a fill. With
+  the account past the reset's pts every listed private chat and basic group is so anchored, its top stored `.Random`
+  under the hole too (that writer may have deleted it since, which the reset's per-process record of deletions cannot
+  tell; its next fill confirms it), and anchored no lower than its top (one deleted in flight is not stored; its top is the
+  higher of its dialog's and the highest id the page carries for it, as for its ghost tail), and what it keeps above its
+  top is asked about right after the write, one gone deleted, by a follow-up the state manager holds (owner,
+  2026-11-21). Not past the answer, a listed private chat or basic group is anchored at the highest top the write stored. Every chat whose answer is
+  older than the store, one keeping messages above its top (a channel on either path too), every listed private chat and
+  basic group with the account past the reset's pts and every listed channel past its answer's pts, has its read state
+  checked again (a push queued for a local read stays instead) and its counters left unconfirmed (owner, 2026-11-20 and
+  2026-11-21). The reset holes every listed chat, with a chat-list row or without one. The chat-list fill leaves them, a
+  private chat's or basic group's under a hole for its next history fill to confirm (after a reset, a chat beyond its
+  first page keeps a message deleted during the gap otherwise). A cleared chat is not listed with `top_message` 0: the
+  server keeps its old top id as a `messageActionHistoryClear` service message, so the history fill's confirmation
+  empties it. Where nothing is stored above a top the reset clears the holes from it up itself (a quiet channel's top,
+  at its anchor, too) and brings an anchor above the top down to it: the ids between them may be owed. A channel whose
+  pts the reset moves or first writes may keep a post deleted during the gap as its newest stored message, so the chat
+  list shows it until the channel is opened and its validation removes it, as after a too-long answer (owner,
+  2026-11-20: accepted).
 - `updates.getDifference` carries `pts_total_limit` from the app-config key `pts_total_limit` (default 10000; 0 or less
   sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in every build.
 - The app configuration's `ios_lean_sync_core` (every build; absent or false: the old path) runs the
@@ -134,18 +155,44 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
   history view. The full hole is added once per unpolled period (a flag on the channel's polling context), and a fill
   that closes the hole to the top advances the channel state's `synchronizedUntilMessageId`, so the chat's
   re-subscription after a fill does not wipe it and the poll does not seed a gap hole over it.
-- **A channel's too-long hole starts just above `synchronizedUntilMessageId`, at 1 without one, never above the newest
-  stored message** (F-1, `docs/state-sync.md` rule 31): a thread's fill, the pinned list or a reply target store
-  messages newer than ones the channel missed. Any new code that creates a `ChannelState` from a dialog sets the
-  anchor to the dialog's top; nothing else but in-order updates, too-long answers and fills to the top may move it.
+- **No hidden gap: every store other than in-order delivery holes below itself** (`docs/state-sync.md` rule 31, R0–R6;
+  Postbox's `CLAUDE.md`, "A history anchor per chat"). Every chat keeps an anchor (Postbox's, read and written only
+  through `HistoryAnchors.swift`; a channel's mirrored into `ChannelState.synchronizedUntilMessageId`), and Postbox
+  holes `[anchor + 1, id − 1]` below every message a store puts above it, in every space the message lies in, unless
+  the store says it is in order. Only in-order delivery passes `.InOrder` (a channel's pushes in order and its
+  difference, the account's difference and `updateNewMessage` for private chats and basic groups through
+  `accountInOrderLocation`); a history fill passes `.Fill` for its own space, which Postbox holes only between the
+  space's floor and the page (a comment link's page above a thread closed to its top); everything else, a new writer
+  included, stores `.Random` or `.UpperHistoryBlock` (a dialog's top) and is safe without knowing the rule. A channel's
+  too-long hole starts just above the anchor, at 1 without one, never above the newest stored message. Code that
+  gives a chat its first anchor from a dialog uses `setHistoryAnchorFromDialogTop` (the top, with the history below
+  it holed in every space, also where nothing is stored; a private chat or basic group keeping stored messages above
+  its top takes none, or in-order delivery would clear the hole they wait under), code that moves a channel's pts
+  without its difference `setHistoryAnchorForPtsJump`; nothing else but
+  in-order delivery, too-long answers, fills to the top, a cleared history (raised to the cleared top) and the account
+  reset (a private chat's or basic group's to its top, or to the higher of its newest stored message and its top when it
+  keeps messages above the top or the account is past the reset's pts; a channel's with a pts jump, a stateless one's to its top, and one at its answer down to a top cleared below
+  it) moves an anchor. Every space shares the anchor, so a raise on the main history's evidence alone (a fill to
+  the top) puts the main holes it passes into every space first (`raiseHistoryAnchorOverMainHoles`): a thread or tag
+  filled to its top earlier has no hole over a message of it made unseen since. A channel's is read as the higher of
+  Postbox's and its mirror (an older build's, after a downgrade), so `setHistoryAnchor` writes the mirror first. A channel thread also keeps a fill mark (`raiseHistoryThreadFillMark`,
+  after every fill of the thread's own space and the old path's comments opener's close; Postbox's guide): a hole into
+  every space starts that thread's hole above it, so the too-long answer of a stateless discussion group's first poll
+  does not make an open comments view fetch its thread again.
 - **A hole added under an open chat never hides what it shows.** A channel opened from News has no anchor until a fill
   reaches its top, so a too-long answer before that (the view's poll, a second after the open) puts its hole over the
-  open fill's messages. A loaded Postbox view does not take in a hole added after it was made; the change reaches the
+  open fill's messages. A loaded Postbox view clips nothing by a hole added after it was made; the change reaches the
   chat as `.FillHole`, and `ChatHistoryListNode`'s `applyHole` makes a new view around what it shows, which reads the
   hole and, with its anchor inside, was empty until the fill. Every navigation the history node makes hands its new
   view the messages it showed (`ChatHistoryLocationInput.keptMessageIds`, Postbox's `keepingMessageIdsUnderHoles`): no
   hole clips them, and the view still reports the hole for its fill, whose deletions and new messages then apply
   (`ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests`).
+- **An open chat holds a newer message back** (R6 of the no-hidden-gap design). Neither the open view nor the one made
+  anew shows a message with a hole between it and what the chat showed: an out-of-order store's message above the hole
+  it added below itself, or a too-long answer's top, comes in when the fill closes the hole (Postbox's `CLAUDE.md`, "A
+  hole added under a loaded history view"). A comment thread's view (`.external(.thread)`) too: its holes follow the
+  store (`ReplyThreadHoleTracker`, `../TelegramEngine/Messages/CLAUDE.md`), and in-order delivery clears the holes of
+  the threads it delivers to, so a comment delivered in order shows at once.
 
 ## Forum topics, and references that arrive late (skeletons)
 

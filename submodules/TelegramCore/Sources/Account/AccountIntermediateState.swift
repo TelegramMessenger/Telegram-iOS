@@ -857,7 +857,7 @@ struct AccountMutableState {
                 for message in messages {
                     if case let .Id(id) = message.id {
                         self.storedMessages.insert(id)
-                        if case .UpperHistoryBlock = location {
+                        if location == .UpperHistoryBlock || location == .InOrder {
                             if (id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup) && id.namespace == Namespaces.Message.Cloud {
                                 if let updatedMaxMessageId = self.updatedMaxMessageId {
                                     if updatedMaxMessageId < id.id {

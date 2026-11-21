@@ -137,15 +137,89 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
   random sessions against a server model, every invariant after every operation, a confirmed count equal to the
   server's, the known members exact outside holes.
 
-## A loaded history view does not take in holes added later
+## A history anchor per chat, and where a store lies (no hidden gap)
 
-`HistoryViewHoles.insertHole` adds a range only when the view already has it, so a loaded view keeps its entries and
-reports no fill for a hole added after it was made; the transaction still reaches it as a `.FillHole` update. The chat
-answers that update by making a new view (`ChatHistoryListNode`'s `applyHole`), which reads the holes from the table:
-with its anchor inside one, it is empty and loading. `aroundMessageHistoryViewForLocation`'s
+The rule (TelegramCore's `docs/state-sync.md`, rule 31): in every space of a chat (its main history, each tag's space,
+each thread's), no server message is missing below the newest stored one outside the space's holes. Postbox keeps it
+for every writer, so a writer added later is safe without knowing it.
+
+- **An anchor per chat** (`MessageHistoryAnchorTable`, for the chats `SeedConfiguration.messageHistoryAnchoredNamespaces`
+  names, per message namespace): the newest id at or below which every server message of every space is stored or
+  under a hole of its space; `.none` when nothing is known complete. A chat with no row takes the seed's
+  `initialMessageHistoryAnchor` at its first read, which is then stored; a stored one is read through the seed's
+  `storedMessageHistoryAnchor`, whose answer is stored instead (TelegramCore's: a channel's is the higher of the row and
+  its state's mirror). Before and after every store the anchor rises to just below the lowest main hole above it, never
+  above the newest stored message (`raiseMessageHistoryAnchor`): before, so a message that took its id in place
+  (`updateMessage`, which moves no anchor: the account's own send) is not holed below the store above it. An `.InOrder`
+  store moves it to its highest id; otherwise only `Transaction.setMessageHistoryAnchor` moves it (TelegramCore's
+  `HistoryAnchors.swift`: too-long answers, dialog tops, pts jumps, fills that reach the top, a cleared history, the
+  account reset); a caller that raises it on the main history's holes alone adds those it passes to every space first
+  (`addHoleInEverySpace`), as a fill to the top does.
+- **Every `addMessages` names where its messages lie** (`AddMessagesLocation`), and `storeKeepingHistoryAnchor` applies
+  it for an anchored chat:
+  - `.Random` and `.UpperHistoryBlock`: a new message above the anchor holes `[anchor + 1, id − 1]` in every space it
+    lies in (`addHoleBelow`: the main history without the tag fan-out, each of its tags, its thread).
+    `.UpperHistoryBlock` (a dialog's top) also drops the holes above the batch's highest id when nothing of the chat is
+    stored above it and it lies above the anchor (`clearHolesAbove`).
+  - `.InOrder`: proves the history complete from the anchor to its highest id, removes the holes there (the main
+    history's, and those of the threads it delivers to, over the whole batch: a page of the difference or a push of
+    several messages arrives as one, `StateReplayBatching`, and its ids in no such thread lose that thread's hole too,
+    `testAnInOrderBatchClearsEachDeliveredThreadOverTheWholeBatch`) and moves the anchor; onto `.none` it proves nothing
+    below its lowest id, which is holed in every space (`addHoleInEverySpace`: the main history, its tags, and every
+    thread with a stored message or an initialized hole index; the threads table lists the former with two key reads per
+    thread, `MessageHistoryThreadsTable.threadIds`, since a plain channel's thread 1 holds every post), and clears no
+    hole inside the batch, which one message at a time would (`testAnInOrderBatchOntoNoAnchorKeepsTheHolesInsideIt`).
+    Holes above it go only where nothing is stored above, and only for a batch above the anchor: one at or below it (an
+    owed message a fill to the top passed, the page above it deleted since) proves nothing of what lies above it, so
+    the next owed message and a message stored just above the anchor under a hole keep their holes, and the batch's own
+    messages wait under theirs for a fill (`testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverTheNextOwedId`,
+    `testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverAStoredMessageAboveIt`,
+    `testADialogsTopBelowTheAnchorKeepsTheHoleOverTheNextOwedId`; at the anchor itself
+    `testADialogsTopAtTheAnchorClearsNoHoleAboveIt`, `testInOrderDeliveryAtTheAnchorClearsNoHoleAboveIt`).
+  - `.Fill(space, threadId:, range:)`: in its own space only what lies between the space's floor (the highest of the
+    anchor, the space's newest message stored before the page, read beside the anchor, and a thread's fill mark) and
+    the range, or the page's lowest message when the page lies below the range (a confirming chat's plan cut just above
+    a candidate), outside the space's holes (`holeFillSpaceBelowPage`: a comment link's page above a thread closed to
+    its top earlier says nothing of the comments made since, nor a private chat's page of a message the account's
+    difference still owes below it); a fill over its hole adds nothing there. A main fill holes the
+    other spaces below its range only, any other fill holes the main history and the message's other spaces below each
+    message.
+
+  A chat the seed does not anchor stores as before. Tests: `MessageHistoryAnchorTests` (its reopen over the same value
+  box, `PostboxFixture.reopen`, checks what the table wrote), `MessageHistoryThreadsTableTests`.
+- **A thread's fill mark** (`MessageHistoryMetadataTable`, prefix 18, per thread and namespace): the newest id a fill of
+  the thread's own space saw with nothing unproven below its page, so every message of the thread made since has a
+  higher id. `addHoleInEverySpace` starts the thread's hole just above it (a too-long answer right after a comments open
+  asks the opened thread nothing again). `Transaction.raiseMessageHistoryThreadFillMark` raises it only when every id
+  from just above the thread's floor (the higher of the chat's anchor and the mark) to the page's newest is closed by
+  the fill or under one of the thread's holes: a page above ids made unseen after the thread was closed to its top
+  proves nothing of them. It never lowers; `clearHistory` drops the cleared thread's marks (the chat's: every thread's).
+  TelegramCore raises it for channels only (`raiseHistoryThreadFillMark`), and counts it in what a fill of the thread
+  proves (`historyFillSpaceProvenTop`): raised over comments left under the thread's hole, it outlives its page.
+
+## A hole added under a loaded history view
+
+A hole added after a loaded view was made clips nothing from its anchor and is not sampled for a fill
+(`HistoryViewLoadedState.lateHoles`): the view keeps what it shows, and the transaction reaches it as a `.FillHole`
+update. The chat answers that update by making a new view (`ChatHistoryListNode`'s `applyHole`), which reads the holes
+from the table: with its anchor inside one, it is empty and loading. `aroundMessageHistoryViewForLocation`'s
 `keepingMessageIdsUnderHoles` is the chat's way out: a hole never clips those messages (the ones it showed), and the
 view still samples the hole for its fill (`MessageHistoryViewKeptMessagesTests`; TelegramCore's
 `Sources/State/CLAUDE.md`, "A hole added under an open chat never hides what it shows").
+
+**Neither view shows a message beyond a hole from what the chat showed** (the no-hidden-gap design's R6): an entry with
+an id strictly between it and the block of ids the view was handed, or showed when a later hole came and since while
+such a hole stands (a message stored afterwards below what it shows is held back as well as one above), that lies in a
+hole and is not shown (not among the view's entries, or an entry a hole the view was made with clips: stored inside it
+later and not kept) is held back (`HistoryViewHoldBack`: in the view's entries, not sampled) until the hole is removed. A store above the anchor with its
+hole below it, or a too-long answer's top, thus waits for the fill instead of standing beside a missing message; a view
+made without kept ids shows its newest messages and loads below them, as before (`MessageHistoryViewHoldBackTests`).
+
+**A comment thread's view (`.external(.thread)`) holds back the same way**: its holes come from its input, but once
+loaded it takes its thread's hole operations, so a hole added in the same transaction as a comment beyond it keeps the
+comment out (`MessageHistoryExternalThreadViewHoldBackTests`). Its input is TelegramCore's (`ReplyThreadHoleTracker`),
+made again from the thread's stored holes and newest message, which `PostboxViewKey.messageHistoryThreadHoles` reads as
+they change without ever initializing the thread's hole index (`MessageHistoryThreadHolesViewTests`).
 
 ## A history view read inside a transaction tracks no holes
 

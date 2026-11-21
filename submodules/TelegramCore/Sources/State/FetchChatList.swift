@@ -239,6 +239,9 @@ struct FetchedChatList {
     var pollVoteTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary]
     var channelStates: [PeerId: Int32]
     var storeMessages: [StoreMessage]
+    /// The top messages of the forum topics `resolveForumThreads` fetched for the page: not the forum's top, so they are
+    /// stored apart from `storeMessages` and clear no hole (the no-hidden-gap design's R3).
+    var topicTopMessages: [StoreMessage] = []
     /// Every forum topic the answers carried (`topics`): the page's write refreshes the stored ones with them
     /// (`refreshStoredForumTopics`).
     var forumTopics: [Api.ForumTopic] = []

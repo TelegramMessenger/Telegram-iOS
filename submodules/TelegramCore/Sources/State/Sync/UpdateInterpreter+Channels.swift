@@ -167,7 +167,7 @@ extension UpdateInterpreter {
                     }
                     var attributes = message.attributes
                     attributes.append(ChannelMessageStateVersionAttribute(pts: pts))
-                    updatedState.addMessages([message.withUpdatedAttributes(attributes)], location: .UpperHistoryBlock)
+                    updatedState.addMessages([message.withUpdatedAttributes(attributes)], location: .InOrder)
                     updatedState.updateChannelState(message.id.peerId, pts: pts)
                     if case let .Id(id) = message.id {
                         updatedState.updateChannelSynchronizedUntilMessage(id.peerId, id: id.id)

@@ -474,10 +474,12 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   candidates are read (`historyFillCandidates`, with their versions) and confirmed (`confirmStoredMessagesOnce`: the old
   path's requests, each sent once; an error crosses as `confirmFailed`, classified as a fill's: a transient one backs the
   fill off, a definite one ends it, and either closes nothing, H-c). The commit
-  is guarded by what the host observed itself: the machine's range is a range inside `filledRange`, every candidate
-  inside it was confirmed, and, in the write's own transaction (`historyFillStore`'s `writeGuard`), no gap was written
-  over the peer since the request went out (H-d: the account resets, `chatListResetEpoch`, and the core path's channel
-  commits that add a hole, `historyGapEpochs`, each counted inside its transaction; and no hole added over the range by
+  is guarded by what the host observed itself: the machine's range is a range inside `filledRange`, on a chat that does
+  not confirm it starts at or below the answer's lowest message (`syncCoreHistoryClosesFromAnswer`, the model's
+  `fromPage`), every candidate inside it was confirmed, and, in the write's own transaction (`historyFillStore`'s
+  `writeGuard`), no gap was written over the peer since the request went out (H-d: the account resets,
+  `chatListResetEpoch`, and the core path's channel commits that add a hole, `historyGapEpochs`, each counted inside its
+  transaction; and no hole added over the range by
   any writer, Postbox's in-memory record of its last hole additions, `Transaction.holeAdded(peerId:namespace:intersecting:since:)`
   against `holeAdditionSequence()` read when the request went out: a missed-id gap from `resolveMissingPeerChatInfos`,
   the open path's `1...max`, the chat-list page's hole and `addHolesEverywhere` included, and an addition over ids
@@ -1113,7 +1115,7 @@ The `.tooLong` arm notes the reply pts in the chain log, increments `consecutive
 (`testAResetWaitingOutItsBackoffDoesNotRunAfterItsManagerIsReleased`).
 
 The reset (`ResetState.swift`) sends no `updates.getState`. `fetchChatList(location: .general, ...)` sends
-`messages.getDialogs` (folder 0, limit 100, `retryRequest`) and `messages.getPinnedDialogs` (`retryRequestIfNotFrozen`)
+`messages.getDialogs` (folder 0, limit 50, `retryRequest`) and `messages.getPinnedDialogs` (`retryRequestIfNotFrozen`)
 in parallel, then one `messages.getDialogs` (limit 32) per referenced folder; then `resolveUnknownEmojiFiles` and
 `resolveForumThreads(fetchedChatList:)`, which requests only the topics the answers did not carry in full
 (`FetchedChatList.answerThreadInfos`, "Forum topics an answer carries" below). `dialogsNotModified` completes the reset without writing: pts stays, so the
@@ -1124,12 +1126,58 @@ The ghost tail is deleted inside the reset's transaction, without asking the ser
 2026-10-24). After the top messages and reply targets are stored, `storedCloudMessagesAboveTopMessages` reads, for each
 fetched dialog, every stored Cloud id above the higher of its `top_message` and the highest Cloud id the fetched page
 carries for it (0 when neither), in pages of `StoredMessageConfirmation.ghostTailPageLimit` (1000), for private chats,
-basic groups and channels, and `deleteStoredMessagesAsReceivedDeletion` deletes every one as a received deletion (cached
-media and deletion events included). A dialog's `top_message` is its chat's newest message when the server builds the
+basic groups and channels, and `deleteStoredMessagesAsReceivedDeletion` deletes every one of a private chat or basic
+group as a received deletion (cached media and deletion events included). A dialog's `top_message` is its chat's newest message when the server builds the
 answer, so such a message was deleted during the gap or is newer than the answer. A newer one (the account's own reply,
 sent while the reset was in flight) has a pts above the reply pts the reset installs, so the follow-up getDifference
-delivers it again (`testResetDeletesAMessageNewerThanTheAnswerAndTheFollowUpDifferenceBringsItBack`). The chat-list hole
-fill does not move pts, so it would lose such a message for good: it leaves the ghost tail alone
+delivers it again (`testResetDeletesAMessageNewerThanTheAnswerAndTheFollowUpDifferenceBringsItBack`). A chat another
+writer moved past the answer while the reset ran (the core path's channel machine, the old path's channel polls, the
+notification extension) keeps what is stored above its top instead, since nothing would deliver it again and the next
+message in order above it would leave a hidden gap: when the account's stored pts is past the reset's and the reset
+keeps it (the core path; the old path installs the reset's, below them), a private chat or basic group, anchored at its
+newest stored message so that in-order delivery clears only above what it keeps, under the reset's hole for its next
+fill to confirm the ones deleted during the gap (`HiddenGapTests`' `testAnAccountResetKeeps…`). With the account past
+the reset's pts every listed private chat and basic group is so anchored, its top stored `.Random` under the reset's
+hole too: the writer past the answer may have deleted that top since, which the reset cannot tell (its record of recent
+deletions is per process), so the chat's next fill confirms it
+(`testAnAccountResetPastTheAnswerLeavesAChatsTopForItsNextFillToConfirm`; owner, 2026-11-20). Its anchor is the higher
+of that and its top: a top this process deleted while the answers were in flight is not stored (D2), and an anchor
+below it would let in-order delivery clear the reset's hole over the ids between them
+(`testAnAccountResetPastTheAnswerAnchorsNoLowerThanATopDeletedInFlight`). A private chat's or basic group's top, for its
+ghost tail and for this anchor, is the higher of its dialog's `top_message` and the highest id the page carries for it
+(`fetchedChatTopMessageIds`): the pinned chats' answer, merged over the root page's, can carry an older top
+(`testAnAccountResetPastTheAnswerAnchorsAtThePagesHighestTop`). With the account not past the answer such a chat is
+anchored at the highest top the write stored, whose store as a dialog's top cleared the reset's hole above it, and at
+the page's top when it stored none (`testAnAccountResetAnchorsAtTheTopItStoredWhenTheRootPagesHigherTopWasDeletedInFlight`,
+`…WhenThePinnedAnswersHigherTopWasDeletedInFlight`). A channel keeps them
+whatever its pts (owner decision 2026-11-20): a post a history fill stored after the answer is above its top and still
+on the server, and deleting it took it out of an open chat until the channel's difference brought it back. With the
+channel's pts at or past its answer's nothing there is a ghost (its pts has seen every deletion up to the answer); a
+channel whose pts the reset moves or first writes (`invalidatedPts` set, for the latter when it stored messages before)
+may keep one deleted during the gap, which its history's validation removes once a fill below the reset's hole shows
+it; until the channel is opened such a post is its chat list's preview, as after a too-long answer (owner,
+2026-11-20: accepted) (`testAnAccountResetAtTheAnswerKeepsAPostAFillStoredAfterIt`, `…OfAMovedChannel…`,
+`testHistoryValidationRemovesAMovedChannelsGhostAboveItsTop`, `testResetKeepsAChannelPostAboveTheTopWithoutAsking`).
+Every chat whose answer is older than what is stored has its read state checked with the server again
+(`setNeedsIncomingReadStateSynchronization`) and its counters left unconfirmed: a chat keeping messages above its top (a
+channel on either path; a private chat or basic group with the account past the reset's pts), whose kept message
+counted when it came and is left out of the answer's counts written over that count
+(`testAnAccountResetPastTheAnswerRechecksTheReadStateOfAChatKeepingMessages`,
+`testAnAccountResetRechecksTheReadStateOfAChannelKeepingAPostAboveItsTop`; owner, 2026-11-20), and, since a deletion or
+an outgoing read applied after the answer is not in it either, every listed private chat and basic group with the
+account past the reset's pts and every listed channel whose stored pts is past its answer's
+(`testAnAccountResetPastTheAnswerRechecksEveryListedChat`, `testAnAccountResetRechecksAChannelPastItsAnswer`; owner,
+2026-11-21). With the account past the reset's pts, the messages a private chat or basic group keeps above its top are
+asked about right after the write (`messages.getMessages`, `confirmStoredMessages`, retried until answered while the
+account's state manager lives, which holds it: `accountResetFollowUps`; the poll after the reset does not wait for it, and
+a relaunch leaves them to the chat's next fill), and one the server no longer has goes as a received deletion, unless it
+was written again meanwhile: it does not stay the chat's newest message and preview until its next fill
+(`testAnAccountResetPastTheAnswerConfirmsTheMessagesKeptAboveATop`, `…KeepsAConfirmedMessageAboveATop`,
+`…KeepsAKeptMessageWrittenAgainWhileAskedAbout`, `testAnAccountResetsConfirmationOfKeptMessagesEndsWithTheAccount`). A push the reset keeps
+queued for a local read the server has not got yet (R-3) stays, with `thenSync` (the old path validates after it): the
+kept state carries the local count, which counted the kept message
+(`testAnAccountResetsReadStateRecheckKeepsAQueuedPush`). The
+chat-list hole fill does not move pts, so it would lose such a message for good: it leaves the ghost tail alone
 (`testChatListFillLeavesStoredMessagesAboveTheTopAlone`), and a chat beyond the reset's first page keeps its ghost tail
 when its page is fetched later (`ResetGhostTailTests`, `ArchivedDialogGhostTailTests`,
 `testResetGhostTailDeletionFiresTheReceivedDeletionEventsOnce`).
@@ -1139,11 +1187,17 @@ The writes are one transaction inside `withResolvedAssociatedMessages(..., resol
 the whole fetch after `FetchedAnswerAge.staleRestartDelay(n)` (1 s doubling to 60 s, no limit). Otherwise:
 every non-secret chat with a row in the chat-list index table (`chatListGetAllPeerIds`: every chat whose history or
 inclusion Postbox has recorded, listed or not; a stored peer with neither is skipped) is excluded and gets a Cloud hole
-over `1...Int32.max-1` (forums and monoforums per thread too); the root and `group(1)` lists are emptied except secret
+over `1...Int32.max-1` (forums and monoforums per thread too), and so does every other listed non-secret chat: one that
+never stored a message has no row whatever its hole index holds (an empty fill may have emptied it), and anchored at a
+top deleted in flight it had nothing below the anchor held (`testAnAccountResetHolesAListedChatWithoutAChatListRow`;
+the model holes every chat); the root and `group(1)` lists are emptied except secret
 chats; peers are stored (`updatePeers`), and top messages (`.UpperHistoryBlock`) and reply targets (`.Random`) are
 stored through `fetchedMessagesWithoutRecentDeletions`; the ghost tail is deleted; read states are reset; chat-list
 holes are rebuilt; a channel's pts and `invalidatedPts` move only when its pts differs, `invalidatedPts` never lowered
-(`testResetInvalidatesChannelsWhosePtsMoved`, `testResetNeverLowersAChannelsInvalidatedPts`); unread counters are
+(`testResetInvalidatesChannelsWhosePtsMoved`, `testResetNeverLowersAChannelsInvalidatedPts`), and a channel without a
+state gets one with `invalidatedPts` the answer's pts when it stored messages before the write
+(`testAnAccountResetGivesAFreshChannelItsTopAsAnchor`; one storing nothing, as every channel of a first launch, none:
+`testAnAccountResetLeavesAFreshChannelStoringNothingVerified`); unread counters are
 reindexed; finally the stored pts becomes the reply
 pts with qts, date and seq kept, so the follow-up still fetches the gap's encrypted messages (G10, fixed;
 `testDifferenceTooLongFollowUpFetchesTheGapsEncryptedMessage`). Emoji files and stories fetched on the way are stored in
@@ -1973,7 +2027,10 @@ Each: the rule; why; where enforced; what pins it.
     `fetchedMessagesWithoutRecentDeletions` (Postbox's `RecentlyDeletedMessages`: 5 minutes, at most 10 000 ids);
     `fetchedMessagesWithRecentEdits` after it at every one of its calls (Postbox's `RecentlyEditedMessages`: the latest
     edit of each message, 5 minutes, at most 1000 messages; recorded by `applyEditMessage` for every edit, whether a
-    stored message took it or none was stored, by `applyUpdateMessageWidgetData` for a stored widget whose state it
+    stored message took it or none was stored, by `applyAddMessages` for a message delivered in order with an edit date
+    (a difference folds the edit of a message created in its range into `new_messages`, with no `updateEditMessage`:
+    `testAnEditFoldedIntoTheDifferencesNewMessageKeepsTheEdit`, the old path's `testDraftSessionsSmoke` flake), by
+    `applyUpdateMessageWidgetData` for a stored widget whose state it
     changed, and by the shared-widget poller (`WidgetPublicDataPolling`) for a stored widget whose state a poll
     changed, and returned only to a fetch whose request went out before it was
     recorded, `since`: the fill's answered attempt, the follow-up's start, the reset's and the chat-list fill's first
@@ -2051,26 +2108,171 @@ Each: the rule; why; where enforced; what pins it.
     confirms a queued operation for one without sending it; `updatePeersCustom` queues a read-state validation when
     a stored channel becomes a member (`channelJoinNeedsServerReadState`). Pinned: `NonMemberChannelReadStateTests`
     (the helpers), `NonMemberChannelReplayTests` (the replay's skip, judged when each operation comes up).
-31. **A channel's too-long hole starts just above its anchor, and at 1 without one, never above its newest stored
-    message** (owner, 2026-10-31, finding F-1). Other writers store a channel's messages without moving its pts: a
-    comment thread's fill, the pinned list, a reply target's fetch. One newer than messages the channel missed while it
-    was behind made the newest stored message a wrong anchor: the hole started above the missed messages, which were
-    never stored and under no hole, and the too-long top then became the anchor. The anchor
-    (`synchronizedUntilMessageId`) moves only on in-order updates, too-long answers, a dialog that creates the
-    channel's state (the dialog's top: every message above it is newer than the dialog's pts) and a fill that reaches
-    the top. A channel without one pays one fill of its whole history: a view opened on it shows no cached message
-    until its first page comes back. Lean: `tooLongStore`, whose hole starts at the store's `synced`, `HInv.tooLong`
-    (with `SyncOk`: every id the channel's difference still owes is above the anchor) in `history_agrees_always`,
-    which now excludes those owed ids. Enforced: `ReplayPrepass.prepare`, and the channel states that `fetchChatListHole`,
-    `_internal_resetAccountState`, the pinned-chats sync and the chat filters' peers create. Pinned:
-    `ChannelTooLongAnchorTests`, `ChatListHoleFillTests.testPageRecordsANewChannelsAnchor`,
-    `ReplayPrepassTests.testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne`, the model's
-    `tooLongWorld` and `oldAnchorWorld` guards (`HistoryWorldTests`), truth seeds 172 and 227 (core) and 27 (old) with
-    the thread-open step, which sessions now draw on both targets. Such a hole never hides what an open chat shows (a
-    channel opened from News has no anchor until a fill reaches its top, and its view's poll answers too long a
-    second after the open): the chat makes its view anew on the hole change and hands it the messages it showed
-    (`keepingMessageIdsUnderHoles`), which no hole clips while the view fills it. Pinned:
-    `ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests` (PostboxTests).
+31. **No hidden gap** (owner, 2026-11-15: a message missing while its neighbours were shown "should never happen";
+    `docs/superpowers/specs/2026-11-15-chat-history-no-hidden-gap-design.md`). In every space of a chat (its main
+    history, each tag's space, each thread's), outside the space's holes, no server message is missing below the newest
+    stored one, and no open view shows a message on both sides of a missing one. A message lies in its chat's main
+    history, its tags' spaces and its thread's; a rule about a range of a chat holes that range in every space it
+    concerns. Postbox holds R1–R3 and R6 for every writer; TelegramCore names the in-order ones and moves the anchors.
+    (R0–R6 are the design's rules; the open issues' R ids are another list.)
+    - **R0, an anchor per chat.** Postbox keeps one per chat and message namespace (`MessageHistoryAnchorTable`, the
+      chats `SeedConfiguration.messageHistoryAnchoredNamespaces` names): the newest id below which nothing is missing
+      in any space. TelegramCore reads and writes it only through `HistoryAnchors.swift`; a channel's is mirrored into
+      `ChannelState.synchronizedUntilMessageId` (older builds read it), a private chat's or basic group's is the newest
+      message the account's in-order delivery stored there, or what the account reset set, and Postbox raises any
+      anchor over closed holes up to the newest stored message (`raiseMessageHistoryAnchor`, as after a fill to the
+      top). A database from before anchors takes them from the state or the newest stored message at the first read
+      (`initialMessageHistoryAnchor`; repairs are forward only); a channel without one in its state takes its newest
+      stored post when no hole lies at or above it, none otherwise (a channel
+      opened from News keeps its posts in the whole-history hole). A channel's is read as the higher of Postbox's and the
+      mirror (`storedMessageHistoryAnchor`, the seed's `storedMessageHistoryAnchor`): this build keeps the mirror at or
+      below Postbox's, writing it first when it sets one (`setHistoryAnchor`), so a higher mirror is an older build's
+      after a downgrade and an upgrade again, which moved it over a too-long answer's hole.
+    - **R1, the anchor means what it says**: every server message of a space at or below it is stored or under one of
+      the space's holes. It moves only on in-order delivery (R3), a too-long answer (its hole starts just above the
+      anchor, at 1 without one, never above the newest stored message: `ReplayPrepass.prepare`), a fill that reaches the
+      top (raise only, to the newest message it stored, not its answer's newest: one deleted since stores nothing, and
+      the anchor above it would leave a message that neither it nor a fill closing meanwhile stored under no hole,
+      `testAFillsRaiseOverItsDeletedPageLeavesNoIdBelowTheAnchorUnheld`; and every main hole it passes goes into every
+      space first, each thread's above its fill mark: the fill proves the main history only, and a thread or a tag
+      filled to its top earlier would hold a message made unseen since under none of its holes below the anchor,
+      `raiseHistoryAnchorOverMainHoles`, `testAFillToTheTopLeavesNoCommentOfAThreadBelowTheAnchorUnheld`,
+      `testAFillToTheTopLeavesNoPhotoBelowTheAnchorUnheld`; Postbox also raises it to just below the lowest hole above
+      it), a dialog
+      that gives a chat its first anchor (the dialog's top, with `[1, top − 1]` holed in every space, with nothing
+      stored there too, since a history a fill closed earlier says nothing of a message the difference still owes
+      below the top, `testAPagesFirstAnchorHolesEverySpaceBelowTheTopWithNothingStored`:
+      `setHistoryAnchorFromDialogTop`, `setFirstHistoryAnchorsFromDialogTops`, from `fetchChatListHole`,
+      the pinned-chats sync and the chat filters' peers; a private chat or basic group that keeps stored messages
+      above its top takes none, since in-order delivery over it would clear the hole they wait under for their next
+      fill: an account reset's chat beyond the first page keeps there the ones the server deleted during the gap,
+      `testMessagesDeletedDuringAResetStayUnderAHoleAfterAPagesFirstAnchorAndAnInOrderMessage`), a pts jump (R4) and
+      a cleared history (raised to the cleared
+      top, `_internal_clearHistoryInteractively`). Postbox raises it before every store too, so a message that took its
+      id in place (the account's own send, `updateMessage`, which moves none) is not holed below the next store above
+      it. A chat without one pays one fill of its whole history: a view opened on it shows no cached message until its
+      first page comes back. A channel thread's fill mark is R1 for that thread alone: the newest id a fill of the
+      thread's own space saw with nothing unproven below its page (`raiseHistoryThreadFillMark`, guarded in Postbox's
+      `raiseMessageHistoryThreadFillMark`), above which every hole into every space starts in that thread
+      (`addHoleInEverySpace`), so a stateless discussion group's first too-long answer does not make an open comments
+      view fetch its thread again (review 2's R-I2, `testATooLongAnswerAfterTheOpenersFillAsksTheThreadNothingAgain`).
+    - **R2, every store other than in-order delivery holes below itself**: a message above the anchor is stored with
+      `[anchor + 1, id − 1]` holed in every space it lies in (`AddMessagesLocation`; Postbox's
+      `storeKeepingHistoryAnchor`), so a writer added later is safe without knowing the rule. A history fill
+      (`.Fill(space, threadId:, range:)`, `historyFillStore`) is exempt in its own space only where it closes and below
+      that space's floor (the highest of the anchor, the space's newest message stored before the page and, for a
+      thread, its fill mark): between the floor and its page it holes its own space too (`holeFillSpaceBelowPage`), so a
+      comment link's page above a thread closed to its top earlier leaves the comments made unseen since under a hole
+      (`testACommentLinksPageAboveUnseenCommentsHolesThemInTheThread`), and a main page not over a hole never lets the
+      derived anchor rise over what it says nothing of (`testAFillNotOverAHoleHolesItsOwnSpaceBelowItsPage`), even a
+      page below the range it closes (a confirming chat's plan cut just above a candidate: it holes up to just below the
+      page, over a message the account's difference still owes,
+      `testAFillWhosePageLiesBelowItsRangeHolesItsOwnSpaceBelowThePage`); a fill over its hole adds nothing. A main fill holes the other spaces below its range, a thread's, tag's or pinned list's
+      fill holes the main history and the message's other spaces below each message. A comment thread fetched by its
+      post closes no hole and stores `.Random`. A fill whose space proves a newer id since it went out (its newest
+      stored message, or the chat's anchor or, in a thread's own space, the thread's fill mark when higher: raises that
+      outlive their pages; `historyFillSpaceProvenTop`, read before the request as `newestAtSend` and again at the
+      commit) keeps, of its closed range, what lay under a hole of the space between its answer's newest message and
+      that newer id (`historyFillHolesKeptBelowNewerStore`; the close skips it): its answer says nothing of what came
+      after its request, and an id there under no hole is stored already, so it re-holes nothing delivered in order
+      meanwhile. Two fills of one chat's top in flight on the old path (the preloader's and the view's) are the case:
+      the later one's page, or its raise of the anchor to the top with its page deleted since, stands above ids the
+      earlier one never saw (`testAFillAnsweredBeforeAnotherFillsPageKeepsTheHoleBelowIt`,
+      `testAFillAnsweredBeforeAnotherFillsRaiseKeepsTheHoleBelowTheAnchor`), and two fills of one comment thread (the
+      old path's opener and the thread view's hole tracker), the later one raising the thread's fill mark over a comment
+      it left under the thread's hole (`testAThreadsFillMarkOverADeletedPageLeavesNoCommentUnheld`). An empty answer
+      counts as one whose newest message lies just below its closed range. A newer id proven before the fill went out
+      keeps nothing: the answer saw every id below it, so a fill below it answered empty closes
+      (`testAFillBelowAMessageStoredBeforeItWentOutClosesItsRange`).
+    - **R3, in-order delivery clears only what it proves** (`.InOrder`: a channel's pushes in order and its difference,
+      `UpdateInterpreter+Channels.swift`, `ChannelPolling.swift`; the account's for private chats and basic groups,
+      `accountInOrderLocation`): it clears every hole from the anchor to its highest id, in the main history and in the
+      threads it delivers to, and moves the anchor there; above that, holes go only where nothing is stored above. Onto
+      no anchor it proves nothing below its lowest id, which is holed in every space, and clears no hole inside the
+      batch (one message at a time would). A dialog's top (`.UpperHistoryBlock`) clears holes only above the batch's
+      highest id, and only when nothing of the chat is stored above it. Both clear above only for a batch above the
+      anchor: one at or below it (an owed message a fill to the top passed, the page above it deleted since) proves
+      nothing of what lies above it, so the next owed message and a message stored just above the anchor under a hole
+      keep their holes, and the batch's own messages wait under theirs for a fill (Postbox's
+      `testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverTheNextOwedId`,
+      `testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverAStoredMessageAboveIt`,
+      `testADialogsTopBelowTheAnchorKeepsTheHoleOverTheNextOwedId`; at the anchor itself
+      `testADialogsTopAtTheAnchorClearsNoHoleAboveIt`, `testInOrderDeliveryAtTheAnchorClearsNoHoleAboveIt`). The
+      account reset clears from a top up itself once nothing is stored above it (`clearHolesAboveStoredTops`): where it
+      deleted a ghost tail above the top, and for every listed channel whose stored pts is at or below its answer's,
+      since it keeps a channel's anchor and a quiet channel's top, at the anchor, would stay under the reset's hole
+      (`testAnAccountResetLeavesAQuietChannelsTopOutOfItsHole`). An anchor above that top comes down to it with the
+      clear: what lies between them may be owed, and a store at or below the anchor holes nothing below itself
+      (`testAnAccountResetAtTheAnswerLeavesNoOwedPostBelowAnAnchorAboveItsTopUnheld`). A channel, and a chat another
+      writer moved past the reset's answer, keeps what is stored above its top, under the reset's hole and not cleared
+      above (`testAResetKeepsAChannelsPostAboveItsTopUnderItsHole`; "`differenceTooLong` and the account reset", its
+      ghost tail; the model's `channelReset`), a private chat or basic group anchored at its newest stored message
+      (`testAnAccountResetKeepsAMessageAboveItsTopUnderAHoleBelowLaterInOrderDelivery`; the model's `resetPast`), also
+      when its dialog lists no top (`testAnAccountResetAnchorsAChatWithoutATopThatKeepsMessages`; `resetPastNoTop`), and
+      with the account past the reset's pts every listed one, its top under the reset's hole for its next fill to
+      confirm (`testAnAccountResetPastTheAnswerLeavesAChatsTopForItsNextFillToConfirm`) and its anchor never below that
+      top (`testAnAccountResetPastTheAnswerAnchorsNoLowerThanATopDeletedInFlight`).
+    - **R4, a pts jump is a reset**: a page or reset that moves an existing channel's pts forward without the channel's
+      difference (the old path's chat-list page, `_internal_resetAccountState`) holes every space from the anchor to its
+      top and makes the top the anchor (`setHistoryAnchorForPtsJump`); the page never lowers a pts.
+    - **R5, owed messages are held**: a push while its chat is behind (a channel's pts gap, the account's for the
+      others) waits for the difference on both paths.
+    - **R6, an open chat holds a newer message back**: a loaded view clips nothing by a hole added after it was made, and
+      neither it nor a view made anew around what the chat showed shows a message beyond a hole from what it showed
+      (`HistoryViewHoldBack`; Postbox's guide, "A hole added under a loaded history view"). A comment thread's view
+      (`.external(.thread)`: a megagroup's reply thread, a post's comments) does the same with its thread's holes, which
+      Postbox applies to it once loaded, and its context makes it anew from the store's thread holes as they change, up
+      to the thread's newest comment known (`ReplyThreadHoleTracker`, `PostboxViewKey.messageHistoryThreadHoles`). The
+      account's own sent
+      message keeps its local id and its place while the chat is behind the send (`sentMessageCloudIdIsInPlace`, in
+      `applyUpdateMessage` and the album's apply): it is delivered, so never sent again, and takes its Cloud id at the
+      end of a replay or a main history fill once its gap has filled (`applyDeferredCloudIds`,
+      `DeferredCloudIdMessageAttribute`, the local tag `.DeferredCloudId`): the chat's state has reached the pts before
+      the send's update and no hole lies between the id and the newest message stored below it, the id included, or the
+      Cloud id is stored already (the copy merges into it). A newer message stored out of order does not count, since
+      R2's hole below it covers the id (`testASentMessageKeepsItsPlaceWhenANewerMessageIsStoredOutOfOrder`). Meanwhile
+      a reply to it, its forward and its
+      deletion name the Cloud id (`sentMessageReferenceId`, `forwardSourceId`): forwarded, it is the server's message,
+      not a new upload; deleted, the Cloud id is deleted here and on the server too, so no answer brings it back.
+
+    Pinned: `MessageHistoryAnchorTests`, `MessageHistoryViewHoldBackTests`, `MessageHistoryViewKeptMessagesTests`,
+    `MessageHistoryExternalThreadViewHoldBackTests`, `MessageHistoryThreadHolesViewTests`,
+    `MessageHistoryThreadsTableTests` (PostboxTests); `HiddenGapTests` (the incident and each rule; a page of the
+    difference and a push of several messages each stored as one batch), `ResetGhostTailTests` (the reset's tops),
+    `ReplyThreadHoleTrackerTests` (comment threads), `ChannelTooLongAnchorTests`, `ChannelTooLongOpenChatTests`,
+    `ChatListHoleFillTests`, `ResetCharacterizationTests`,
+    `ReplayPrepassTests.testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne`; the truth server judges G after
+    every step (`judgeHiddenGaps`, `TRUTH_HIDDEN_GAP=0` turns it off): every chat's main history, the threads and pinned
+    lists the session opened, and what every open view shows (`TruthOpenView`, made anew around what it showed on a
+    hole's update; `TruthThreadView`, a megagroup's comment thread over `ReplyThreadHoleTracker`). The Lean model proves
+    G on the main history, in every thread and tag space and of every open view (`history_agrees_always`,
+    `history_agrees_in_always`, `history_views_always`; `SyncCore/CLAUDE.md`, History), in channels, private chats and
+    basic groups: R1–R6 in every space with Postbox's derived anchor, in-order delivery as the host batches it (a page
+    of the difference delivers the lowest owed messages as one batch; a push of several messages of one chat is one
+    batch too, proved to end where each of them missed and then a page of all of them would: `newMessages_chain`), a
+    fill's holes below its page (from the start of the range it closes, or from the page's lowest message when the page
+    lies below it) and in its messages' other spaces, the holes a fill keeps below a newer message its chat proved while
+    it was in flight, a thread's fill mark, the fill to the top, links, a dialog's top with the first anchor it gives,
+    and the account reset's write of a private chat, a basic group and a channel (`channelReset`, each way the reset
+    meets one); both liveness theorems hold per viewed space
+    (`history_synced_reachable`, `history_revalidated_reachable`). Outside the model: a range delete, the anchors of
+    stores from before this rule (repairs are forward only), the account's own sent message (the model sends none),
+    custom tags, imported history, `HistoryViewStateValidation`, the revalidation of thread and tag views (the model's
+    is a main-history batch), `.threadFromChannel` (its `.Random` store is, to the model, a store out of order), R4's
+    pts jump as a move of its own (the model's is the too-long answer's write), a view's clip by a hole it was made with
+    (the host shows at most what the model shows, less a lowest segment), a view opened around a message (a link, a
+    post: the model's open at the bottom), a forum topic's own tag spaces (its media tab: R0 has no such space), a
+    private chat's or basic group's fill that does not reconcile (a Saved Messages sublist's, a bot forum's, a
+    live-location tag's: the model's chats confirm all their fills or none), the account reset of a private chat or
+    basic group with an anchor that its pages do not list (the model's reset stores every confirming chat's top), a
+    forum's topics a channel's account reset holes from 1 (the model's reset holes a thread from above its fill mark:
+    the host holds more), a dialog's top the server deleted after the answer was built, its deletion not heard here yet
+    (stored as a ghost until its chat's difference, its history validation or, with the account past the reset's pts,
+    its next fill removes it; the model's tops are server ids),
+    and the old path's fills: the model's commit
+    is the core path's machine (one fill per key; a page sent before a gap or a too-long answer writes nothing), while
+    the old path's preloader and view fill one key at once and write such a page,
+    which I-2, its host tests and the truth server cover.
 
 ## Cost model
 
@@ -2169,8 +2371,8 @@ Left for the optimization task; each checked in the current code except where ma
   definite answers of invariant 12), and so does `pollChannel` on the push path (a view poll or the extension's channel
   poll retries outside the queue); **C6** `resetChannels` never retries and the coordinator clears every record
   regardless; **C7** the replay writes each channel's last pts, `invalidatedPts` and `synchronizedUntilMessageId`
-  unconditionally, and `fetchChatListHole` and the reset store any differing pts, lower ones included (narrowed:
-  `invalidatedPts` is raised with it); **C8** a too-long answer without a pts applies nothing; **C9** narrowed, the
+  unconditionally, and the reset stores any differing pts, lower ones included (narrowed: `invalidatedPts` is raised
+  with it; `fetchChatListHole` stores only a higher one, rule 31's R4); **C8** a too-long answer without a pts applies nothing; **C9** narrowed, the
   window remains; **C10** up to three `resolveForumThreads` passes per batch with a channel poll, each checking only
   stored thread infos (the old path; gone on the core path, M7b's A7).
 - **D4** `pollChannel`'s own `other_updates` switch.
@@ -2301,6 +2503,14 @@ Left for the optimization task; each checked in the current code except where ma
   the window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear. On the simulator a launch asks the
   list's keys, a pushed chat hides them after 1 s and the pop asks them again, and a background of more than 1 s hides
   every context and the foreground asks again; not on a device, and not in split view.
+- **The old path's chat list in the truth server:** since its steps run on the old path's target too, seeds 160
+  (`wrongFolder` chat801: the app keeps it in the root list after an archive made elsewhere, among differenceTooLong
+  resets and kills) and 231 (`wrongPinned`, as on the core path) fail there, the same on the code from before rule 31's
+  writers; not investigated yet. Two more fail now and then, their origin not shown: seed 115 ends `counterDrifted` in
+  two of four runs of 1–250 (user202's unseen reactions count 24, deleted locally a step before a differenceTooLong
+  reset), seed 5 `wrongFolder` user202 in one; seed 5 never failed in a run of its own, 115 in one of six (the same
+  `counterDrifted` user202 reactions, the core path passing) and not in a run of 100–115. On the
+  core path seed 114 once ended `counterUnconfirmed` (forum 305's mentions) and not in two runs of its own.
 - Fixed: Q1, Q2, Q3, Q4, Q11, Q12, Q13, Q14, Q15, G1, G2, G4, G10, R1, R2, R6, C2, C3, C11.
 
 ## Changing state sync safely
@@ -2363,10 +2573,16 @@ A session (`makeTruthSession(seed:shape:)`, 20 to 60 random steps) mixes:
   are not pushed, getDifference names it too long no more), and a getPeerDialogs or CHANNEL_PRIVATE
   getChannelDifference failure. Partial channel differences come from the DEBUG limit of 2.
 - the chat list's own steps (M4 Task 9; a stream of their own): the root list scrolled and the archive opened (one to
-  three fills of their highest holes), a getPinnedDialogs failure. With the archive and the pins they are on for the
-  core path's target only (`truthChatListOn`; `TRUTH_CHAT_LIST=0` or `=1` overrides) and never in a session that flips
-  paths: on the old path a page writes its channels' pts (C7), raising them past posts nothing fetches, which mid-session
-  fills turn into missing posts (old path, seeds 74, 93, 146 and 299 of 1–300; flips 74, 93, 146 of 1–200).
+  three fills of their highest holes), a getPinnedDialogs failure. With the archive and the pins they are on for both
+  paths' targets unless `TRUTH_CHAT_LIST=0` (`truthChatListOn`), and never in a session that flips paths. On the old
+  path a page writes its channels' pts (C7), and holes the history below the top it writes (rule 31's R4).
+- open views (a stream of their own, while hidden gaps are judged): a chat's view at the bottom opened or closed
+  (`TruthOpenView`, two private chats, the basic group, the broadcast channel and the megagroup), kept open across
+  steps and made anew around what it showed on a hole's update, as the chat's `applyHole` does; after it, from a stream
+  of its own, a megagroup's comment thread opened or closed (`TruthThreadView`: the app's `.external(.thread)` view over
+  `ReplyThreadHoleTracker`, which fills its holes as the open thread does, at the thread's newest comment when it
+  opens; the thread's space is judged from then on too). The two streams draw last, over every other stream's steps,
+  so the streams' own tests (`TruthWorldTests`' `…LeaveOtherSeedsAsTheyWere`) draw without them.
 - topic lists (M5c Task 8; a stream of their own, on both paths' targets and in the flips unless `TRUTH_TOPIC_LIST=0`,
   in a world of `TruthShape.withTopicLists`: forum 305, apart from the megagroups the other steps act in, and the
   account's saved messages as `.selfUser`, each started from a stream of its own after every other chat): a forum's topic
@@ -2460,6 +2676,14 @@ reports:
   outbox is not part of `channelWorkSettled`: its delays and backoffs are timers, and the old path's loops are not
   awaited by a settle either, so both paths settle alike and only `converge()` drains it.
 - unanswered requests and no convergence (a fill or poll that never answers is reported at once).
+
+A hidden gap (`hiddenGap`, rule 31) is judged after every step, not only by `compare()` (`judgeHiddenGaps`; on unless
+`TRUTH_HIDDEN_GAP=0`): in every chat's main history and every thread and pinned list the session opened, a server
+message below the app's newest stored one of the space, neither stored nor under a hole of the space; and in every open
+view, a server message between two it shows that it does not show. The app's own deletions and clears, pending or
+refused, and the channels the account left are excused; each gap is reported once, at the step that made it.
+`TRUTH_VIEW_TRACE=1` prints, after every step, each open view's emissions during it and its chat's stored ids, main
+holes and anchor.
 
 Validation pending (below a channel's `invalidatedPts`) is reported only when the revalidation did not run.
 

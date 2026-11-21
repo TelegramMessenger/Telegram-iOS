@@ -647,6 +647,7 @@ final class ReplayContext {
         self.addSecretMessagesToIncomingIds()
         self.reconcileWalletTransferMessages()
         self.deletePossiblyDeliveredMessages()
+        self.applySentMessagesCloudIds()
         self.requestChatListFiltersSyncIfNeeded()
         self.synchronizeStoriesOfFeedPeers()
         self.applyStarsReactionsDefaultPrivacy()

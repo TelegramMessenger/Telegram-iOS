@@ -338,9 +338,27 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
     return deletedIds
 }
 
+/// Each chat's top on a fetched chat-list page: the higher of its dialog's `top_message` (`topMessageIds`) and the highest
+/// Cloud id the page carries for it (`storeMessages`, `topicTopMessages`), before the filter of recent deletions. The
+/// pinned chats' answer, merged over the root page's, can carry an older `top_message` than the message the root page
+/// carries. A dialog with neither has no entry. The ghost tail and the account reset's anchors read a chat's top from it.
+func fetchedChatTopMessageIds(_ fetchedChats: FetchedChatList) -> [PeerId: MessageId.Id] {
+    var topIds: [PeerId: MessageId.Id] = [:]
+    for (peerId, messageId) in fetchedChats.topMessageIds where messageId.namespace == Namespaces.Message.Cloud {
+        topIds[peerId] = max(topIds[peerId] ?? messageId.id, messageId.id)
+    }
+    for message in fetchedChats.storeMessages + fetchedChats.topicTopMessages {
+        if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud {
+            topIds[id.peerId] = max(topIds[id.peerId] ?? id.id, id.id)
+        }
+    }
+    return topIds
+}
+
 /// The ghost tail of the account reset's chat-list page (spec section 3 point 3, as amended 2026-10-24): for each
 /// chat the page carries, the stored Cloud messages whose ids are above the chat's top message. The reset deletes
-/// them all (`deleteStoredMessagesAsReceivedDeletion`); the chat-list hole fill does not read them.
+/// them (`deleteStoredMessagesAsReceivedDeletion`), but a channel's, and, on the core path, a private chat's or basic
+/// group's when the account's stored pts is past the reset's; the chat-list hole fill does not read them.
 ///
 /// A chat's top is the higher of its dialog's `top_message` (`topMessageIds`) and the highest Cloud id the
 /// page stores for it (`storeMessages`). A dialog of the page with neither (`top_message == 0`: its history was
@@ -352,15 +370,7 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
 /// timestamp: an imported message has a new id and an old date. Read inside the reset's transaction, after it
 /// stored the page. Usually there are none.
 func storedCloudMessagesAboveTopMessages(transaction: Transaction, fetchedChats: FetchedChatList) -> [MessageId] {
-    var topIds: [PeerId: MessageId.Id] = [:]
-    for (peerId, messageId) in fetchedChats.topMessageIds where messageId.namespace == Namespaces.Message.Cloud {
-        topIds[peerId] = max(topIds[peerId] ?? messageId.id, messageId.id)
-    }
-    for message in fetchedChats.storeMessages {
-        if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud {
-            topIds[id.peerId] = max(topIds[id.peerId] ?? id.id, id.id)
-        }
-    }
+    var topIds = fetchedChatTopMessageIds(fetchedChats)
     // A fetched dialog with no top: everything stored is above it. The archived dialogs of a `.general` page are
     // only in `peerGroupIds`.
     for peerId in fetchedChats.chatPeerIds + Array(fetchedChats.peerGroupIds.keys) where topIds[peerId] == nil {

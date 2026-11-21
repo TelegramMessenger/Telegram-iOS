@@ -175,9 +175,9 @@ def HHeldWorld.next (w : HHeldWorld) : HHChoice → Option HHeldWorld
   | .release => some { w with held := false }
 
 inductive HHReachable : HHeldWorld → Prop
-  | initial (chats : List HChat) (nextId : Nat) : (chats.map (·.peer)).Nodup → 0 < nextId →
-      (∀ c ∈ chats, c.server.Pairwise (· < ·) ∧ ∀ i ∈ c.server, 0 < i ∧ i < nextId ∧ i ≤ History.topId) →
-      HHReachable { h := { chats, nextId, stores := [] } }
+  | initial (chats : List HChat) (nextId : Nat) (spaces : List (Nat × MsgSpaces)) : (chats.map (·.peer)).Nodup →
+      0 < nextId → (∀ c ∈ chats, c.server.Pairwise (· < ·) ∧ ∀ i ∈ c.server, 0 < i ∧ i < nextId ∧ i ≤ History.topId) →
+      HHReachable { h := { chats, nextId, stores := [], spaces } }
   | step : HHReachable w → w.next c = some w' → HHReachable w'
   | kill : HHReachable w → HHReachable { w with h := w.h.killed }
   | launch : HHReachable w → w.h.core = none → HHReachable { w with h := w.h.launched }

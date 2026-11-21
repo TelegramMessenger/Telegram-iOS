@@ -289,6 +289,18 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
         // ... and is stored as the read left the message (batch 5).
         messageCounterKeptOutVersion: { kinds, attributes, media in
             return messageCounterKeptOutVersion(kinds: kinds, attributes: attributes, media: media)
+        },
+        // Every cloud chat keeps a history anchor (the no-hidden-gap design, `State/HistoryAnchors.swift`).
+        messageHistoryAnchoredNamespaces: [
+            Namespaces.Peer.CloudUser: [Namespaces.Message.Cloud],
+            Namespaces.Peer.CloudGroup: [Namespaces.Message.Cloud],
+            Namespaces.Peer.CloudChannel: [Namespaces.Message.Cloud]
+        ],
+        initialMessageHistoryAnchor: { transaction, peerId, namespace in
+            return initialMessageHistoryAnchor(transaction: transaction, peerId: peerId, namespace: namespace)
+        },
+        storedMessageHistoryAnchor: { transaction, peerId, _, anchor in
+            return storedMessageHistoryAnchor(transaction: transaction, peerId: peerId, anchor: anchor)
         }
     )
 }()

@@ -147,7 +147,9 @@ theorem commit_shape (w : HistoryWorld) (t : Token) (plan : Plan Token) :
     · split
       · exact ⟨_, _, _, fun q hq => ⟨q, (List.mem_filter.mp hq).1, rfl⟩, rfl⟩
       · exact ⟨w.stores, _, _, fun q hq => ⟨q, (List.mem_filter.mp hq).1, rfl⟩, rfl⟩
-    · exact ⟨_, _, _, fun q hq => ⟨q, (List.mem_filter.mp hq).1, rfl⟩, rfl⟩
+    · split
+      · exact ⟨_, _, _, fun q hq => ⟨q, (List.mem_filter.mp hq).1, rfl⟩, rfl⟩
+      · exact ⟨w.stores, _, _, fun q hq => ⟨q, (List.mem_filter.mp hq).1, rfl⟩, rfl⟩
 
 /-- What a performed effect does to what is in flight: it moves the effect's item to where it comes back from, and a
 cancel drops the items of its token that are not timers. -/
@@ -794,9 +796,21 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
     · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
     · cases h
   | newMessage peer =>
-    simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
-    obtain ⟨c, _, rfl⟩ := h
-    exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · split at h
+      · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+      · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | newMessages peer more =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · split at h
+      · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+      · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
   | delete peer id =>
     simp only [HistoryWorld.next] at h
     split at h
@@ -824,7 +838,53 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
     obtain ⟨c, _, h⟩ := h
     split at h
     · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+  | resetPastNoTop peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
     · cases h
+  | resetPast peer top =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | channelReset peer how =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | dialogTop peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨c, _, top, _, rfl⟩ := h
+    exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+  | deliverOwed peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · cases h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+  | link peer sp id =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · rename_i hcond
+      simp only [Bool.and_eq_true] at hcond
+      split at h
+      · cases h
+      · cases h
+        exact mi.feed rfl rfl rfl rfl rfl rfl (fun y hy => hy) (fun y hy => Or.inl hy) hcond.1.1
+    · cases h
+  | unlink =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
+    obtain ⟨e, he, rfl⟩ := h
+    have hsome : w.core.isSome = true := by
+      cases hc : w.core with
+      | some _ => rfl
+      | none => simp [HistoryWorld.openers, hc] at he
+    exact mi.feed rfl rfl rfl rfl rfl rfl (fun y hy => hy) (fun y hy => Or.inl hy) hsome
 
 theorem mfacts_initial : MFacts (History.initial : HState) where
   nodup := by simp [owners, History.initial]

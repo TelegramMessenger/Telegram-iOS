@@ -88,6 +88,13 @@ public final class Transaction {
         assert(!self.disposed)
         self.postbox?.removeHole(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: range)
     }
+
+    /// A range the client does not know (the no-hidden-gap design's R1: a too-long answer's, a reset's, a new anchor's):
+    /// holed in the main history, every tag space and every thread of the chat with a message stored.
+    public func addHoleInEverySpace(peerId: PeerId, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>) {
+        assert(!self.disposed)
+        self.postbox?.addHoleInEverySpace(peerId: peerId, namespace: namespace, range: range)
+    }
     
     /// The hole of each space that contains `id` (`range.contains(id.id)`), a hole that starts or ends exactly
     /// at `id` included; a space with no such hole is absent. The hole index's own `containing(id:)` answers,
@@ -116,6 +123,21 @@ public final class Transaction {
     public func getThreadIndexHoles(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> IndexSet {
         assert(!self.disposed)
         return self.postbox!.messageHistoryThreadHoleIndexTable.closest(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+    }
+
+    /// The ids of `range` under a hole of one space (the main history, a tag, a thread, a thread's tag).
+    public func getHoles(peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, in range: ClosedRange<MessageId.Id>) -> IndexSet {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return IndexSet()
+        }
+        let holes: IndexSet
+        if let threadId {
+            holes = postbox.messageHistoryThreadHoleIndexTable.closest(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: range)
+        } else {
+            holes = postbox.messageHistoryHoleIndexTable.closest(peerId: peerId, namespace: namespace, space: space, range: range)
+        }
+        return holes.intersection(IndexSet(integersIn: Int(range.lowerBound) ... Int(range.upperBound)))
     }
 
     /// The number of hole additions made so far (`holeAdded(peerId:namespace:intersecting:since:)` reads from it).
@@ -240,6 +262,12 @@ public final class Transaction {
         }
     }
     
+    /// The ids of every message carrying `tag` among its local tags, in all chats.
+    public func getMessageIdsWithLocalTag(_ tag: LocalMessageTags) -> [MessageId] {
+        assert(!self.disposed)
+        return self.postbox?.localMessageHistoryTagsTable.get(tag: tag) ?? []
+    }
+
     // Every outgoing message not yet sent: pending (unsent) or failed, in all chats.
     public func getAllUnsentAndFailedMessageIds() -> [MessageId] {
         assert(!self.disposed)
@@ -1318,6 +1346,38 @@ public final class Transaction {
         self.postbox?.messageCountersIndex.noteClear(key, at: time)
     }
 
+    /// The chat's history anchor in `namespace` (`MessageHistoryAnchor`); nil for a chat that keeps none. The first read
+    /// of a chat with none stored takes the seed's initial anchor and stores it.
+    public func getMessageHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace) -> MessageHistoryAnchor? {
+        assert(!self.disposed)
+        return self.postbox?.messageHistoryAnchor(transaction: self, peerId: peerId, namespace: namespace)
+    }
+
+    /// Sets the chat's history anchor in `namespace`; nothing for a chat that keeps none.
+    public func setMessageHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace, anchor: MessageHistoryAnchor) {
+        assert(!self.disposed)
+        self.postbox?.setMessageHistoryAnchor(peerId: peerId, namespace: namespace, anchor: anchor)
+    }
+
+    /// A thread's fill mark: the newest id a fill of the thread's own space saw with nothing unproven below it, so every
+    /// message of the thread made since has a higher id; nil when it has none. `addHoleInEverySpace` starts the thread's
+    /// hole above it.
+    public func getMessageHistoryThreadFillMark(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> MessageId.Id? {
+        assert(!self.disposed)
+        return self.postbox?.messageHistoryMetadataTable.threadFillMark(peerId: peerId, threadId: threadId, namespace: namespace)
+    }
+
+    /// Raises a thread's fill mark to `id` (never lowers it), after a fill of the thread's own space that closed `closed`
+    /// and whose page's newest id is `id`: only when every id from just above the thread's floor (the higher of the chat's
+    /// anchor and the mark) to `id` is closed by the fill or lies in one of the thread's holes. A page above ids the
+    /// thread holds no hole over (closed to its top earlier, then made unseen) proves nothing of them. Returns whether the
+    /// mark is at least `id` now.
+    @discardableResult
+    public func raiseMessageHistoryThreadFillMark(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, closed: IndexSet, to id: MessageId.Id) -> Bool {
+        assert(!self.disposed)
+        return self.postbox?.raiseMessageHistoryThreadFillMark(peerId: peerId, threadId: threadId, namespace: namespace, closed: closed, to: id) ?? false
+    }
+
     /// Notes a write of `key` from an answer at `answerPts` ahead of the store, in memory, with the key's version as this
     /// transaction commits.
     public func noteMessageCounterWriteAhead(_ key: MessageCounterKey, answerPts: Int32) {
@@ -2283,6 +2343,7 @@ final class PostboxImpl {
     let messageCounterStatsTable: MessageCounterStatsTable
     let messageCounterIdsTable: MessageCounterIdsTable
     let messageCounterHolesTable: MessageCounterHolesTable
+    let messageHistoryAnchorTable: MessageHistoryAnchorTable
     let messageCountersIndex: MessageCountersIndex
     let pendingMessageActionsTable: PendingMessageActionsTable
     let pendingMessageActionsMetadataTable: PendingMessageActionsMetadataTable
@@ -2349,6 +2410,7 @@ final class PostboxImpl {
         self.messageCounterStatsTable = MessageCounterStatsTable(valueBox: self.valueBox, table: MessageCounterStatsTable.tableSpec(86), useCaches: useCaches)
         self.messageCounterIdsTable = MessageCounterIdsTable(valueBox: self.valueBox, table: MessageCounterIdsTable.tableSpec(87), useCaches: useCaches)
         self.messageCounterHolesTable = MessageCounterHolesTable(valueBox: self.valueBox, table: MessageCounterHolesTable.tableSpec(88), useCaches: useCaches)
+        self.messageHistoryAnchorTable = MessageHistoryAnchorTable(valueBox: self.valueBox, table: MessageHistoryAnchorTable.tableSpec(89), useCaches: useCaches)
         self.messageCountersIndex = MessageCountersIndex(statsTable: self.messageCounterStatsTable, idsTable: self.messageCounterIdsTable, holesTable: self.messageCounterHolesTable)
         self.messageCustomTagWithTagTable = MessageCustomTagWithTagTable(valueBox: valueBox, table: MessageCustomTagWithTagTable.tableSpec(85), useCaches: useCaches, messageCustomTagIdTable: self.messageCustomTagIdTable, seedConfiguration: seedConfiguration, summaryTable: self.messageHistoryTagsSummaryTable)
         self.pendingMessageActionsMetadataTable = PendingMessageActionsMetadataTable(valueBox: self.valueBox, table: PendingMessageActionsMetadataTable.tableSpec(45), useCaches: useCaches)
@@ -2477,6 +2539,7 @@ final class PostboxImpl {
         tables.append(self.messageCounterStatsTable)
         tables.append(self.messageCounterIdsTable)
         tables.append(self.messageCounterHolesTable)
+        tables.append(self.messageHistoryAnchorTable)
         tables.append(self.pendingMessageActionsTable)
         tables.append(self.pendingMessageActionsMetadataTable)
         tables.append(self.deviceContactImportInfoTable)
@@ -2646,31 +2709,61 @@ final class PostboxImpl {
     }
     
     fileprivate func addMessages(transaction: Transaction, messages: [StoreMessage], location: AddMessagesLocation) -> [Int64: MessageId] {
+        // R2 holes below each new message only: one already stored is where it was, its spaces as they were. Each
+        // anchored chat's anchor is read before its batch is stored, so a first read's initial anchor (the seed's hook)
+        // sees the store as it was and a first store above the history never takes itself as the anchor. The derived
+        // anchor catches up first: a message that took its id in place (the account's own send, `updateMessage`) moves
+        // none, and the store would hole below itself over it.
+        var preexisting = Set<MessageId>()
+        var anchorsBefore: [PeerIdAndNamespace: MessageHistoryAnchor] = [:]
+        // A fill's own space's newest stored id before its page is stored (`.Fill`'s floor in that space).
+        var fillSpaceNewestBefore: [PeerIdAndNamespace: MessageId.Id] = [:]
+        for message in messages {
+            if case let .Id(id) = message.id, self.keepsMessageHistoryAnchor(peerId: id.peerId, namespace: id.namespace) {
+                let key = PeerIdAndNamespace(peerId: id.peerId, namespace: id.namespace)
+                if anchorsBefore[key] == nil {
+                    let _ = self.messageHistoryAnchor(transaction: transaction, peerId: id.peerId, namespace: id.namespace)
+                    self.raiseMessageHistoryAnchor(peerId: id.peerId, namespace: id.namespace)
+                    anchorsBefore[key] = self.messageHistoryAnchor(transaction: transaction, peerId: id.peerId, namespace: id.namespace) ?? MessageHistoryAnchor.none
+                    if case let .Fill(space, threadId, _) = location {
+                        fillSpaceNewestBefore[key] = self.newestStoredId(peerId: id.peerId, namespace: id.namespace, space: space, threadId: threadId)
+                    }
+                }
+                if self.messageHistoryIndexTable.exists(id) {
+                    preexisting.insert(id)
+                }
+            }
+        }
         var addedMessagesByPeerId: [PeerId: [StoreMessage]] = [:]
         let addResult = self.messageHistoryTable.addMessages(messages: messages, operationsByPeerId: &self.currentOperationsByPeerId, updatedMedia: &self.currentUpdatedMedia, unsentMessageOperations: &currentUnsentOperations, updatedPeerReadStateOperations: &self.currentUpdatedSynchronizeReadStateOperations, globalTagsOperations: &self.currentGlobalTagsOperations, pendingActionsOperations: &self.currentPendingMessageActionsOperations, updatedMessageActionsSummaries: &self.currentUpdatedMessageActionsSummaries, updatedMessageTagSummaries: &self.currentUpdatedMessageTagSummaries, invalidateMessageTagSummaries: &self.currentInvalidateMessageTagSummaries, localTagsOperations: &self.currentLocalTagsOperations, timestampBasedMessageAttributesOperations: &self.currentTimestampBasedMessageAttributesOperations, processMessages: { messagesByPeerId in
             addedMessagesByPeerId = messagesByPeerId
         })
         
         for (peerId, peerMessages) in addedMessagesByPeerId {
-            switch location {
-                case .Random:
-                    break
-                case .UpperHistoryBlock:
-                    var earliestByNamespace: [MessageId.Namespace: MessageId] = [:]
-                    for message in peerMessages {
-                        if case let .Id(id) = message.id {
-                            if let currentEarliestId = earliestByNamespace[id.namespace] {
-                                if id < currentEarliestId {
-                                    earliestByNamespace[id.namespace] = id
-                                }
-                            } else {
-                                earliestByNamespace[id.namespace] = id
+            var messagesByNamespace: [MessageId.Namespace: [StoreMessage]] = [:]
+            for message in peerMessages {
+                if case let .Id(id) = message.id {
+                    messagesByNamespace[id.namespace, default: []].append(message)
+                }
+            }
+            for (namespace, namespaceMessages) in messagesByNamespace {
+                if self.keepsMessageHistoryAnchor(peerId: peerId, namespace: namespace) {
+                    self.storeKeepingHistoryAnchor(peerId: peerId, namespace: namespace, anchor: anchorsBefore[PeerIdAndNamespace(peerId: peerId, namespace: namespace)] ?? MessageHistoryAnchor.none, messages: namespaceMessages, preexisting: preexisting, fillSpaceNewestBefore: fillSpaceNewestBefore[PeerIdAndNamespace(peerId: peerId, namespace: namespace)], location: location)
+                } else {
+                    switch location {
+                    case .Random, .Fill:
+                        break
+                    case .UpperHistoryBlock, .InOrder:
+                        if let earliest = namespaceMessages.compactMap({ message -> MessageId.Id? in
+                            if case let .Id(id) = message.id {
+                                return id.id
                             }
+                            return nil
+                        }).min() {
+                            self.messageHistoryHoleIndexTable.remove(peerId: peerId, namespace: namespace, space: .everywhere, range: earliest ... (Int32.max - 1), operations: &self.currentPeerHoleOperations)
                         }
                     }
-                    for (_, id) in earliestByNamespace {
-                        self.messageHistoryHoleIndexTable.remove(peerId: id.peerId, namespace: id.namespace, space: .everywhere, range: id.id ... (Int32.max - 1), operations: &self.currentPeerHoleOperations)
-                    }
+                }
             }
             
             if let bag = self.installedMessageActionsByPeerId[peerId] {
@@ -2699,6 +2792,230 @@ final class PostboxImpl {
         }
     }
     
+    /// R2 and R3 for a chat that keeps a history anchor (the no-hidden-gap design; `AddMessagesLocation`), then the
+    /// derived anchor. `fillSpaceNewestBefore`: a `.Fill`'s own space's newest stored id before the store.
+    private func storeKeepingHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace, anchor: MessageHistoryAnchor, messages: [StoreMessage], preexisting: Set<MessageId>, fillSpaceNewestBefore: MessageId.Id?, location: AddMessagesLocation) {
+        let a: MessageId.Id
+        if case let .id(id) = anchor {
+            a = id
+        } else {
+            a = 0
+        }
+        let stored: [(id: MessageId.Id, message: StoreMessage)] = messages.compactMap { message in
+            if case let .Id(id) = message.id {
+                return (id.id, message)
+            }
+            return nil
+        }
+        guard let highest = stored.map({ $0.id }).max(), let lowest = stored.map({ $0.id }).min() else {
+            return
+        }
+        let new = stored.filter { !preexisting.contains(MessageId(peerId: peerId, namespace: namespace, id: $0.id)) }
+        switch location {
+        case .Random, .UpperHistoryBlock:
+            for (id, message) in new where id > a + 1 {
+                self.addHoleBelow(peerId: peerId, namespace: namespace, message: message, range: (a + 1) ... (id - 1), skipping: nil)
+            }
+            if case .UpperHistoryBlock = location, highest > a {
+                self.clearHolesAbove(peerId: peerId, namespace: namespace, from: highest)
+            }
+        case .InOrder:
+            if case .id = anchor {
+                if highest >= a + 1 {
+                    self.messageHistoryHoleIndexTable.remove(peerId: peerId, namespace: namespace, space: .everywhere, range: (a + 1) ... highest, operations: &self.currentPeerHoleOperations)
+                    // Every space is complete there, so the threads it delivers to lose their holes there too (a comment
+                    // thread's view reads them: a stale one above what it loaded would hold a comment back).
+                    for threadId in Set(stored.compactMap { $0.message.threadId }).sorted() where self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId)?.contains(namespace) ?? false {
+                        self.messageHistoryThreadHoleIndexTable.remove(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: (a + 1) ... highest, operations: &self.currentPeerHoleOperations)
+                    }
+                }
+            } else if lowest > 1 {
+                self.addHoleInEverySpace(peerId: peerId, namespace: namespace, range: 1 ... (lowest - 1))
+            }
+            if highest > a {
+                self.clearHolesAbove(peerId: peerId, namespace: namespace, from: highest)
+            }
+            self.messageHistoryAnchorTable.set(peerId: peerId, namespace: namespace, anchor: .id(max(a, highest)))
+        case let .Fill(space, threadId, range):
+            let mainFill: Bool
+            if case .everywhere = space, threadId == nil {
+                mainFill = true
+            } else {
+                mainFill = false
+            }
+            for (id, message) in new where id > a + 1 {
+                let upper = mainFill ? range.lowerBound - 1 : id - 1
+                if upper >= a + 1 {
+                    self.addHoleBelow(peerId: peerId, namespace: namespace, message: message, range: (a + 1) ... upper, skipping: (space, threadId))
+                }
+            }
+            // A page that reaches the range proves its own space from the range's start; one below it (a confirming
+            // chat's plan, cut just above a candidate) from its own lowest message.
+            let provenFrom = highest >= range.lowerBound ? range.lowerBound : lowest
+            self.holeFillSpaceBelowPage(peerId: peerId, namespace: namespace, space: space, threadId: threadId, provenFrom: provenFrom, anchor: a, newestBefore: fillSpaceNewestBefore)
+        }
+        self.raiseMessageHistoryAnchor(peerId: peerId, namespace: namespace)
+    }
+
+    /// The newest id stored in a fill's own space: the main history's, a thread's, or a tag's (the tag's latest by date,
+    /// which only an imported message's old date puts below its newest id: a lower floor holes more, never less).
+    private func newestStoredId(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, threadId: Int64?) -> MessageId.Id? {
+        switch space {
+        case .everywhere:
+            if let threadId {
+                return self.messageHistoryThreadsTable.getTop(peerId: peerId, threadId: threadId, namespaces: [namespace])?.id.id
+            }
+            return self.messageHistoryTable.topIndexEntry(peerId: peerId, namespace: namespace)?.id.id
+        case let .tag(tag):
+            return threadId == nil ? self.messageHistoryTagsTable.latestIndex(tag: tag, peerId: peerId, namespace: namespace)?.id.id : nil
+        case .customTag:
+            return nil
+        }
+    }
+
+    /// `.Fill`'s own space is proven only from `provenFrom` up (the range the fill closes, from its start, or from the
+    /// page's lowest message when the page lies below that range) and where it was before: at or below the space's
+    /// floor, the highest of the anchor, the space's newest message stored before the page (below it the space was stored
+    /// or holed already) and, for a thread, its fill mark. Between the floor and `provenFrom` nothing is known (a comment
+    /// link's page above a thread closed to its top earlier, comments made unseen since; below a private chat's page, a
+    /// message the account's difference still owes): what of it is not under a hole of the space already is holed there.
+    /// A fill over its hole adds nothing (the hole reaches down to the floor).
+    private func holeFillSpaceBelowPage(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, threadId: Int64?, provenFrom: MessageId.Id, anchor: MessageId.Id, newestBefore: MessageId.Id?) {
+        var floor = max(anchor, newestBefore ?? 0)
+        if let threadId, case .everywhere = space, let mark = self.messageHistoryMetadataTable.threadFillMark(peerId: peerId, threadId: threadId, namespace: namespace), mark < Int32.max {
+            floor = max(floor, mark)
+        }
+        guard floor < provenFrom - 1 else {
+            return
+        }
+        let below: ClosedRange<MessageId.Id> = (floor + 1) ... (provenFrom - 1)
+        var missing = IndexSet(integersIn: Int(below.lowerBound) ... Int(below.upperBound))
+        switch space {
+        case .everywhere:
+            if let threadId {
+                guard self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId)?.contains(namespace) ?? false else {
+                    return
+                }
+                missing.subtract(self.messageHistoryThreadHoleIndexTable.closest(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: below))
+                for part in missing.rangeView {
+                    self.messageHistoryThreadHoleIndexTable.add(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: Int32(part.lowerBound) ... Int32(part.upperBound - 1), operations: &self.currentPeerHoleOperations)
+                }
+            } else {
+                missing.subtract(self.messageHistoryHoleIndexTable.closest(peerId: peerId, namespace: namespace, space: .everywhere, range: below))
+                for part in missing.rangeView {
+                    self.messageHistoryHoleIndexTable.add(peerId: peerId, namespace: namespace, space: .everywhere, range: Int32(part.lowerBound) ... Int32(part.upperBound - 1), includeTags: false, operations: &self.currentPeerHoleOperations)
+                }
+            }
+        case let .tag(tag):
+            guard threadId == nil, self.seedConfiguration.messageHoles[peerId.namespace]?[namespace]?.contains(tag) ?? false else {
+                return
+            }
+            missing.subtract(self.messageHistoryHoleIndexTable.closest(peerId: peerId, namespace: namespace, space: .tag(tag), range: below))
+            for part in missing.rangeView {
+                self.messageHistoryHoleIndexTable.add(peerId: peerId, namespace: namespace, space: .tag(tag), range: Int32(part.lowerBound) ... Int32(part.upperBound - 1), operations: &self.currentPeerHoleOperations)
+            }
+        case .customTag:
+            break
+        }
+    }
+
+    /// R2's hole below `message`, in each space it lies in (the main history without the tag fan-out, its tags, its
+    /// thread), but `skipping` (a fill's own space and thread).
+    private func addHoleBelow(peerId: PeerId, namespace: MessageId.Namespace, message: StoreMessage, range: ClosedRange<MessageId.Id>, skipping: (space: MessageHistoryHoleOperationSpace, threadId: Int64?)?) {
+        let skipsMain: Bool
+        if let skipping, case .everywhere = skipping.space, skipping.threadId == nil {
+            skipsMain = true
+        } else {
+            skipsMain = false
+        }
+        if !skipsMain {
+            self.messageHistoryHoleIndexTable.add(peerId: peerId, namespace: namespace, space: .everywhere, range: range, includeTags: false, operations: &self.currentPeerHoleOperations)
+        }
+        for tag in self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] ?? [] where message.tags.contains(tag) {
+            if let skipping, case let .tag(skippedTag) = skipping.space, skippedTag == tag, skipping.threadId == nil {
+                continue
+            }
+            self.messageHistoryHoleIndexTable.add(peerId: peerId, namespace: namespace, space: .tag(tag), range: range, operations: &self.currentPeerHoleOperations)
+        }
+        if let threadId = message.threadId, self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId)?.contains(namespace) ?? false {
+            if let skipping, case .everywhere = skipping.space, skipping.threadId == threadId {
+                return
+            }
+            self.messageHistoryThreadHoleIndexTable.add(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: range, operations: &self.currentPeerHoleOperations)
+        }
+    }
+
+    /// Holes of the main history and its tags from `id` up go when nothing of the chat is stored above `id` (a missing
+    /// tail is no hidden gap). Callers clear only for a batch above the anchor: one at or below it (an owed message a fill
+    /// to the top passed, the page above it deleted since) proves nothing of what lies above it, so the next owed message
+    /// and a message stored just above the anchor under a hole for its next fill keep their holes.
+    private func clearHolesAbove(peerId: PeerId, namespace: MessageId.Namespace, from id: MessageId.Id) {
+        if let top = self.getTopPeerMessageIndex(peerId: peerId, namespace: namespace), top.id.id > id {
+            return
+        }
+        self.messageHistoryHoleIndexTable.remove(peerId: peerId, namespace: namespace, space: .everywhere, range: id ... (Int32.max - 1), operations: &self.currentPeerHoleOperations)
+    }
+
+    /// The derived anchor (the no-hidden-gap design, the spike's finding): the anchor rises to just below the lowest hole
+    /// of the main history above it, at most the newest stored message. The main history holds every message, so where it
+    /// has no hole every space is complete.
+    private func raiseMessageHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace) {
+        guard case let .id(a)? = self.messageHistoryAnchorTable.get(peerId: peerId, namespace: namespace) else {
+            return
+        }
+        guard let newest = self.getTopPeerMessageIndex(peerId: peerId, namespace: namespace)?.id.id, newest > a else {
+            return
+        }
+        var raised = newest
+        if let lowestHole = self.messageHistoryHoleIndexTable.lowestHoleBound(peerId: peerId, namespace: namespace, space: .everywhere, above: a) {
+            raised = min(raised, lowestHole - 1)
+        }
+        if raised > a {
+            self.messageHistoryAnchorTable.set(peerId: peerId, namespace: namespace, anchor: .id(raised))
+        }
+    }
+
+    fileprivate func addHoleInEverySpace(peerId: PeerId, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>) {
+        self.addHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: range)
+        // Every thread with stored history, and every thread whose hole index is initialized with nothing stored (an empty
+        // thread filled to its end); a thread with neither starts as one hole when first read.
+        let threadIds = self.messageHistoryThreadsTable.threadIds(peerId: peerId, namespace: namespace).union(self.messageHistoryMetadataTable.threadIdsWithInitializedHoleIndex(peerId: peerId))
+        // A thread's hole starts above its fill mark: every message of it made after that fill has a higher id, and every
+        // one at or below it is stored or under a hole of the thread (a too-long answer just after a comments open asks
+        // the opened thread nothing again).
+        for threadId in threadIds.sorted() where self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId)?.contains(namespace) ?? false {
+            var lower = range.lowerBound
+            if let mark = self.messageHistoryMetadataTable.threadFillMark(peerId: peerId, threadId: threadId, namespace: namespace), mark < Int32.max {
+                lower = max(lower, mark + 1)
+            }
+            if lower <= range.upperBound {
+                self.addHole(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: lower ... range.upperBound)
+            }
+        }
+    }
+
+    fileprivate func raiseMessageHistoryThreadFillMark(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, closed: IndexSet, to id: MessageId.Id) -> Bool {
+        let mark = self.messageHistoryMetadataTable.threadFillMark(peerId: peerId, threadId: threadId, namespace: namespace)
+        var floor = mark ?? 0
+        if case let .id(anchor)? = self.messageHistoryAnchorTable.get(peerId: peerId, namespace: namespace) {
+            floor = max(floor, anchor)
+        }
+        if id <= floor {
+            return true
+        }
+        var unproven = IndexSet(integersIn: Int(floor) + 1 ... Int(id))
+        unproven.subtract(closed)
+        if !unproven.isEmpty {
+            let holes = self.messageHistoryThreadHoleIndexTable.closest(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            unproven.subtract(holes)
+        }
+        guard unproven.isEmpty else {
+            return false
+        }
+        self.messageHistoryMetadataTable.setThreadFillMark(peerId: peerId, threadId: threadId, namespace: namespace, id: id)
+        return true
+    }
+
     fileprivate func addHole(peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, range: ClosedRange<MessageId.Id>) {
         self.holeAdditions.record(peerId: peerId, namespace: namespace, range: range)
         switch space {
@@ -2751,6 +3068,9 @@ final class PostboxImpl {
                 self.messageHistoryThreadHoleIndexTable.remove(peerId: peerId, threadId: threadId, namespace: namespace, space: mappedSpace, range: range, operations: &self.currentPeerHoleOperations)
             } else {
                 self.messageHistoryHoleIndexTable.remove(peerId: peerId, namespace: namespace, space: mappedSpace, range: range, operations: &self.currentPeerHoleOperations)
+                if case .everywhere = mappedSpace, self.keepsMessageHistoryAnchor(peerId: peerId, namespace: namespace) {
+                    self.raiseMessageHistoryAnchor(peerId: peerId, namespace: namespace)
+                }
             }
         }
     }
@@ -2790,6 +3110,8 @@ final class PostboxImpl {
     }
     
     fileprivate func clearHistory(_ peerId: PeerId, threadId: Int64?, minTimestamp: Int32?, maxTimestamp: Int32?, namespaces: MessageIdNamespaces, forEachMedia: ((Media) -> Void)?) {
+        // What a cleared thread's fills saw is gone from the store: its fill mark no longer says what is stored below it.
+        self.messageHistoryMetadataTable.removeThreadFillMarks(peerId: peerId, threadId: threadId)
         if let minTimestamp = minTimestamp, let maxTimestamp = maxTimestamp {
             self.messageHistoryTable.clearHistoryInRange(peerId: peerId, threadId: threadId, minTimestamp: minTimestamp, maxTimestamp: maxTimestamp, namespaces: namespaces, operationsByPeerId: &self.currentOperationsByPeerId, updatedMedia: &self.currentUpdatedMedia, unsentMessageOperations: &currentUnsentOperations, updatedPeerReadStateOperations: &self.currentUpdatedSynchronizeReadStateOperations, globalTagsOperations: &self.currentGlobalTagsOperations, pendingActionsOperations: &self.currentPendingMessageActionsOperations, updatedMessageActionsSummaries: &self.currentUpdatedMessageActionsSummaries, updatedMessageTagSummaries: &self.currentUpdatedMessageTagSummaries, invalidateMessageTagSummaries: &self.currentInvalidateMessageTagSummaries, localTagsOperations: &self.currentLocalTagsOperations, timestampBasedMessageAttributesOperations: &self.currentTimestampBasedMessageAttributesOperations, forEachMedia: forEachMedia)
         } else {
@@ -5090,6 +5412,34 @@ final class PostboxImpl {
         }
     }
     
+    /// Whether the seed anchors `peerId`'s history in `namespace`.
+    func keepsMessageHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace) -> Bool {
+        return self.seedConfiguration.messageHistoryAnchoredNamespaces[peerId.namespace]?.contains(namespace) ?? false
+    }
+
+    func messageHistoryAnchor(transaction: Transaction, peerId: PeerId, namespace: MessageId.Namespace) -> MessageHistoryAnchor? {
+        guard self.keepsMessageHistoryAnchor(peerId: peerId, namespace: namespace) else {
+            return nil
+        }
+        if let anchor = self.messageHistoryAnchorTable.get(peerId: peerId, namespace: namespace) {
+            let read = self.seedConfiguration.storedMessageHistoryAnchor(transaction, peerId, namespace, anchor)
+            if read != anchor {
+                self.messageHistoryAnchorTable.set(peerId: peerId, namespace: namespace, anchor: read)
+            }
+            return read
+        }
+        let initial = self.seedConfiguration.initialMessageHistoryAnchor(transaction, peerId, namespace)
+        self.messageHistoryAnchorTable.set(peerId: peerId, namespace: namespace, anchor: initial)
+        return initial
+    }
+
+    func setMessageHistoryAnchor(peerId: PeerId, namespace: MessageId.Namespace, anchor: MessageHistoryAnchor) {
+        guard self.keepsMessageHistoryAnchor(peerId: peerId, namespace: namespace) else {
+            return
+        }
+        self.messageHistoryAnchorTable.set(peerId: peerId, namespace: namespace, anchor: anchor)
+    }
+
     func getGlobalNotificationSettings(transaction: Transaction) -> PostboxGlobalNotificationSettings {
         return self.seedConfiguration.getGlobalNotificationSettings(transaction) ?? self.seedConfiguration.defaultGlobalNotificationSettings
     }
