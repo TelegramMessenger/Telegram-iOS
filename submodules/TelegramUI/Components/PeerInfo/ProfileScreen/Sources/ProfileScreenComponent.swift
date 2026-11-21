@@ -253,8 +253,11 @@ final class ProfileScreenComponent: Component {
                 label = isAnonymous ? strings.UserInfo_AnonymousNumberLabel : strings.ContactInfo_PhoneLabelMobile
                 value = phone
             case let .username(main, additional):
+                // Today's username (`PeerInfoProfileItems.swift:199-230`, `textColor: .accent`): in the accent colour, as
+                // the links and the "also @…" mentions under it are.
                 label = strings.Profile_Username
                 value = "@\(main)"
+                valueText = NSAttributedString(string: value, attributes: ProfileInfoCardView.valueAttributes(color: colors.accentAction))
                 extra = additional.isEmpty ? nil : strings.Profile_AdditionalUsernames(additional.map { "@\($0)" }.joined(separator: ", ")).string
                 if let extra {
                     extraText = ProfileScreenComponent.entityText(extra, entities: generateTextEntities(extra, enabledTypes: [.mention]), color: colors.value, linkColor: colors.accentAction, fontSize: 15.0, underlineLinks: false)
