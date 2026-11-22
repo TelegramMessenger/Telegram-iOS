@@ -368,7 +368,8 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                         stroke: .clear,
                         reactionInactiveBackground: outgoingPrimaryTextColor?.withAlphaComponent(0.1),
                         reactionInactiveForeground: outgoingPrimaryTextColor,
-                        reactionActiveBackground: outgoingPrimaryTextColor
+                        reactionActiveBackground: outgoingPrimaryTextColor,
+                        reactionActiveForeground: outgoingPrimaryTextColor.map { _ in UIColor.clear }
                     ),
                     withoutWallpaper: chat.message.outgoing.bubble.withoutWallpaper.withUpdated(
                         fill: outgoingBubbleFillColors,
@@ -376,7 +377,8 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                         stroke: .clear,
                         reactionInactiveBackground: outgoingPrimaryTextColor?.withAlphaComponent(0.1),
                         reactionInactiveForeground: outgoingPrimaryTextColor,
-                        reactionActiveBackground: outgoingPrimaryTextColor
+                        reactionActiveBackground: outgoingPrimaryTextColor,
+                        reactionActiveForeground: outgoingPrimaryTextColor.map { _ in UIColor.clear }
                     )
                 ),
                 primaryTextColor: outgoingPrimaryTextColor,

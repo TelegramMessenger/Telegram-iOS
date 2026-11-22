@@ -176,7 +176,7 @@ public func customizeDefaultDarkPresentationTheme(theme: PresentationTheme, edit
     
     // Reaction pills on outgoing bubbles are drawn in the outgoing text colour, so a light bubble's black text gets
     // black counters rather than white ones that vanish on it.
-    let outgoingReactionColor = outgoingPrimaryTextColor ?? UIColor(rgb: 0xffffff)
+    let outgoingReactionColor = outgoingPrimaryTextColor ?? theme.chat.message.outgoing.primaryTextColor
     
     var highlightedBubbleFillColor: UIColor?
     if let outgoingBubbleFillColors {

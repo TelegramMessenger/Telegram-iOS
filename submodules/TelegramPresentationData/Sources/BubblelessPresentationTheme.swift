@@ -122,7 +122,7 @@ public func bubblelessPresentationTheme(_ theme: PresentationTheme) -> Presentat
         // bubble's black ones would vanish on it.
         let ink = outgoing.primaryTextColor
         let components = outgoing.bubble.withoutWallpaper
-        let reactionComponents = components.withUpdated(reactionInactiveBackground: ink.withAlphaComponent(components.reactionInactiveBackground.cgColor.alpha), reactionInactiveForeground: ink, reactionActiveBackground: ink)
+        let reactionComponents = components.withUpdated(reactionInactiveBackground: ink.withAlphaComponent(components.reactionInactiveBackground.cgColor.alpha), reactionInactiveForeground: ink, reactionActiveBackground: ink, reactionActiveForeground: .clear)
         outgoing = outgoing.withUpdated(bubble: outgoing.bubble.withUpdated(withWallpaper: reactionComponents, withoutWallpaper: reactionComponents))
     }
     return result.withUpdated(chat: result.chat.withUpdated(message: result.chat.message.withUpdated(outgoing: outgoing)))
