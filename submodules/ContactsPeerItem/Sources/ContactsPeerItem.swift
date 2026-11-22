@@ -899,9 +899,11 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
             }
             
             var searchAdIcon: UIImage?
+            var adBadgeTitleRightInset: CGFloat = 0.0
             if item.isAd, let icon = PresentationResourcesChatList.searchAdIcon(item.presentationData.theme, strings: item.presentationData.strings) {
                 searchAdIcon = icon
                 rightInset += icon.size.width + 12.0
+                adBadgeTitleRightInset = ContactsPeerItemAdBadgeLayout.titleRightInset(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size)
             }
             
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
@@ -1223,7 +1225,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 titleBadgeText = item.presentationData.strings.ChatList_MonoforumLabel
             }
             
-            var maxTextWidth: CGFloat = params.width - leftInset - rightInset - additionalTitleInset
+            // The title shares its line with the ad badge, which sits further left than `rightInset` keeps clear.
+            var maxTextWidth: CGFloat = params.width - leftInset - max(rightInset, adBadgeTitleRightInset) - additionalTitleInset
             
             var titleBadgeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             if let titleBadgeText {
@@ -2217,7 +2220,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     adButton.setImage(searchAdIcon, for: .normal)
                                 }
                                 if let icon = adButton.image(for: .normal) {
-                                    adButton.frame = CGRect(origin: CGPoint(x: params.width - 20.0 - icon.size.width - 13.0 - max(0.0, params.rightInset - params.leftInset), y: 11.0), size: icon.size).insetBy(dx: -11.0, dy: -11.0)
+                                    adButton.frame = ContactsPeerItemAdBadgeLayout.badgeFrame(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size).insetBy(dx: -11.0, dy: -11.0)
                                 }
                             } else if let adButton = strongSelf.adButton {
                                 strongSelf.adButton = nil
