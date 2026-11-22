@@ -899,11 +899,11 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
             }
             
             var searchAdIcon: UIImage?
-            var adBadgeTitleRightInset: CGFloat = 0.0
+            var titleRightInset: CGFloat?
             if item.isAd, let icon = PresentationResourcesChatList.searchAdIcon(item.presentationData.theme, strings: item.presentationData.strings) {
                 searchAdIcon = icon
                 rightInset += icon.size.width + 12.0
-                adBadgeTitleRightInset = ContactsPeerItemAdBadgeLayout.titleRightInset(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size)
+                titleRightInset = ContactsPeerItemAdBadgeLayout.titleRightInset(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size, contentRightInset: rightInset)
             }
             
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
@@ -1225,8 +1225,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 titleBadgeText = item.presentationData.strings.ChatList_MonoforumLabel
             }
             
-            // The title shares its line with the ad badge, which sits further left than `rightInset` keeps clear.
-            var maxTextWidth: CGFloat = params.width - leftInset - max(rightInset, adBadgeTitleRightInset) - additionalTitleInset
+            var maxTextWidth: CGFloat = params.width - leftInset - (titleRightInset ?? rightInset) - additionalTitleInset
             
             var titleBadgeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             if let titleBadgeText {

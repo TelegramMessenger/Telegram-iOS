@@ -14,9 +14,11 @@ public enum ContactsPeerItemAdBadgeLayout {
         return CGRect(origin: CGPoint(x: width - 20.0 - badgeSize.width - 13.0 - max(0.0, rightInset - leftInset), y: 11.0), size: badgeSize)
     }
 
-    /// How far from the row's right edge the title (the icons after it included) has to end at least, to stay
-    /// `titleSpacing` clear of the badge.
-    public static func titleRightInset(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, badgeSize: CGSize) -> CGFloat {
-        return width - self.badgeFrame(width: width, leftInset: leftInset, rightInset: rightInset, badgeSize: badgeSize).minX + self.titleSpacing
+    /// How far from the row's right edge the title (the icons after it included) ends: `titleSpacing` clear of the
+    /// badge, or further left where the row's own right inset (`contentRightInset`, the badge's share included) keeps
+    /// more, as with equal side insets, which shift the content but not the badge.
+    public static func titleRightInset(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, badgeSize: CGSize, contentRightInset: CGFloat) -> CGFloat {
+        let badgeFrame = self.badgeFrame(width: width, leftInset: leftInset, rightInset: rightInset, badgeSize: badgeSize)
+        return max(contentRightInset, width - badgeFrame.minX + self.titleSpacing)
     }
 }
