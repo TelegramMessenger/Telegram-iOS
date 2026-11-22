@@ -323,7 +323,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         return self.coreList.isHoldingScrollTarget
     }
 
-    /// The hold in place, the room it keeps beyond the newest edge and the insets, for the chat's log (#249).
+    /// The hold in place, the room it keeps beyond the newest edge, the overscroll hold, the newest row's offset and the
+    /// insets, for the chat's log (#249).
     var scrollHoldLogDescription: String {
         let hold: String
         if let yields = self.coreList.heldScrollTargetYieldsToNewestEdge {
@@ -331,7 +332,18 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         } else {
             hold = "unheld"
         }
-        return "\(hold) gapUnderNewest=\(self.coreList.holdSlackBeyondNewestEdge) insets=\(self.currentInsets.top),\(self.currentInsets.bottom) height=\(self.currentSize.height) entries=\(self.entries.count)"
+        // The newest row's settled distance from the input edge, negated as the chat reads it: below zero is empty space
+        // under the newest messages, whatever keeps it (the hold's slack, the overscroll hold, anything else).
+        let offset: String
+        switch self.visibleContentOffset(.settled) {
+        case let .known(value):
+            offset = "\(value)"
+        case .unknown:
+            offset = "unknown"
+        case .none:
+            offset = "none"
+        }
+        return "\(hold) holdSlack=\(self.coreList.holdSlackBeyondNewestEdge) overscrollHold=\(self.overscrollHoldDistance) offset=\(offset) insets=\(self.currentInsets.top),\(self.currentInsets.bottom) height=\(self.currentSize.height) entries=\(self.entries.count)"
     }
 
     // The last scroll that asked to hold its row, and the transaction in progress: what the gap line names (#249).

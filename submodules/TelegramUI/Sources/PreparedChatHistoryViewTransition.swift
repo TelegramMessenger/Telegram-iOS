@@ -354,7 +354,7 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
     }
     
     var scrollKind: ChatHistoryViewScrollKind?
-    if let scrollPosition, let currentScrollToItem = scrollToItem {
+    if let scrollPosition {
         // A scroll to a message holds it where it lands until the next touch or scroll (the CoreList
         // backend honours this; ListViewImpl ignores it). Scrolls to either end of the history do not,
         // and keep-in-place issues its own scroll (or none) in the history node. The unread line holds
@@ -383,7 +383,10 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
             hold = .none
             scrollKind = .keepInPlace
         }
-        scrollToItem = currentScrollToItem.withHold(hold)
+        // Named even when no row resolved (the log then reads `target=none`).
+        if let currentScrollToItem = scrollToItem {
+            scrollToItem = currentScrollToItem.withHold(hold)
+        }
     }
     
     if updatedMessageSelection {

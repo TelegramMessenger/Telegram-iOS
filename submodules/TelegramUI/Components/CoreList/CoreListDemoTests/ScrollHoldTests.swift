@@ -322,6 +322,22 @@ final class ScrollHoldTests: XCTestCase {
         XCTAssertEqual(reported.count, 1, "a pass keeping the same gap reports nothing new")
     }
 
+    /// The input edge dropping under a strict hold: `testAYieldingHoldYieldsWhenTheInputEdgeDropsUnderIt`'s landing
+    /// (row 3's maxY on the bars' edge against a 300pt input edge, row 0 at 200) without the yield. The keyboard goes;
+    /// held, row 0 stays at 200 with 200pt under it, reported once.
+    func testAStrictHoldReportsTheGapAnInputEdgeDropLeaves() throws {
+        let (fixture, ids) = self.fixture()
+        var reported: [CGFloat] = []
+        fixture.listView.holdDidOpenGapBeyondNewestEdge = { reported.append($0) }
+        fixture.listView.applyChanges(newInsets: insets(top: 300), transition: .easeInOut(duration: 0))
+        hold(fixture, index: 3, edge: .bottomInset, offset: 300)
+        XCTAssertEqual(reported, [])
+        fixture.listView.applyChanges(newInsets: insets(), transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try y(fixture, ids[0]), 200, accuracy: 1e-6)
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(try XCTUnwrap(reported.first), 200, accuracy: 1e-6)
+    }
+
     /// The same deletion under a hold that yields to the newest edge: it gives way, the list rests on the edge, and
     /// nothing is reported.
     func testAYieldingHoldReportsNoGap() throws {

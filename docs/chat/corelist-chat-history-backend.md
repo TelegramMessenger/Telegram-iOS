@@ -1451,12 +1451,21 @@ shows the button, an ad alone does not. A released hold's slack retires on drag 
 a fling ends, never on the fling's own frames, where it rebaked the `KeyframeFlight` every frame.
 `ListViewImpl` ignores the flag.
 **Logged under the tag `ChatScrollHold`** (#249, a chat opened from a notification with empty space under its newest
-messages, which no simulator run reproduced): `open peer=… scroll=<unread|positionRestoration|message|pinnedAnchor|
-keepInPlace|index|none> target=<index position hold> | <unheld|held(yields)|held(strict)> gapUnderNewest=… insets=
-<input side>,<bars side> height=… entries=…` once per chat open (`ChatHistoryListNodeImpl`, the initial transition's
-completion), and `gap <points> under the newest row, kept by <the holding scroll>, after <the transaction> | …` when a
-strict hold keeps empty space under the newest row (`holdDidOpenGapBeyondNewestEdge`). A yielding hold never writes the
-second line.
+messages, which no simulator run reproduced). Once per initial transition (a chat opening, or the history reloaded at
+another location by a jump; `ChatHistoryListNodeImpl`, in its completion):
+
+    open peer=… thread=… scroll=<unread|positionRestoration|message|pinnedAnchor|keepInPlace|index|none>
+      target=<index position hold|none> | <unheld|held(yields)|held(strict)> holdSlack=… overscrollHold=… offset=…
+      insets=<input side>,<bars side> height=… entries=…
+
+and when a strict hold keeps empty space under the newest row (`holdDidOpenGapBeyondNewestEdge`; a yielding hold gives
+way instead):
+
+    gap <points> under the newest row, kept by <the holding scroll>, after <the transaction> | <the same fields>
+
+`offset` is the newest row's settled `visibleContentOffset` (negative: empty space under it, whatever keeps it), so a
+gap that `holdSlack` does not explain (the overscroll hold, anything else) shows there.
+
 The engine half is `submodules/TelegramUI/Components/CoreList/CLAUDE.md`, "The scroll hold".
 
 ## Trailing item space
