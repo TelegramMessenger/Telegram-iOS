@@ -347,6 +347,9 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
 - Arming one on a row other than the pinned row releases the pin latch, so the two never hold at once (the pin
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
+- Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
+  keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249).
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into

@@ -150,6 +150,8 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     /// `docs/chat/corelist-chat-history-backend.md`, "Holding a scrolled-to message"). Scrolls the hold
     /// already does the job of are skipped while it is true.
     var isHoldingScrollTarget: Bool { get }
+    /// The hold in place and what it keeps under the newest messages, for the chat's log (#249).
+    var scrollHoldLogDescription: String { get }
     /// Ends the hold without scrolling.
     func releaseScrollHold()
     /// Lets go of a row pinned to the bottom edge (a streamed reply's prompt) without scrolling, as a drag does.
@@ -370,6 +372,9 @@ extension ListViewImpl: ChatHistoryListViewBackend {
     // `ListViewImpl` never holds a scroll target: `ListViewScrollToItem.hold` is ignored here.
     public var isHoldingScrollTarget: Bool {
         return false
+    }
+    public var scrollHoldLogDescription: String {
+        return "ListViewImpl (holds nothing)"
     }
     public func releaseScrollHold() {
     }

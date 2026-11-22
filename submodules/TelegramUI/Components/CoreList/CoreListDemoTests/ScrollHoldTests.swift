@@ -302,6 +302,41 @@ final class ScrollHoldTests: XCTestCase {
         XCTAssertTrue(fixture.listView.isHoldingScrollTarget)
     }
 
+    // MARK: - Reporting a kept gap (#249's log)
+
+    /// A strict hold that rows under it leave keeps the room as slack (`testADeletionBelowTheHeldRowOpensSlackInsteadOfMovingIt`)
+    /// and reports it once, with the gap: row 1 held at 50, row 0 deleted, 50pt under the newest row.
+    func testAStrictHoldReportsTheGapItKeepsUnderTheNewestRow() throws {
+        let (fixture, _) = self.fixture()
+        var reported: [CGFloat] = []
+        fixture.listView.holdDidOpenGapBeyondNewestEdge = { reported.append($0) }
+        hold(fixture, index: 1, edge: .topInset, offset: 50)
+        XCTAssertEqual(reported, [], "the landing keeps no gap")
+        fixture.listView.applyChanges(items: Array(fixture.listView.items.dropFirst()),
+                                      transition: .easeInOut(duration: 0))
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(try XCTUnwrap(reported.first), 50, accuracy: 1e-6)
+        XCTAssertEqual(fixture.listView.holdSlackBeyondNewestEdge, 50, accuracy: 1e-6)
+        XCTAssertEqual(fixture.listView.heldScrollTargetYieldsToNewestEdge, false)
+        fixture.listView.applyChanges(items: fixture.listView.items, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(reported.count, 1, "a pass keeping the same gap reports nothing new")
+    }
+
+    /// The same deletion under a hold that yields to the newest edge: it gives way, the list rests on the edge, and
+    /// nothing is reported.
+    func testAYieldingHoldReportsNoGap() throws {
+        let (fixture, _) = self.fixture()
+        var reported: [CGFloat] = []
+        fixture.listView.holdDidOpenGapBeyondNewestEdge = { reported.append($0) }
+        hold(fixture, index: 8, edge: .bottomInset, yieldsToNewestEdge: true)
+        XCTAssertEqual(fixture.listView.heldScrollTargetYieldsToNewestEdge, true)
+        fixture.listView.applyChanges(items: Array(fixture.listView.items.dropFirst(2)),
+                                      transition: .easeInOut(duration: 0))
+        XCTAssertEqual(reported, [])
+        XCTAssertEqual(fixture.listView.holdSlackBeyondNewestEdge, 0, accuracy: 1e-6)
+        XCTAssertNil(fixture.listView.heldScrollTargetYieldsToNewestEdge)
+    }
+
     // MARK: - Insets and size
 
     /// The pinned-message bar: a bottom-inset change is never compensated today, so a row aligned to

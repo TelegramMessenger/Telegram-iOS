@@ -323,6 +323,21 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         return self.coreList.isHoldingScrollTarget
     }
 
+    /// The hold in place, the room it keeps beyond the newest edge and the insets, for the chat's log (#249).
+    var scrollHoldLogDescription: String {
+        let hold: String
+        if let yields = self.coreList.heldScrollTargetYieldsToNewestEdge {
+            hold = yields ? "held(yields)" : "held(strict)"
+        } else {
+            hold = "unheld"
+        }
+        return "\(hold) gapUnderNewest=\(self.coreList.holdSlackBeyondNewestEdge) insets=\(self.currentInsets.top),\(self.currentInsets.bottom) height=\(self.currentSize.height) entries=\(self.entries.count)"
+    }
+
+    // The last scroll that asked to hold its row, and the transaction in progress: what the gap line names (#249).
+    private var lastHoldingScrollDescription: String?
+    private var transactionInProgressDescription: String?
+
     func releaseScrollHold() {
         CoreListScrollTrace.log("RELEASE-SCROLL-HOLD \(self.traceLocation())")
         self.coreList.releaseScrollHold()
@@ -904,6 +919,12 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self else { return }
             self.updateVisibleItemRange(force: false)
         }
+        // A strict hold (a restored position, a jump to a message) keeps its row where it landed even when that leaves
+        // empty space under the newest messages: #249's symptom, logged as it happens.
+        self.coreList.holdDidOpenGapBeyondNewestEdge = { [weak self] gap in
+            guard let self else { return }
+            Logger.shared.log("ChatScrollHold", "gap \(gap) under the newest row, kept by \(self.lastHoldingScrollDescription ?? "a hold"), after \(self.transactionInProgressDescription ?? "a pass outside a chat transaction") | \(self.scrollHoldLogDescription)")
+        }
         // Report interactive drag start to the history controller (parity with ListViewImpl's
         // beganInteractiveDragging). CoreVirtualListView doesn't surface the touch point and every
         // consumer ignores it, so pass .zero.
@@ -1036,6 +1057,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         defer {
             CoreListScrollTrace.log("TX-END \(self.traceLocation())")
             CoreListScrollTrace.flush()
+        }
+        self.transactionInProgressDescription = "delete=\(deleteIndices.count) insert=\(insertIndicesAndItems.count) update=\(updateIndicesAndItems.count)"
+            + (updateSizeAndInsets.map { " size=\($0.size.height) insets=\($0.insets.top),\($0.insets.bottom)" } ?? "")
+        defer {
+            self.transactionInProgressDescription = nil
         }
 
         // Scoped to the transaction, because that is the scope ListViewImpl gives it: nodes this pass
@@ -1182,6 +1208,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 hold = self.isLowestPinToEdgeIndex(index)
                     ? nil
                     : self.scrollHold(for: position, excludesAttachedHeaderSpace: excludesAttachedHeaderSpace, yieldsToNewestEdge: scrollToItem.hold == .yieldingToNewestEdge)
+            }
+            if hold != nil {
+                self.lastHoldingScrollDescription = "scroll to \(index) \(position) hold=\(scrollToItem.hold)"
             }
             scrollTo = CoreListScrollTarget(index: index, direction: direction, hold: hold) { [weak self] height, view in
                 guard let self else {

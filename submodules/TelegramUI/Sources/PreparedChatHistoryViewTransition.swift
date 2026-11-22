@@ -353,6 +353,7 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
         }
     }
     
+    var scrollKind: ChatHistoryViewScrollKind?
     if let scrollPosition, let currentScrollToItem = scrollToItem {
         // A scroll to a message holds it where it lands until the next touch or scroll (the CoreList
         // backend honours this; ListViewImpl ignores it). Scrolls to either end of the history do not,
@@ -363,16 +364,24 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
         switch scrollPosition {
         case .unread:
             hold = .yieldingToNewestEdge
-        case .positionRestoration, .pinnedAnchor:
+            scrollKind = .unread
+        case .positionRestoration:
             hold = .always
+            scrollKind = .positionRestoration
+        case .pinnedAnchor:
+            hold = .always
+            scrollKind = .pinnedAnchor
         case let .index(subject, _, _, _, _, _, _):
             if case .message = subject.index {
                 hold = .always
+                scrollKind = .message
             } else {
                 hold = .none
+                scrollKind = .index
             }
         case .keepInPlace:
             hold = .none
+            scrollKind = .keepInPlace
         }
         scrollToItem = currentScrollToItem.withHold(hold)
     }
@@ -391,5 +400,5 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
         animateIn = false
     }
     
-    return ChatHistoryViewTransition(historyView: toView, deleteItems: adjustedDeleteIndices, insertEntries: adjustedIndicesAndItems, updateEntries: adjustedUpdateItems, options: options, scrollToItem: scrollToItem, stationaryItemRange: stationaryItemRange, initialData: initialData, keyboardButtonsMessage: keyboardButtonsMessage, cachedData: cachedData, cachedDataMessages: cachedDataMessages, readStateData: readStateData, scrolledToIndex: scrolledToIndex, scrolledToSomeIndex: scrolledToSomeIndex || scrolledToIndex != nil, animateIn: animateIn, reason: reason, flashIndicators: flashIndicators, pinnedAnchor: pinnedAnchor, keepInPlaceAnchor: keepInPlaceAnchor)
+    return ChatHistoryViewTransition(historyView: toView, deleteItems: adjustedDeleteIndices, insertEntries: adjustedIndicesAndItems, updateEntries: adjustedUpdateItems, options: options, scrollToItem: scrollToItem, stationaryItemRange: stationaryItemRange, initialData: initialData, keyboardButtonsMessage: keyboardButtonsMessage, cachedData: cachedData, cachedDataMessages: cachedDataMessages, readStateData: readStateData, scrolledToIndex: scrolledToIndex, scrolledToSomeIndex: scrolledToSomeIndex || scrolledToIndex != nil, animateIn: animateIn, reason: reason, flashIndicators: flashIndicators, pinnedAnchor: pinnedAnchor, keepInPlaceAnchor: keepInPlaceAnchor, scrollKind: scrollKind)
 }

@@ -1450,6 +1450,13 @@ panel. Its cue is the scroll-to-bottom button, so while held its threshold in `c
 shows the button, an ad alone does not. A released hold's slack retires on drag frames and once when
 a fling ends, never on the fling's own frames, where it rebaked the `KeyframeFlight` every frame.
 `ListViewImpl` ignores the flag.
+**Logged under the tag `ChatScrollHold`** (#249, a chat opened from a notification with empty space under its newest
+messages, which no simulator run reproduced): `open peer=… scroll=<unread|positionRestoration|message|pinnedAnchor|
+keepInPlace|index|none> target=<index position hold> | <unheld|held(yields)|held(strict)> gapUnderNewest=… insets=
+<input side>,<bars side> height=… entries=…` once per chat open (`ChatHistoryListNodeImpl`, the initial transition's
+completion), and `gap <points> under the newest row, kept by <the holding scroll>, after <the transaction> | …` when a
+strict hold keeps empty space under the newest row (`holdDidOpenGapBeyondNewestEdge`). A yielding hold never writes the
+second line.
 The engine half is `submodules/TelegramUI/Components/CoreList/CLAUDE.md`, "The scroll hold".
 
 ## Trailing item space
