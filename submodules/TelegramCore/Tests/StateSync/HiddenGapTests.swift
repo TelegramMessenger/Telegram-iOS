@@ -1366,6 +1366,141 @@ final class HiddenGapTests: StateSyncTestCase {
         self.assertNothingUnheldAtOrBelowTheAnchor(user)
     }
 
+    /// Forum 503 storing 1...12 in topic 1, whose stored record says 3 unread, known up to 12, at stored pts `storedPts`,
+    /// listed by the reset's answer at pts 10 with topic 1 as 1 unread up to 10. Returns topic 1's record after the reset.
+    private func resetForum503WithAStoredTopic(storedPts: Int32, file: StaticString = #filePath, line: UInt = #line) -> MessageHistoryThreadData? {
+        let forum = StateSyncFixture.makeChannel(id: StateSyncFixture.channelPeerId(503), accessHash: 1, title: "F503", isBroadcast: false).withUpdatedFlags([.isForum])
+        self.fixture.seedChannel(forum, state: ChannelState(pts: storedPts, invalidatedPts: nil, synchronizedUntilMessageId: 12))
+        self.fixture.seedChat(peerId: forum.id)
+        self.seedHistory(forum.id, 1 ... 12, anchor: .id(12))
+        let topic = MessageHistoryThreadData(creationDate: 1, isOwnedByMe: false, author: StateSyncFixture.accountPeerId, info: EngineMessageHistoryThread.Info(title: "General", icon: nil, iconColor: 0), incomingUnreadCount: 3, isMarkedUnread: false, maxIncomingReadId: 9, maxKnownMessageId: 12, maxOutgoingReadId: 0, isClosed: false, isHidden: false, notificationSettings: TelegramPeerNotificationSettings.defaultSettings, isMessageFeeRemoved: false)
+        self.fixture.transaction { transaction -> Void in
+            transaction.setMessageHistoryThreadInfo(peerId: forum.id, threadId: 1, info: StoredMessageHistoryThreadInfo(topic))
+        }
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.startAccountReset(dialogs: StateSyncApi.dialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(503), topMessage: 10, pts: 10)],
+            messages: [StateSyncApi.channelPost(id: 10, channelId: 503, date: self.baseDate + 10, fromUserId: 600)],
+            chats: [TruthApi.forum(503)],
+            users: [StateSyncApi.user(id: 600, firstName: "U600")],
+            topics: [StateSyncApi.forumTopic(id: 1, peer: StateSyncApi.peerChannel(503), title: "General", topMessage: 10, readInboxMaxId: 9, unreadCount: 1)]
+        ))
+        self.drainOperationQueue()
+        XCTAssertTrue(self.server.requestNames.contains(Name.getDialogs), "the reset did not run: \(self.server.requestNames)", file: file, line: line)
+        XCTAssertTrue(self.threadHoles(forum.id, 1).isSuperset(of: IndexSet(integersIn: 1 ... 9)), "the reset did not hole the forum's topic: \(self.threadHoles(forum.id, 1))", file: file, line: line)
+        return self.fixture.transaction { transaction -> MessageHistoryThreadData? in
+            return transaction.getMessageHistoryThreadInfo(peerId: forum.id, threadId: 1)?.data.get(MessageHistoryThreadData.self)
+        } ?? nil
+    }
+
+    /// A forum channel past its answer (stored pts 12 over the answer's 10): what the store holds of a topic is newer than
+    /// the answer, so the reset keeps the record (3 unread, known up to 12; owner, 2026-11-23: "Keep when at or past"). The
+    /// reset cleared every stored record of a forum and wrote back only the topics it fetched: topic 1 had none after it.
+    func testAnAccountResetKeepsTheTopicsOfAForumPastItsAnswer() {
+        let data = self.resetForum503WithAStoredTopic(storedPts: 12)
+        XCTAssertEqual(data?.incomingUnreadCount, 3, "the topic's stored record went")
+        XCTAssertEqual(data?.maxKnownMessageId, 12, "the topic's stored record went")
+    }
+
+    /// The same for a forum at its answer (stored pts 10, the answer's): it has seen every update the answer counts.
+    func testAnAccountResetKeepsTheTopicsOfAForumAtItsAnswer() {
+        let data = self.resetForum503WithAStoredTopic(storedPts: 10)
+        XCTAssertEqual(data?.incomingUnreadCount, 3, "the topic's stored record went")
+        XCTAssertEqual(data?.maxKnownMessageId, 12, "the topic's stored record went")
+    }
+
+    /// Coverage (passes at once): a forum the reset moves (stored pts 8, the answer's 10) skipped updates, so its stored
+    /// records go, taken again with its topic list.
+    func testAnAccountResetClearsTheTopicsOfAForumItMoves() {
+        let data = self.resetForum503WithAStoredTopic(storedPts: 8)
+        XCTAssertNil(data, "the moved forum kept a record older than its answer")
+    }
+
+    /// A kept topic is refreshed in the background (owner, 2026-11-23: "Keep + refresh"): a topic read elsewhere during the
+    /// gap arrives as an update without a pts, on the account's stream the gap skipped, so the forum's pts at its answer
+    /// does not vouch for the record's read. The refetch (`getForumTopicsByID`, retried until answered) brings the server's
+    /// read (up to 12, nothing unread), a local read ahead of it still kept. Without it the record showed 3 unread until
+    /// the forum's topic list was loaded again.
+    func testAnAccountResetRefreshesTheTopicsOfAForumItKeeps() {
+        // Answered before the reset: on the core path the reference follow-ups' machine asks as soon as the write queues it.
+        self.server.always("messages.getForumTopicsByID", { _ in .result(Api.messages.ForumTopics.forumTopics(.init(flags: 0, topIcons: nil, count: 1, topics: [StateSyncApi.forumTopic(id: 1, peer: StateSyncApi.peerChannel(503), title: "General", topMessage: 12, readInboxMaxId: 12, unreadCount: 0)], messages: [StateSyncApi.channelPost(id: 12, channelId: 503, date: self.baseDate + 12, fromUserId: 600)], chats: [], users: [], pts: 10))) })
+        let data = self.resetForum503WithAStoredTopic(storedPts: 10)
+        if !StateSyncFixture.useLeanSyncCore {
+            XCTAssertEqual(data?.incomingUnreadCount, 3, "precondition: the record is kept")
+        }
+        // The old path's retry runs beside the account (`managedServiceViews`, not started here); on the core path the
+        // reference follow-ups' machine fetches the pending topics, and the test leaves it alone.
+        let retries = StateSyncFixture.useLeanSyncCore ? nil : managedForumThreadInfoRetries(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network).start()
+        defer {
+            retries?.dispose()
+        }
+        let forum = StateSyncFixture.channelPeerId(503)
+        let refreshed = { () -> MessageHistoryThreadData? in
+            return self.fixture.transaction { transaction -> MessageHistoryThreadData? in
+                return transaction.getMessageHistoryThreadInfo(peerId: forum, threadId: 1)?.data.get(MessageHistoryThreadData.self)
+            } ?? nil
+        }
+        let pending = { () -> [PendingForumThreadInfos.Item] in
+            return self.fixture.transaction { transaction -> [PendingForumThreadInfos.Item] in
+                return transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self)?.items ?? []
+            } ?? []
+        }
+        self.fixture.eventually { refreshed()?.incomingUnreadCount == 0 && pending().isEmpty }
+        XCTAssertEqual(refreshed()?.incomingUnreadCount, 0, "the kept topic read elsewhere still shows unread: \(self.server.requestNames)")
+        XCTAssertEqual(refreshed()?.maxIncomingReadId, 12)
+        XCTAssertEqual(pending(), [], "the refresh stays pending")
+    }
+
+    /// The counter keys of a chat whose answer is older than the store are forgotten, one hole over everything it stores:
+    /// message 11, a mention kept above the answer's top 10 with the account past the answer, is unknown to the key, not a
+    /// known non-member, so the key's re-ask counts it and a later read of it moves the key (owner, 2026-11-23). The key's
+    /// hole ended at the answer's top: once the re-ask confirmed it, reading 11 left the count high while confirmed.
+    func testAnAccountResetForgetsTheCounterKeysOfAChatKeepingAMessageAboveItsTop() throws {
+        try XCTSkipIf(!StateSyncFixture.useLeanSyncCore, "the old path's reset moves the account's pts to its own and keeps nothing above a top")
+        let user = self.seedUserChat(226)
+        self.seedHistory(user, 1 ... 8, anchor: .id(8))
+        self.fixture.transaction { transaction -> Void in
+            if let message = StoreMessage(apiMessage: StateSyncApi.privateMessage(id: 11, peerUserId: 226, fromUserId: 226, date: self.baseDate + 11, mentioned: true), accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: false) {
+                let _ = transaction.addMessages([message], location: .Random)
+            }
+        }
+        self.fixture.seedAccount(state: self.state(pts: 1000))
+        self.server.always("messages.getMessages", { _ in .result(StateSyncApi.messages([StateSyncApi.privateMessage(id: 11, peerUserId: 226, fromUserId: 226, date: self.baseDate + 11, mentioned: true)])) })
+        self.startScriptedAccountReset(dialogs: StateSyncApi.dialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(226), topMessage: 10, unreadMentionsCount: 1)],
+            messages: [StateSyncApi.privateMessage(id: 10, peerUserId: 226, fromUserId: 226, date: self.baseDate + 10, mentioned: true)],
+            users: [StateSyncApi.user(id: 226, firstName: "U226")]
+        ))
+        self.drainOperationQueue()
+
+        XCTAssertTrue(self.server.requestNames.contains(Name.getDialogs), "the reset did not run: \(self.server.requestNames)")
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 11)), "precondition: 11 is kept above the top")
+        let key = MessageCounterKey(peerId: user, threadId: nil, kind: .mention)
+        let holes = self.fixture.transaction { $0.getMessageCounterHoles(key) } ?? []
+        XCTAssertTrue(holes.contains(where: { $0.contains(11) }), "the kept mention is a known non-member of the reset's key: holes \(holes)")
+        let stats = self.fixture.transaction { $0.getMessageCounterStats(key) } ?? nil
+        XCTAssertEqual(stats?.confirmed, false)
+    }
+
+    /// The same for a channel keeping a post above its top (post 6 over the answer's top 5), on both paths; the answer
+    /// counts no reaction, and a confirmed count of 0 keeps no hole, so the key, written as the answer has it, knew post 6
+    /// as a non-member.
+    func testAnAccountResetForgetsTheCounterKeysOfAChannelKeepingAPostAboveItsTop() {
+        let channel = self.seedChannelUpTo5()
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.storePost6ByAFillOfChannel400sTop(channel)
+        self.startAccountReset(dialogs: self.resetDialogsOfChannel400(top: 5, pts: 10))
+        self.drainOperationQueue()
+
+        XCTAssertTrue(self.server.requestNames.contains(Name.getDialogs), "the reset did not run: \(self.server.requestNames)")
+        XCTAssertNotNil(self.fixture.message(self.messageId(channel, 6)), "precondition: post 6 is kept above the top")
+        let key = MessageCounterKey(peerId: channel, threadId: nil, kind: .reaction)
+        let holes = self.fixture.transaction { $0.getMessageCounterHoles(key) } ?? []
+        XCTAssertTrue(holes.contains(where: { $0.contains(6) }), "the kept post is a known non-member of the reset's key: holes \(holes)")
+        let stats = self.fixture.transaction { $0.getMessageCounterStats(key) } ?? nil
+        XCTAssertEqual(stats?.confirmed, false)
+    }
+
     /// Coverage (passes at once): the reset → kept ghost → validation, end to end. Channel 400 at pts 8 stores post 6 (made
     /// at pts 11) by a fill; post 6 is deleted at pts 12, unheard here, and the reset's answer (top 5, pts 12) moves the
     /// channel to 12 and marks what it stores unverified, keeping post 6 above the top. Once a fill closes the reset's hole

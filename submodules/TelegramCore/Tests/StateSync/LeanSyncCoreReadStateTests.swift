@@ -178,6 +178,66 @@ final class LeanSyncCoreReadStateTests: StateSyncTestCase {
         XCTAssertEqual(count, 0)
     }
 
+    /// A push queued to sync after it (`thenSync`: the account reset keeps a local read the server has not got yet on a
+    /// chat whose answer it re-checks) is validated once the push has committed, as the old path's synchronizer does, so
+    /// the server's read state is written (its outgoing mark 2 here). The core path pushed, confirmed and asked nothing.
+    func testAPushQueuedToSyncAfterItIsValidatedOnceItCommits() {
+        self.launchIdle()
+        let peerId = self.chat(240, top: 3)
+        self.fixture.seedReadState(peerId: peerId, maxIncomingReadId: 3, maxOutgoingReadId: 0, maxKnownId: 3, count: 0)
+        self.fixture.transaction { transaction -> Void in
+            transaction.setNeedsIncomingReadStatePush(peerId, thenSync: true)
+        }
+        self.server.always(getHistory, { _ in .result(StateSyncApi.messages([self.incomingMessage(3, from: 240, date: self.baseDate + 3)])) })
+        self.server.always(Name.getPeerDialogs, { _ in .result(StateSyncApi.peerDialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(240), topMessage: 3, readInboxMaxId: 3, readOutboxMaxId: 2, unreadCount: 0)], state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10))) })
+        self.server.always(readHistory, { _ in self.readHistoryAnswer() })
+
+        self.startManager()
+        self.fixture.eventually { self.count(Name.getPeerDialogs) == 1 && self.slot(peerId) == nil }
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertEqual(self.sentMarks(readHistory), [3], "the local mark was not pushed once: \(self.server.requestNames)")
+        XCTAssertEqual(self.count(Name.getPeerDialogs), 1, "the push queued to sync after it was not validated once: \(self.server.requestNames)")
+        guard case let .idBased(maxIncomingReadId, maxOutgoingReadId, _, count, _)? = self.cloudReadState(peerId) else {
+            XCTFail("no read state")
+            return
+        }
+        XCTAssertEqual(maxIncomingReadId, 3)
+        XCTAssertEqual(maxOutgoingReadId, 2, "the server's read state was not written after the push")
+        XCTAssertEqual(count, 0)
+    }
+
+    /// A chat read with no read state stored: Postbox queues a push to sync after it (`Push(thenSync: true)`) with
+    /// nothing to push, and the chat is validated, as on the old path, so the server's read state is stored. The core path
+    /// confirmed the push and asked nothing, leaving the chat without a read state.
+    func testAPushWithNothingToPushQueuedToSyncAfterItIsValidated() {
+        self.launchIdle()
+        let peerId = self.seedUserChat(241)
+        for id: Int32 in 1 ... 3 {
+            self.fixture.storeMessage(peerId: peerId, id: id, timestamp: self.baseDate + id, authorId: peerId, text: "in \(id)")
+        }
+        self.fixture.removeAllHoles(peerId: peerId)
+        XCTAssertNil(self.cloudReadState(peerId), "precondition: no read state stored")
+        self.fixture.transaction { transaction -> Void in
+            transaction.setNeedsIncomingReadStatePush(peerId, thenSync: true)
+        }
+        self.server.always(getHistory, { _ in .result(StateSyncApi.messages([self.incomingMessage(3, from: 241, date: self.baseDate + 3)])) })
+        self.server.always(Name.getPeerDialogs, { _ in .result(StateSyncApi.peerDialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(241), topMessage: 3, readInboxMaxId: 2, readOutboxMaxId: 1, unreadCount: 1)], state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10))) })
+        self.server.always(readHistory, { _ in self.readHistoryAnswer() })
+
+        self.startManager()
+        self.fixture.eventually { self.count(Name.getPeerDialogs) == 1 && self.slot(peerId) == nil }
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertEqual(self.count(Name.getPeerDialogs), 1, "the chat without a read state was not validated once: \(self.server.requestNames)")
+        guard case let .idBased(maxIncomingReadId, _, _, count, _)? = self.cloudReadState(peerId) else {
+            XCTFail("the server's read state was not stored")
+            return
+        }
+        XCTAssertEqual(maxIncomingReadId, 2)
+        XCTAssertEqual(count, 1)
+    }
+
     /// A validation's commit over a newer local mark writes nothing: the chat is read locally while `getPeerDialogs` is
     /// in flight, and the server's older state (read 1, nothing unread: a state the write's own keep-the-local-mark rule
     /// does not cover, so only the commit's guard keeps it out) is not stored; the newer mark is pushed.

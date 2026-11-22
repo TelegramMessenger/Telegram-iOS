@@ -61,7 +61,9 @@ None of these shows up as a build error:
   older than the store, one keeping messages above its top (a channel on either path too), every listed private chat and
   basic group with the account past the reset's pts and every listed channel past its answer's pts, has its read state
   checked again (a push queued for a local read stays instead) and its counters left unconfirmed (owner, 2026-11-20 and
-  2026-11-21). The reset holes every listed chat, with a chat-list row or without one. The chat-list fill leaves them, a
+  2026-11-21). The reset holes every listed chat, with a chat-list row or without one. A forum at or past its answer
+  keeps its topics' records (one the reset moves loses them), each refetched in the background, since a topic's read
+  carries no pts (owner, 2026-11-23). The chat-list fill leaves them, a
   private chat's or basic group's under a hole for its next history fill to confirm (after a reset, a chat beyond its
   first page keeps a message deleted during the gap otherwise). A cleared chat is not listed with `top_message` 0: the
   server keeps its old top id as a `messageActionHistoryClear` service message, so the history fill's confirmation
@@ -104,7 +106,8 @@ None of these shows up as a build error:
   (`forgetMessageCounter`: one hole to the top, the count kept, unconfirmed, asked again on screen), never left
   confirmed: an unattributed delete or read by global id, a new session (channel keys), a channel answer ahead of the
   store whose key moves before the store catches up, a move within 30 s of a clear, one batch giving a message's counter
-  state both ways (`MessageCounterForgetReason`; the map's "Unread counters"). A new writer of a channel's count passes
+  state both ways, an account reset's answer older than what is stored (`MessageCounterForgetReason`; the map's
+  "Unread counters"). A new writer of a channel's count passes
   the answer's pts (`aheadPts: messageCounterAheadPts(…)`), and a new path that drops or reorders updates without a pts
   forgets the keys they could move.
 - **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,

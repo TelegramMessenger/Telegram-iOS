@@ -1174,8 +1174,9 @@ a relaunch leaves them to the chat's next fill), and one the server no longer ha
 was written again meanwhile: it does not stay the chat's newest message and preview until its next fill
 (`testAnAccountResetPastTheAnswerConfirmsTheMessagesKeptAboveATop`, `…KeepsAConfirmedMessageAboveATop`,
 `…KeepsAKeptMessageWrittenAgainWhileAskedAbout`, `testAnAccountResetsConfirmationOfKeptMessagesEndsWithTheAccount`). A push the reset keeps
-queued for a local read the server has not got yet (R-3) stays, with `thenSync` (the old path validates after it): the
-kept state carries the local count, which counted the kept message
+queued for a local read the server has not got yet (R-3) stays, with `thenSync`, so the chat is validated once the push
+has committed, on either path (the core path's commit queues the validation: `syncCoreReadStateCommit`,
+`testAPushQueuedToSyncAfterItIsValidatedOnceItCommits`; owner, 2026-11-23)
 (`testAnAccountResetsReadStateRecheckKeepsAQueuedPush`). The
 chat-list hole fill does not move pts, so it would lose such a message for good: it leaves the ghost tail alone
 (`testChatListFillLeavesStoredMessagesAboveTheTopAlone`), and a chat beyond the reset's first page keeps its ghost tail
@@ -1511,14 +1512,28 @@ below).
   clears the chat's queued operation: the replay (`.ResetReadState`, and `.ResetIncomingReadState` with a matching pts)
   kept the mark but queued a validation the reset then cleared (M6's R-2), and the account reset, a chat-list page, the
   pinned sync, chat filters' dialogs and the view tracker overwrote the mark and erased its push (R-3). A push already
-  queued keeps its `thenSync`; a queued validation runs after the push, except from validation itself.
+  queued keeps its `thenSync`; a queued validation runs after the push, except from validation itself. On either path
+  a push queued with `thenSync` is followed by a validation once it commits, also when the chat has no read state stored
+  to push (the core path's commit queues the validation: `syncCoreReadStateCommit`,
+  `testAPushQueuedToSyncAfterItIsValidatedOnceItCommits`, `testAPushWithNothingToPushQueuedToSyncAfterItIsValidated`); a
+  chat that keeps no read state (a non-member channel's, a secret chat's) is settled.
 - **Every writer of a topic's whole record from a server answer keeps a local read that is ahead of it**
   (`messageHistoryThreadDataKeepingLocalRead`, `ForumChannels.swift`: the stored incoming read id, unread count and
   unread mark when the stored record has read further; everything else the server's): the topic-list pages and the
   channel's topic reset (`applyLoadMessageHistoryThreadsResults`, both paths; the core path's pages merge through
   `mergedMessageHistoryThreadData`, which uses it), `.ResetForumTopic` (`applyResetForumTopic`), the fetched topics and
   monoforum dialogs (`storeFetchedForumTopic`, `storeFetchedForumThreads`), the chat-list page's thread infos
-  (`writeFetchedChatListPage`) and the account reset (which clears the records first, so it reads them before). The
+  (`writeFetchedChatListPage`) and the account reset (which clears the records of a forum it moves first, so it reads
+  them before). The account reset keeps the stored records of a forum whose stored pts is at or past its answer's (its
+  pts has seen every topic change that carries one) and never writes the answer's over them; a topic without a record
+  takes the answer's. A topic's read made elsewhere arrives without a pts, on the account's stream the gap skipped, so
+  each kept topic is refetched in the background (`addPendingForumThreadInfos(refresh: true)`, `getForumTopicsByID`
+  retried until answered by `managedForumThreadInfoRetries`, on the core path by the reference follow-ups' machine,
+  `SyncCoreRefs`; the server's record written over the kept one, a local read ahead of it kept; a pending item settled
+  by its thread, a request asking at most 100 threads of a peer)
+  (`testAnAccountResetKeepsTheTopicsOfAForumPastItsAnswer`, `…AtItsAnswer`,
+  `testAnAccountResetRefreshesTheTopicsOfAForumItKeeps`, `testAnAccountResetClearsTheTopicsOfAForumItMoves`; owner,
+  2026-11-23: "Keep when at or past", "Keep + refresh"). The
   channel's topic reset replaced the record with the server's read while the chat's push of the local read was still
   queued, so the topic stayed unread for good once the push landed (M6's forum-topic read fixes; truth seeds core small
   115, 163, 188, 249, large 42).
@@ -1612,6 +1627,13 @@ TelegramCore's, the same on both paths:
   - `batchOrder`: one batch giving a message's counter state both with a pts and without
     (`messageCounterStateBothWays`, `UpdateInterpreter.swift`) forgets that message's chat and thread keys
     (`.ForgetMessageCounters`): the replay applies pts updates before date groups, so their order is lost.
+  - `answerBehindTheStore`: the `differenceTooLong` reset's answer older than what is stored (a chat keeping messages
+    above its top, every listed private chat and basic group with the account past the reset's pts, every listed channel
+    past its answer's pts: the reset's `recheckedChats`) forgets every key of that chat, its threads' too, after the
+    reset wrote them: a message kept above the answer's top, which the answer's write left a known non-member, is then
+    unknown, so the re-ask counts it and a read of it moves the key
+    (`testAnAccountResetForgetsTheCounterKeysOfAChatKeepingAMessageAboveItsTop`, `…OfAChannelKeepingAPostAboveItsTop`;
+    owner, 2026-11-23).
   Each forget costs a request while its key is on screen (the confirmation's backoff); a busy chat's reactions within
   30 s of a read keep it asking.
 - **Reads here** decide from the messages' attributes: the history's read marking, `markMentionsSeenInteractively`, the

@@ -10,7 +10,9 @@ mark goes up; delivered to the app as a read update that raises the local mark w
 messages (the top goes up) and asks a validation. The host feeds the machine each stored operation it does not hold
 (`want`), sends its requests, records each answer by its request's token (a commit's content names it, as the topic
 lists' page), and performs commits guarded by the store's local mark: a push the server took, or a validation's read
-state, applies only when the local mark is at or below the plan's mark, and then settles the stored operation. The
+state, applies only when the local mark is at or below the plan's mark, and then settles the stored operation (the host
+turns a push queued to sync after it into a validation, as the old path does: a stored validation the model's world can
+always add). The
 server's `readHistory` sets its mark to the higher of its own and the pushed one; a validation reads it.
 
 The machine runs with the app's core: launched and killed with it. Its steps change only this world; the M3 world's

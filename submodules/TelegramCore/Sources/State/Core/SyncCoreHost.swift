@@ -611,7 +611,8 @@ final class SyncCoreHost {
     }
 
     /// A read-state commit ended: the slot's stored operation is fed again on its next change; a superseded commit's
-    /// (`stored`, read in the commit's transaction: a newer mark, or what an account reset left) at once.
+    /// (`stored`, read in the commit's transaction: a newer mark, or what an account reset left), and the validation a
+    /// push queued to sync after it leaves, at once.
     func readStateCommitEnded(_ slot: SyncCoreReadStateSlot, stored: SyncCoreReadStateStored?) {
         assert(self.queue.isCurrent())
         self.storedReadStates.removeValue(forKey: slot)

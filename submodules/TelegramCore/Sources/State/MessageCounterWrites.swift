@@ -164,6 +164,10 @@ enum MessageCounterForgetReason: String {
     case afterClear
     /// One message's counter state arrived both with and without a pts in one batch, in an order the client cannot tell.
     case batchOrder
+    /// The `differenceTooLong` reset's answer for the chat is older than what is stored (a chat keeping messages above
+    /// its top, a chat with the account past the reset's pts, a channel past its answer's): a message kept above the
+    /// answer's top would otherwise be a known non-member of the key the answer's write left.
+    case answerBehindTheStore
 }
 
 /// The key's members forgotten when the client cannot vouch for them (unread counters, "confirmed means exact"): one
