@@ -230,6 +230,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     private var activeUnauthorizedAccountValue: UnauthorizedAccount?
+    /// The feed item's theme for the app's theme (`makeChatMessageFeedItemTheme`), kept so the item's theme stays the same
+    /// object from one row update to the next: the chat's resources are cached per theme object.
+    private var chatMessageFeedItemTheme: (base: PresentationTheme, theme: PresentationTheme)?
     private let activeUnauthorizedAccountPromise = Promise<UnauthorizedAccount?>()
     public var activeUnauthorizedAccount: Signal<UnauthorizedAccount?, NoError> {
         return self.activeUnauthorizedAccountPromise.get()
@@ -2784,7 +2787,14 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         // shows both in its channel line instead; the bubble's shape does not matter, it draws no background.
         let corners = presentationData.chatBubbleCorners
         let feedCorners = PresentationChatBubbleCorners(mainRadius: corners.mainRadius, auxiliaryRadius: corners.auxiliaryRadius, mergeBubbleCorners: corners.mergeBubbleCorners, hasTails: false, serifMessageText: corners.serifMessageText)
-        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: presentationData.theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: nil)
+        let theme: PresentationTheme
+        if let cached = self.chatMessageFeedItemTheme, cached.base === presentationData.theme {
+            theme = cached.theme
+        } else {
+            theme = makeChatMessageFeedItemTheme(presentationData.theme)
+            self.chatMessageFeedItemTheme = (presentationData.theme, theme)
+        }
+        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: nil)
     }
 
     /// The item behind both the preview and the feed bubble; `feedActions` is set for the feed, which draws no
@@ -5695,4 +5705,17 @@ private func useFlatModalCallsPresentation(context: AccountContext) -> Bool {
 
 private func emojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
     return makeEmojiClearGroupContextController(presentationData: presentationData, title: title, sourceView: sourceView, sourceRect: sourceRect, action: action)
+}
+
+/// The feed item's theme: the app's, with a post's buttons titled in the colour of the text around them, as without
+/// bubbles (`bubblelessPresentationTheme`). The feed draws no bubble backgrounds, and the bubble lays its buttons out as
+/// glass capsules there (`hidesBubbleBackground`); the white made for a wallpaper's plates would vanish on a light
+/// capsule. The type icons (↗ on a link) are tinted from the same colour.
+private func makeChatMessageFeedItemTheme(_ theme: PresentationTheme) -> PresentationTheme {
+    let buttonText = PresentationThemeVariableColor(color: theme.list.itemPrimaryTextColor)
+    let message = theme.chat.message.withUpdated(
+        incoming: theme.chat.message.incoming.withUpdated(actionButtonsTextColor: buttonText),
+        outgoing: theme.chat.message.outgoing.withUpdated(actionButtonsTextColor: buttonText)
+    )
+    return theme.withUpdated(chat: theme.chat.withUpdated(message: message))
 }

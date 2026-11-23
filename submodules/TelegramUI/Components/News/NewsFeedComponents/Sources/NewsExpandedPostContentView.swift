@@ -141,12 +141,13 @@ private func newsBubbleMessage(_ message: EngineMessage, cutLength: Int?) -> Eng
 
 /// A collapsed message split around Show more: its cut text without the link preview, and the preview on its own,
 /// so Show more stands between the text and the preview rather than under it. nil when the message has no preview.
+/// The buttons under the message (its inline keyboard) go with the preview, the end of the post, as in a chat.
 private func newsCollapsedMessageParts(_ message: EngineMessage, cutLength: Int) -> (text: EngineMessage, preview: EngineMessage)? {
     let raw = message._asMessage()
     guard let webpage = raw.media.first(where: { $0 is TelegramMediaWebpage }) else {
         return nil
     }
-    let text = newsBubbleMessage(EngineMessage(raw.withUpdatedMedia(raw.media.filter { !($0 is TelegramMediaWebpage) })), cutLength: cutLength)
+    let text = newsBubbleMessage(EngineMessage(raw.withUpdatedMedia(raw.media.filter { !($0 is TelegramMediaWebpage) }).withUpdatedAttributes(raw.attributes.filter { !($0 is ReplyMarkupMessageAttribute) })), cutLength: cutLength)
     let preview = newsBubbleMessage(EngineMessage(raw.withUpdatedText("").withUpdatedMedia([webpage]).withUpdatedAttributes(raw.attributes.filter { !($0 is TextEntitiesMessageAttribute) })), cutLength: nil)
     return (text, preview)
 }
@@ -362,6 +363,9 @@ private final class NewsBubbleSlot {
     private(set) var itemNode: ListViewItemNode?
     /// Where the item's content lies in it, from the last layout.
     private(set) var contentFrame = CGRect()
+    /// The bottom of everything the item draws (in it), from the last layout: lower than the content's when buttons
+    /// hang under the bubble.
+    private var contentBottom: CGFloat = 0.0
     private(set) var size = CGSize()
     /// The row is in a window (the News screen is on screen): media in the bubble play only then.
     var isInWindow = false {
@@ -410,6 +414,7 @@ private final class NewsBubbleSlot {
         if let itemNode = self.itemNode {
             // Where the bubble's content lies in its item: the text starts a fixed distance into it.
             self.contentFrame = (itemNode as? ChatMessageItemView)?.contentFrame() ?? CGRect(origin: CGPoint(x: 3.0, y: itemNode.insets.top), size: self.size)
+            self.contentBottom = (itemNode as? ChatMessageItemView)?.contentBottom() ?? self.contentFrame.maxY
             self.updateVisibility()
         }
     }
@@ -423,16 +428,20 @@ private final class NewsBubbleSlot {
         itemNode.visibility = self.isInWindow ? .visible(1.0, CGRect(origin: CGPoint(), size: self.size)) : .none
     }
 
-    /// Places the container so the content's text starts at `textOrigin`, and returns the content's bottom. Never
-    /// animated: the item inside is turned by π about the container's centre, so a height that animates shows the
-    /// item above its place by the growth at first (Show more pushed the text up). The origin never changes between
-    /// layouts, so the content stays put and the rows below move.
+    /// Places the container so the content's text starts at `textOrigin`, and returns the content's bottom: the
+    /// text's last line, or the bottom of the buttons under the bubble (the inline keyboard), which the bubble draws
+    /// below its content's frame. Never animated: the item inside is turned by π about the container's centre, so a
+    /// height that animates shows the item above its place by the growth at first (Show more pushed the text up). The
+    /// origin never changes between layouts, so the content stays put and the rows below move.
     func place(textOrigin: CGPoint) -> CGFloat {
         let metrics = NewsExpandedPostMetrics.self
         let textLeading = self.contentFrame.minX + metrics.bubbleTextLeadingInset - 3.0
         let containerFrame = CGRect(origin: CGPoint(x: textOrigin.x - textLeading, y: textOrigin.y - metrics.bubbleTextTopInset - self.contentFrame.minY), size: self.size)
         self.containerNode.view.frame = containerFrame
         self.containerNode.view.isHidden = false
+        if self.contentBottom > self.contentFrame.maxY {
+            return containerFrame.minY + self.contentBottom
+        }
         return containerFrame.minY + self.contentFrame.maxY - metrics.bubbleTextTopInset
     }
 
@@ -607,8 +616,8 @@ final class NewsExpandedPostContentView: UIView {
     }
 
     /// Whether `gesture` at `point` (in this view) belongs to the content: a bubble's link or media (the bubble's
-    /// plain text is the row's, as the space beside it), a gallery item or Show more. The row's tap, highlight and
-    /// long press leave those alone.
+    /// plain text is the row's, as the space beside it), a gallery item or Show more. The row's tap and long press
+    /// leave those alone.
     func ownsGesture(_ gesture: TapLongTapOrDoubleTapGesture, at point: CGPoint) -> Bool {
         for slot in [self.bubble, self.previewBubble] where slot.ownsGesture(gesture, at: point, in: self) {
             return true
