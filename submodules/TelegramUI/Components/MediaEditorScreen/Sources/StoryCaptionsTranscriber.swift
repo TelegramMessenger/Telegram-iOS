@@ -21,8 +21,18 @@ enum StoryCaptionsStatus {
     case done(StoryCaptionsResult)
 }
 
-/// Transcription is capped at the story's first 300 s; speech after that has no captions.
+/// Transcription is capped at a 300 s window, starting at the trim's start (moved back so the window stays within the
+/// video); speech outside it has no captions.
 private let storyCaptionsMaxDuration: Double = 300.0
+
+/// The start of the transcribed window, asset seconds: the trim's start, moved back so a full window fits the video.
+func storyCaptionsWindowStart(duration: Double, trimStart: Double?) -> Double {
+    let trimStart = trimStart ?? 0.0
+    guard duration.isFinite else {
+        return max(0.0, trimStart)
+    }
+    return max(0.0, min(trimStart, duration - storyCaptionsMaxDuration))
+}
 
 private func storyCaptionsLog(_ text: @autoclosure () -> String) {
     #if DEBUG
@@ -53,10 +63,11 @@ func storyCaptionWords(_ words: [TinyASRWord]) -> [CaptionWord] {
 /// (`ChatInputDictationModels.makeMessageTranscriber`): the same route, packs and downloads. The models are held for the
 /// job with a hold of its own. A dictation or a running message transcription comes first: the run waits for it, and a
 /// run it interrupts starts over after it. Disposal (on the main queue) cancels the reader and the transcriber and
-/// lets go of the models at once. Word times are asset seconds.
-func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset) -> Signal<StoryCaptionsStatus, NoError> {
+/// lets go of the models at once. Word times are asset seconds. `trimStart` (asset seconds) places the 300 s window.
+func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset, trimStart: Double?) -> Signal<StoryCaptionsStatus, NoError> {
     return Signal { subscriber in
-        let job = StoryCaptionsJob(context: context, asset: asset, status: { status in
+        let windowStart = storyCaptionsWindowStart(duration: asset.duration.seconds, trimStart: trimStart)
+        let job = StoryCaptionsJob(context: context, asset: asset, windowStart: windowStart, status: { status in
             subscriber.putNext(status)
             if case .done = status {
                 subscriber.putCompletion()
@@ -82,6 +93,8 @@ func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset) -> Signal<
 private final class StoryCaptionsJob {
     private let context: AccountContext
     private let asset: AVAsset
+    /// Asset time of the first sample read; added to every word's time.
+    private let windowStart: Double
     private let status: (StoryCaptionsStatus) -> Void
 
     private var isDone = false
@@ -95,9 +108,10 @@ private final class StoryCaptionsJob {
     private var generation = 0
     private var transcription: ChatInputDictationMessageTranscription?
 
-    init(context: AccountContext, asset: AVAsset, status: @escaping (StoryCaptionsStatus) -> Void) {
+    init(context: AccountContext, asset: AVAsset, windowStart: Double, status: @escaping (StoryCaptionsStatus) -> Void) {
         self.context = context
         self.asset = asset
+        self.windowStart = windowStart
         self.status = status
     }
 
@@ -116,7 +130,7 @@ private final class StoryCaptionsJob {
         })
 
         let start = CFAbsoluteTimeGetCurrent()
-        self.readDisposable = (storyCaptionsReadAudio(asset: self.asset, maxDuration: storyCaptionsMaxDuration)
+        self.readDisposable = (storyCaptionsReadAudio(asset: self.asset, start: self.windowStart, maxDuration: storyCaptionsMaxDuration)
         |> deliverOnMainQueue).start(next: { [weak self] samples in
             guard let self, !self.isDone else {
                 return
@@ -231,7 +245,10 @@ private final class StoryCaptionsJob {
             self.transcription = nil
             switch outcome {
             case let .transcribed(language, _, words):
-                let captionWords = storyCaptionWords(words)
+                let windowStart = self.windowStart
+                let captionWords = storyCaptionWords(words).map { word in
+                    CaptionWord(text: word.text, start: word.start + windowStart, end: word.end + windowStart)
+                }
                 #if DEBUG
                 let head = captionWords.prefix(3).map { "\($0.text)@\(String(format: "%.2f", $0.start))-\(String(format: "%.2f", $0.end))" }.joined(separator: " ")
                 storyCaptionsLog("transcribed (\(language)): \(captionWords.count) words: \(head)")
@@ -247,9 +264,9 @@ private final class StoryCaptionsJob {
                 switch reason {
                 case .noSpeech:
                     self.finish(.noSpeech)
-                case .otherLanguage, .tooLong:
+                case .otherLanguage, .tooLong, .noModel:
                     self.finish(.unsupported)
-                case .noModel, .failed:
+                case .failed:
                     self.finish(.failed)
                 }
             case .cancelled:

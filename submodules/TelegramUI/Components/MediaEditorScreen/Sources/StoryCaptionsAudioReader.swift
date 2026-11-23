@@ -34,13 +34,13 @@ private final class StoryCaptionsAudioReaderState: @unchecked Sendable {
 }
 
 /// The first audio track of `asset` as 16 kHz mono Float32 samples (what tinyasr takes), at most `maxDuration` seconds
-/// from the start. Nil when the asset has no audio track or reading fails. Read on a background queue; disposal cancels
-/// the reader.
-func storyCaptionsReadAudio(asset: AVAsset, maxDuration: Double) -> Signal<[Float]?, NoError> {
+/// from `start` (asset seconds): sample 0 is at `start`. Nil when the asset has no audio track or reading fails. Read on
+/// a background queue; disposal cancels the reader.
+func storyCaptionsReadAudio(asset: AVAsset, start: Double, maxDuration: Double) -> Signal<[Float]?, NoError> {
     return Signal { subscriber in
         let state = StoryCaptionsAudioReaderState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let samples = storyCaptionsReadAudioSync(asset: asset, maxDuration: maxDuration, state: state)
+            let samples = storyCaptionsReadAudioSync(asset: asset, start: start, maxDuration: maxDuration, state: state)
             if state.isCancelled {
                 return
             }
@@ -53,7 +53,7 @@ func storyCaptionsReadAudio(asset: AVAsset, maxDuration: Double) -> Signal<[Floa
     }
 }
 
-private func storyCaptionsReadAudioSync(asset: AVAsset, maxDuration: Double, state: StoryCaptionsAudioReaderState) -> [Float]? {
+private func storyCaptionsReadAudioSync(asset: AVAsset, start: Double, maxDuration: Double, state: StoryCaptionsAudioReaderState) -> [Float]? {
     guard let track = asset.tracks(withMediaType: .audio).first else {
         return nil
     }
@@ -61,8 +61,9 @@ private func storyCaptionsReadAudioSync(asset: AVAsset, maxDuration: Double, sta
         return nil
     }
     let duration = asset.duration.seconds
-    if duration.isFinite && duration > maxDuration {
-        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: maxDuration, preferredTimescale: 1000))
+    let start = max(0.0, start)
+    if start > 0.0 || (duration.isFinite && duration > maxDuration) {
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 1000), duration: CMTime(seconds: maxDuration, preferredTimescale: 1000))
     }
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
         AVFormatIDKey: kAudioFormatLinearPCM,
@@ -87,8 +88,21 @@ private func storyCaptionsReadAudioSync(asset: AVAsset, maxDuration: Double, sta
 
     let maxCount = Int(maxDuration * 16000.0)
     var samples: [Float] = []
-    samples.reserveCapacity(min(maxCount, Int((duration.isFinite ? duration : maxDuration) * 16000.0)))
+    samples.reserveCapacity(min(maxCount, Int(max(0.0, (duration.isFinite ? duration - start : maxDuration)) * 16000.0)))
+    var isFirstBuffer = true
     while !state.isCancelled, let sampleBuffer = output.copyNextSampleBuffer() {
+        if isFirstBuffer {
+            isFirstBuffer = false
+            // An audio track that starts after `start` (later than the video): silence up to its first sample, so
+            // sample i stays at `start + i / 16000` and the words' times are not shifted early.
+            let firstTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+            if firstTime.isFinite && firstTime > start {
+                let padding = min(maxCount, Int(((firstTime - start) * 16000.0).rounded()))
+                if padding > 0 {
+                    samples.append(contentsOf: [Float](repeating: 0.0, count: padding))
+                }
+            }
+        }
         guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
             continue
         }

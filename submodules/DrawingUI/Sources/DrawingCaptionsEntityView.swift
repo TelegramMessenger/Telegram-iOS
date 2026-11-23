@@ -39,10 +39,19 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     /// Whether the editor's video is playing now; the display link runs only then.
     var isPlaybackActive: (() -> Bool)?
 
+    /// What the layout depends on. The colour only changes the drawing (`Drawn`), so a colour drag does not relayout.
     private struct LayoutKey: Equatable {
         let words: [CaptionWord]
         let style: CaptionsStyle
         let width: CGFloat
+
+        init(words: [CaptionWord], style: CaptionsStyle, width: CGFloat) {
+            var style = style
+            style.color = CaptionsColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+            self.words = words
+            self.style = style
+            self.width = width
+        }
     }
 
     private var layoutKey: LayoutKey?
@@ -50,7 +59,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
 
     private enum Drawn: Equatable {
         case empty
-        case state(CaptionsFrameState, pixelScale: CGFloat)
+        case state(CaptionsFrameState, pixelScale: CGFloat, color: CaptionsColor)
     }
     private var drawn: Drawn?
 
@@ -104,7 +113,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         if let layout = self.layout, self.layoutKey == key {
             return layout
         }
-        let layout = CaptionsLayout(words: key.words, style: key.style, width: key.width, measurer: CoreTextCaptionsMeasurer())
+        let layout = CaptionsLayout(words: key.words, style: entity.captionsStyle, width: key.width, measurer: CoreTextCaptionsMeasurer())
         self.layout = layout
         self.layoutKey = key
         self.drawn = nil
@@ -211,6 +220,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     }
 
     /// Pixels per point of the view's own bounds: the entity's scale, the canvas' scale on screen and the screen's.
+    /// `CaptionsCanvas.image` lowers it further when the image would pass `CaptionsCanvas.maxPixelCount`.
     private var pixelScale: CGFloat {
         var containerScale: CGFloat = 1.0
         if let superview = self.superview, self.window != nil {
@@ -242,7 +252,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         if state.isEmpty {
             drawn = .empty
         } else {
-            drawn = .state(state, pixelScale: self.pixelScale)
+            drawn = .state(state, pixelScale: self.pixelScale, color: entity.captionsStyle.color)
         }
         if !force && drawn == self.drawn {
             return
@@ -252,7 +262,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         switch drawn {
         case .empty:
             self.layer.contents = transparentContents
-        case let .state(state, pixelScale):
+        case let .state(state, pixelScale, _):
             let image = CaptionsCanvas.image(state, style: entity.captionsStyle, boxSize: layout.boxSize, scale: pixelScale)
             self.layer.contents = image ?? transparentContents
         }

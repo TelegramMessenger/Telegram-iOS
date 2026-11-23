@@ -128,6 +128,8 @@ final class MediaEditorScreenComponent: Component {
     let externalState: ExternalState
     let isDisplayingTool: DrawingScreenType?
     let isInteractingWithEntities: Bool
+    /// The captions' word correction screen is up: the top buttons hide, as during text editing.
+    let isEditingCaptions: Bool
     let isSavingAvailable: Bool
     let isCollageTimelineOpen: Bool
     let hasAppeared: Bool
@@ -145,6 +147,7 @@ final class MediaEditorScreenComponent: Component {
         externalState: ExternalState,
         isDisplayingTool: DrawingScreenType?,
         isInteractingWithEntities: Bool,
+        isEditingCaptions: Bool,
         isSavingAvailable: Bool,
         isCollageTimelineOpen: Bool,
         hasAppeared: Bool,
@@ -161,6 +164,7 @@ final class MediaEditorScreenComponent: Component {
         self.externalState = externalState
         self.isDisplayingTool = isDisplayingTool
         self.isInteractingWithEntities = isInteractingWithEntities
+        self.isEditingCaptions = isEditingCaptions
         self.isSavingAvailable = isSavingAvailable
         self.isCollageTimelineOpen = isCollageTimelineOpen
         self.hasAppeared = hasAppeared
@@ -182,6 +186,9 @@ final class MediaEditorScreenComponent: Component {
             return false
         }
         if lhs.isInteractingWithEntities != rhs.isInteractingWithEntities {
+            return false
+        }
+        if lhs.isEditingCaptions != rhs.isEditingCaptions {
             return false
         }
         if lhs.isSavingAvailable != rhs.isSavingAvailable {
@@ -966,7 +973,7 @@ final class MediaEditorScreenComponent: Component {
                 }
             }
             
-            let displayTopButtons = !(self.inputPanelExternalState.isEditing || isEditingTextEntity || component.isDisplayingTool != nil)
+            let displayTopButtons = !(self.inputPanelExternalState.isEditing || isEditingTextEntity || component.isDisplayingTool != nil || component.isEditingCaptions)
             let textEditingChanged = isEditingTextEntity != self.appliedIsEditingTextEntity
             self.appliedIsEditingTextEntity = isEditingTextEntity
             let topButtonsScale: CGFloat = displayTopButtons || isEditingTextEntity ? 1.0 : 0.01
@@ -2926,6 +2933,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var dismissPanGestureRecognizer: UIPanGestureRecognizer?
         
         private var isDisplayingTool: MediaEditorScreenComponent.DrawingScreenType? = nil
+        /// The captions' word correction screen is up (`presentCaptionsEdit`).
+        private var isEditingCaptions = false
         private var isInteractingWithEntities = false
         private var isEnhancing = false
         
@@ -5637,7 +5646,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             controller.present(progressScreen, in: .window(.root))
             self.captionsProgressScreen = progressScreen
             
-            var transcription = storyCaptionsTranscribe(context: self.context, asset: asset)
+            var transcription = storyCaptionsTranscribe(context: self.context, asset: asset, trimStart: mediaEditor.values.videoTrimRange?.lowerBound)
             #if DEBUG
             if Node.captionsFixtureEnabled {
                 transcription = Node.captionsFixtureTranscription()
@@ -5700,6 +5709,11 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             let strings = self.presentationData.strings
             switch result {
             case let .captions(language, words):
+                // Words only outside the current trim would make an object with nothing to show.
+                if let trimRange = self.mediaEditor?.values.videoTrimRange, !words.contains(where: { $0.end > trimRange.lowerBound && $0.start < trimRange.upperBound }) {
+                    self.presentCaptionsToast(strings.Story_Editor_Captions_NoSpeech)
+                    break
+                }
                 let entity = DrawingCaptionsEntity(words: words, language: language)
                 self.interaction?.insertEntity(entity, scale: nil, position: CGPoint(x: storyDimensions.width / 2.0, y: floor(storyDimensions.height * 0.72)))
                 
@@ -5723,8 +5737,15 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 return
             }
             self.mediaEditor?.maybePauseVideo()
+            self.isEditingCaptions = true
+            self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
             let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, completion: { [weak self, weak entity] words in
-                guard let self, let entity else {
+                guard let self else {
+                    return
+                }
+                self.isEditingCaptions = false
+                self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
+                guard let entity else {
                     return
                 }
                 if words != entity.payload.words {
@@ -5840,6 +5861,12 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
         }
         
+        private func setCaptionsHidden(_ hidden: Bool) {
+            for entity in self.entitiesView.entities where entity is DrawingCaptionsEntity {
+                self.entitiesView.getView(for: entity.uuid)?.isHidden = hidden
+            }
+        }
+        
         func openCoverSelection(exclusive: Bool) {
             guard let portalView = PortalView(matchPosition: false) else {
                 return
@@ -5853,6 +5880,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             if self.entitiesView.hasSelection {
                 self.entitiesView.selectEntity(nil)
             }
+            // The cover is composed without captions: the picker's live canvas does not show them either.
+            self.setCaptionsHidden(true)
             let coverController = MediaCoverScreen(
                 context: self.context,
                 mediaEditor: self.mediaEditorPromise.get(),
@@ -5862,6 +5891,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             )
             coverController.dismissed = { [weak self] in
                 if let self {
+                    self.setCaptionsHidden(false)
                     if exclusive {
                         self.controller?.requestDismiss(saveDraft: false, animated: true)
                     } else {
@@ -6082,6 +6112,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                         externalState: self.componentExternalState,
                         isDisplayingTool: self.isDisplayingTool,
                         isInteractingWithEntities: self.isInteractingWithEntities,
+                        isEditingCaptions: self.isEditingCaptions,
                         isSavingAvailable: controller.isSavingAvailable,
                         isCollageTimelineOpen: self.isCollageTimelineOpen,
                         hasAppeared: self.hasAppeared,

@@ -83,7 +83,8 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   the same `style`, the same box size and the same `time` convention; a second margin or a second drawing path breaks
   the match that holds by construction. The export entity sets `baseSize` (canvas size), not `baseDrawingSize`, which
   would force `baseScale = 1` in `MediaEditorCompositionLayout`.
-- **No captions on covers or draft thumbnails**: `mediaEditorComposePhoto` skips captions entities.
+- **No captions on covers or draft thumbnails**: `mediaEditorComposePhoto` skips captions entities, and the cover
+  picker hides the captions views while it is up (`openCoverSelection`), so it shows what the cover will be.
 - **The model is a module of its own**, `MediaEditor/StoryCaptionsModel` (Foundation, CoreGraphics, CoreText only), so
   it runs on the Mac: `./build-input/bazel-9.2.0-darwin-arm64 test
   //submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests`. Keep UIKit out of it.
@@ -96,9 +97,17 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   route, packs and downloads are the same. The job holds the models itself (`holdModelsForStory`, released when idle)
   and waits while a dictation or a message transcription runs, restarting after it; it never competes for them. There is
   no server fallback (the server path needs a message id): a language without an on-device pack gets no captions and a
-  message saying why. Languages come from the packs the server lists. Only the first 300 s are transcribed.
+  message saying why. Languages come from the packs the server lists. One 300 s window is transcribed, starting at the
+  trim's start moved back so the window fits the video (`storyCaptionsWindowStart`); the window start is added to every
+  word time (an audio track that starts late is padded with silence up to its first sample). Words that all lie
+  outside the current trim give the "no speech" message instead of an object.
+- **Right-to-left lines** (by the line's first strong character, `captionsIsRightToLeft`) mirror the word offsets
+  in `CaptionsLayout`, and the typewriter types them from the word's right edge with the cursor on the left.
+- **Image size cap**: `CaptionsCanvas.image` lowers the pixel scale so one image stays within 8 MP
+  (`CaptionsCanvas.maxPixelCount`), in the editor and in the export alike.
 - **DEBUG fixture**: the simulator's test account gets no speech models, so the Captions tile never appears. Launch with
   `SIMCTL_CHILD_TG_CAPTIONS_FIXTURE=1 xcrun simctl launch <udid> ph.telegra.Telegraph`: it shows the tile and delivers
   fixed Russian words about 1 s after the tap through the normal path (`captionsFixtureEnabled`, MediaEditorScreen).
 - **Out of scope in v1**: captions on covers, on a posted story being edited, on collages, on photos, music tracks or the
-  dual-camera video's audio; adding or re-timing words, splitting or merging phrases by hand.
+  dual-camera video's audio; adding or re-timing words, splitting or merging phrases by hand; captions when several
+  items are selected (the Captions tile is offered for a single item only, `canAddCaptions`).

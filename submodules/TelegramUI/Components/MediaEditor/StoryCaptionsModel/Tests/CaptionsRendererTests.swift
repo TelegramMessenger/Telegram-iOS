@@ -129,20 +129,52 @@ final class CaptionsRendererTests: XCTestCase {
 
     func testRTLLineDrawsInsideBox() {
         let items: [(String, Double, Double)] = [("سلام", 0, 0.5), ("دنیا", 0.5, 1.0), ("خوش", 1.0, 1.5), ("آمدید", 1.5, 2.0)]
-        let layout = CaptionsLayout(words: words(items), style: style(), width: 200, measurer: CoreTextCaptionsMeasurer())
+        let layout = CaptionsLayout(words: words(items), style: style(), width: 400, measurer: CoreTextCaptionsMeasurer())
         let state = layout.state(at: 0.2, trimRange: nil)
-        XCTAssertFalse(state.isEmpty)
-        let box = layout.boxSize
+        XCTAssertEqual(state.runs.map { $0.text }, items.map { $0.0 })
+        // Visual order: the first spoken word is the rightmost run on its line, the last the leftmost.
+        let byX = state.runs.sorted(by: { $0.frame.minX > $1.frame.minX }).map { $0.text }
+        XCTAssertEqual(byX, items.map { $0.0 })
+        // Each word's ink lies in its own frame: the first word's ink is right of the second word's frame.
         let pad: CGFloat = 20
+        let box = layout.boxSize
         let size = CGSize(width: box.width + pad * 2, height: box.height + pad * 2)
-        let shifted = CaptionsFrameState(
-            runs: state.runs.map { CaptionsFrameState.Run(text: $0.text, frame: $0.frame.offsetBy(dx: pad, dy: pad), face: $0.face, fontSize: $0.fontSize, alpha: $0.alpha) },
-            cursor: nil, backgroundRects: []
-        )
-        let pixels = Pixels(CaptionsRenderer.image(shifted, style: style(), size: size, scale: 2.0)!)
-        let ink = pixels.inkBounds()!
+        let first = state.runs[0]
+        let only = CaptionsFrameState(runs: [first], cursor: nil, backgroundRects: []).offsetBy(dx: pad, dy: pad)
+        let ink = Pixels(CaptionsRenderer.image(only, style: style(), size: size, scale: 2.0)!).inkBounds()!
+        XCTAssertGreaterThanOrEqual(ink.minX / 2.0, state.runs[1].frame.maxX + pad)
+        // All ink stays within the canvas margin around the box (descenders may pass the line box).
+        let all = Pixels(CaptionsRenderer.image(state.offsetBy(dx: pad, dy: pad), style: style(), size: size, scale: 2.0)!).inkBounds()!
+        let margin = CaptionsCanvas.margin(style: style()) * 2.0
         let boxPixels = CGRect(x: pad * 2, y: pad * 2, width: box.width * 2, height: box.height * 2)
-        XCTAssertTrue(boxPixels.insetBy(dx: -1, dy: -1).contains(ink), "\(ink) not in \(boxPixels)")
+        XCTAssertTrue(boxPixels.insetBy(dx: -margin, dy: -margin).contains(all), "\(all) not in \(boxPixels)")
+    }
+
+    func testRTLAdjacentLinePillsMerge() {
+        // Two right-to-left lines (the wrap is narrow): their pills merge like left-to-right ones, from the same rects.
+        let items: [(String, Double, Double)] = [("سلام", 0, 0.5), ("دنیا", 0.5, 1.0), ("خوش", 1.0, 1.5), ("آمدید", 1.5, 2.0)]
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let filled = style(background: .filled, color: red)
+        let measurer = CoreTextCaptionsMeasurer()
+        let width = max(measurer.width(of: "سلام دنیا", face: .system(bold: true), fontSize: 24), measurer.width(of: "خوش آمدید", face: .system(bold: true), fontSize: 24)) + 2.0
+        let layout = CaptionsLayout(words: words(items), style: filled, width: width, measurer: measurer)
+        let state = layout.state(at: 1.8, trimRange: nil)
+        XCTAssertEqual(state.backgroundRects.count, 2)
+        for run in state.runs {
+            XCTAssertTrue(state.backgroundRects.contains(where: { $0.insetBy(dx: -0.5, dy: -0.5).contains(run.frame) }), run.text)
+        }
+        let pad: CGFloat = 20
+        let size = CGSize(width: layout.boxSize.width + pad * 2, height: layout.boxSize.height + pad * 2)
+        let pixels = Pixels(CaptionsRenderer.image(state.offsetBy(dx: pad, dy: pad), style: filled, size: size, scale: 2.0)!)
+        let upper = state.backgroundRects[0], lower = state.backgroundRects[1]
+        let seam = Int((upper.maxY + pad) * 2.0)
+        let fromX = Int((max(upper.minX, lower.minX) + pad) * 2.0) + 2
+        let toX = Int((min(upper.maxX, lower.maxX) + pad) * 2.0) - 2
+        XCTAssertLessThan(fromX, toX)
+        for x in stride(from: fromX, to: toX, by: 2) {
+            XCTAssertEqual(pixels.at(x, seam - 1), 255, "x \(x)")
+            XCTAssertEqual(pixels.at(x, seam), 255, "x \(x)")
+        }
     }
 
     func testPillAlphaScalesInk() {

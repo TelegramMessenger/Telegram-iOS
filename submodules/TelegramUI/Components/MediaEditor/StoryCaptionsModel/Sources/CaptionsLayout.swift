@@ -4,6 +4,27 @@ import CoreGraphics
 private let captionsFadeDuration: Double = 0.15
 private let captionsLineCap = 3
 
+/// Whether `text` reads right to left: its first strong character (a letter) is Hebrew, Arabic or another
+/// right-to-left script. Digits, spaces and punctuation are skipped; text without a letter reads left to right.
+func captionsIsRightToLeft(_ text: String) -> Bool {
+    for scalar in text.unicodeScalars {
+        switch scalar.value {
+        case 0x0590 ... 0x08FF, 0xFB1D ... 0xFDFF, 0xFE70 ... 0xFEFF, 0x10800 ... 0x10FFF, 0x1E800 ... 0x1EFFF:
+            if scalar.properties.isAlphabetic {
+                return true
+            }
+        default:
+            if scalar.properties.isAlphabetic {
+                return false
+            }
+        }
+    }
+    return false
+}
+
+/// The typewriter's block cursor, as a fraction of the font size.
+private let captionsCursorWidthFactor: CGFloat = 0.55
+
 private func captionsAlpha(elapsed: Double) -> CGFloat {
     let value = min(1.0, max(0.0, elapsed / captionsFadeDuration))
     return (CGFloat(value) * 16.0).rounded() / 16.0
@@ -51,6 +72,7 @@ public final class CaptionsLayout {
         let text: String
         let frame: CGRect
         let fontSize: CGFloat
+        let isRightToLeft: Bool
     }
 
     private struct Group {
@@ -104,6 +126,7 @@ public final class CaptionsLayout {
             var fontSize: CGFloat
             var width: CGFloat
             var height: CGFloat
+            var isRightToLeft: Bool
         }
         var phraseLines: [[LineLayout]] = []
         for phrase in phrases {
@@ -124,19 +147,23 @@ public final class CaptionsLayout {
                     }
                 }
                 let size = baseSize * scale
+                let lineWidth = measurer.width(of: joined, face: face, fontSize: size)
+                // A right-to-left line (by its first strong character) runs from the right edge: the offsets mirror.
+                let isRightToLeft = captionsIsRightToLeft(joined)
                 var items: [(word: Int, x: CGFloat, width: CGFloat)] = []
                 var prefix = ""
                 for wordIndex in lineWords {
                     let x = prefix.isEmpty ? 0.0 : measurer.width(of: prefix, face: face, fontSize: size)
                     let w = measurer.width(of: displayTexts[wordIndex], face: face, fontSize: size)
-                    items.append((wordIndex, x, w))
+                    items.append((wordIndex, isRightToLeft ? lineWidth - x - w : x, w))
                     prefix += displayTexts[wordIndex] + " "
                 }
                 lines.append(LineLayout(
                     items: items,
                     fontSize: size,
-                    width: measurer.width(of: joined, face: face, fontSize: size),
-                    height: measurer.lineHeight(face: face, fontSize: size)
+                    width: lineWidth,
+                    height: measurer.lineHeight(face: face, fontSize: size),
+                    isRightToLeft: isRightToLeft
                 ))
             }
             phraseLines.append(lines)
@@ -202,7 +229,8 @@ public final class CaptionsLayout {
                             line: lineIndex,
                             text: displayTexts[item.word],
                             frame: CGRect(x: originX + item.x, y: y, width: item.width, height: line.height),
-                            fontSize: line.fontSize
+                            fontSize: line.fontSize,
+                            isRightToLeft: line.isRightToLeft
                         ))
                     }
                     y += line.height
@@ -298,9 +326,15 @@ public final class CaptionsLayout {
                     }
                     if count < characters.count {
                         text = String(characters[0 ..< count])
-                        frame.size.width = self.measurer.width(of: text, face: self.face, fontSize: placement.fontSize)
+                        let typedWidth = self.measurer.width(of: text, face: self.face, fontSize: placement.fontSize)
+                        if placement.isRightToLeft {
+                            // Typed text grows from the word's right edge.
+                            frame.origin.x = frame.maxX - typedWidth
+                        }
+                        frame.size.width = typedWidth
                     }
-                    cursor = CGRect(x: frame.maxX, y: frame.minY, width: 2.0, height: frame.height)
+                    let cursorWidth = placement.fontSize * captionsCursorWidthFactor
+                    cursor = CGRect(x: placement.isRightToLeft ? frame.minX - cursorWidth : frame.maxX, y: frame.minY, width: cursorWidth, height: frame.height)
                 }
             }
 

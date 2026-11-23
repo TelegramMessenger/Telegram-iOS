@@ -48,3 +48,25 @@ final class CaptionsCanvasTests: XCTestCase {
         XCTAssertEqual(moved.runs[0].alpha, 0.5)
     }
 }
+
+final class CaptionsCanvasPixelCapTests: XCTestCase {
+    func testPixelScaleKeepsBitmapUnderCap() {
+        let style = CaptionsStyle(animation: .words, alignment: .center, background: .filled, fontName: nil, fontSize: 200, color: CaptionsColor(red: 1, green: 1, blue: 1, alpha: 1))
+        let box = CGSize(width: 1080, height: 1800)
+        let canvas = CaptionsCanvas.size(boxSize: box, style: style)
+        let scale = CaptionsCanvas.pixelScale(4.0, boxSize: box, style: style)
+        XCTAssertLessThan(scale, 4.0)
+        XCTAssertLessThanOrEqual((canvas.width * scale).rounded(.up) * (canvas.height * scale).rounded(.up), CaptionsCanvas.maxPixelCount)
+
+        let measurer = CoreTextCaptionsMeasurer()
+        let layout = CaptionsLayout(words: [CaptionWord(text: "Hello", start: 0, end: 1)], style: style, width: box.width, measurer: measurer)
+        let state = layout.state(at: 0.5, trimRange: nil)
+        let image = CaptionsCanvas.image(state, style: style, boxSize: CGSize(width: box.width, height: box.height), scale: 4.0)!
+        XCTAssertLessThanOrEqual(CGFloat(image.width * image.height), CaptionsCanvas.maxPixelCount)
+    }
+
+    func testSmallCanvasKeepsRequestedScale() {
+        let style = CaptionsStyle(animation: .phrases, alignment: .center, background: .filled, fontName: nil, fontSize: 40, color: CaptionsColor(red: 1, green: 1, blue: 1, alpha: 1))
+        XCTAssertEqual(CaptionsCanvas.pixelScale(3.0, boxSize: CGSize(width: 300, height: 100), style: style), 3.0)
+    }
+}

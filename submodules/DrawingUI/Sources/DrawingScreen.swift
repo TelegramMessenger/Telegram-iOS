@@ -3624,12 +3624,22 @@ public final class DrawingToolsInteraction {
                 }
             } else {
                 if self.isVideo {
-                    entityView.seek(to: 0.0)
+                    self.seekNewEntityView(entityView)
                     entityView.play()
                 }
                 
                 entityView.animateInsertion()
             }
+        }
+    }
+    
+    /// A new object starts at time 0, except captions: they show the phrase at the editor's playback time from the
+    /// first frame, not the phrase at 0 until the first tick.
+    private func seekNewEntityView(_ entityView: DrawingEntityView) {
+        if let captionsView = entityView as? DrawingCaptionsEntityView {
+            captionsView.seek(to: captionsView.currentPlaybackTime?() ?? 0.0)
+        } else {
+            entityView.seek(to: 0.0)
         }
     }
     
@@ -3646,7 +3656,7 @@ public final class DrawingToolsInteraction {
         
         if let entityView = self.entitiesView.getView(for: newEntity.uuid) {
             if self.isVideo {
-                entityView.seek(to: 0.0)
+                self.seekNewEntityView(entityView)
                 entityView.play()
             }
             

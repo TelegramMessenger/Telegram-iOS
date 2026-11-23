@@ -7,8 +7,39 @@ import CoreGraphics
 public enum CaptionsCanvas {
     public static func margin(style: CaptionsStyle) -> CGFloat {
         // Pills pad a line by 0.3 of its height (1.2 × font size), and the words animation scales a line up to 2.5×.
-        let factor: CGFloat = style.animation == .words ? 1.0 : 0.45
+        // The typewriter's block cursor (0.55 × font size) sits past a line's end.
+        let factor: CGFloat
+        switch style.animation {
+        case .words:
+            factor = 1.0
+        case .typewriter:
+            factor = 0.6
+        case .phrases, .highlight:
+            factor = 0.45
+        }
         return ceil(style.fontSize * factor)
+    }
+
+    /// The most pixels one captions image may have (8 MP, 32 MB of BGRA): a large font at a large object scale would
+    /// otherwise ask for hundreds of megabytes per frame, in the editor and again in the export.
+    public static let maxPixelCount: CGFloat = 8_000_000.0
+
+    /// `scale`, lowered as far as needed for the canvas image to stay within `maxPixelCount`. `image` applies it, so
+    /// both hosts get the same cap.
+    public static func pixelScale(_ scale: CGFloat, boxSize: CGSize, style: CaptionsStyle) -> CGFloat {
+        let size = self.size(boxSize: boxSize, style: style)
+        if size.width <= 0.0 || size.height <= 0.0 || scale <= 0.0 {
+            return scale
+        }
+        if (size.width * scale).rounded(.up) * (size.height * scale).rounded(.up) <= self.maxPixelCount {
+            return scale
+        }
+        // The rounded-up pixel counts add at most one pixel per side: shrink by that much first.
+        var capped = (self.maxPixelCount / (size.width * size.height)).squareRoot()
+        while capped > 0.0 && (size.width * capped).rounded(.up) * (size.height * capped).rounded(.up) > self.maxPixelCount {
+            capped *= 0.999
+        }
+        return capped
     }
 
     public static func size(boxSize: CGSize, style: CaptionsStyle) -> CGSize {
@@ -19,6 +50,7 @@ public enum CaptionsCanvas {
     /// `scale` = pixels per layout point. Nil when the state is empty.
     public static func image(_ state: CaptionsFrameState, style: CaptionsStyle, boxSize: CGSize, scale: CGFloat) -> CGImage? {
         let margin = self.margin(style: style)
+        let scale = self.pixelScale(scale, boxSize: boxSize, style: style)
         return CaptionsRenderer.image(state.offsetBy(dx: margin, dy: margin), style: style, size: self.size(boxSize: boxSize, style: style), scale: scale)
     }
 }

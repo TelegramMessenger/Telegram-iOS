@@ -2,13 +2,16 @@ import Foundation
 import UIKit
 import Display
 import AsyncDisplayKit
+import ComponentFlow
 import AccountContext
+import BundleIconComponent
+import GlassBarButtonComponent
 import TelegramPresentationData
 import StoryCaptionsModel
 
 /// The captions' word correction: the words one per line over the dimmed, paused editor. Tapping a word turns it into
-/// a text field above the keyboard; Return or a tap outside applies the correction (an empty word is removed). Done
-/// hands the words back.
+/// a text field above the keyboard; Return or a tap outside applies the correction (an empty word is removed). The
+/// checkmark button (the story editor's text-editing Done, at the same place) hands the words back.
 final class CaptionsEditScreen: ViewController {
     private final class Node: ASDisplayNode, UITextFieldDelegate {
         private weak var controller: CaptionsEditScreen?
@@ -18,7 +21,7 @@ final class CaptionsEditScreen: ViewController {
 
         private let dimView = UIView()
         private let titleLabel = UILabel()
-        private let doneButton = UIButton(type: .system)
+        private let doneButton = ComponentView<Empty>()
         private let scrollView = UIScrollView()
         private var wordLabels: [UILabel] = []
 
@@ -59,11 +62,6 @@ final class CaptionsEditScreen: ViewController {
             self.titleLabel.textAlignment = .center
             self.view.addSubview(self.titleLabel)
 
-            self.doneButton.setTitle(self.presentationData.strings.Common_Done, for: .normal)
-            self.doneButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
-            self.doneButton.setTitleColor(.white, for: .normal)
-            self.doneButton.addTarget(self, action: #selector(self.donePressed), for: .touchUpInside)
-            self.view.addSubview(self.doneButton)
 
             self.scrollView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.listTapped(_:))))
             self.dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.outsideTapped)))
@@ -99,7 +97,7 @@ final class CaptionsEditScreen: ViewController {
             })
         }
 
-        @objc private func donePressed() {
+        private func donePressed() {
             self.commitEditing()
             self.controller?.complete(words: self.words)
         }
@@ -211,16 +209,52 @@ final class CaptionsEditScreen: ViewController {
 
             self.dimView.frame = CGRect(origin: .zero, size: size)
 
-            let topInset = max(layout.safeInsets.top, layout.statusBarHeight ?? 0.0)
+            // The story editor's top row (`MediaEditorScreenComponent`, `topRowY` and the text-editing Done button),
+            // from the same layout values its `ViewControllerComponentContainer.Environment` takes, so the button sits
+            // where the editor's own does.
+            let statusBarHeight = layout.navigationBarStatusBarHeight ?? 0.0
+            let safeTop = layout.intrinsicInsets.top + layout.safeInsets.top
+            let trailingButtonsInset = layout.navigationBarTrailingButtonsInset
             let headerHeight: CGFloat = 44.0
-            let headerY = topInset + 4.0
+            let headerY: CGFloat
+            if trailingButtonsInset > 0.0 {
+                headerY = statusBarHeight + 31.0 - headerHeight / 2.0
+            } else {
+                headerY = max(statusBarHeight + 10.0, safeTop + 20.0)
+            }
 
-            let doneSize = self.doneButton.sizeThatFits(CGSize(width: 200.0, height: headerHeight))
-            self.doneButton.frame = CGRect(x: size.width - layout.safeInsets.right - 16.0 - doneSize.width, y: headerY, width: doneSize.width, height: headerHeight)
-            let titleInset = max(16.0, doneSize.width + 24.0)
-            self.titleLabel.frame = CGRect(x: titleInset, y: headerY, width: size.width - titleInset * 2.0, height: headerHeight)
+            let doneSize = self.doneButton.update(
+                transition: .immediate,
+                component: AnyComponent(GlassBarButtonComponent(
+                    size: CGSize(width: headerHeight, height: headerHeight),
+                    backgroundColor: UIColor(rgb: 0x0088ff),
+                    isDark: true,
+                    state: .tintedGlass,
+                    component: AnyComponentWithIdentity(
+                        id: "done",
+                        component: AnyComponent(BundleIconComponent(name: "Navigation/Done", tintColor: .white))
+                    ),
+                    action: { [weak self] _ in
+                        self?.donePressed()
+                    }
+                )),
+                environment: {},
+                containerSize: CGSize(width: headerHeight, height: headerHeight)
+            )
+            let doneFrame = CGRect(x: size.width - layout.safeInsets.right - trailingButtonsInset - doneSize.width - 16.0, y: headerY, width: doneSize.width, height: doneSize.height)
+            if let doneView = self.doneButton.view {
+                if doneView.superview == nil {
+                    doneView.accessibilityLabel = self.presentationData.strings.Common_Done
+                    self.view.addSubview(doneView)
+                }
+                doneView.frame = doneFrame
+            }
+            // The title is centred on the screen and on the button's centre line, clear of the button on both sides.
+            let titleInset = size.width - doneFrame.minX + 8.0
+            let titleHeight = ceil(self.titleLabel.font.lineHeight)
+            self.titleLabel.frame = CGRect(x: titleInset, y: floor(doneFrame.midY - titleHeight / 2.0), width: max(0.0, size.width - titleInset * 2.0), height: titleHeight)
 
-            let listTop = headerY + headerHeight + 8.0
+            let listTop = doneFrame.maxY + 8.0
             let bottomInset = max(layout.safeInsets.bottom, layout.intrinsicInsets.bottom) + 16.0
             self.scrollView.frame = CGRect(x: 0.0, y: listTop, width: size.width, height: max(0.0, size.height - listTop))
 

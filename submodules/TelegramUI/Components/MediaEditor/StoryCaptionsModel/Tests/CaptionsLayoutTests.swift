@@ -197,3 +197,48 @@ final class CaptionsBackgroundAlphaTests: XCTestCase {
         XCTAssertEqual(state.backgroundAlphas.sorted(), [0.45, 1.0])
     }
 }
+
+final class CaptionsRightToLeftTests: XCTestCase {
+    private let persian: [(String, Double, Double)] = [("سلام", 0, 0.5), ("دنیا", 0.5, 1.0), ("خوب", 1.0, 1.5)]
+
+    func testRightToLeftLineRunsRightToLeft() {
+        let l = layout(.phrases, width: 400, extra: self.persian)
+        let runs = l.state(at: 1.2, trimRange: nil).runs
+        XCTAssertEqual(runs.map { $0.text }, ["سلام", "دنیا", "خوب"])
+        // The first spoken word is the rightmost run; each next one lies left of the previous.
+        XCTAssertEqual(runs[0].frame.maxX, runs.map { $0.frame.maxX }.max())
+        XCTAssertLessThan(runs[1].frame.maxX, runs[0].frame.minX)
+        XCTAssertLessThan(runs[2].frame.maxX, runs[1].frame.minX)
+        // Same line extent as the left-to-right layout: centred in the box.
+        XCTAssertEqual(runs.map { $0.frame.minX }.min()! + runs.map { $0.frame.maxX }.max()!, l.boxSize.width, accuracy: 1e-9)
+    }
+
+    func testLeftToRightLineUnchanged() {
+        let runs = layout(.phrases, width: 400, extra: [("ab", 0, 0.5), ("cd", 0.5, 1.0)]).state(at: 0.7, trimRange: nil).runs
+        XCTAssertLessThan(runs[0].frame.maxX, runs[1].frame.minX)
+    }
+
+    func testLatinWordInsideRightToLeftLine() {
+        // The line's base direction is its first strong character: a Persian line with a Latin word stays right to left.
+        let l = layout(.phrases, width: 400, extra: [("سلام", 0, 0.5), ("Telegram", 0.5, 1.0)])
+        let runs = l.state(at: 0.7, trimRange: nil).runs
+        XCTAssertLessThan(runs[1].frame.maxX, runs[0].frame.minX)
+    }
+
+    func testTypewriterRightToLeftGrowsLeftward() {
+        let l = layout(.typewriter, width: 400, extra: [("سلام", 0, 1.0), ("دنیا", 1.0, 2.0)])
+        let full = l.state(at: 1.5, trimRange: nil).runs[0]
+        let state = l.state(at: 0.5, trimRange: nil)
+        XCTAssertEqual(state.runs.map { $0.text }, ["سل"])
+        let partial = state.runs[0]
+        // The typed part keeps the word's right edge; the cursor sits left of it.
+        XCTAssertEqual(partial.frame.maxX, full.frame.maxX, accuracy: 1e-9)
+        XCTAssertLessThan(partial.frame.width, full.frame.width)
+        XCTAssertEqual(state.cursor?.maxX ?? .nan, partial.frame.minX, accuracy: 1e-9)
+    }
+
+    func testTypewriterCursorScalesWithFont() {
+        let state = layout(.typewriter, extra: [("ab", 0, 1.0)]).state(at: 0.5, trimRange: nil)
+        XCTAssertEqual(state.cursor?.width ?? 0, 20 * 0.55, accuracy: 1e-9)
+    }
+}
