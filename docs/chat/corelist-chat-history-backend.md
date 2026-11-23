@@ -56,7 +56,7 @@ The Saved and Polls tabs link the history's engine (`ChatHistoryListViewBackend.
 ## Scroll trace
 
 Debug Settings ▸ "Chat: CoreList scroll trace" (`ExperimentalUISettings.coreListScrollTrace`) switches CoreList's
-`FlightTrace` on for the app whenever a chat's list is made (`makeCoreListChatHistoryBackend(rotated:scrollTrace:)`), so
+`FlightTrace` on for the app whenever a chat's list is made (`makeCoreListChatHistoryBackend(rotated:scrollTrace:scrollHoldLog:)`), so
 reopen the chat after toggling it. Lines go to the app's log (tag `CoreListScroll`, so they arrive with Send Logs) and
 to `Documents/flight-trace.txt` in the app's own container (moved to `flight-trace.1.txt` past 8 MB), each starting with
 the media time, the clock touch timestamps share:

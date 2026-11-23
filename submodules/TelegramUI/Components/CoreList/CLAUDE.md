@@ -350,8 +350,9 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
 - Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
   keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
-  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249), through a sink
-  only the app hands its backend, so a test process never reaches `Logger.shared`.
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249): the gap line
+  through a sink only the app hands its backend (`scrollHoldLog`), so a test process never reaches `Logger.shared`, and
+  the open line from the app-only `ChatHistoryListNodeImpl`.
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into
