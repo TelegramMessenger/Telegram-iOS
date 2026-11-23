@@ -2105,10 +2105,12 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   them through the record of recent deletions and edits, timed from when the requests went out (M7b's D6, the owner's
   P1 ruling, both paths); answers older than the record keeps one are fetched again.
 - **A chat's banner or map shows another person's live location not updated for 5 minutes** (indefinite, or more than
-  15 minutes left; `liveLocationMessageIdsToRevalidate`): +1 `messages.getMessages` or `channels.getMessages` for the
-  chat's stored ones, each message at most once every 5 minutes (`AccountViewTracker.refreshLiveLocationsForMessageIds`),
-  then +1 Postbox transaction that applies it as a history fill's confirmation (invariant 14). A failure is logged and
-  not retried until the view's next emission after the 5 minutes.
+  15 minutes left; `liveLocationMessageIdsToRevalidate`): +1 Postbox transaction that reads the chat and the stored
+  versions, +1 `messages.getMessages` or `channels.getMessages` for the chat's stored ones, then +1 Postbox transaction
+  that applies the answer as a history fill's confirmation (invariant 14). One refetch serves every banner and map
+  showing the message, and it is asked again no sooner than 5 minutes after the last one ended
+  (`LiveLocationRevalidations`); one that no banner or map shows any more is cancelled, and the next to show the
+  message asks at once. A failure is logged and not retried until the view's next emission after the 5 minutes.
 - **Remote read of a user or basic group** (`updateReadHistoryInbox` without `top_msg_id`, which goes to `readThread`):
   + a read-state validation (Postbox keys it by chat, so one per chat while it is pending), because the replay
   compares the update's pts with the stored pts before `applyStateAdvance` moves it (R3):

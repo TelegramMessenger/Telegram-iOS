@@ -40,6 +40,23 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         return .result(StateSyncApi.messages(messages, users: [StateSyncApi.user(id: self.senderId, firstName: "U\(self.senderId)")]))
     }
 
+    private func requestCount(_ name: String) -> Int {
+        return self.server.requestNames.filter { $0 == name }.count
+    }
+
+    /// Held for the test, as the view tracker holds it: released, it cancels its requests.
+    private var revalidations: LiveLocationRevalidations?
+
+    private func makeRevalidations() -> LiveLocationRevalidations {
+        let revalidations = LiveLocationRevalidations(queue: Queue(name: "LiveLocationRevalidationTests"), postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId)
+        self.revalidations = revalidations
+        // Teardown blocks run before the fixture closes the Postbox, which must not be held then.
+        self.addTeardownBlock {
+            self.revalidations = nil
+        }
+        return revalidations
+    }
+
     /// The reported case: the stop never arrived here, so the stored message is still indefinite. The server's
     /// version, stopped, replaces it, and the live location is no longer active.
     func testTheRefetchAppliesAStopThisClientMissed() {
@@ -145,6 +162,91 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
 
         XCTAssertNil(self.fixture.message(self.messageId(peerId, 11)))
         XCTAssertEqual(self.server.requestNames.filter { $0 == getMessages }.count, 0)
+    }
+
+    // MARK: - Observers (`LiveLocationRevalidations`)
+
+    /// The banner and the map of one chat show the same stale live location: one refetch serves both, and once it has
+    /// answered neither asks again within `liveLocationRevalidationInterval`.
+    func testObserversShowingOneLiveLocationShareOneRefetch() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+        let map = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        revalidations.update(observer: map, messageIds: [self.messageId(peerId, 10)])
+        self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        Thread.sleep(forTimeInterval: 0.3)
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        revalidations.update(observer: map, messageIds: [self.messageId(peerId, 10)])
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertEqual(self.requestCount(getMessages), 1)
+    }
+
+    /// The chat is closed while its refetch is in flight: the refetch is cancelled, and nothing records it, so the
+    /// chat's next open asks at once.
+    func testARefetchNoChatShowsIsCancelledAndAskedAgainWhenOneShowsIt() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .hold)
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        XCTAssertTrue(self.server.waitForRequest(getMessages), "no refetch was sent: \(self.server.requestNames)")
+        revalidations.removeObserver(banner)
+        self.fixture.eventually { self.server.cancelled.count == 1 }
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), liveLocationIndefinitePeriod)
+
+        self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
+        let reopened = revalidations.addObserver()
+        revalidations.update(observer: reopened, messageIds: [self.messageId(peerId, 10)])
+        self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        XCTAssertEqual(self.requestCount(getMessages), 2)
+    }
+
+    /// The map closes while the banner still shows the live location: its refetch goes on.
+    func testARefetchGoesOnWhileAnotherObserverShowsIt() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .hold)
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+        let map = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        revalidations.update(observer: map, messageIds: [self.messageId(peerId, 10)])
+        XCTAssertTrue(self.server.waitForRequest(getMessages), "no refetch was sent: \(self.server.requestNames)")
+        revalidations.removeObserver(map)
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertEqual(self.server.cancelled, [])
+
+        XCTAssertTrue(self.server.release(getMessages, with: self.answer([self.liveLocationMessage(10, period: 3600)])))
+        self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        XCTAssertEqual(self.requestCount(getMessages), 1)
+    }
+
+    /// A view's last emission can race the disposal of its subscription: what it reports after the observer is removed
+    /// starts nothing, as nothing would remove it again.
+    func testAnUpdateAfterItsObserverIsRemovedIsIgnored() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+
+        revalidations.removeObserver(banner)
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertEqual(self.requestCount(getMessages), 0)
     }
 }
 

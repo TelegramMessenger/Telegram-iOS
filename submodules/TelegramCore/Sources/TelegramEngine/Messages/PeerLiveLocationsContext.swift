@@ -4,9 +4,12 @@ import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
 
+/// The chat's active live locations (the banner's and the map's). Each subscription is an observer of
+/// `viewTracker.liveLocationRevalidations`: other people's that it shows stale (`liveLocationMessageIdsToRevalidate`)
+/// are fetched again for as long as it lasts.
 func _internal_topPeerActiveLiveLocationMessages(viewTracker: AccountViewTracker, accountPeerId: PeerId, peerId: PeerId) -> Signal<(Peer?, [Message]), NoError> {
-    return viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), index: .upperBound, anchorIndex: .upperBound, count: 50, fixedCombinedReadStates: nil, tag: .tag(.liveLocation), orderStatistics: [], additionalData: [.peer(accountPeerId)])
-    |> map { (view, _, _) -> (Peer?, [Message]) in
+    let liveLocations = viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), index: .upperBound, anchorIndex: .upperBound, count: 50, fixedCombinedReadStates: nil, tag: .tag(.liveLocation), orderStatistics: [], additionalData: [.peer(accountPeerId)])
+    |> map { (view, _, _) -> (Peer?, [Message], Set<MessageId>) in
         var accountPeer: Peer?
         for entry in view.additionalData {
             if case let .peer(_, peer) = entry {
@@ -28,17 +31,28 @@ func _internal_topPeerActiveLiveLocationMessages(viewTracker: AccountViewTracker
                 }
             }
         }
-        // Every emission, for every subscriber: the tracker's throttle keeps it to one request per message per interval.
-        let revalidatedIds = liveLocationMessageIdsToRevalidate(result, accountPeerId: accountPeerId, timestamp: timestamp)
-        if !revalidatedIds.isEmpty {
-            viewTracker.refreshLiveLocationsForMessageIds(messageIds: Set(revalidatedIds))
+        return (accountPeer, result, Set(liveLocationMessageIdsToRevalidate(result, accountPeerId: accountPeerId, timestamp: timestamp)))
+    }
+    let revalidations = viewTracker.liveLocationRevalidations
+    return Signal { subscriber in
+        // Registered before the view starts, released when the subscription ends: every emission reports what this
+        // subscriber shows stale now, and the registry keeps it to one request per message per interval.
+        let observer = revalidations.addObserver()
+        let disposable = liveLocations.start(next: { accountPeer, messages, staleIds in
+            revalidations.update(observer: observer, messageIds: staleIds)
+            subscriber.putNext((accountPeer, messages))
+        }, completed: {
+            subscriber.putCompletion()
+        })
+        return ActionDisposable {
+            disposable.dispose()
+            revalidations.removeObserver(observer)
         }
-        return (accountPeer, result)
     }
 }
 
 /// How long another person's live location must have gone without an update before a chat that shows it asks the
-/// server for it again (`AccountViewTracker.refreshLiveLocationsForMessageIds`), and how often it asks.
+/// server for it again (`LiveLocationRevalidations`), and how long after a refetch ended it asks again.
 let liveLocationRevalidationInterval: Int32 = 5 * 60
 
 /// A live location with less time left than this ends by itself soon enough not to be asked for.
@@ -141,6 +155,133 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
                 }
                 applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: versions)
             }
+        }
+    }
+}
+
+/// The refetches of other people's stale live locations for the chats whose banner or map shows them. Each
+/// subscription of `_internal_topPeerActiveLiveLocationMessages` is an observer, which reports on every emission the
+/// ones it shows stale (`liveLocationMessageIdsToRevalidate`). Per account, held by `AccountViewTracker`; all state on
+/// `queue`.
+///
+/// A message an observer shows is fetched again (`_internal_refreshLiveLocationMessages`, a chat's together) unless its
+/// refetch is in flight or ended less than `liveLocationRevalidationInterval` ago. A refetch runs for as long as some
+/// observer still shows one of its messages; once none does it is cancelled and nothing is recorded, so the next
+/// observer to show one of them asks at once.
+final class LiveLocationRevalidations {
+    private struct Request {
+        let messageIds: Set<MessageId>
+        let disposable: Disposable
+    }
+
+    private let queue: Queue
+    private let postbox: Postbox
+    private let network: Network
+    private let accountPeerId: PeerId
+
+    private let nextObserverId = Atomic<Int>(value: 0)
+    /// What each observer shows stale now, from `addObserver` until `removeObserver`.
+    private var observed: [Int: Set<MessageId>] = [:]
+    private var requests: [Int: Request] = [:]
+    private var nextRequestId = 0
+    /// When each message's last refetch ended (`CFAbsoluteTimeGetCurrent`, in seconds); only the ones within
+    /// `liveLocationRevalidationInterval` are kept.
+    private var endedAt: [MessageId: Int32] = [:]
+
+    init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId) {
+        self.queue = queue
+        self.postbox = postbox
+        self.network = network
+        self.accountPeerId = accountPeerId
+    }
+
+    deinit {
+        for (_, request) in self.requests {
+            request.disposable.dispose()
+        }
+    }
+
+    /// A new observer, showing nothing until its first `update`. Registered ahead of anything sent after this returns.
+    func addObserver() -> Int {
+        let observer = self.nextObserverId.modify { $0 + 1 }
+        self.queue.async {
+            self.observed[observer] = Set()
+        }
+        return observer
+    }
+
+    /// The stale live locations `observer` shows now. Ignored once it is removed: a view's last emission can race the
+    /// disposal of its subscription, and would otherwise leave an observer that nothing removes.
+    func update(observer: Int, messageIds: Set<MessageId>) {
+        self.queue.async {
+            guard self.observed[observer] != nil else {
+                return
+            }
+            self.observed[observer] = messageIds
+            self.cancelUnobservedRequests()
+            self.startRequests(messageIds)
+        }
+    }
+
+    func removeObserver(_ observer: Int) {
+        self.queue.async {
+            self.observed.removeValue(forKey: observer)
+            self.cancelUnobservedRequests()
+        }
+    }
+
+    private func cancelUnobservedRequests() {
+        var shown = Set<MessageId>()
+        for (_, messageIds) in self.observed {
+            shown.formUnion(messageIds)
+        }
+        let unobserved = self.requests.filter { $0.value.messageIds.isDisjoint(with: shown) }
+        for (requestId, request) in unobserved {
+            Logger.shared.log("LiveLocation", "not refetching \(request.messageIds.sorted()) any more: no chat shows them")
+            self.requests.removeValue(forKey: requestId)
+            request.disposable.dispose()
+        }
+    }
+
+    private func startRequests(_ messageIds: Set<MessageId>) {
+        let now = Int32(CFAbsoluteTimeGetCurrent())
+        var inFlight = Set<MessageId>()
+        for (_, request) in self.requests {
+            inFlight.formUnion(request.messageIds)
+        }
+        var due = Set<MessageId>()
+        for messageId in messageIds {
+            if inFlight.contains(messageId) {
+                continue
+            }
+            if let endedAt = self.endedAt[messageId], endedAt >= now - liveLocationRevalidationInterval {
+                continue
+            }
+            due.insert(messageId)
+        }
+        for (_, chatMessageIds) in messagesIdsGroupedByPeerId(due) {
+            let requestId = self.nextRequestId
+            self.nextRequestId += 1
+            let disposable = MetaDisposable()
+            // In the table before it starts: its end can arrive inline.
+            self.requests[requestId] = Request(messageIds: Set(chatMessageIds), disposable: disposable)
+            disposable.set((_internal_refreshLiveLocationMessages(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, messageIds: chatMessageIds)
+            |> deliverOn(self.queue)).start(completed: { [weak self] in
+                self?.requestEnded(requestId)
+            }))
+        }
+    }
+
+    /// A refetch that ended by itself (an answer applied, or nothing to ask), not cancelled: its messages wait out
+    /// `liveLocationRevalidationInterval` before they are asked again.
+    private func requestEnded(_ requestId: Int) {
+        guard let request = self.requests.removeValue(forKey: requestId) else {
+            return
+        }
+        let now = Int32(CFAbsoluteTimeGetCurrent())
+        self.endedAt = self.endedAt.filter { $0.value >= now - liveLocationRevalidationInterval }
+        for messageId in request.messageIds {
+            self.endedAt[messageId] = now
         }
     }
 }
