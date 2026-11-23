@@ -17,15 +17,16 @@ final class NetworkRequestGate {
     private final class Entry {
         private let lock = NSLock()
         private var claimed = false
-        var cancel: Disposable?
+        private var cancel: Disposable?
         let fail: () -> Void
 
         init(fail: @escaping () -> Void) {
             self.fail = fail
         }
 
-        /// True for the first of the engine's completion, the caller's cancellation and the gate's close.
-        func claim() -> Bool {
+        /// Keeps the engine's disposable for the request, unless the request was claimed meanwhile (answered before the
+        /// engine returned, or the gate closed): false then, and the entry does not keep it.
+        func setCancel(_ cancel: Disposable) -> Bool {
             self.lock.lock()
             defer {
                 self.lock.unlock()
@@ -33,8 +34,27 @@ final class NetworkRequestGate {
             if self.claimed {
                 return false
             }
-            self.claimed = true
+            self.cancel = cancel
             return true
+        }
+
+        /// `claimed` is true for the first of the engine's completion, the caller's cancellation and the gate's close,
+        /// which also takes the engine's disposable: the entry lets go of it. That disposable holds the request the
+        /// engine was handed (MtProtoKit's through its pending request), whose completion holds this entry, so kept
+        /// after the answer the two held each other for good, and the request's payload with them: every part of an
+        /// upload, until a file over 1 GB had the app killed for memory (#296).
+        func claim() -> (claimed: Bool, cancel: Disposable?) {
+            self.lock.lock()
+            defer {
+                self.lock.unlock()
+            }
+            if self.claimed {
+                return (false, nil)
+            }
+            self.claimed = true
+            let cancel = self.cancel
+            self.cancel = nil
+            return (true, cancel)
         }
     }
 
@@ -81,25 +101,22 @@ final class NetworkRequestGate {
             acknowledged: request.acknowledged,
             progress: request.progress,
             completed: { [weak self] result in
-                if entry.claim() {
+                if entry.claim().claimed {
                     self?.remove(id)
                     request.completed(result)
                 }
             }
         )
         let cancel = service.add(forwarded)
-        self.lock.lock()
-        entry.cancel = cancel
-        let closedMeanwhile = self.pending[id] == nil && self.isClosed
-        self.lock.unlock()
-        if closedMeanwhile {
+        if !entry.setCancel(cancel) && self.closed {
             // The gate closed while the engine took the request: the close found no disposable to cancel it with.
             cancel.dispose()
         }
         return ActionDisposable { [weak self] in
-            if entry.claim() {
+            let (claimed, cancel) = entry.claim()
+            if claimed {
                 self?.remove(id)
-                cancel.dispose()
+                cancel?.dispose()
             }
         }
     }
@@ -115,12 +132,12 @@ final class NetworkRequestGate {
         let entries = Array(self.pending.values)
         self.pending.removeAll()
         self.lock.unlock()
-        for entry in entries where entry.claim() {
-            self.lock.lock()
-            let cancel = entry.cancel
-            self.lock.unlock()
-            cancel?.dispose()
-            entry.fail()
+        for entry in entries {
+            let (claimed, cancel) = entry.claim()
+            if claimed {
+                cancel?.dispose()
+                entry.fail()
+            }
         }
     }
 
