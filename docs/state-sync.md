@@ -1943,13 +1943,17 @@ Each: the rule; why; where enforced; what pins it.
     read-state requests retry a transient error and end on a definite answer (`readStateRequestRetryingTransientErrors`,
     "Read state"), and so do the operation-log loops (`requestRetryingTransientErrors`, "Operation logs"; the pinned
     chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). A live location's
-    refetch (`_internal_refreshLiveLocationMessages`, invariant 14) is a best-effort check over the sync, not part of
-    it: an error is logged and writes nothing, and it is asked again on the chat view's next emission at least 5 minutes
-    later (reopening the chat emits). Enforced:
+    refetch (`_internal_refreshLiveLocationMessages`, invariant 14) retries a transient error with the read-state
+    backoff (`requestRetryingTransientErrorsEndingOnDefiniteAnswer`) for as long as a chat's banner or map shows the
+    live location (the owner, 2026-11-24: retry while the banner or the map is visible); a definite answer writes
+    nothing and ends it, and the message is asked again on the chat view's next emission at least 5 minutes later. Once
+    no banner or map shows it, the refetch is cancelled, and the next one to show it asks at once
+    (`LiveLocationRevalidations`). Enforced:
     `retryingDifferenceRequest`,
     `consecutiveResetDelay`, `staleRestartDelay`, the confirmation and fill retries. Pinned:
     `testDifferenceTooLongWithDialogsNotModifiedRetriesTheReset`,
-    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`.
+    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`,
+    `testAFailingRefetchIsAskedAgainWhileAChatShowsIt`, `testAFailingRefetchStopsOnceNoChatShowsIt`.
 13. **The notification extension never resets the account, never queues an operation, never touches `isUpdating`**
     (the share extension's standalone manager never gets `reset()`, so it queues nothing either). It shares the
     database on a short budget; its old `preconditionFailure()` crashed every non-channel push (Q3). Enforced:
@@ -2110,7 +2114,8 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   that applies the answer as a history fill's confirmation (invariant 14). One refetch serves every banner and map
   showing the message, and it is asked again no sooner than 5 minutes after the last one ended
   (`LiveLocationRevalidations`); one that no banner or map shows any more is cancelled, and the next to show the
-  message asks at once. A failure is logged and not retried until the view's next emission after the 5 minutes.
+  message asks at once. A transient failure sends the request again, 0.2 s later than the time before and at most 5 s
+  apart, while a banner or map shows the message (invariant 12); a definite one is logged and ends the refetch.
 - **Remote read of a user or basic group** (`updateReadHistoryInbox` without `top_msg_id`, which goes to `readThread`):
   + a read-state validation (Postbox keys it by chat, so one per chat while it is pending), because the replay
   compares the update's pts with the stored pts before `applyStateAdvance` moves it (R3):

@@ -11,7 +11,8 @@ private let getMessages = "messages.getMessages"
 /// banner stays for good. Only the sender's stop edit ends an indefinite live location (it rewrites the period to end
 /// then); a client that missed it, as a too-long difference drops the edits of its gap, kept the message active
 /// forever. A chat that shows another person's live location now fetches it again and confirms it as a history fill
-/// confirms its stored messages (`liveLocationMessageIdsToRevalidate`, `_internal_refreshLiveLocationMessages`).
+/// confirms its stored messages (`liveLocationMessageIdsToRevalidate`, `_internal_refreshLiveLocationMessages`), asking
+/// again after a transient error for as long as its banner or map shows it (`LiveLocationRevalidations`).
 final class LiveLocationRevalidationTests: StateSyncTestCase {
     private let senderId: Int64 = 500
 
@@ -139,17 +140,56 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         XCTAssertEqual(version?.pts, 12)
     }
 
-    /// An error is not an answer: the live location is left as it is (invariant 14).
-    func testAFailedRefetchChangesNothing() {
+    /// A definite error is not an answer about the message: the live location is left as it is (invariant 14), and the
+    /// refetch ends without asking again (invariant 12).
+    func testADefiniteErrorChangesNothingAndIsNotAskedAgain() {
         let peerId = self.seedUserChat(self.senderId)
         self.launchIdle()
         self.storeIndefiniteLiveLocation(peerId, 10)
-        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, .error(code: 400, text: "MSG_ID_INVALID"))
 
         let _ = self.fixture.wait(self.refresh([self.messageId(peerId, 10)]))
 
         XCTAssertEqual(self.server.requestNames.filter { $0 == getMessages }.count, 1)
         XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), liveLocationIndefinitePeriod)
+    }
+
+    /// A transient error changes nothing and is asked again (invariant 12): the next answer applies the stop.
+    func testATransientErrorIsAskedAgain() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
+
+        let _ = self.fixture.wait(self.refresh([self.messageId(peerId, 10)]))
+
+        XCTAssertEqual(self.requestCount(getMessages), 2)
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), 3600)
+    }
+
+    /// The stop arrives between a failed attempt and the one that answers, and the answer predates it: the stop is
+    /// kept, as every attempt is checked against the version read before the first.
+    func testAStopReceivedBetweenTwoAttemptsIsKept() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, .hold)
+
+        let results = self.fixture.observe(self.refresh([self.messageId(peerId, 10)]))
+        XCTAssertTrue(self.server.waitForRequest(getMessages, count: 2), "the refetch was not asked again: \(self.server.requestNames)")
+
+        self.server.push(StateSyncApi.updates([
+            .updateEditMessage(.init(message: self.liveLocationMessage(10, period: 3600), pts: 101, ptsCount: 1))
+        ], users: [StateSyncApi.user(id: self.senderId, firstName: "U\(self.senderId)")], date: self.baseDate + 20, seq: 0))
+        self.drainOperationQueue()
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), 3600, "precondition: the stop was applied")
+
+        XCTAssertTrue(self.server.release(getMessages, with: self.answer([self.liveLocationMessage(10, period: liveLocationIndefinitePeriod)])))
+        results.wait { !$0.isEmpty }
+
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), 3600, "the retried refetch's older answer undid the stop")
     }
 
     /// The refetch updates what is stored and adds nothing: a message not stored here is not even asked for.
@@ -247,6 +287,50 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         Thread.sleep(forTimeInterval: 0.3)
 
         XCTAssertEqual(self.requestCount(getMessages), 0)
+    }
+
+    /// The owner, 2026-11-24: a refetch that fails is retried while the banner or the map shows the live location.
+    func testAFailingRefetchIsAskedAgainWhileAChatShowsIt() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+
+        self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        XCTAssertEqual(self.requestCount(getMessages), 3)
+    }
+
+    /// ... and stops once nothing shows it: the attempt in flight is cancelled and none follows. The next banner or map
+    /// to show it asks at once.
+    func testAFailingRefetchStopsOnceNoChatShowsIt() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .error(code: 500, text: "INTERNAL"))
+        self.server.on(getMessages, .hold)
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        XCTAssertTrue(self.server.waitForRequest(getMessages, count: 2), "the refetch was not asked again: \(self.server.requestNames)")
+        revalidations.removeObserver(banner)
+        self.fixture.eventually { self.server.cancelled.count == 1 }
+        // Longer than the next attempt's backoff (0.4 s).
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertEqual(self.requestCount(getMessages), 2)
+        XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), liveLocationIndefinitePeriod)
+
+        self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
+        let reopened = revalidations.addObserver()
+        revalidations.update(observer: reopened, messageIds: [self.messageId(peerId, 10)])
+        self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        XCTAssertEqual(self.requestCount(getMessages), 3)
     }
 }
 

@@ -98,7 +98,11 @@ func liveLocationMessageIdsToRevalidate(_ messages: [Message], accountPeerId: Pe
 /// confirmation (`applyStoredMessageConfirmation`): a message the server still has is stored again from its fresh copy,
 /// one it no longer has (`messageEmpty`, or left out) is deleted as a received deletion deletes it. Only messages still
 /// stored at the version read before the request are touched, so an edit or a deletion received while it was in flight
-/// wins, and nothing that is not stored is added. A failed request changes nothing.
+/// wins, and nothing that is not stored is added. A transient error (a 5xx, a flood wait) is asked again with the
+/// read-state backoff, 0.2 s more after each failure and at most 5 s apart, until the signal is disposed
+/// (`LiveLocationRevalidations` disposes it once no banner or map shows the messages); a definite answer
+/// (`historyFillRequestErrorIsDefinite`: the chat or the messages can no longer be read) is logged, changes nothing and
+/// ends it.
 func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, accountPeerId: PeerId, messageIds: [MessageId]) -> Signal<Void, NoError> {
     guard let peerId = messageIds.first?.peerId else {
         return .complete()
@@ -132,12 +136,10 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
             return .complete()
         }
         Logger.shared.log("LiveLocation", "refetching \(requestedIds)")
-        return request
-        |> map(Optional.init)
-        |> `catch` { error -> Signal<Api.messages.Messages?, NoError> in
-            Logger.shared.log("LiveLocation", "refetching \(requestedIds) failed: \(error.errorCode) \(error.errorDescription ?? "")")
-            return .single(nil)
-        }
+        // Every attempt's answer is applied against `versions`, read before the first one went out.
+        return requestRetryingTransientErrorsEndingOnDefiniteAnswer(request, logTag: "LiveLocation", describe: {
+            return "refetching \(requestedIds)"
+        })
         |> mapToSignal { result -> Signal<Void, NoError> in
             guard let result else {
                 return .complete()
@@ -165,8 +167,9 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
 /// `queue`.
 ///
 /// A message an observer shows is fetched again (`_internal_refreshLiveLocationMessages`, a chat's together) unless its
-/// refetch is in flight or ended less than `liveLocationRevalidationInterval` ago. A refetch runs for as long as some
-/// observer still shows one of its messages; once none does it is cancelled and nothing is recorded, so the next
+/// refetch is in flight or ended less than `liveLocationRevalidationInterval` ago. A refetch runs, asking again after
+/// each transient error, for as long as some observer still shows one of its messages (the owner, 2026-11-24: retry
+/// while the banner or the map is visible); once none does it is cancelled and nothing is recorded, so the next
 /// observer to show one of them asks at once.
 final class LiveLocationRevalidations {
     private struct Request {
@@ -272,8 +275,8 @@ final class LiveLocationRevalidations {
         }
     }
 
-    /// A refetch that ended by itself (an answer applied, or nothing to ask), not cancelled: its messages wait out
-    /// `liveLocationRevalidationInterval` before they are asked again.
+    /// A refetch that ended by itself (an answer applied, a definite error, or nothing to ask), not cancelled: its
+    /// messages wait out `liveLocationRevalidationInterval` before they are asked again.
     private func requestEnded(_ requestId: Int) {
         guard let request = self.requests.removeValue(forKey: requestId) else {
             return

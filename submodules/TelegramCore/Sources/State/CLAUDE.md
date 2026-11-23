@@ -16,7 +16,8 @@ None of these shows up as a build error:
 - **Never give up** (owner rule: "we never abandon syncing or message history loading"): retry with backoff, never a
   terminal give-up arm, logout aside; only a definite server answer ends a retry. The map's invariant 12 lists those
   answers and today's open exceptions (`resetChannels` (C6), the read-state validation; every resolve stage retries
-  since M7b's Part 0). **The
+  since M7b's Part 0). A live location's refetch is none: it retries for as long as a chat's banner or map shows the
+  live location, and is cancelled with the last of them (`LiveLocationRevalidations`, the owner, 2026-11-24). **The
   notification extension never resets the account** (it reports `differenceTooLong` as done; the app resets).
   A retry that may run for a long time starts each attempt through `retryingOnError` (`RetryingOnError.swift`), never
   from a `catch` handler that calls its own function again: that nests every attempt inside the one before, and

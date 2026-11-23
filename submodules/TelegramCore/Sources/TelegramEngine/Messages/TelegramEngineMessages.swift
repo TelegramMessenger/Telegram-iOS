@@ -679,7 +679,8 @@ public extension TelegramEngine {
         }
 
         /// The chat's active live locations. While it is subscribed, other people's that have not been updated for a
-        /// while are fetched again, each at most once every 5 minutes (`liveLocationMessageIdsToRevalidate`).
+        /// while are fetched again, a transient error asked again with a backoff, and each is asked no sooner than
+        /// 5 minutes after its last refetch ended (`liveLocationMessageIdsToRevalidate`, `LiveLocationRevalidations`).
         public func topPeerActiveLiveLocationMessages(peerId: EnginePeer.Id) -> Signal<(EnginePeer?, [EngineMessage]), NoError> {
             return _internal_topPeerActiveLiveLocationMessages(viewTracker: self.account.viewTracker, accountPeerId: self.account.peerId, peerId: peerId)
             |> map { peer, messages -> (EnginePeer?, [EngineMessage]) in
