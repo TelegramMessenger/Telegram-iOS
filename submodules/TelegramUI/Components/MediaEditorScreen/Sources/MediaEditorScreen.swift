@@ -7052,7 +7052,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         return self.isEditingStory || self.isEditingStoryCover || self.forwardSource != nil
     }
      
-    private var currentCoverImage: UIImage?
+    var currentCoverImage: UIImage?
     func openPrivacySettings(_ privacy: MediaEditorResultPrivacy? = nil, completion: @escaping () -> Void = {}) {
         guard let mediaEditor = self.node.mediaEditor else {
             return
