@@ -319,6 +319,11 @@ also pins that an `@id` link takes only a positive user id: a negative one that 
 `storyFooterCountSegment`, the one segment every counter of the story footer (views, reactions, reposts) is drawn with:
 `countString`'s compact form, "151.1K" and "1.2M", never the full integer.
 
+`//submodules/TelegramUI/Components/MediaScrubberComponent:MediaScrubberComponentTests` drives the media editor
+trimmer's `TrimView` (a real view with `defaultDarkColorPresentationTheme`) through a drag of the trimmed selection,
+feeding every intermediate range back through `update` as the editors do: the selection moves with the finger, 1:1 in
+the strip's points, measured from the range it had when the finger went down, and stays clamped to the video's ends.
+
 `//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
 forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's
 left content inset (the tokens' width), so the editor rests at `-(inset + 8)` and the tokens are laid out 8 pt left of
