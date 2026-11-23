@@ -241,6 +241,19 @@ final class RTFImportTests: XCTestCase {
         XCTAssertEqual(cellText(t, 0, 0), "n"); XCTAssertEqual(cellText(t, 0, 2), "C")
     }
 
+    /// Word's form: the nested row's definition sits in `{\*\nesttableprops …}` inside an `\itap2`
+    /// paragraph, and the outer cell's `\pard` returns to level 0 (Word writes no `\itap1`).
+    func test_table_wordNestedTable_keepsOuterColumns() {
+        let d = doc("""
+        {\\rtf1 \\trowd\\cellx3000\\cellx6000 \\pard\\intbl\\itap2 n\\nestcell{\\*\\nesttableprops\\trowd\\cellx2000\\nestrow}\
+        \\pard\\intbl\\cell \\pard\\intbl B\\cell\\row \\trowd\\cellx3000\\cellx6000 \\pard\\intbl c\\cell \\pard\\intbl d\\cell\\row }
+        """)
+        guard let t = onlyTable(d) else { return XCTFail("expected a table") }
+        XCTAssertEqual(t.columns.map { Int($0.width) }, [150, 150])
+        XCTAssertEqual(t.rows.map { $0.cells.count }, [2, 2])
+        XCTAssertEqual(cellText(t, 0, 0), "n"); XCTAssertEqual(cellText(t, 1, 1), "d")
+    }
+
     func test_table_laterRowWithMoreCells_addsColumns() {
         let d = doc("""
         {\\rtf1 \\trowd\\cellx2000\\cellx4000 \\intbl A\\cell \\intbl B\\cell\\row \

@@ -117,6 +117,8 @@ final class RTFDocumentParser {
     /// (Cocoa writes `\itap2\trowd\cellx…` inside the outer row, after the outer row's own `\cellx`es) is
     /// not the outer table's: nested tables are flattened into their cell's text, so their `\trowd`,
     /// `\trhdr` and `\cellx` are ignored rather than replacing the outer row's edges.
+    /// Producers (Cocoa, Word) start every outer row and cell with `\pard` or `\itap1`; one that did not
+    /// would reuse the previous row's edges (never fewer columns than cells: `flushRowInTable` adds them).
     private var tableNestingLevel = 0
     private var cellEdges: [Int] = []
     private var curCellBlocks: [Block] = []
