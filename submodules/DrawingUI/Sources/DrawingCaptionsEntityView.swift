@@ -164,7 +164,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
 
     public override func pause() {
         self.stopDisplayLink()
-        self.redraw(force: false)
+        self.redraw(force: false, isPlaying: false)
     }
 
     public override func seek(to timestamp: Double) {
@@ -220,7 +220,8 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         return min(4.0, max(0.25, (value * 4.0).rounded(.up) / 4.0))
     }
 
-    private func redraw(force: Bool, time: Double? = nil) {
+    /// `isPlaying` overrides the editor's playback state (`pause()` knows it has stopped).
+    private func redraw(force: Bool, time: Double? = nil, isPlaying: Bool? = nil) {
         let entity = self.captionsEntity
         let layout = self.currentLayout()
         var time = time ?? self.currentPlaybackTime?() ?? self.lastTime
@@ -230,7 +231,10 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         self.lastTime = time
 
         var state = layout.state(at: time, trimRange: self.videoTrimRange?())
-        if state.isEmpty && self.isSelected {
+        // The dimmed nearest phrase only while paused: during playback an empty state stays transparent and the
+        // phrase fades in at its own time, instead of showing dimmed and then snapping to full opacity.
+        let isPlaying = isPlaying ?? (self.isPlaybackActive?() ?? false)
+        if state.isEmpty && self.isSelected && !isPlaying {
             state = layout.placeholderState(near: time)
         }
 

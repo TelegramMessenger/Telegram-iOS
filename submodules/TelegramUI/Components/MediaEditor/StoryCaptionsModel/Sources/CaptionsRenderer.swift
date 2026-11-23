@@ -63,6 +63,107 @@ private func captionsCGColor(_ color: CaptionsColor, alpha: CGFloat = 1.0) -> CG
     return CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha * alpha)
 }
 
+/// The pieces of one background shape for a group of line rects (the union of each line's visible runs), as the text
+/// entity's frame merges lines (`DrawingTextEntityView`'s layout manager): each line is padded, vertically adjacent
+/// lines meet without a gap, edges of stacked lines closer than 2.5 corner radii are snapped together, outer corners
+/// are convex and a step between two lines gets a concave rounded join. The pieces overlap; fill each one opaquely
+/// inside one transparency layer.
+func captionsBackgroundPaths(lineRects: [CGRect]) -> [CGPath] {
+    let sorted = lineRects.filter { !$0.isEmpty }.sorted { $0.minY < $1.minY }
+    if sorted.isEmpty {
+        return []
+    }
+    var lines: [CGRect] = sorted.map { rect in
+        rect.insetBy(dx: -rect.height * 0.3, dy: -rect.height * 0.05)
+    }
+    let radii: [CGFloat] = sorted.map { $0.height * 0.2 }
+
+    // Adjacent: the original rects touch or nearly so (the Highlight animation's gap is half a line).
+    var adjacent: [Bool] = []
+    for i in 1 ..< max(1, sorted.count) {
+        let gap = sorted[i].minY - sorted[i - 1].maxY
+        adjacent.append(gap < min(sorted[i].height, sorted[i - 1].height) * 0.25)
+    }
+    var seams: [CGFloat?] = Array(repeating: nil, count: adjacent.count)
+    for i in 0 ..< adjacent.count where adjacent[i] {
+        let seam = (sorted[i].maxY + sorted[i + 1].minY) / 2.0
+        seams[i] = seam
+        lines[i] = CGRect(x: lines[i].minX, y: lines[i].minY, width: lines[i].width, height: seam - lines[i].minY)
+        lines[i + 1] = CGRect(x: lines[i + 1].minX, y: seam, width: lines[i + 1].width, height: lines[i + 1].maxY - seam)
+    }
+
+    // Snap close edges of adjacent lines to the outer one, repeating until stable (a snap can create another).
+    var changed = true
+    var passes = 0
+    while changed && passes < lines.count * 2 + 2 {
+        changed = false
+        passes += 1
+        for i in 0 ..< seams.count where seams[i] != nil {
+            let threshold = min(radii[i], radii[i + 1]) * 2.5
+            let upper = lines[i], lower = lines[i + 1]
+            if upper.minX != lower.minX && abs(upper.minX - lower.minX) < threshold {
+                let x = min(upper.minX, lower.minX)
+                lines[i] = CGRect(x: x, y: upper.minY, width: upper.maxX - x, height: upper.height)
+                lines[i + 1] = CGRect(x: x, y: lower.minY, width: lower.maxX - x, height: lower.height)
+                changed = true
+            }
+            let upper2 = lines[i], lower2 = lines[i + 1]
+            if upper2.maxX != lower2.maxX && abs(upper2.maxX - lower2.maxX) < threshold {
+                let x = max(upper2.maxX, lower2.maxX)
+                lines[i] = CGRect(x: upper2.minX, y: upper2.minY, width: x - upper2.minX, height: upper2.height)
+                lines[i + 1] = CGRect(x: lower2.minX, y: lower2.minY, width: x - lower2.minX, height: lower2.height)
+                changed = true
+            }
+        }
+    }
+
+    var paths: [CGPath] = []
+    for (index, line) in lines.enumerated() {
+        let radius = min(radii[index], line.width / 2.0, line.height / 2.0)
+        paths.append(CGPath(roundedRect: line, cornerWidth: radius, cornerHeight: radius, transform: nil))
+    }
+
+    /// A concave join at `corner` (on the seam), the narrower line's corner: covers that corner square (inward, -`outward`)
+    /// and fills the notch between the wider line's edge and the narrower line's side (outward), into the narrower
+    /// line's band (`towardBand`).
+    func concaveJoin(corner: CGPoint, outward: CGFloat, towardBand: CGFloat, radius r: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: corner.x + outward * r, y: corner.y))
+        path.addLine(to: CGPoint(x: corner.x - outward * r, y: corner.y))
+        path.addLine(to: CGPoint(x: corner.x - outward * r, y: corner.y + towardBand * r))
+        path.addLine(to: CGPoint(x: corner.x, y: corner.y + towardBand * r))
+        path.addArc(tangent1End: corner, tangent2End: CGPoint(x: corner.x + outward * r, y: corner.y), radius: r)
+        path.closeSubpath()
+        return path
+    }
+
+    for i in 0 ..< seams.count {
+        guard let seam = seams[i] else {
+            continue
+        }
+        let upper = lines[i], lower = lines[i + 1]
+        let r = min(radii[i], radii[i + 1], upper.height / 2.0, lower.height / 2.0)
+        // Bridge the seam where both lines run, squaring the corners that face each other.
+        let bridgeMinX = max(upper.minX, lower.minX), bridgeMaxX = min(upper.maxX, lower.maxX)
+        if bridgeMaxX > bridgeMinX {
+            paths.append(CGPath(rect: CGRect(x: bridgeMinX, y: seam - r, width: bridgeMaxX - bridgeMinX, height: r * 2.0), transform: nil))
+        } else {
+            continue
+        }
+        if lower.minX > upper.minX {
+            paths.append(concaveJoin(corner: CGPoint(x: lower.minX, y: seam), outward: -1.0, towardBand: 1.0, radius: r))
+        } else if lower.minX < upper.minX {
+            paths.append(concaveJoin(corner: CGPoint(x: upper.minX, y: seam), outward: -1.0, towardBand: -1.0, radius: r))
+        }
+        if lower.maxX < upper.maxX {
+            paths.append(concaveJoin(corner: CGPoint(x: lower.maxX, y: seam), outward: 1.0, towardBand: 1.0, radius: r))
+        } else if lower.maxX > upper.maxX {
+            paths.append(concaveJoin(corner: CGPoint(x: upper.maxX, y: seam), outward: 1.0, towardBand: -1.0, radius: r))
+        }
+    }
+    return paths
+}
+
 public enum CaptionsRenderer {
     /// Internal: relies on a bitmap context whose base space is bottom-left (the shadow offset is not CTM-relative), which `image` guarantees.
     /// Top-left origin; `scale` = pixels per layout point.
@@ -98,7 +199,9 @@ public enum CaptionsRenderer {
         }
 
         if let backgroundColor = backgroundColor {
-            // Pills of equal alpha share one path and one fill: overlapping padded lines do not double a translucent colour.
+            // Lines of equal alpha form one group, drawn as one shape and composited once: overlaps inside a group do
+            // not double a translucent colour, and lines of different groups (the Highlight animation's two phrases)
+            // stay separate shapes.
             var alphas: [CGFloat] = []
             for (index, _) in state.backgroundRects.enumerated() {
                 let alpha = index < state.backgroundAlphas.count ? state.backgroundAlphas[index] : 1.0
@@ -106,22 +209,25 @@ public enum CaptionsRenderer {
                     alphas.append(alpha)
                 }
             }
+            let opaqueBackground = backgroundColor.copy(alpha: 1.0) ?? backgroundColor
             for alpha in alphas {
-                let path = CGMutablePath()
+                var rects: [CGRect] = []
                 for (index, rect) in state.backgroundRects.enumerated() {
                     let rectAlpha = index < state.backgroundAlphas.count ? state.backgroundAlphas[index] : 1.0
-                    if rectAlpha != alpha {
-                        continue
+                    if rectAlpha == alpha {
+                        rects.append(rect)
                     }
-                    let radius = rect.height * 0.2
-                    let horizontal = rect.height * 0.3
-                    let vertical = rect.height * 0.05
-                    let padded = rect.insetBy(dx: -horizontal, dy: -vertical)
-                    path.addPath(CGPath(roundedRect: padded, cornerWidth: min(radius, padded.width / 2.0), cornerHeight: min(radius, padded.height / 2.0), transform: nil))
                 }
-                context.setFillColor(backgroundColor.copy(alpha: backgroundColor.alpha * alpha) ?? backgroundColor)
-                context.addPath(path)
-                context.fillPath(using: .winding)
+                context.saveGState()
+                context.setAlpha(backgroundColor.alpha * alpha)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                context.setFillColor(opaqueBackground)
+                for path in captionsBackgroundPaths(lineRects: rects) {
+                    context.addPath(path)
+                    context.fillPath(using: .winding)
+                }
+                context.endTransparencyLayer()
+                context.restoreGState()
             }
         }
 

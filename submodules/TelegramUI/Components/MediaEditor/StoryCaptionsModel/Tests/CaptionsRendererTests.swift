@@ -184,4 +184,43 @@ final class CaptionsRendererTests: XCTestCase {
         }
         XCTAssertTrue(hasWhite)
     }
+    /// Two stacked line rects (the second narrower and centred) with an invisible run, so only the pills draw.
+    private func stackedLines(alphas: [CGFloat]) -> CaptionsFrameState {
+        let upper = CGRect(x: 20, y: 20, width: 240, height: 40)
+        let lower = CGRect(x: 80, y: 60, width: 120, height: 40)
+        let run = CaptionsFrameState.Run(text: ".", frame: CGRect(x: 0, y: 0, width: 1, height: 1), face: .system(bold: true), fontSize: 24, alpha: 0.0)
+        return CaptionsFrameState(runs: [run], cursor: nil, backgroundRects: [upper, lower], backgroundAlphas: alphas)
+    }
+
+    func testAdjacentLinePillsMergeIntoOneShape() {
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let size = CGSize(width: 300, height: 130)
+        let pixels = Pixels(CaptionsRenderer.image(self.stackedLines(alphas: [1.0, 1.0]), style: style(background: .filled, color: red), size: size, scale: 2.0)!)
+        // Radius 8, horizontal padding 12: the narrower line's padded left edge is x = 68, the seam y = 60.
+        // (a) No transparent gap on the seam within the narrower line's x-range.
+        for x in stride(from: 70 * 2, to: 210 * 2, by: 2) {
+            XCTAssertEqual(pixels.at(x, 119), 255, "x \(x)")
+            XCTAssertEqual(pixels.at(x, 120), 255, "x \(x)")
+        }
+        // (b) Concave join: just outside the narrower line (by 1 pt < radius / 2), right under the wider line, below
+        // where a separate pill of the wider line would end (y 62).
+        XCTAssertGreaterThan(pixels.at(134, 126), 128)
+        // Same on the right side.
+        XCTAssertGreaterThan(pixels.at(2 * 212 + 1, 126), 128)
+        // (c) Well outside both lines.
+        XCTAssertEqual(pixels.at(40, 180), 0)
+        XCTAssertEqual(pixels.at(560, 180), 0)
+    }
+
+    func testDifferentAlphaGroupsStaySeparate() {
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let size = CGSize(width: 300, height: 130)
+        let pixels = Pixels(CaptionsRenderer.image(self.stackedLines(alphas: [1.0, 0.5]), style: style(background: .filled, color: red), size: size, scale: 2.0)!)
+        // No concave join between lines of different groups: each line is its own pill.
+        XCTAssertEqual(pixels.at(134, 126), 0)
+        XCTAssertEqual(pixels.at(2 * 212 + 1, 126), 0)
+        // Each group keeps its own alpha.
+        XCTAssertEqual(pixels.at(2 * 140, 2 * 30), 255)
+        XCTAssertEqual(Double(pixels.at(2 * 140, 2 * 85)), 255 * 0.5, accuracy: 255 * 0.05)
+    }
 }
