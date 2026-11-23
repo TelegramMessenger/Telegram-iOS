@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 
 /// The app's audio route, which the capture session's microphone follows (`usesApplicationAudioSession`), for the log
-/// lines of a microphone that cannot be used (#288). USB-C EarPods are named a wired headset microphone
+/// lines about the microphone's writer format (#288): a microphone that cannot be used, or a fallback format taken. USB-C EarPods are named a wired headset microphone
 /// (`MicrophoneWired`) in the route, not a USB port, and a USB DAC moves the whole route (its sample rate included) with
 /// the built-in microphone still the input, so both sides are logged.
 struct CameraAudioRoute {
