@@ -45,6 +45,11 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         return self.server.requestNames.filter { $0 == name }.count
     }
 
+    /// The log index of the latest request named `name`, as `ScriptedServer.cancelled` reports it.
+    private func latestRequestIndex(_ name: String) -> Int {
+        return self.server.requests.last(where: { $0.name == name })!.index
+    }
+
     /// Held for the test, as the view tracker holds it: released, it cancels its requests.
     private var revalidations: LiveLocationRevalidations?
 
@@ -240,8 +245,9 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
 
         revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
         XCTAssertTrue(self.server.waitForRequest(getMessages), "no refetch was sent: \(self.server.requestNames)")
+        let held = self.latestRequestIndex(getMessages)
         revalidations.removeObserver(banner)
-        self.fixture.eventually { self.server.cancelled.count == 1 }
+        self.fixture.eventually { self.server.cancelled.contains(held) }
         XCTAssertEqual(self.storedPeriod(self.messageId(peerId, 10)), liveLocationIndefinitePeriod)
 
         self.server.on(getMessages, self.answer([self.liveLocationMessage(10, period: 3600)]))
@@ -264,12 +270,32 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
         revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
         revalidations.update(observer: map, messageIds: [self.messageId(peerId, 10)])
         XCTAssertTrue(self.server.waitForRequest(getMessages), "no refetch was sent: \(self.server.requestNames)")
+        let held = self.latestRequestIndex(getMessages)
         revalidations.removeObserver(map)
         Thread.sleep(forTimeInterval: 0.3)
-        XCTAssertEqual(self.server.cancelled, [])
+        XCTAssertFalse(self.server.cancelled.contains(held), "the refetch was cancelled while the banner shows the live location")
 
         XCTAssertTrue(self.server.release(getMessages, with: self.answer([self.liveLocationMessage(10, period: 3600)])))
         self.fixture.eventually { self.storedPeriod(self.messageId(peerId, 10)) == 3600 }
+        XCTAssertEqual(self.requestCount(getMessages), 1)
+    }
+
+    /// The banner stays but no longer shows the live location stale (its position arrived again): nothing needs the
+    /// refetch, and it is cancelled.
+    func testARefetchIsCancelledOnceItsObserverNoLongerShowsItStale() {
+        let peerId = self.seedUserChat(self.senderId)
+        self.launchIdle()
+        self.storeIndefiniteLiveLocation(peerId, 10)
+        self.server.on(getMessages, .hold)
+        let revalidations = self.makeRevalidations()
+        let banner = revalidations.addObserver()
+
+        revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
+        XCTAssertTrue(self.server.waitForRequest(getMessages), "no refetch was sent: \(self.server.requestNames)")
+        let held = self.latestRequestIndex(getMessages)
+        revalidations.update(observer: banner, messageIds: [])
+
+        self.fixture.eventually { self.server.cancelled.contains(held) }
         XCTAssertEqual(self.requestCount(getMessages), 1)
     }
 
@@ -319,8 +345,9 @@ final class LiveLocationRevalidationTests: StateSyncTestCase {
 
         revalidations.update(observer: banner, messageIds: [self.messageId(peerId, 10)])
         XCTAssertTrue(self.server.waitForRequest(getMessages, count: 2), "the refetch was not asked again: \(self.server.requestNames)")
+        let held = self.latestRequestIndex(getMessages)
         revalidations.removeObserver(banner)
-        self.fixture.eventually { self.server.cancelled.count == 1 }
+        self.fixture.eventually { self.server.cancelled.contains(held) }
         // Longer than the next attempt's backoff (0.4 s).
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertEqual(self.requestCount(getMessages), 2)
