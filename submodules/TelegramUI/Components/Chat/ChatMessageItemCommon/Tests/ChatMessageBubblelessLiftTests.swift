@@ -135,11 +135,13 @@ final class ChatMessageBubblelessLiftTests: XCTestCase {
         self.assertInfoRow(masterTextWidth: 144.0, text: 310.0, rowWidth: 378.0, textWidth: 310.0)
     }
 
-    // Text even the widest menu on screen cannot show whole (a very long author's name) keeps master's row and its
-    // ellipsis, as does every row where the menu has no room to grow.
-    func testAnInfoRowTooLongForTheScreenKeepsMastersLayout() {
-        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 240.0, textWidth: 144.0)
-        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 240.0, textWidth: 190.0)
-        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, maximumWidth: 240.0, rowWidth: 240.0, textWidth: 144.0)
+    // Text even the widest menu on screen cannot show whole (a very long author's name) takes that widest menu and ends
+    // in an ellipsis there, never in less room than master gave it; with no room to grow, the row stays at the standard
+    // width with all of the room the row has.
+    func testAnInfoRowTooLongForTheScreenTakesTheWidestMenu() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 378.0, textWidth: 310.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 378.0, textWidth: 310.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, maximumWidth: 240.0, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, maximumWidth: 200.0, rowWidth: 240.0, textWidth: 190.0)
     }
 }

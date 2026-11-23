@@ -216,8 +216,8 @@ public func chatReadReportRowUsesCompactMetrics(isCloudUserChat: Bool, isBubblel
 /// shows, and draws it from `textOriginX`. Text master shows whole (no ellipsis, not running past the row's edge) keeps
 /// master's row exactly. Otherwise the row asks for the width that shows the text whole, with the compact rows' 8pt
 /// trailing inset (in the standard width if it fits there), and a wider row widens the whole menu (issue #268). If even
-/// the widest menu that fits on screen (`maximumWidth`) is too narrow for it, the row keeps master's layout, ellipsis
-/// included.
+/// the widest menu that fits on screen (`maximumWidth`) is too narrow for it, the row takes that widest menu and the
+/// text ends in an ellipsis there (never in less room than master gave it).
 public func chatReadReportInfoRowWidths(standardWidth: CGFloat, maximumWidth: CGFloat, textOriginX: CGFloat, masterTextWidth: CGFloat, naturalTextWidth: CGFloat) -> (rowWidth: CGFloat, textWidth: CGFloat) {
     let trailingInset: CGFloat = 8.0
     let textWidth = ceil(naturalTextWidth)
@@ -226,7 +226,8 @@ public func chatReadReportInfoRowWidths(standardWidth: CGFloat, maximumWidth: CG
     }
     let rowWidth = max(standardWidth, textOriginX + textWidth + trailingInset)
     if rowWidth > maximumWidth {
-        return (standardWidth, masterTextWidth)
+        let widestRowWidth = max(standardWidth, maximumWidth)
+        return (widestRowWidth, max(masterTextWidth, widestRowWidth - textOriginX - trailingInset))
     }
     return (rowWidth, rowWidth - textOriginX - trailingInset)
 }
