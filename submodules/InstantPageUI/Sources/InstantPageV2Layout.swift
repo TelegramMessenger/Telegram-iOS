@@ -1060,7 +1060,12 @@ private func layoutBlockSequence(
     // A details body is drawn in its block's full width (`layoutDetails` sizes the item to `boundingWidth`), whatever
     // width its content shrank to, so its collages centre in that; a table cell's sub-layout is placed by its content
     // width, so its collages centre in that.
-    instantPageV2CenterShrunkCollages(in: &items, contentWidth: kind == .detail ? boundingWidth : contentSize.width, isPage: kind == .topLevel)
+    let centeredCollage = instantPageV2CenterShrunkCollages(in: &items, contentWidth: kind == .detail ? boundingWidth : contentSize.width, isPage: kind == .topLevel)
+    if kind == .detail && centeredCollage {
+        // The body's view is as wide as its content: one that stopped short of a collage centred past it would leave that
+        // part of the collage outside the view, where taps never reach the cells.
+        contentSize.width = boundingWidth
+    }
 
     return InstantPageV2Layout(contentSize: contentSize, items: items, detailsIndices: detailsIndices, media: context.media, webpage: context.webpage)
 }
@@ -1127,7 +1132,9 @@ private func instantPageV2CollageCentering(of item: InstantPageV2LaidOutItem) ->
 /// collage) and gives it back everywhere else: centred in a wider page, or inside a details body or a
 /// table cell, whose edge is not the bubble's. The marker is cleared once applied, so a sequence that
 /// encloses this one leaves the cells where this one put them.
-func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem], contentWidth: CGFloat, isPage: Bool) {
+@discardableResult
+func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem], contentWidth: CGFloat, isPage: Bool) -> Bool {
+    var centeredAny = false
     for i in items.indices {
         guard let centering = instantPageV2CollageCentering(of: items[i]) else {
             continue
@@ -1147,14 +1154,17 @@ func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem
             image.frame = frame
             image.collageCentering = nil
             items[i] = .mediaImage(image)
+            centeredAny = true
         case var .mediaVideo(video):
             video.frame = frame
             video.collageCentering = nil
             items[i] = .mediaVideo(video)
+            centeredAny = true
         default:
             break
         }
     }
+    return centeredAny
 }
 
 // MARK: - Markdown block context stamping helpers

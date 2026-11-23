@@ -699,7 +699,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         let previousRevealCostMap = self.currentRevealCostMap
         let previousRevealLayout = self.currentRevealLayout
         let currentDraftCodeHighlight = self.draftCodeHighlight
-        // Read here, on the main thread: the media height limit applies on an iPad only (`instantPageV2ChatMaxMediaHeight`).
+        // The media height limit applies on an iPad only (`instantPageV2ChatMaxMediaHeight`).
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
 
         return { [weak self] item, layoutConstants, _, _, _, _ in
