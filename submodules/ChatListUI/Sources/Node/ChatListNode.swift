@@ -1502,11 +1502,6 @@ public final class ChatListNode: ListViewImpl {
             //self.useMainQueueTransactions = true
         }
         
-        if case .chatList = mode {
-            self.frameRateLogName = "ChatList"
-        } else {
-            self.frameRateLogName = "ChatList (peer picker)"
-        }
         self.verticalScrollIndicatorColor = theme.list.scrollIndicatorColor
         self.verticalScrollIndicatorFollowsOverscroll = true
         self.verticalScrollIndicatorRespectsSideInsets = true

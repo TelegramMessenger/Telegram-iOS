@@ -293,7 +293,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     private let infiniteScrollSize: CGFloat
     
     private final var displayLink: CADisplayLink!
-    private var mainWindowScreenObserver: NSObjectProtocol?
     private final var needsAnimations = false
     
     public final var rotated = false
@@ -501,16 +500,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private let waitingForNodesDisposable = MetaDisposable()
     
-    /// Names this list in the app's log, which then gets each of its scrolls' frame intervals (`FrameRateLog`, #241):
-    /// the drag's, timed as its touches arrive, apart from the deceleration's, from the auxiliary display link's frames.
-    public var frameRateLogName: String?
-    private var dragFrameIntervals: ScrollFrameIntervals?
-    private var decelerationFrameIntervals: ScrollFrameIntervals?
-    /// The deceleration's own updates, timed as UIScrollView delivers them, beside the auxiliary link's frames.
-    private var decelerationScrollIntervals: ScrollFrameIntervals?
-    /// The shared display link's links as the deceleration began, the auxiliary one among them.
-    private var decelerationActiveLinks: String?
-    
     private var auxiliaryDisplayLink: CADisplayLink?
     private var auxiliaryDisplayLinkHandle: SharedDisplayLinkDriver.Link?
     private var debugView: UIView?
@@ -518,13 +507,9 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         didSet {
             if self.isAuxiliaryDisplayLinkEnabled {
                 if self.auxiliaryDisplayLinkHandle == nil {
-                    self.auxiliaryDisplayLinkHandle = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] frameDuration in
+                    self.auxiliaryDisplayLinkHandle = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
                         guard let self else {
                             return
-                        }
-                        if self.decelerationFrameIntervals != nil, self.scroller.isDecelerating, let timestamp = SharedDisplayLinkDriver.shared.lastTargetTimestamp {
-                            self.decelerationFrameIntervals?.add(timestamp: timestamp, frameDuration: Double(frameDuration))
-                            self.decelerationFrameIntervals?.addCallbackLateness(CACurrentMediaTime() - timestamp)
                         }
                         if self.debugView == nil {
                             let debugView = UIView(frame: CGRect(origin: CGPoint(), size: CGSize(width: 1.0, height: 1.0)))
@@ -557,7 +542,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                         let displayLink = CADisplayLink(target: DisplayLinkTarget({
                         }), selector: #selector(DisplayLinkTarget.event))
                         if #available(iOS 15.0, *) {
-                            displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                            displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                         }
                         displayLink.add(to: RunLoop.main, forMode: .common)
                         self.auxiliaryDisplayLink = displayLink
@@ -583,18 +568,18 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         }
     }*/
 
-    private final class DisplayLinkProxy: NSObject {
-        weak var target: ListViewImpl?
-        init(target: ListViewImpl) {
-            self.target = target
+    override public init() {
+        class DisplayLinkProxy: NSObject {
+            weak var target: ListViewImpl?
+            init(target: ListViewImpl) {
+                self.target = target
+            }
+            
+            @objc func displayLinkEvent() {
+                self.target?.displayLinkEvent()
+            }
         }
         
-        @objc func displayLinkEvent() {
-            self.target?.displayLinkEvent()
-        }
-    }
-    
-    override public init() {
         self.transactionQueue = ListViewTransactionQueue()
         
         self.scroller = ListViewScroller()
@@ -667,35 +652,17 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.view.addGestureRecognizer(tapGestureRecognizer)
         self.tapGestureRecognizer = tapGestureRecognizer
         
-        self.displayLink = self.makeAnimationsDisplayLink()
-        self.displayLink.isPaused = true
-        
-        // The link follows the screen the window is on: made again there when the window moves (iPhone Duo, #241).
-        self.mainWindowScreenObserver = NotificationCenter.default.addObserver(forName: mainWindowScreenDidChangeNotification, object: nil, queue: nil, using: { [weak self] _ in
-            guard let self else {
-                return
-            }
-            let isPaused = self.displayLink.isPaused
-            self.displayLink.invalidate()
-            self.displayLink = self.makeAnimationsDisplayLink()
-            self.displayLink.isPaused = isPaused
-        })
-    }
-    
-    private func makeAnimationsDisplayLink() -> CADisplayLink {
-        let displayLink = makeMainWindowScreenDisplayLink(target: DisplayLinkProxy(target: self), selector: #selector(DisplayLinkProxy.displayLinkEvent))
-        displayLink.add(to: RunLoop.main, forMode: RunLoop.Mode.common)
+        self.displayLink = CADisplayLink(target: DisplayLinkProxy(target: self), selector: #selector(DisplayLinkProxy.displayLinkEvent))
+        self.displayLink.add(to: RunLoop.main, forMode: RunLoop.Mode.common)
         
         if #available(iOS 15.0, iOSApplicationExtension 15.0, *) {
-            displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 60.0, maximum: 120.0, preferred: 120.0)
+            self.displayLink?.preferredFrameRateRange = CAFrameRateRange(minimum: 60.0, maximum: 120.0, preferred: 120.0)
         }
-        return displayLink
+        
+        self.displayLink.isPaused = true
     }
     
     deinit {
-        if let mainWindowScreenObserver = self.mainWindowScreenObserver {
-            NotificationCenter.default.removeObserver(mainWindowScreenObserver)
-        }
         let _ = { () -> Void in
             self.pauseAnimations()
             self.displayLink.invalidate()
@@ -722,25 +689,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private func displayLinkEvent() {
         self.updateAnimations()
-    }
-    
-    private func endScrollFrameIntervals() {
-        guard let dragFrameIntervals = self.dragFrameIntervals, let name = self.frameRateLogName else {
-            return
-        }
-        let decelerationFrameIntervals = self.decelerationFrameIntervals
-        let decelerationScrollIntervals = self.decelerationScrollIntervals
-        let rangeRequests = frameRateScrollRangeRequests ?? FrameRateRequestTally()
-        self.dragFrameIntervals = nil
-        self.decelerationFrameIntervals = nil
-        self.decelerationScrollIntervals = nil
-        frameRateScrollRangeRequests = nil
-        let window = self.view.window
-        let frameRateRequest = SharedDisplayLinkDriver.shared.frameRateRequest ?? "nothing yet"
-        let activeLinks = self.decelerationActiveLinks.flatMap { "as it decelerated \($0)" } ?? "at the end \(SharedDisplayLinkDriver.shared.activeLinksDescription)"
-        self.decelerationActiveLinks = nil
-        let timers = frameRateRunningTimers
-        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); deceleration scroll \(decelerationScrollIntervals.flatMap { "\($0)" } ?? "none"); range requests \(rangeRequests); shared links \(activeLinks); fixed timers \(timers); \(frameRateScreensDescription(window: window)); gate: \(FrameRateGate.current); shared link requests \(frameRateRequest); low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), thermal state \(ProcessInfo.processInfo.thermalState.rawValue)")
     }
     
     private func setNeedsAnimations() {
@@ -1021,13 +969,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.scroller.forceDecelerating = false
         self.isDragging = true
         
-        self.endScrollFrameIntervals()
-        if self.frameRateLogName != nil {
-            let maximumFramesPerSecond = self.view.window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
-            self.dragFrameIntervals = ScrollFrameIntervals(nominalFrameDuration: 1.0 / Double(max(maximumFramesPerSecond, 1)))
-            frameRateScrollRangeRequests = FrameRateRequestTally()
-        }
-        
         self.beganInteractiveDragging(self.touchesPosition)
         
         for itemNode in self.itemNodes {
@@ -1056,11 +997,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
             self.resetScrollIndicatorFlashTimer(start: false)
             
             self.isAuxiliaryDisplayLinkEnabled = true
-            if let dragFrameIntervals = self.dragFrameIntervals {
-                self.decelerationFrameIntervals = ScrollFrameIntervals(nominalFrameDuration: dragFrameIntervals.nominalFrameDuration)
-                self.decelerationScrollIntervals = ScrollFrameIntervals(nominalFrameDuration: dragFrameIntervals.nominalFrameDuration)
-                self.decelerationActiveLinks = SharedDisplayLinkDriver.shared.activeLinksDescription
-            }
             
             if scrollView.contentOffset.y < -48.0 {
                 self.didEndScrollingWithOverscroll?()
@@ -1073,7 +1009,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
             
             self.lastContentOffsetTimestamp = 0.0
             self.isAuxiliaryDisplayLinkEnabled = false
-            self.endScrollFrameIntervals()
         }
         self.ignoreScrollingEvents = true
         self.ignoreScrollingEvents = false
@@ -1090,7 +1025,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.updateHeaderItemsFlashing(animated: true)
         self.resetScrollIndicatorFlashTimer(start: true)
         self.isAuxiliaryDisplayLinkEnabled = false
-        self.endScrollFrameIntervals()
         if !scrollView.isTracking {
             self.didEndScrolling?(true)
         }
@@ -1143,29 +1077,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     public var defaultToSynchronousTransactionWhileScrolling: Bool = false
     
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        var isLoggedUpdate = false
-        if self.dragFrameIntervals != nil && !self.ignoreScrollingEvents && !self.globalIgnoreScrollingEvents {
-            if self.decelerationFrameIntervals != nil {
-                if scrollView.isDecelerating {
-                    isLoggedUpdate = true
-                    self.decelerationFrameIntervals?.addScrollUpdate()
-                    self.decelerationScrollIntervals?.add(timestamp: CACurrentMediaTime())
-                }
-            } else if scrollView.isDragging {
-                isLoggedUpdate = true
-                self.dragFrameIntervals?.add(timestamp: CACurrentMediaTime())
-            }
-        }
-        let workStart = isLoggedUpdate ? CACurrentMediaTime() : 0.0
         self.updateScrollViewDidScroll(scrollView, synchronous: self.defaultToSynchronousTransactionWhileScrolling)
-        if isLoggedUpdate {
-            let work = CACurrentMediaTime() - workStart
-            if self.decelerationScrollIntervals != nil {
-                self.decelerationScrollIntervals?.addWork(work)
-            } else {
-                self.dragFrameIntervals?.addWork(work)
-            }
-        }
         scrollView.fixScrollDisplayLink()
     }
     
@@ -2907,18 +2819,6 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     }
     
     private func replayOperations(animated: Bool, animateAlpha: Bool, animateCrossfade: Bool, animateFullTransition: Bool, customAnimationTransition: ControlledTransition?, synchronous: Bool, synchronousLoads: Bool, animateTopItemVerticalOrigin: Bool, operations: [ListViewStateOperation], requestItemInsertionAnimationsIndices: Set<Int>, scrollToItem originalScrollToItem: ListViewScrollToItem?, additionalScrollDistance: CGFloat, updateSizeAndInsets: ListViewUpdateSizeAndInsets?, stationaryItemIndex: Int?, updateOpaqueState: Any?, forceInvertOffsetDirection: Bool = false, completion: () -> Void) {
-        // A logged scroll times the main-thread apply of its transactions (`FrameRateLog`, #241).
-        let applyStart: Double? = self.dragFrameIntervals != nil ? CACurrentMediaTime() : nil
-        defer {
-            if let applyStart {
-                let apply = CACurrentMediaTime() - applyStart
-                if self.decelerationScrollIntervals != nil {
-                    self.decelerationScrollIntervals?.addApply(apply)
-                } else {
-                    self.dragFrameIntervals?.addApply(apply)
-                }
-            }
-        }
         var scrollToItem: ListViewScrollToItem?
         var isExperimentalSnapToScrollToItem = false
         if let originalScrollToItem = originalScrollToItem {
@@ -3862,7 +3762,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                             springAnimation.isAdditive = true
                             springAnimation.fillMode = CAMediaTimingFillMode.forwards
                             if #available(iOS 15.0, *) {
-                                springAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                springAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                             }
                             
                             let k = Float(UIView.animationDurationFactor())
@@ -3902,7 +3802,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                             basicAnimation.isRemovedOnCompletion = true
                             basicAnimation.isAdditive = true
                             if #available(iOS 15.0, *) {
-                                basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                             }
 
                             let reverseBasicAnimation = CABasicAnimation(keyPath: "sublayerTransform")
@@ -3913,7 +3813,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                             reverseBasicAnimation.isRemovedOnCompletion = true
                             reverseBasicAnimation.isAdditive = true
                             if #available(iOS 15.0, *) {
-                                reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                             }
 
                             animation = basicAnimation
@@ -3930,7 +3830,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                                 basicAnimation.isRemovedOnCompletion = true
                                 basicAnimation.isAdditive = true
                                 if #available(iOS 15.0, *) {
-                                    basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                    basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                                 }
                                 
                                 let reverseBasicAnimation = CABasicAnimation(keyPath: "sublayerTransform")
@@ -3941,7 +3841,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                                 reverseBasicAnimation.isRemovedOnCompletion = true
                                 reverseBasicAnimation.isAdditive = true
                                 if #available(iOS 15.0, *) {
-                                    reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                    reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                                 }
                                 
                                 animation = basicAnimation
@@ -3958,7 +3858,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                                 basicAnimation.isRemovedOnCompletion = true
                                 basicAnimation.isAdditive = true
                                 if #available(iOS 15.0, *) {
-                                    basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                    basicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                                 }
                                 
                                 let reverseBasicAnimation = CABasicAnimation(keyPath: "sublayerTransform")
@@ -3969,7 +3869,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                                 reverseBasicAnimation.isRemovedOnCompletion = true
                                 reverseBasicAnimation.isAdditive = true
                                 if #available(iOS 15.0, *) {
-                                    reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(mainWindowMaximumFramesPerSecond), maximum: Float(mainWindowMaximumFramesPerSecond), preferred: Float(mainWindowMaximumFramesPerSecond))
+                                    reverseBasicAnimation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(UIScreen.main.maximumFramesPerSecond), maximum: Float(UIScreen.main.maximumFramesPerSecond), preferred: Float(UIScreen.main.maximumFramesPerSecond))
                                 }
                                 
                                 animation = basicAnimation

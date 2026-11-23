@@ -30,7 +30,7 @@ public final class SharedDisplayLinkDriver {
     /// The last frame's target timestamp and duration, for code that must land a change on a frame (a caught
     /// transition's swap). Nil before the first frame.
     public private(set) var lastTargetTimestamp: Double?
-    public private(set) var frameDuration: Double = 1.0 / Double(max(60, mainWindowMaximumFramesPerSecond))
+    public private(set) var frameDuration: Double = 1.0 / Double(max(60, UIScreen.main.maximumFramesPerSecond))
 
 
     public enum FramesPerSecond: Comparable {
@@ -114,17 +114,6 @@ public final class SharedDisplayLinkDriver {
             self.isInForeground = false
             self.update()
         })
-        // The link follows the screen the window is on: made again there when the window moves (iPhone Duo, #241).
-        let _ = NotificationCenter.default.addObserver(forName: mainWindowScreenDidChangeNotification, object: nil, queue: nil, using: { [weak self] _ in
-            guard let self else {
-                return
-            }
-            if let displayLink = self.displayLink {
-                self.displayLink = nil
-                displayLink.invalidate()
-            }
-            self.requestUpdate()
-        })
         
         if Bundle.main.bundlePath.hasSuffix(".appex") {
             self.isInForeground = true
@@ -172,13 +161,13 @@ public final class SharedDisplayLinkDriver {
             if let current = self.displayLink {
                 displayLink = current
             } else {
-                displayLink = makeMainWindowScreenDisplayLink(target: self, selector: #selector(self.displayLinkEvent))
+                displayLink = CADisplayLink(target: self, selector: #selector(self.displayLinkEvent))
                 self.displayLink = displayLink
                 displayLink.add(to: .main, forMode: .common)
             }
             if #available(iOS 15.0, *) {
-                let gate = FrameRateGate.current
-                if gate.allowsHighRefreshRate {
+                let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
+                if maxFps > 61.0 {
                     var frameRateRange: CAFrameRateRange
                     switch maxFramesPerSecond {
                     case let .fps(fps):
@@ -198,11 +187,7 @@ public final class SharedDisplayLinkDriver {
                     if displayLink.preferredFrameRateRange != frameRateRange {
                         displayLink.preferredFrameRateRange = frameRateRange
                         print("SharedDisplayLinkDriver: switch to \(frameRateRange)")
-                        frameRateLogRangeRequest(source: "SharedDisplayLinkDriver", minimum: frameRateRange.minimum, maximum: frameRateRange.maximum, preferred: frameRateRange.preferred)
                     }
-                    self.logFrameRateRequest("\(frameRateRange == .default ? "the default range" : "\(frameRateRange.minimum)-\(frameRateRange.maximum) preferred \(frameRateRange.preferred ?? 0.0)"), gate: \(gate)")
-                } else {
-                    self.logFrameRateRequest("none, gate: \(gate)")
                 }
             }
             displayLink.isPaused = false
@@ -211,35 +196,6 @@ public final class SharedDisplayLinkDriver {
                 self.displayLink = nil
                 displayLink.invalidate()
             }
-        }
-    }
-    
-    /// The links running now by the rate they asked for, for the app's log (`FrameRateLog`).
-    var activeLinksDescription: String {
-        var counts: [String: Int] = [:]
-        for request in self.requests {
-            if let link = request.link, link.isValid && !link.isPaused {
-                switch request.framesPerSecond {
-                case .max:
-                    counts["max", default: 0] += 1
-                case let .fps(fps):
-                    counts["\(fps) fps", default: 0] += 1
-                }
-            }
-        }
-        if counts.isEmpty {
-            return "none"
-        }
-        return counts.keys.sorted().map { "\($0) x\(counts[$0]!)" }.joined(separator: ", ")
-    }
-    
-    /// The last frame-rate range this driver requested, for the app's log (`FrameRateLog`).
-    private(set) var frameRateRequest: String?
-
-    private func logFrameRateRequest(_ request: String) {
-        if request != self.frameRateRequest {
-            self.frameRateRequest = request
-            frameRateLog("SharedDisplayLinkDriver: requests \(request)")
         }
     }
     

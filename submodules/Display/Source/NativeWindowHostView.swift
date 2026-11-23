@@ -464,12 +464,8 @@ public func nativeWindowHostView() -> (UIWindow & WindowHost, WindowHostView) {
     window.updateSize = { _ in
     }
     
-    window.layoutSubviewsEvent = { [weak hostView, weak window] in
+    window.layoutSubviewsEvent = { [weak hostView] in
         hostView?.layoutSubviews?()
-        if let window {
-            mainWindowScreenCheck(window: window)
-            frameRateLogScreensIfChanged(window: window)
-        }
     }
     
     window.updateIsUpdatingOrientationLayout = { [weak hostView] value in

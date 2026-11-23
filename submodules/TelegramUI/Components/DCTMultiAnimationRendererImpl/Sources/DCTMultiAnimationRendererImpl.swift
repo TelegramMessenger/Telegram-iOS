@@ -927,22 +927,15 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
                         }, selector: #selector(TimerTarget.timerEvent), userInfo: nil, repeats: true)
                         self.displayTimer = displayTimer
                         RunLoop.main.add(displayTimer, forMode: .common)
-                        frameRateLogTimer(name: self.frameRateLogTimerName, isRunning: true)
                     }
                 } else {
                     if let displayTimer = self.displayTimer {
                         self.displayTimer = nil
                         displayTimer.invalidate()
-                        frameRateLogTimer(name: self.frameRateLogTimerName, isRunning: false)
                     }
                 }
             }
         }
-    }
-
-    /// This renderer's timer in the app's log (`frameRateLogTimer`, #241): it ticks at a fixed rate, not on a display link.
-    private var frameRateLogTimerName: String {
-        return "DCTMultiAnimationRenderer \(60 / self.frameSkip) Hz"
     }
 
     public init() {
@@ -954,13 +947,11 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
     }
 
     deinit {
-        // The timer's target holds the renderer weakly, so a timer left running would fire with nothing to do forever.
-        // Invalidated on the main run loop it was added to; a renderer can be released elsewhere.
+        // The timer's target holds the renderer weakly, so a timer left running would fire with nothing to do forever
+        // (#241). Invalidated on the main run loop it was added to; a renderer can be released elsewhere.
         if let displayTimer = self.displayTimer {
-            let frameRateLogTimerName = self.frameRateLogTimerName
             Queue.mainQueue().async {
                 displayTimer.invalidate()
-                frameRateLogTimer(name: frameRateLogTimerName, isRunning: false)
             }
         }
     }
