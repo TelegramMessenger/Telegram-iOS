@@ -1174,19 +1174,20 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     }
     
     /// "Headphones" includes a wired headset's microphone (see `audioSessionOutputs`), so choosing it
-    /// pins that microphone, which also moves the output to the headset. Without a headset microphone
-    /// the route is left as it is.
+    /// clears a loudspeaker override and pins that microphone, which also moves the output to the headset.
+    /// Without a headset microphone only the override is cleared, which leaves the sound in connected headphones.
     private func preferWiredHeadsetInput() {
         let session = AVAudioSession.sharedInstance()
-        guard let input = audioSessionWiredHeadsetInput(route: AudioSessionRoute(session)), let route = session.availableInputs?.first(where: { $0.uid == input.uid }) else {
-            return
-        }
-        managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for headphones")
         do {
             try session.overrideOutputAudioPort(.none)
         } catch let e {
             managedAudioSessionLog("ManagedAudioSession clearing the output override for headphones failed: \(e)")
         }
+        guard let input = audioSessionWiredHeadsetInput(route: AudioSessionRoute(session)), let route = session.availableInputs?.first(where: { $0.uid == input.uid }) else {
+            managedAudioSessionLog("ManagedAudioSession no wired headset input to pin for headphones")
+            return
+        }
+        managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for headphones")
         do {
             try session.setPreferredInput(route)
         } catch let e {

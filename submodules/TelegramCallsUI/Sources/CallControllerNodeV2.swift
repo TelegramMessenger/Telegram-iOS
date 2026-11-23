@@ -84,6 +84,8 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
+    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on.
+    private var loggedVideoAudioOutputDecision: CallVideoAudioOutputDecision?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -735,13 +737,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             return
         }
         if callScreenState.localVideo != nil || callScreenState.remoteVideo != nil {
-            switch currentAudioOutput {
-            case .headphones, .speaker:
-                break
-            case let .port(port) where port.type == .bluetooth || port.type == .wired:
-                break
-            default:
-                self.setCurrentAudioOutput?(.speaker)
+            let availableAudioOutputs = self.availableAudioOutputs ?? []
+            let decision = CallVideoAudioOutputDecision(hasVideo: true, currentOutput: currentAudioOutput, availableOutputs: availableAudioOutputs)
+            if self.loggedVideoAudioOutputDecision != decision {
+                self.loggedVideoAudioOutputDecision = decision
+                Logger.shared.log("CallControllerNodeV2", "video audio output: \(decision); current \(currentAudioOutput.callLogDescription), available [\(availableAudioOutputs.map(\.callLogDescription).joined(separator: ", "))]")
+            }
+            if let output = decision.output {
+                self.setCurrentAudioOutput?(output)
             }
             
             if self.audioOutputCheckTimer == nil {
@@ -753,6 +756,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 })
             }
         } else {
+            self.loggedVideoAudioOutputDecision = nil
             if let audioOutputCheckTimer = self.audioOutputCheckTimer {
                 self.audioOutputCheckTimer = nil
                 audioOutputCheckTimer.invalidate()
