@@ -2845,7 +2845,7 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                                         context: self.context,
                                         theme: theme,
                                         title: strings.Story_Editor_Captions_Title,
-                                        iconName: "Chat/Context Menu/Caption",
+                                        iconName: "Media Editor/Captions",
                                         useOpaqueTheme: useOpaqueTheme,
                                         tintContainerView: self.tintContainerView
                                     )
