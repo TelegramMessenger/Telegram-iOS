@@ -1148,8 +1148,8 @@ public final class PresentationCallImpl: PresentationCall {
                                                     }
                                                 } else if participant.peer?.id == self.peerId {
                                                     remoteVideoDescription = participant.requestedVideoChannel(minQuality: .thumbnail, maxQuality: .full)
+                                                    remoteVideoState = inlineConferenceRemoteVideoState(hasRequestedVideo: remoteVideoDescription != nil, isPaused: participant.videoDescription?.isPaused ?? false)
                                                     if remoteVideoDescription != nil {
-                                                        remoteVideoState = .active
                                                         remoteVideoEndpointId = remoteVideoDescription?.endpointId
                                                     }
                                                     remoteAudioState = participant.muteState == nil ? .active : .muted

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import AccountContext
+import TelegramVoip
 @testable import TelegramCallsUI
 
 /// Pins how the other party's video state in a 1:1 call reaches the screens: paused video stays on screen as paused
@@ -27,5 +28,14 @@ final class PrivateCallRemoteVideoStateTests: XCTestCase {
         let description = PresentationCallState.RemoteVideoState.paused(endpointId: "").conferenceSourceVideoDescription()
         XCTAssertEqual(description?.endpointId, "temp-remote")
         XCTAssertEqual(description?.isPaused, true)
+    }
+
+    /// A 1:1 call carried by an inline conference learns the other party's video from their participant entry; its
+    /// `isPaused` (sent as `video_paused`) is the pause.
+    func testInlineConferenceParticipantVideo() {
+        XCTAssertEqual(inlineConferenceRemoteVideoState(hasRequestedVideo: false, isPaused: false), .inactive)
+        XCTAssertEqual(inlineConferenceRemoteVideoState(hasRequestedVideo: false, isPaused: true), .inactive)
+        XCTAssertEqual(inlineConferenceRemoteVideoState(hasRequestedVideo: true, isPaused: false), .active)
+        XCTAssertEqual(inlineConferenceRemoteVideoState(hasRequestedVideo: true, isPaused: true), .paused)
     }
 }

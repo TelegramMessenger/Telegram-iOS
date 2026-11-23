@@ -1,6 +1,7 @@
 import Foundation
 import AccountContext
 import TelegramCore
+import TelegramVoip
 
 extension PresentationCallState.RemoteVideoState {
     /// The other party's video is on but paused on their side (their camera stopped: the app in the background with
@@ -27,4 +28,14 @@ extension PresentationCallState.RemoteVideoState {
             return GroupCallParticipantsContext.Participant.VideoDescription(endpointId: "temp-remote", ssrcGroups: [], audioSsrc: nil, isPaused: true)
         }
     }
+}
+
+/// The other party's video in a 1:1 call carried by an inline conference (`PresentationCallImpl.conferenceCallContext`),
+/// from their participant entry: whether a video channel is requested for them, and their video description's
+/// `isPaused`.
+func inlineConferenceRemoteVideoState(hasRequestedVideo: Bool, isPaused: Bool) -> OngoingCallContextState.RemoteVideoState {
+    if !hasRequestedVideo {
+        return .inactive
+    }
+    return isPaused ? .paused : .active
 }

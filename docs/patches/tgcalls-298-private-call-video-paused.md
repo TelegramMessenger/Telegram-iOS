@@ -68,6 +68,10 @@ data.videoState = _outgoingVideoCaptureState == VideoState::Paused
     : signaling::MediaStateMessage::VideoState::Active;   // where it sends Active today
 ```
 
+A capture attached while already paused (video turned on with the app in the background) reports nothing until its
+state next changes, so seed `_outgoingVideoCaptureState` from the capture's current state where the platform capturer
+exposes it, rather than assuming `Active`.
+
 `setStateUpdated` is the capture object's second callback slot; the app keeps `setOnIsActiveUpdated` for itself
 (`OngoingCallVideoCapturer.isActive`), so the two do not displace each other. Clear the callback in the engine's
 destructor as well.

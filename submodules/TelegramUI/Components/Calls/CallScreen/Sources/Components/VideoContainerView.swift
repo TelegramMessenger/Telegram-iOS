@@ -261,6 +261,9 @@ final class VideoContainerView: HighlightTrackingButton {
         return self.params?.isPaused ?? false
     }
     private var pausedOverlayLayer: VideoPausedOverlayLayer?
+    /// A video layer made by a source switch that has had no frame yet: a paused video moved here blurs at once rather
+    /// than showing its stale frame sharp first.
+    private var videoLayerIsNew: Bool = false
     
     private let shadowContainer: SimpleLayer
     private let topShadowLayer: SimpleLayer
@@ -291,6 +294,7 @@ final class VideoContainerView: HighlightTrackingButton {
                     guard let self else {
                         return
                     }
+                    self.videoLayerIsNew = false
                     var pauseEnded = false
                     if self.pauseState.isDisplayedAsPaused {
                         self.pauseState.frameReceived()
@@ -597,6 +601,7 @@ final class VideoContainerView: HighlightTrackingButton {
         self.videoLayer.cornerRadius = previousVideoLayer.cornerRadius
         self.videoLayer.blurredLayer.opacity = previousVideoLayer.blurredLayer.opacity
         
+        self.videoLayerIsNew = true
         if let pausedOverlayLayer = self.pausedOverlayLayer {
             self.videoContainerLayer.contentsLayer.insertSublayer(self.videoLayer, below: pausedOverlayLayer)
         } else {
@@ -613,7 +618,10 @@ final class VideoContainerView: HighlightTrackingButton {
         let isDisplayedAsPaused = self.pauseState.isDisplayedAsPaused
         
         let blurRadius: CGFloat = isDisplayedAsPaused ? (params.isMinimized ? 10.0 : 30.0) : 0.0
-        self.updateVideoBlur(radius: blurRadius, transition: transition)
+        self.updateVideoBlur(radius: blurRadius, transition: (self.videoLayerIsNew && blurRadius > 0.0) ? .immediate : transition)
+        if blurRadius > 0.0 {
+            self.videoLayerIsNew = false
+        }
         
         if isDisplayedAsPaused {
             let pausedOverlayLayer: VideoPausedOverlayLayer
@@ -638,6 +646,7 @@ final class VideoContainerView: HighlightTrackingButton {
         }
     }
     
+    /// `ComponentTransition.setBlur` with `inputNormalizeEdges`, and a fade-out that leaves a blur set since in place.
     private func updateVideoBlur(radius: CGFloat, transition: ComponentTransition) {
         let layer = self.videoLayer
         var currentRadius: CGFloat = 0.0
