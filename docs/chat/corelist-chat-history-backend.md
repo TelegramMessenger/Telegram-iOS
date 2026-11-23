@@ -1434,10 +1434,11 @@ the bottom, so a message arriving pushes it up, and a message under the line tha
 grows upward instead of sinking the newest messages under the input panel, which also made the
 context menu's close animation land the message somewhere it had not grown towards. Nothing is lost
 at the keyboard: an unheld list resting on the newest edge follows it the same way. An unread line
-that lands off the newest edge still holds, until a pass would hold it on that edge or leave a gap under the newest
-row (the space under the newest messages growing, as when the input edge drops): that pass places the list on the
-newest edge and the hold ends. Held there, the line would keep the newest messages above the input panel with empty
-space under them, which in a channel reads as an overscroll offering the next channel.
+that lands off the newest edge (one clamped against the oldest edge included, #249) still holds, until a pass would
+hold it on the newest edge or leave a gap under the newest row (the space under the newest messages growing, as when
+the input edge drops): that pass places the list on the newest edge and the hold ends. Held there, the line would keep
+the newest messages above the input panel with empty space under them, which in a channel reads as an overscroll
+offering the next channel.
 Jumps to a message and position restoration still hold at the newest edge, and so does the feed's cached post, whose
 sponsored-message fix depends on it. Node-issued scrolls never
 hold (the first sponsored message, a join, the bot-reply pin), scroll to either end releases explicitly
@@ -1450,6 +1451,7 @@ panel. Its cue is the scroll-to-bottom button, so while held its threshold in `c
 shows the button, an ad alone does not. A released hold's slack retires on drag frames and once when
 a fling ends, never on the fling's own frames, where it rebaked the `KeyframeFlight` every frame.
 `ListViewImpl` ignores the flag.
+
 **Logged under the tag `ChatScrollHold`** (#249, a chat opened from a notification with empty space under its newest
 messages, which no simulator run reproduced). Once per initial transition (a chat opening, or the history reloaded at
 another location by a jump; `ChatHistoryListNodeImpl`, in its completion):
@@ -1462,6 +1464,10 @@ and when a strict hold keeps empty space under the newest row (`holdDidOpenGapBe
 way instead):
 
     gap <points> under the newest row, kept by <the holding scroll>, after <the transaction> | <the same fields>
+
+The backend writes the gap line through `scrollHoldLog`, which only the chat passes to `makeCoreListChatHistoryBackend`
+(the app's log). The widget harness hosts the same backend in a test process with no shared `Logger`, where
+`Logger.shared` asserts, so it passes none and nothing is logged there.
 
 `offset` is the newest row's settled `visibleContentOffset` (negative: empty space under it, whatever keeps it), so a
 gap that `holdSlack` does not explain (the overscroll hold, anything else) shows there.

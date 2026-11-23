@@ -159,9 +159,10 @@ public enum CoreListAnchorMode: Equatable {
 /// list follows that edge from then on, exactly as it does when no scroll ran, so a row arriving there
 /// pushes the content away from it and a row under the landing grows away from it. Held instead, the
 /// arrival would land under the top inset and the growth would sink the newest rows under it. Armed
-/// off that edge, it gives way on the first later pass whose held placement would rest on the edge or
-/// leave a gap under the newest row (the top inset dropping under it, rows under it leaving): that
-/// pass places the list on the newest edge and the hold ends.
+/// off that edge (a landing clamped against the oldest end included), it gives way on the first later
+/// pass whose held placement would rest on the edge or leave a gap under the newest row (the top inset
+/// dropping under it, rows under it leaving): that pass places the list on the newest edge and the hold
+/// ends.
 ///
 /// Released when a drag begins (`ScrollEngine.onWillBeginDragging`: under `PhysicsScrollEngine` the
 /// pan's `.began` — after its movement hysteresis, or at once for a finger landing on moving content —
@@ -2215,7 +2216,10 @@ public final class CoreVirtualListView: UIView {
             } else if newWindow.endIndex == effectiveItems.count - 1,
                       let maximum = naturalMaximum,
                       abs(newSettledOffset - maximum) <= 1e-6 {
-                hold = CoreListScrollHold(edge: .bottomInset) { height, _ in height }
+                // Off the newest edge, so a yielding hold arms here too, and keeps its yield: rows under it
+                // leaving or the top inset dropping under it would otherwise hold the gap they open under
+                // the newest row (the chat's unread line in a short history, #249).
+                hold = CoreListScrollHold(edge: .bottomInset, yieldsToNewestEdge: requestedHold.yieldsToNewestEdge) { height, _ in height }
             } else {
                 hold = requestedHold
             }

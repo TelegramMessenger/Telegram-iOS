@@ -302,6 +302,47 @@ final class ScrollHoldTests: XCTestCase {
         XCTAssertTrue(fixture.listView.isHoldingScrollTarget)
     }
 
+    /// A yielding landing clamped against the OLDEST edge (the chat's unread line in a short history):
+    /// `testALandingClampedAtTheOldestEdgeFollowsTheBars`'s landing, row 9's maxY on the bars' edge with
+    /// row 0 at −100. Off the newest edge, so the hold arms, held against the oldest end, and keeps its
+    /// yield (#249: it was armed strict there). The three newest rows go: held, row 3 would sit at 50 over
+    /// a 50pt gap; yielding, the 350pt left rest on the newest edge, row 3 at 0 and row 9 at 300, no
+    /// slack, nothing held and no gap reported.
+    func testAYieldingLandingClampedAtTheOldestEdgeKeepsItsYield() throws {
+        let (fixture, ids) = self.fixture(count: 10)
+        var reported: [CGFloat] = []
+        fixture.listView.holdDidOpenGapBeyondNewestEdge = { reported.append($0) }
+        hold(fixture, index: 9, edge: .visibleCenter, yieldsToNewestEdge: true)
+        XCTAssertEqual(try y(fixture, ids[9]) + 50, 400, accuracy: 1e-6, "the landing is clamped")
+        XCTAssertEqual(try y(fixture, ids[0]), -100, accuracy: 1e-6)
+        XCTAssertTrue(fixture.listView.isHoldingScrollTarget)
+        XCTAssertEqual(fixture.listView.heldScrollTargetYieldsToNewestEdge, true)
+        fixture.listView.applyChanges(items: Array(fixture.listView.items.dropFirst(3)),
+                                      transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try y(fixture, ids[3]), 0, accuracy: 1e-6, "on the newest edge")
+        XCTAssertEqual(try y(fixture, ids[9]), 300, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(fixture.declaredEdges.min), 0, accuracy: 1e-6, "no slack")
+        XCTAssertFalse(fixture.listView.isHoldingScrollTarget)
+        XCTAssertEqual(reported, [])
+    }
+
+    /// The control: the same landing and deletion under a strict hold (a jump to a message) keeps row 9
+    /// against the bars and the 50pt gap under row 3, reported once.
+    func testAStrictLandingClampedAtTheOldestEdgeKeepsTheGap() throws {
+        let (fixture, ids) = self.fixture(count: 10)
+        var reported: [CGFloat] = []
+        fixture.listView.holdDidOpenGapBeyondNewestEdge = { reported.append($0) }
+        hold(fixture, index: 9, edge: .visibleCenter)
+        XCTAssertEqual(fixture.listView.heldScrollTargetYieldsToNewestEdge, false)
+        fixture.listView.applyChanges(items: Array(fixture.listView.items.dropFirst(3)),
+                                      transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try y(fixture, ids[3]), 50, accuracy: 1e-6)
+        XCTAssertEqual(try y(fixture, ids[9]) + 50, 400, accuracy: 1e-6)
+        XCTAssertTrue(fixture.listView.isHoldingScrollTarget)
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(try XCTUnwrap(reported.first), 50, accuracy: 1e-6)
+    }
+
     // MARK: - Reporting a kept gap (#249's log)
 
     /// A strict hold that rows under it leave keeps the room as slack (`testADeletionBelowTheHeldRowOpensSlackInsteadOfMovingIt`)

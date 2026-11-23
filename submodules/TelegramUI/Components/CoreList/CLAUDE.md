@@ -337,11 +337,12 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   settled offset on the natural minimum) by minY from `topInset`, at the oldest by maxY from `bottomInset`; newest wins.
 - **`yieldsToNewestEdge` arms nothing on the newest edge** (the chat's unread line), so the list follows that
   edge and arrivals push content up; not arming is the whole mechanism (the landing scroll already released
-  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally, and gives way on the first later pass whose held
-  placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds that pass unheld,
-  so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it, rows under it
-  leaving. Held, the gap would become slack and the newest rows would stand above the input panel with nothing under
-  them.
+  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally (a landing clamped at the oldest edge too, whose
+  hold keeps the yield: `testAYieldingLandingClampedAtTheOldestEdgeKeepsItsYield`), and gives way on the first later
+  pass whose held placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds
+  that pass unheld, so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it,
+  rows under it leaving. Held, the gap would become slack and the newest rows would stand above the input panel with
+  nothing under them.
 - Released by: a drag beginning (`onWillBeginDragging`; physics: `.began` after hysteresis, or at once on
   moving content — a tap keeps it), any later `scrollTo`, the identity leaving, a full replace,
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
@@ -349,7 +350,8 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
 - Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
   keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
-  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249).
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249), through a sink
+  only the app hands its backend, so a test process never reaches `Logger.shared`.
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into

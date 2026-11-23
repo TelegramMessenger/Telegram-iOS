@@ -1043,9 +1043,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
 
     // Configures the rotation on the concrete backend before it is upcast to the protocol, so the
     // construction-only `rotated` flag need not appear on the ChatHistoryListViewBackend contract.
+    // The scroll hold's gap line goes to the app's log from here, the app's side: the widget harness hosts the same
+    // backend in a test process, where `Logger.shared` asserts (#249).
     private static func makeListView(rotated: Bool, useCoreListBackend: Bool, scrollTrace: Bool) -> ChatHistoryListViewBackend {
         if useCoreListBackend {
-            return makeCoreListChatHistoryBackend(rotated: rotated, scrollTrace: scrollTrace)
+            return makeCoreListChatHistoryBackend(rotated: rotated, scrollTrace: scrollTrace, scrollHoldLog: { line in
+                Logger.shared.log("ChatScrollHold", line)
+            })
         }
         let listView = ListViewImpl()
         listView.rotated = rotated
