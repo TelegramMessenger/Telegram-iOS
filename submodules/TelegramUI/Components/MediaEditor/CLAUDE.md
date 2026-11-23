@@ -64,3 +64,41 @@ None of these shows up as a build error; each one was a bug:
 - **A reservation that turns out too small is not an error**: `FFMpegMP4StreamWriter` compares an upper bound of the
   `moov` size from the written sample counts with the reservation before the trailer and, if it may not fit, writes
   `moov` at the end and turns the reserved space into a `free` box (a valid file, just not head-first).
+
+## Story captions
+
+Captions are word-timed subtitles from on-device speech recognition, stored as one `DrawingCaptionsEntity`
+(`.captions` in `CodableDrawingEntity`) holding a `CaptionsPayload`, and drawn into the video as pixels on export.
+Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
+
+- **Word timings are main-asset time**, never trimmed or segment-relative time. A trim and a long video's 60 s
+  segments only change the `videoTrimRange` passed to `CaptionsLayout.state(at:trimRange:)`, which hides words outside
+  it; the export reader hands the composer the asset's own timestamps, so a later segment needs no offset and the same
+  entity serves every segment. The editor's playback time is asset time for the same reason (`MediaEditor.mainVideoAsset`
+  is the asset it plays, which the transcriber reads).
+- **One layout, one renderer, for preview and export.** `CaptionsLayout` (phrasing, wrapping, a fixed box sized to the
+  tallest phrase) and `CaptionsRenderer`, both reached through `CaptionsCanvas` (`size(boxSize:style:)`,
+  `image(_:style:boxSize:scale:)`), which adds the margin around the box for pills, stroke and shadow.
+  `DrawingCaptionsEntityView` (editor) and `MediaEditorComposerCaptionsEntity` (export) must pass the same entity,
+  the same `style`, the same box size and the same `time` convention; a second margin or a second drawing path breaks
+  the match that holds by construction. The export entity sets `baseSize` (canvas size), not `baseDrawingSize`, which
+  would force `baseScale = 1` in `MediaEditorCompositionLayout`.
+- **No captions on covers or draft thumbnails**: `mediaEditorComposePhoto` skips captions entities.
+- **The model is a module of its own**, `MediaEditor/StoryCaptionsModel` (Foundation, CoreGraphics, CoreText only), so
+  it runs on the Mac: `./build-input/bazel-9.2.0-darwin-arm64 test
+  //submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests`. Keep UIKit out of it.
+- **Touch delivery**: the canvas view's layer always has `contents` (`transparentContents` when nothing is drawn), and
+  so does the style panel's container (`captionsSettingsContainer`); a layer that renders nothing gets no real touches
+  (root `CLAUDE.md`, "iOS 26/27 windows and touch delivery"). The canvas view's display link runs only while the video
+  plays (it asks `isPlaybackActive`).
+- **Transcription** (`StoryCaptionsTranscriber`, MediaEditorScreen): uses
+  `ChatInputDictationModels.makeMessageTranscriber(context:log:)`, the factory voice-message transcription uses too, so
+  route, packs and downloads are the same. The job holds the models itself (`holdModelsForStory`, released when idle)
+  and waits while a dictation or a message transcription runs, restarting after it; it never competes for them. There is
+  no server fallback (the server path needs a message id): a language without an on-device pack gets no captions and a
+  message saying why. Languages come from the packs the server lists. Only the first 300 s are transcribed.
+- **DEBUG fixture**: the simulator's test account gets no speech models, so the Captions tile never appears. Launch with
+  `SIMCTL_CHILD_TG_CAPTIONS_FIXTURE=1 xcrun simctl launch <udid> ph.telegra.Telegraph`: it shows the tile and delivers
+  fixed Russian words about 1 s after the tap through the normal path (`captionsFixtureEnabled`, MediaEditorScreen).
+- **Out of scope in v1**: captions on covers, on a posted story being edited, on collages, on photos, music tracks or the
+  dual-camera video's audio; adding or re-timing words, splitting or merging phrases by hand.

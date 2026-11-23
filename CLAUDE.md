@@ -343,6 +343,8 @@ subsystem from elsewhere.
   `third-party/tinylid/`.
 - **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
   resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
+- **Story captions** (word-timed subtitles in stories: asset-time timings, one renderer for preview and export, the
+  transcription job, the DEBUG fixture): `submodules/TelegramUI/Components/MediaEditor/CLAUDE.md`.
 - **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
   (`third-party/libprisma/`), an Apple Metal binary-archive bug (`submodules/MetalEngine/`), wallpaper soft light
   (`submodules/GradientBackground/`), app-side tests ([`docs/app-unit-tests.md`](docs/app-unit-tests.md)), VoiceOver
