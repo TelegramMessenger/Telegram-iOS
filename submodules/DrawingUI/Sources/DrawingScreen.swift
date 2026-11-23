@@ -4284,8 +4284,15 @@ public final class DrawingToolsInteraction {
 private let captionsFontTag = GenericComponentViewTag()
 
 /// The animation button's icons: one SF Symbol per caption animation (with a fallback name), made once.
+/// The animation button's icons, drawn like the panel's other buttons: `TextSettingsComponent` shows every icon through
+/// `Image` filling a 30×30 pt slot, so each symbol is drawn centred into a 30×30 canvas (a bare symbol image would be
+/// stretched to 30×30) and scaled to fit 20×18 pt: about the alignment icon's height (18 pt) and a little above the
+/// style icon's "A" (≈15 pt of ink in its 30 pt image), the same box for all four symbols.
+private let captionsAnimationIconCanvas = CGSize(width: 30.0, height: 30.0)
+private let captionsAnimationIconBox = CGSize(width: 20.0, height: 18.0)
+
 private let captionsAnimationIcons: [CaptionsAnimation: UIImage] = {
-    let configuration = UIImage.SymbolConfiguration(pointSize: 19.0, weight: .semibold)
+    let configuration = UIImage.SymbolConfiguration(pointSize: 17.0, weight: .semibold)
     var result: [CaptionsAnimation: UIImage] = [:]
     for animation in CaptionsAnimation.allCases {
         let names: [String]
@@ -4300,8 +4307,14 @@ private let captionsAnimationIcons: [CaptionsAnimation: UIImage] = {
             names = ["highlighter", "pencil.tip"]
         }
         for name in names {
-            if let image = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-                result[animation] = image
+            if let symbol = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal), symbol.size.width > 0.0, symbol.size.height > 0.0 {
+                let fit = min(captionsAnimationIconBox.width / symbol.size.width, captionsAnimationIconBox.height / symbol.size.height)
+                let size = CGSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
+                let format = UIGraphicsImageRendererFormat()
+                format.opaque = false
+                result[animation] = UIGraphicsImageRenderer(size: captionsAnimationIconCanvas, format: format).image { _ in
+                    symbol.draw(in: CGRect(x: (captionsAnimationIconCanvas.width - size.width) / 2.0, y: (captionsAnimationIconCanvas.height - size.height) / 2.0, width: size.width, height: size.height))
+                }
                 break
             }
         }
