@@ -572,6 +572,9 @@ public final class StoryItemSetContainerComponent: Component {
         private var viewListSwipeRecognizer: InteractiveTransitionGestureRecognizer?
         
         private var verticalPanState: PanState?
+        /// The recognizer whose pan began last (`viewListDismissPanGesture`): the story's own, or one beside the story
+        /// (`StoryContainerScreen`, #269). While it drives, no other one starts (`isDismissPanDriven(elsewhereThan:)`).
+        private weak var verticalPanDriver: UIGestureRecognizer?
         
         private var isAnimatingOut: Bool = false
         
@@ -739,6 +742,11 @@ public final class StoryItemSetContainerComponent: Component {
             
             let verticalPanRecognizer = InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.viewListDismissPanGesture(_:)), allowedDirections: { [weak self] point in
                 guard let self else {
+                    return []
+                }
+                // Not while a finger beside the story drives the pan (#269). While this recognizer drives, a second
+                // finger on the story gets the answer it always did.
+                if self.isDismissPanDriven(elsewhereThan: self) {
                     return []
                 }
                 return self.dismissPanAllowedDirections(point: point)
@@ -974,13 +982,10 @@ public final class StoryItemSetContainerComponent: Component {
         
         /// The directions the dismiss pan (down closes the viewer, up opens the view lists or the reply input) may start
         /// in at `point`, in this view's coordinates. Also asked by the views beside the story whose touches never reach
-        /// this view, the backdrop beside the card and iPhone Duo's side strip (`StoryContainerScreen`, #269).
+        /// this view, the backdrop beside the card and iPhone Duo's side strip (`StoryContainerScreen`, #269). Asked for
+        /// every finger that lands, also while the pan drives: an empty answer then fails the driving recognizer.
         func dismissPanAllowedDirections(point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
             if let component = self.component, component.isEmbeddedInCamera {
-                return []
-            }
-            // Not while a finger on the story or beside it drives the pan already.
-            if self.verticalPanState != nil {
                 return []
             }
             
@@ -1007,6 +1012,13 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             return [.down]
+        }
+        
+        /// Whether a finger on another view than `view` drives the dismiss pan now, so that the pan recognizer on `view`
+        /// must not start (`storyViewerDismissPanIsDrivenElsewhere`, #269): this view for the story's own, the backdrop
+        /// or the Duo strip for the one beside the story.
+        func isDismissPanDriven(elsewhereThan view: UIView) -> Bool {
+            return storyViewerDismissPanIsDrivenElsewhere(driverView: self.verticalPanDriver?.view, driverState: self.verticalPanDriver?.state ?? .possible, view: view)
         }
         
         func allowsVerticalPanGesture() -> Bool {
@@ -1289,6 +1301,9 @@ public final class StoryItemSetContainerComponent: Component {
             }
             switch recognizer.state {
             case .began, .changed:
+                if case .began = recognizer.state {
+                    self.verticalPanDriver = recognizer
+                }
                 let translation = recognizer.translation(in: self)
                 let fraction = max(-1.0, min(1.0, translation.y / self.bounds.height))
                 

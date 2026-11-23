@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import StoryContainerScreen
 
 // iPad Air 11" landscape (1180x820): the story is a 376pt card in the centre, with the backdrop left and right of it.
@@ -27,5 +28,40 @@ final class StoryViewerSideAreaTests: XCTestCase {
         XCTAssertFalse(storyViewerSideAreaContains(point: CGPoint(x: 777.5, y: 400.0), story: self.storyFrame))
         XCTAssertFalse(storyViewerSideAreaContains(point: CGPoint(x: 590.0, y: 20.0), story: self.storyFrame))
         XCTAssertFalse(storyViewerSideAreaContains(point: CGPoint(x: 590.0, y: 800.0), story: self.storyFrame))
+    }
+
+    // One finger drives the dismiss pan at a time: a swipe beside the card does not start while a finger on the story
+    // drags it, nor a swipe on the story while one beside the card does.
+    func testPanDoesNotStartWhileAnotherViewsPanDrives() {
+        let story = UIView()
+        let backdrop = UIView()
+        for state: UIGestureRecognizer.State in [.began, .changed] {
+            XCTAssertTrue(storyViewerDismissPanIsDrivenElsewhere(driverView: story, driverState: state, view: backdrop))
+            XCTAssertTrue(storyViewerDismissPanIsDrivenElsewhere(driverView: backdrop, driverState: state, view: story))
+        }
+    }
+
+    // The recognizer that drives is never refused, as a refusal fails it in the middle of its drag: a second finger on
+    // the story while the story's own pan drives gets the answer it had before #269, so a phone without the backdrop or
+    // the strip keeps its behaviour, and the same for a second finger beside the card while the pan there drives.
+    func testDrivingRecognizerIsNotRefused() {
+        let story = UIView()
+        let backdrop = UIView()
+        for state: UIGestureRecognizer.State in [.began, .changed] {
+            XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: story, driverState: state, view: story))
+            XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: backdrop, driverState: state, view: backdrop))
+        }
+    }
+
+    // A pan that has ended (or failed without telling the story) refuses nothing, so a later swipe anywhere starts.
+    func testNoPanDrivingRefusesNothing() {
+        let story = UIView()
+        let backdrop = UIView()
+        XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: nil, driverState: .possible, view: story))
+        XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: nil, driverState: .possible, view: backdrop))
+        for state: UIGestureRecognizer.State in [.possible, .ended, .cancelled, .failed] {
+            XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: story, driverState: state, view: backdrop))
+            XCTAssertFalse(storyViewerDismissPanIsDrivenElsewhere(driverView: backdrop, driverState: state, view: story))
+        }
     }
 }

@@ -278,9 +278,12 @@ only to an admin who can post stories. A photo or video story has no stream call
 It also covers the side area beside the story (`storyViewerSideAreaContains`): left or right of the iPad card (and
 iPhone Duo's unfolded one) or of the folded Duo's band, from the story's right edge on. There the backdrop or the strip
 takes the touch: its taps go to the previous or next story and its vertical swipe drives the story's dismiss pan
-(#269); on the story and above or below it the story's own views take it. In the folded Duo's strip
-(`storyViewerSideStripTakesTouch`, #258) the viewer takes every touch, so none reaches the chat list behind it, and none
-inside the band or without one.
+(#269); on the story and above or below it the story's own views take it. One finger drives that pan at a time
+(`storyViewerDismissPanIsDrivenElsewhere`): a pan on the story or beside it does not start while the other one drives,
+and the recognizer that drives is never refused, so a second finger on the story gets the answer it always had (a
+refusal failed the pan mid-drag and could leave the story paused) and a phone without the backdrop or the strip keeps
+its behaviour. In the folded Duo's strip (`storyViewerSideStripTakesTouch`, #258) the viewer takes every touch, so none
+reaches the chat list behind it, and none inside the band or without one.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the

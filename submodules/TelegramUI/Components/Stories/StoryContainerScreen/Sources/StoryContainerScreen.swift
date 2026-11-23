@@ -967,6 +967,11 @@ private final class StoryContainerScreenComponent: Component {
                 if !storyViewerSideAreaContains(point: view.convert(point, to: itemSetView.superview), story: itemSetView.frame) {
                     return []
                 }
+                // One finger drives the pan at a time: not while one on the story drives it. While this recognizer
+                // drives, a second finger here gets the story's answer, as a second finger on the story does.
+                if itemSetComponentView.isDismissPanDriven(elsewhereThan: view) {
+                    return []
+                }
                 return itemSetComponentView.dismissPanAllowedDirections(point: view.convert(point, to: itemSetComponentView))
             }))
         }
