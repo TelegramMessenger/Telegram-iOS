@@ -133,6 +133,11 @@ via `CoreVirtualListView.applyChanges`:
   ListViewImpl's own precedence: an animated `scrollToItem` (its own `.curve`, mapped case-for-case),
   then a size/inset update's curve, then `.AnimateInsertion` (`.spring(0.4)`), else `.immediate`.
 
+An update replaces the row with its `stableId`. Its index can be stale (the chat's `requestMessageUpdate` asked
+from inside a row's apply, while a newer transaction is still applied, #275), and written there it would give two rows
+one identity, which `applyChanges` traps on; a row no longer listed is skipped. `requestMessageUpdate` takes its index
+from the view the list holds (`opaqueTransactionState`), not `historyView`.
+
 `applyChanges` fires when *any* of structural / size / scroll / displacement changed.
 
 ### Horizontal insets go to the item, not the viewport

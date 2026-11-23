@@ -5556,8 +5556,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
+    /// The view whose rows the list holds: a transaction being applied sets it first, `historyView` only from its
+    /// completion. An update's index comes from it, as one can be asked for from inside a row's apply (a poll clearing
+    /// its add-option input when its added option arrives with a newer service message, #275).
+    private var listedHistoryView: ChatHistoryView? {
+        return (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView ?? self.historyView
+    }
+
     func requestMessageUpdate(_ id: MessageId, andScrollToItem scroll: Bool = false, customTransition: ControlledTransition? = nil) {
-        if let historyView = self.historyView {
+        if let historyView = self.listedHistoryView {
             var messageItem: ChatMessageItem?
             // The edge the message keeps on screen through this height change (a message widget's resize anchor); a
             // scroll to the message places it instead.
@@ -5639,7 +5646,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
 
     func requestMessageUpdate(stableId: UInt32) {
-        if let historyView = self.historyView {
+        if let historyView = self.listedHistoryView {
             var messageItem: ChatMessageItem?
             self.forEachItemNode({ itemNode in
                 if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item {

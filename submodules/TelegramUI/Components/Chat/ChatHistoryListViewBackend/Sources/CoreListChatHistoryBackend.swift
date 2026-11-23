@@ -1103,6 +1103,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Read before the mutation below rewrites `self.entries`. `deleteIndices` are indices into the
         // OLD array, so `arrivingBlockStableIds` cannot say where they fall without it.
         let previousEntryCount = self.entries.count
+        // Where each update landed, for the resize anchor below.
+        var updatedRowIndices: [(index: Int, resizeAnchor: ListViewItemResizeAnchor?)] = []
         if structurallyChanged {
             var updated = self.entries
             // Deletes: apply in descending index order so earlier removals don't shift later ones.
@@ -1119,13 +1121,24 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 let clamped = min(max(insert.index, 0), updated.count)
                 updated.insert(entry, at: clamped)
             }
-            // Updates: same index, keep the stable serial, swap the ListViewItem so content refreshes.
+            // Updates: swap the ListViewItem under a new stable version so content refreshes.
+            // The row is the one with the update's stable id. Its index can be stale: a caller that took it from
+            // the view it last finished showing, while a newer transaction is still being applied (a row's apply
+            // asking for its own update, as a poll does when its added option arrives with a newer service
+            // message, #275). Written there, the id would name two rows, which CoreList traps on; a row no
+            // longer in the list has nothing to update.
             for update in updateIndicesAndItems {
-                if update.index >= 0 && update.index < updated.count {
-                    let stableVersion = self.nextStableVersion
-                    self.nextStableVersion += 1
-                    updated[update.index] = CoreListEntryItem(stableId: update.stableId, stableVersion: stableVersion, listItem: update.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
+                var index = update.index
+                if !(index >= 0 && index < updated.count && updated[index].stableId == update.stableId) {
+                    guard let rowIndex = updated.firstIndex(where: { $0.stableId == update.stableId }) else {
+                        continue
+                    }
+                    index = rowIndex
                 }
+                let stableVersion = self.nextStableVersion
+                self.nextStableVersion += 1
+                updated[index] = CoreListEntryItem(stableId: update.stableId, stableVersion: stableVersion, listItem: update.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
+                updatedRowIndices.append((index, update.resizeAnchor))
             }
             // Neighbors are a function of final adjacency, so they are computed once the array has
             // settled rather than per-operation. Same index bases as ListView.neighbors(at:) — the
@@ -1194,7 +1207,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Not under the finger, nor during momentum: there a target ends the fling (its settled frames are the
         // flight's destination, so the rest of it jumps there), and the list's own placement keeps the screen-bottom
         // side of the row instead.
-        if scrollTo == nil, !self.isTracking, !self.coreList.isScrollDecelerating, let resize = updateIndicesAndItems.first(where: { $0.resizeAnchor != nil }), let anchor = resize.resizeAnchor {
+        if scrollTo == nil, !self.isTracking, !self.coreList.isScrollDecelerating, let resize = updatedRowIndices.first(where: { $0.resizeAnchor != nil }), let anchor = resize.resizeAnchor {
             scrollTo = self.keepingEdge(of: resize.index, anchor: anchor)
         }
 
