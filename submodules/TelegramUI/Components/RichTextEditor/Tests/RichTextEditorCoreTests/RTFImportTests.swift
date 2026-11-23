@@ -214,6 +214,49 @@ final class RTFImportTests: XCTestCase {
         XCTAssertFalse(c00.contains("Intro"))
     }
 
+    // MARK: - A column for every cell (issue #295)
+    //
+    // The editor lays a row's cells out by column (`TableBlockBox.draw` indexed `columnWidths` by the
+    // cell's index), so a table whose row has more cells than columns crashed the composer when pasted.
+
+    private func onlyTable(_ d: Document?) -> TableBlock? {
+        (d?.blocks ?? []).lazy.compactMap { if case .table(let t) = $0 { return t } else { return nil } }.first
+    }
+
+    /// What Cocoa (Safari, Notes) writes for a web table with a one-cell nested table in its first cell:
+    /// the nested row's `\itap2\trowd\cellx` comes after the outer row's `\cellx`es and before its cells.
+    func test_table_nestedTableInFirstCell_hasAColumnForEveryCell() {
+        let d = doc("""
+        {\\rtf1\\ansi \\itap1\\trowd \\cellx2880 \\cellx5760 \\cellx8640 \
+        \\itap2\\trowd \\cellx2000 \\pard\\intbl\\itap2 n\\nestcell \\lastrow\\nestrow\\cell \
+        \\pard\\intbl\\itap1 B\\cell \\pard\\intbl\\itap1 C\\cell \\row \
+        \\itap1\\trowd \\cellx2880 \\cellx5760 \\cellx8640 \\pard\\intbl\\itap1 d\\cell \\pard\\intbl\\itap1 e\\cell \
+        \\pard\\intbl\\itap1 f\\cell \\lastrow\\row }
+        """)
+        guard let t = onlyTable(d) else { return XCTFail("expected a table") }
+        XCTAssertEqual(t.rows.map { $0.cells.count }, [3, 3])
+        XCTAssertEqual(t.columns.count, 3)
+        XCTAssertTrue(TableMap(t).isWellFormed)
+    }
+
+    func test_table_laterRowWithMoreCells_addsColumns() {
+        let d = doc("""
+        {\\rtf1 \\trowd\\cellx2000\\cellx4000 \\intbl A\\cell \\intbl B\\cell\\row \
+        \\trowd\\cellx2000\\cellx4000\\cellx7000 \\intbl c\\cell \\intbl d\\cell \\intbl e\\cell\\row }
+        """)
+        guard let t = onlyTable(d) else { return XCTFail("expected a table") }
+        XCTAssertEqual(t.columns.count, 3)
+        XCTAssertEqual(t.columns.map { Int($0.width) }, [100, 100, 150])   // the new column's from its own \cellx
+        XCTAssertEqual(cellText(t, 1, 2), "e")
+    }
+
+    func test_table_cellsWithoutCellx_haveColumns() {
+        let d = doc("{\\rtf1 \\trowd \\intbl A\\cell \\intbl B\\cell\\row }")
+        guard let t = onlyTable(d) else { return XCTFail("expected a table") }
+        XCTAssertEqual(t.rows.first?.cells.count, 2)
+        XCTAssertEqual(t.columns.count, 2)
+    }
+
     func test_emojiCheckbox_inParagraphText_importsAsChecklist() {
         let rtf = "{\\rtf1\\ansi \\pard \\u11036? todo\\par \\pard \\u9989? done}"   // ⬜ todo / ✅ done
         let doc = RTFImport.document(fromRTF: rtf.data(using: .utf8)!)!

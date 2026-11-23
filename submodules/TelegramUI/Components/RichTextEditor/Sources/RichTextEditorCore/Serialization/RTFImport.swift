@@ -593,12 +593,14 @@ final class RTFDocumentParser {
     }
 
     private func flushRowInTable() {
-        if tableColumns.isEmpty && !cellEdges.isEmpty {
-            var prev = 0
-            for e in cellEdges {
-                tableColumns.append(ColumnSpec(width: Double(e - prev) / 20.0))
-                prev = e
-            }
+        // A column per `\cellx` edge, and one for every cell beyond them: a later row with more edges, a cell
+        // without its `\cellx`, or a nested table's `\cellx`es replacing its outer row's (Cocoa writes the
+        // nested row's definition after the outer one's) would leave a row with more cells than columns,
+        // which the editor cannot lay out (#295). A column with no edge of its own gets the default width.
+        while tableColumns.count < max(cellEdges.count, curRowCells.count) {
+            let i = tableColumns.count
+            let width = i < cellEdges.count ? Double(cellEdges[i] - (i > 0 ? cellEdges[i - 1] : 0)) / 20.0 : 0.0
+            tableColumns.append(ColumnSpec(width: width))
         }
         if !curRowCells.isEmpty {
             tableRows.append(Row(id: .generate(), isHeader: rowIsHeader, cells: curRowCells))

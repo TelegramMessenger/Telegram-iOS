@@ -658,26 +658,26 @@ final class TableBlockBox: CanvasBlock {
                 // the DECLARED `(r, c)` slot IN PLACE via the cumulative `colLeft`/`rowTop` sums, exactly as
                 // `recompute`/`solveRowHeights` fall back to the declared index — so a dropped cell degrades
                 // at its own position, NOT at the table's (0,0) origin.
+                // A cell declared past the last column (a row with more cells than the table has columns)
+                // has no slot to fill.
                 let originRow = anchor?.row ?? r
                 let originColumn = anchor?.column ?? c
-                let rect = cellRect(row: originRow, column: originColumn)
-                    ?? CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r])
+                guard let rect = cellRect(row: originRow, column: originColumn)
+                    ?? (colLeft.indices.contains(c) && rowTop.indices.contains(r)
+                        ? CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r]) : nil)
+                else { continue }
                 fill.setFill(); ctx.fill(rect)
             }
         }
         ctx.restoreGState()
-        var y = frame.minY + borderWidth
-        for (r, row) in cells.enumerated() {
-            var x = frame.minX + borderWidth
-            for (c, stack) in row.enumerated() {
+        for row in cells {
+            for stack in row {
                 // Cell PARAGRAPHS render via their own backing views (hosted in the table's content view so
                 // they ride horizontal scroll); only non-paragraph boxes (cell images — rare) draw in place.
                 for box in stack.boxes where !(box is BlockBox) {
                     box.draw(in: ctx, imageProvider: imageProvider)
                 }
-                x += columnWidths[c] + borderWidth
             }
-            y += rowHeights[r] + borderWidth
         }
         // Interior grid lines — PER-SEGMENT (Phase 2b Task 5), mirroring `InstantPageV2Layout.layoutTable`'s
         // "each cell emits its own top/left border sized to itself" rule: a divider segment at a given
