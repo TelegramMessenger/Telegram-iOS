@@ -568,6 +568,8 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     private var callKitAudioSessionIsActive: Bool = false
     
     private var outputVolumeObservation: NSKeyValueObservation?
+    // Coalesces a burst of volume changes (a Control Center slider drag) into one log line with the level it settles at.
+    private var outputVolumeLogTimer: SwiftSignalKit.Timer?
 
     private let zeroVolumeEvents = ValuePipe<Void>()
     public func didActivateWithZeroVolume() -> Signal<Void, NoError> {
@@ -601,10 +603,28 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                 }
                 switch type {
                 case .voiceCall, .videoCall:
-                    managedAudioSessionLog("ManagedAudioSession output volume changed during \(type): \(audioOutputStateDescription())")
-                default:
                     break
+                default:
+                    return
                 }
+                self.outputVolumeLogTimer?.invalidate()
+                let outputVolumeLogTimer = SwiftSignalKit.Timer(timeout: 0.5, repeat: false, completion: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.outputVolumeLogTimer = nil
+                    guard let (type, _) = self.currentTypeAndOutputMode else {
+                        return
+                    }
+                    switch type {
+                    case .voiceCall, .videoCall:
+                        managedAudioSessionLog("ManagedAudioSession output volume changed during \(type): \(audioOutputStateDescription())")
+                    default:
+                        break
+                    }
+                }, queue: queue)
+                self.outputVolumeLogTimer = outputVolumeLogTimer
+                outputVolumeLogTimer.start()
             }
         })
         
