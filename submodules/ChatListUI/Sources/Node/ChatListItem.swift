@@ -497,10 +497,13 @@ public class ChatListItem: ListViewItem {
         public var isEnabled: Bool
         /// What a tap on a disabled row reports; nil ignores it (a forum or community while selecting several chats).
         public var disabledReason: ChatListDisabledPeerReason?
+        /// Whether the chat is pinned: a picker lists some chats first only to keep them at hand.
+        public var isPinned: Bool
         
-        public init(isEnabled: Bool, disabledReason: ChatListDisabledPeerReason?) {
+        public init(isEnabled: Bool, disabledReason: ChatListDisabledPeerReason?, isPinned: Bool) {
             self.isEnabled = isEnabled
             self.disabledReason = disabledReason
+            self.isPinned = isPinned
         }
     }
     
@@ -584,6 +587,9 @@ public class ChatListItem: ListViewItem {
     public var isPinned: Bool {
         if case let .peer(peerData) = self.content, peerData.isSideListAllThreadsItem {
             return false
+        }
+        if let peerSelection = self.peerSelection {
+            return peerSelection.isPinned
         }
         switch self.index {
         case let .chatList(index):
@@ -685,6 +691,9 @@ public class ChatListItem: ListViewItem {
     }
     
     public func selected(listView: ListView) {
+        if let peerSelection = self.peerSelection, !peerSelection.isEnabled {
+            listView.clearHighlightAnimated(true)
+        }
         self.activate()
     }
 
@@ -4280,6 +4289,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             var isPinned = false
             if case let .peer(peerData) = item.content, peerData.isSideListAllThreadsItem {
+            } else if let peerSelection = item.peerSelection {
+                isPinned = peerSelection.isPinned
             } else if case let .chatList(index) = item.index {
                 isPinned = index.pinningIndex != nil
             } else if case let .forum(pinnedIndex, _, _, _, _) = item.index {
@@ -6016,6 +6027,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         strongSelf.view.accessibilityTraits = item.selected ? [.button, .selected] : [.button]
                     } else {
                         strongSelf.view.accessibilityTraits = [.button]
+                    }
+                    if item.peerSelection?.isEnabled == false {
+                        strongSelf.view.accessibilityTraits.insert(.notEnabled)
                     }
                     
                     let hasOpenAppAction = actionButtonTitleNodeLayoutAndApply != nil

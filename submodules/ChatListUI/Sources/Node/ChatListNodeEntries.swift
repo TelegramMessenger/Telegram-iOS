@@ -188,11 +188,18 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
         /// The chat side list's "All Messages" row (`ChatListItemContent.PeerData.isSideListAllThreadsItem`).
         public internal(set) var isSideListAllThreadsItem: Bool = false
         
+        /// A picker's row listed first to keep it at hand (its Saved Messages, chats picked from search while selecting
+        /// several): its pinning index only orders it, and this says whether the chat itself is pinned. Nil: the index says.
+        public internal(set) var displaysAsPinned: Bool? = nil
+        
         public static func ==(lhs: PeerEntryData, rhs: PeerEntryData) -> Bool {
             if lhs.index != rhs.index {
                 return false
             }
             if lhs.isSideListAllThreadsItem != rhs.isSideListAllThreadsItem {
+                return false
+            }
+            if lhs.displaysAsPinned != rhs.displaysAsPinned {
                 return false
             }
             if lhs.presentationData !== rhs.presentationData {
@@ -614,6 +621,14 @@ public struct ChatListContactPeer {
     }
 }
 
+/// Whether a chat-list item is pinned; false for an item not in the view.
+private func chatListItemIsPinned(_ item: EngineChatList.Item?) -> Bool {
+    if let item, case let .chatList(index) = item.index {
+        return index.pinningIndex != nil
+    }
+    return false
+}
+
 public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
     var groupItems = view.groupItems
     if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty {
@@ -677,8 +692,10 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
     
     var hasPinned = false
     
-    // The Saved Messages chat, when it is in the view: a picker lists it first (`savedMessagesPeer`), with its last message.
+    // The chats a picker lists first (`savedMessagesPeer`, `foundPeers`), when they are in the view: their rows show the
+    // chat's last message and whether it is pinned.
     var savedMessagesItem: EngineChatList.Item?
+    var foundPeerItems: [EnginePeer.Id: EngineChatList.Item] = [:]
     
     loop: for entry in view.items {
         var peerId: EnginePeer.Id?
@@ -694,8 +711,12 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
         }
         
         if let savedMessagesPeer = savedMessagesPeer, let peerId = peerId, savedMessagesPeer.id == peerId || foundPeerIds.contains(peerId) {
-            if savedMessagesPeer.id == peerId, threadId == nil {
-                savedMessagesItem = entry
+            if threadId == nil {
+                if savedMessagesPeer.id == peerId {
+                    savedMessagesItem = entry
+                } else {
+                    foundPeerItems[peerId] = entry
+                }
             }
             continue loop
         }
@@ -805,11 +826,12 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
                     }
                     
                     let messageIndex = EngineMessage.Index(id: EngineMessage.Id(peerId: peer.0.id, namespace: 0, id: 0), timestamp: 1)
-                    result.append(.PeerEntry(ChatListNodeEntry.PeerEntryData(
+                    let foundPeerItem = foundPeerItems[peer.0.id]
+                    var foundPeerEntry = ChatListNodeEntry.PeerEntryData(
                         index: .chatList(EngineChatList.Item.Index.ChatList(pinningIndex: foundPinningIndex, messageIndex: messageIndex)),
                         presentationData: state.presentationData,
-                        messages: [],
-                        readState: nil,
+                        messages: foundPeerItem?.messages ?? [],
+                        readState: foundPeerItem?.readCounters,
                         isRemovedFromTotalUnreadCount: false,
                         draftState: nil,
                         mediaDraftContentType: nil,
@@ -833,7 +855,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
                         storyState: nil,
                         requiresPremiumForMessaging: false,
                         displayAsTopicList: false
-                    )))
+                    )
+                    foundPeerEntry.displaysAsPinned = chatListItemIsPinned(foundPeerItem)
+                    result.append(.PeerEntry(foundPeerEntry))
                     if foundPinningIndex != 0 {
                         foundPinningIndex -= 1
                         hasPinned = true
@@ -841,7 +865,7 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
                 }
             }
             
-            result.append(.PeerEntry(ChatListNodeEntry.PeerEntryData(
+            var savedMessagesEntry = ChatListNodeEntry.PeerEntryData(
                 index: .chatList(EngineChatList.Item.Index.ChatList.absoluteUpperBound.predecessor),
                 presentationData: state.presentationData,
                 messages: savedMessagesItem?.messages ?? [],
@@ -869,7 +893,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
                 storyState: nil,
                 requiresPremiumForMessaging: false,
                 displayAsTopicList: false
-            )))
+            )
+            savedMessagesEntry.displaysAsPinned = chatListItemIsPinned(savedMessagesItem)
+            result.append(.PeerEntry(savedMessagesEntry))
         } else {
             if !filteredAdditionalItemEntries.isEmpty {
                 for item in filteredAdditionalItemEntries.reversed() {
