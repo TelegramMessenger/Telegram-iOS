@@ -242,7 +242,7 @@ final class RTFImportTests: XCTestCase {
     }
 
     /// Word's form: the nested row's definition sits in `{\*\nesttableprops …}` inside an `\itap2`
-    /// paragraph, and the outer cell's `\pard` returns to level 0 (Word writes no `\itap1`).
+    /// paragraph; this fixture writes no `\itap1` on the outer cells, so `\pard` alone must return to level 0.
     func test_table_wordNestedTable_keepsOuterColumns() {
         let d = doc("""
         {\\rtf1 \\trowd\\cellx3000\\cellx6000 \\pard\\intbl\\itap2 n\\nestcell{\\*\\nesttableprops\\trowd\\cellx2000\\nestrow}\
