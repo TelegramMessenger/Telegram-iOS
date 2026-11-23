@@ -777,7 +777,7 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertTrue(destination.titleView.superview === destination.home)
     }
 
-    // A profile that lends no label at all, as one whose title draws nothing (issue #25, @lichgo, whose name is U+2064):
+    // A profile that lends no label at all, as one whose title draws nothing (issue #25: a name that is only U+2064):
     // the chat's labels land where they are, fading out, and nothing traps.
     func test_noDestinationLabels_theChatsLabelsLandWhereTheyAreAndFade() {
         let (renderer, _, _, source, _) = self.make(configure: { $0.lentLabelCount = 0 })
