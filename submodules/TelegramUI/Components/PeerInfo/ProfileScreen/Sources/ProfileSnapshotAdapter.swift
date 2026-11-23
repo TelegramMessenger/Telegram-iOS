@@ -9,6 +9,7 @@ import PeerInfoData
 import TranslateUI
 import WalletContext
 import ProfileModel
+import PeerInfoPaneNode
 
 extension ProfileRGB {
     /// Reads a `UIColor` through `getRed`, which works for any colour space UIKit can convert to sRGB.
@@ -26,8 +27,9 @@ extension ProfileSnapshot {
     /// The user profile's values, resolved from today's screen data. nil when the data's peer is not a user (a secret
     /// chat's data carries its user as `peer` and the secret chat as `chatPeer`).
     /// `accountIsFromUS` hides the anonymous-number tip; `canTranslateText` answers for the bio with the account's
-    /// translation settings (both resolved by the screen).
-    init?(data: PeerInfoScreenData, context: AccountContext, presentationData: PresentationData, isOpenedFromChat: Bool, videoCallsEnabled: Bool, callEntries: [ProfileCallEntry] = [], reaction: ProfileReactionState? = nil, accountIsFromUS: Bool = false, thread: ChatReplyThreadMessage? = nil, channelBoostLevel: Int? = nil, isMyProfile: Bool = false, canTranslateText: (String) -> Bool = { _ in false }) {
+    /// translation settings (both resolved by the screen). `sharedMediaFromForumTopic` is a channel's direct-messages
+    /// thread with the user the profile was opened from, whose header has Message (`peerInfoHeaderIsInUserChat`).
+    init?(data: PeerInfoScreenData, context: AccountContext, presentationData: PresentationData, isOpenedFromChat: Bool, sharedMediaFromForumTopic: (EnginePeer.Id, Int64)? = nil, videoCallsEnabled: Bool, callEntries: [ProfileCallEntry] = [], reaction: ProfileReactionState? = nil, accountIsFromUS: Bool = false, thread: ChatReplyThreadMessage? = nil, channelBoostLevel: Int? = nil, isMyProfile: Bool = false, canTranslateText: (String) -> Bool = { _ in false }) {
         guard let peer = data.peer, case let .user(user) = peer else {
             // A group's page (slice 5a).
             if let group = ProfileSnapshot(groupData: data, context: context, presentationData: presentationData, isOpenedFromChat: isOpenedFromChat, thread: thread, canTranslateText: canTranslateText) {
@@ -104,7 +106,7 @@ extension ProfileSnapshot {
         let badge = badges.credibility
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {
