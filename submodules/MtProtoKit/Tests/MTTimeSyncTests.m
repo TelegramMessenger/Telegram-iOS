@@ -177,6 +177,30 @@ static const NSInteger kTimeSyncDatacenterId = 2;
     XCTAssertFalse([self isSyncingTime]);
 }
 
+- (void)testABadMsgTimeErrorForAnEarlierPingOfABurstEndsTheTimeSync {
+    NSArray<NSNumber *> *pings = [self sendPingBurst:3];
+    [self receive:[[MTBadMsgNotificationMessage alloc] initWithBadMessageId:pings[0].longLongValue badMessageSeqNo:0 errorCode:16]];
+    XCTAssertFalse([self isSyncingTime]);
+}
+
+- (void)testASendThatCompletesAfterTheSyncEndedDoesNotHoldUpTheNextSync {
+    NSMutableArray<MTTransportTransaction *> *transactions = [[NSMutableArray alloc] init];
+    for (NSInteger i = 0; i < 3; i++) {
+        [transactions addObjectsFromArray:[self askForTransaction]];
+    }
+    [self receiveBadServerSaltFor:@([self messageIdOfFrame:transactions[0].payload])];
+    XCTAssertFalse([self isSyncingTime]);
+    for (MTTransportTransaction *transaction in transactions) {
+        transaction.completion(true, @(1));
+    }
+    MTTestOnManagerQueue(^{});
+
+    [_proto initiateTimeSync];
+    MTTestOnManagerQueue(^{});
+    XCTAssertTrue([self isSyncingTime]);
+    XCTAssertEqual([self askForTransaction].count, 1u, @"the next sync sends a ping of its own");
+}
+
 - (void)testABadSaltForAnyOtherMessageStillStartsATimeSync {
     NSArray<NSNumber *> *pings = [self sendPingBurst:1];
     [self receiveBadServerSaltFor:pings[0]];
