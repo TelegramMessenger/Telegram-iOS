@@ -94,6 +94,17 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   36 pt `maximumWidthFill` inset of an ordinary chat never applies, and the item takes only 3 (no share button)
   + 9 edge insets + 6 content inset + 22 text insets. Assuming the ordinary 73 let text run past the column by
   up to 33 pt. If those constants change in the bubble, the column shifts.
+- **A post's buttons (its inline keyboard) stay in the bubble, under it, on the column, on glass.** The bubble draws
+  them below its content's frame (`contentFrame()`), so a slot's bottom is `ChatMessageItemView.contentBottom()`:
+  sized by the content's frame, a row let them hang over the next post. With `hidesBubbleBackground` the bubble lays
+  them out as a chat without bubbles does, as glass capsules (in bubble mode a button's plate is drawn from the chat's
+  wallpaper node, which the feed item does not have, so only its title showed), and as wide as the text column, where
+  link previews also sit. Their titles and type icons take the text's colour, as without bubbles: the feed item's
+  theme is the app's with that one change (`makeChatMessageFeedItemTheme`, kept per app theme so the item's theme stays
+  one object; the theme's white, made for a wallpaper's plates, vanished on a light capsule). A tap on one is the
+  button's (`ownsGesture`); its long press opens the row's menu (the
+  feed's button menu does nothing). A cut post split around Show more keeps them on its preview part only. A sticker or
+  a round video with buttons is not covered: those item nodes lay out their buttons themselves.
 - **Photos and videos never reach the bubble; round videos do.** `newsExpandedPostParts` strips photos and videos
   (not `isInstantVideo`) into the horizontal gallery (`newsExpandedGalleryLayout`: one item keeps its aspect,
   several share the 270 pt height; a video shows its thumbnail with "▶ 0:12", as the compact row does, and opens
@@ -134,8 +145,8 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   bubble container stays put. The gallery, the separator and the rows below ride the same spring; Show more rides
   with them under a clip whose top is the reveal edge, so the revealed text covers it and never crosses it. Only the
   cut's last three lines crossfade (the …, a word it pushed down), on the row's colour, so the glyphs both drawings
-  share stay exact (not on a fresh row's tint, nor under the row's highlight, which a tap on the text flashes only
-  after its action has run the pass: an opaque band would hide them), and the text is drawn synchronously for that
+  share stay exact (not on a fresh row's tint, nor over the swipe's surface: an opaque band would hide them), and the
+  text is drawn synchronously for that
   pass: the chat's text draws a frame after its layout. A bubble with anything under the text (media, an inline
   keyboard, a fact check) or above it, a link preview, a width change or the reverse (no UI) still crossfades in
   place (`fadeOutSnapshot`: what was there fades out as a snapshot over the new content). Crossfading every Show
@@ -144,7 +155,9 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   `prepareHeightChange`). Without that, a pass that only reconfigures rows carries nothing out of CoreList's window,
   and they would vanish in the first frame. Only the list on screen animates, the others take the change at once;
   in search that is the search's own list.
-- **Taps.** The row's tap and highlight leave the gallery, Show more and whatever the bubble owns
+- **An expanded row does not highlight on a press** (`highlightsOnPress`, by the row's own mode, so a row expanded
+  by its swipe too): it is read in place, as a post in a feed. A compact row highlights as the chat list's rows do.
+- **Taps.** The row's tap leaves the gallery, Show more and whatever the bubble owns
   (`NewsExpandedPostContentView.ownsGesture`, asking the item's `ChatMessageItemView.ownsGesture`: a link, a
   mention, the bubble's media), and take the rest, the bubble's plain text included, as the space beside it; the
   row's `open()` then shows a cut post's rest first and opens a whole one in its chat. A cut post's entities are the
@@ -191,6 +204,63 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   recognizer makes every scroll view's pan wait for it, the gallery's included), otherwise the gallery could never
   be scrolled.
 
+## The feeds fly on the render server; what follows them is recorded (2026-11-20)
+
+Both feeds decelerate with CoreList's keyframe flights (`NewsFeedListView`), which keep going through main-thread
+stalls; they used `.stepped` physics so the header stayed in step. What follows the offset rides each flight
+instead (design: `docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-design.md`):
+- **The header and the two pills are recorded** onto the active feed's flights (`MotionBake`,
+  `NewsScreenNode.headerBake`): its pass runs at the flight's vertices in record mode (`applyScroll(…, mode:)`) and the
+  layers' poses play as keyframes. Kinks at 0, the soft edge's ramp and the fold's end (`newsHeaderRecordingKinks`); a
+  flight past them records nothing. A flight published before row 0 loaded (a fling from deep in the feed) is recorded
+  on the first tick that finds row 0 (`newsHeaderRecordsOnTick`). A brake records the braked flight; a drag (but a
+  trackpad's, which begins before it catches the flight: `newsHeaderRecordingEndsAtDragBegin`), a pager swipe from its
+  `.began` (`newsPagerIsSwiping`), the search or a change of the page on screen (a tab, Added's jump) ends the
+  recording; a layout re-records it if its list is still the one on screen, and so does a pill appearing or resizing
+  mid-flight (a recording asks for its layers once: `newsHeaderRecordingTakesPillChange`). Offset reports leave the
+  header to it (`newsHeaderAppliesOffsetReport`). CoreList reports a flight's end before it publishes the flight as gone,
+  so a snap started at that end is already flying, recorded, when the old flight's end arrives, which then settles
+  nothing (`newsHeaderSettlesAtFlightEnd`).
+- **The refresh drop has a recording of its own** (`dropBake`, over the drop alone, for a flight that passes the top:
+  `newsRefreshDropPoseInput`): a fling's bounce grows it out of the island (`NewsRefreshModel.idleDropPose`). Its glass
+  is a `.roundedRect` (its frames and `cornerRadius`, written at once with no layout pass, which every recording
+  captures; `cornerRadii` is captured too), the sticker's
+  frames are its mask's `contents` (`MotionBake.Captures.masks`, which also takes the pre-26 glass's rim). **Its glass
+  stays on at every vertex** (`newsRefreshDropGlassIsOn`): the effect is no layer property, and a bounce ends with the
+  drop gone, so written off at the last vertex it was off for the whole bounce; the recording's end turns it off. The
+  refresh controller leaves the idle drop to it (`newsRefreshPoseIsWritten`). The CoreList demo's
+  `-glassRecordingProof -glassProofRoundedRect` shows such a drop recorded and played with the main thread blocked.
+- **The floating avatars' stick line** is CoreList's (`.followsFirstRow(minimum:)`, the folded header's bottom edge,
+  `newsFloatingDisplayTopMinimum`, set per layout): it rides the top row through the fold and holds, in the solve and
+  the flight tracks alike. Every run starts at or below the top row, so this places the avatars as a display top fixed
+  at the minimum would (CoreList's `AttachmentDisplayTopTests`). During a pager swipe and with the search open it is
+  `.insets`, written each frame as before.
+- **The refresh pull runs on the main thread** (`newsFeedScrollsOnMainThread`): from a finger pulling past the top,
+  through the release, the hold and the refresh, until the list rests with the refresh over (decided again at the
+  list's rest and at the refresh's end, `NewsRefreshController.onRefreshEnded`); the refresh model is stepped every
+  frame. A fling's bounce at the top stays a flight and records its drop.
+- **The snap** of a half-folded search plays as the engine's animated scroll (`animateScroll`), recorded as a fling.
+  Scroll to top stays an animated pass with the header on its transition.
+- The feeds preload 600 pt (chat list v2's root list), so a fling toward the top is recorded again before the fold.
+- Not yet checked on screen (News was parked when this landed): the design's criteria (the field, the pill and the
+  stuck avatars within 1 pt of the content in every frame of ten flings to the top, with a stall proof; the snaps;
+  a fling's bounce growing the drop; ≤ 8 ms per recording) are the first check once News runs again.
+
+## The header's island and pills centre on the band (iPhone Duo, 2026-11-20)
+
+The tabs island and the New posts pills centre on the band between the side safe insets (`newsBandCenter`; the
+island's widest still ends 10 pt from the "…" button), not on the full width: beside iPhone Duo's 84 pt side strip the
+full width's centre is 42 pt toward the strip (docs/iphone-duo-layout.md, rule 2). With equal insets it is the same
+centre. The search field already took the side insets.
+
+**On iPhone Duo the "…" button is in the side strip**, above the vertical tab bar, as Chats' buttons are: NewsScreenNode
+asks `sideColumnRegion` for its place, `ChatListHeaderComponent` lays its right button into its `sideColumnView`
+(`sideColumnLength`), and NewsHeaderView hosts that view in a glass container of its own at the region (as
+`ChatListNavigationBar.updateSideColumn`): hidden with search open and while a transition draws the bar's glass, hit-tested
+before the header's own rules (only its capsules take touches), and handed to the navigation transition
+(`sideColumnFrame`). Its menu morphs out of the column's capsule. With the button out of the row the island keeps only the
+row's 16 pt margin from the band's edge (`newsHeaderRowTrailingObstacleX`).
+
 ## The header's search folds as the chat list's (2026-10-28)
 
 The search field sits 6 pt under the top row, where `ChatListNavigationBar` puts its own, and folds the same way as
@@ -222,8 +292,9 @@ Its tap scrolls to the top, as the For you tab's re-tap does; nothing is reveale
 pull's). As with Added's live posts, a batch landing while the list rests at its top goes in under the header and the
 search folds with the list.
 
-Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never hands out again
-(100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
+Every refresh's request carries `feed.getForYou`'s `refresh` flag; load-more's and search's do not
+(`requestForYouBatch`). Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never
+hands out again (100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
 pushes as much off the bottom of the stored top 300 (`forYouSnapshotLimit`). So **an open
 refreshes only the first time after launch, or ten minutes after the feed's last refresh** (`NewsForYouOpenRefresh
 .interval`; `lastRefreshTime`, wall clock so time asleep counts, set by an open's, a pull's or a reload's refresh and by
@@ -345,13 +416,14 @@ is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing el
   the middle pages back to For you. The row keeps the same rule itself (`newsRowRevealAllowed`, in
   `gestureRecognizerShouldBegin`): a swipe from the middle of a row never reveals, so in For you a rightward middle
   swipe does nothing (the chat list with folders at its first folder). The floating avatar sitting on a swiped row
-  slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over). A
-  floating avatar standing still at the header's edge (its top at the list's floating top inset, to the point)
-  stays crisp: the screen cuts a hole for it out of the header's soft edge and gradient
-  (`NewsHeaderView.updateEdgeHoles`, from `NewsFeedListView.stuckFloatingAvatarFrames`, re-asked on every scroll
-  and whenever an avatar moves), while an avatar riding its run, up under the header with the run's end or down at
-  its start, passes under them as content does (CoreList's stick distance is no test for that: it is positive while
-  the avatar is parked at the run's end too). Overrides are kept per tab, so a post in both feeds expands in one.
+  slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over). **The
+  header's edges end where the stuck floating avatars begin**, the folded header's bottom
+  (`NewsHeaderGeometry.edgeEffectHeight`, the soft edge and the static gradient alike), as News search's edge ends
+  where its results begin: an avatar stuck there is never under the blur or the gradient. The mockup ran them 28 and
+  42 pt further, over the avatars; the holes once cut for them were removed with the move to keyframe flights
+  (2026-11-20; which avatars are stuck is CoreList's state, which no recording of the header can read). The resting
+  search field is drawn above the edges (under the pages' overlays and the tab-switch shutter), as the chat list's is.
+  Overrides are kept per tab, so a post in both feeds expands in one.
 - **Every row the switch carries across the screen morphs.** CoreList animates only the union of the old and the
   new loaded window (a screen + `preloadMargin` each), and a pass that only reconfigures rows carries nothing out of
   it: rows a taller layout pushed beyond it left with their old content, rows a shorter one pulled in were made fresh
@@ -372,21 +444,36 @@ TelegramCore's layer-234 telemetry (`MessageReadMetricsTracker`, `FeedEventRepor
 is what News drives; its names (`EngineFeedSurface`, `EngineFeedAction`) are the server's.
 
 - **Reads.** Each list (For you, Added, search) has its own `NewsReadMetrics` (`NewsFeedListView.readMetrics`): a
-  `MessageReadMetricsTracker` on surface `feed` (both feeds) or `search`, fed from the list's post rows on every
-  visible-window change and at the end of every list pass (the first rows arrive in a pass that moves no window, so
-  without it the posts on screen when News first appears start no read until a scroll), and sent per channel through
-  `messages.reportReadMetrics` a second after the first finished read. Reads count while News is on screen with the app
-  in the foreground, and only in the list shown (`NewsScreenNode.updateReadMetricsState`): another page's posts, or a
-  closed search's, have left the viewport. A list that goes away ends its reads at once by releasing its
+  `MessageReadMetricsTracker` on surface `feed` (For you), `added` (Added, never `feed`: reads.md O3) or `search`, fed
+  from the list's post rows on every visible-window change and at the end of every list pass (the first rows arrive in
+  a pass that moves no window, so without it the posts on screen when News first appears start no read until a scroll), and sent per channel through
+  `messages.reportReadMetrics` a second after the first finished read. Reads count while News is on screen, not covered
+  by another screen, with the app in the foreground, and only in the list shown
+  (`NewsScreenNode.updateReadMetricsState`): another page's posts, or a closed search's, have left the viewport.
+  **Leaving ends a read, it does not pause it**: the app going to the background, News disappearing or being covered
+  (the media viewer, the in-app browser, the share sheet: the tab bar forwards its focus, `TabBarControllerImpl.inFocusUpdated` →
+  `NewsScreenNode.setCovered`; a sheet presented over the window takes the focus only with `acceptsFocusWhenInOverlay`,
+  which News sets on its share sheet and the chat on its own) ends every read under way and sends it then; the return starts new ones for the posts in
+  view (`MessageReadMetricsTracker.setIsActive`). A read open at a kill is lost (not persisted, by the owner's
+  decision). **A post is in view while half of it shows**, or half of the viewport for a post taller than it; the
+  viewport is the list's area no bar covers: under the header's edge as it is now (`NewsFeedListView.viewport`, `newsFeedViewport`), above the
+  floating tab bar (`newsReadMetricsEntries`). The chat applies the same rule, on the posts' list-space frames
+  (`itemNodeFrame`). The user's input for a read's active time is any touch on the list (`NewsTouchInputRecognizer`,
+  a tap included: it resumes a parked read), a scroll, and News becoming active (opening counts, reads.md §4). A list
+  that goes away ends its reads at once by releasing its
   `NewsReadMetrics` (`MessageReadMetricsTracker.endAllPhases`): the search as it closes
   (`NewsSearchContentNode.endReadMetrics`), Added's list replaced by a jump in `detach()`. Never at the list's own
   deinit, which an accessibility client can delay by minutes (the chat's case, under "The visit").
-- **Only a whole post is measured.** An expanded row whose text is not cut reports its row's height as the post's
-  (`NewsFeedPostComponent.View.readMetricsSubject`); a compact card or a cut text reports a full height of 0, which the
-  tracker sends as 0 for both ratios on `feed` and `search`, the server's "not measured" (`newsReadMetricsEntries`).
+- **A read's role is the row's layout** (reads.md P1/P3): `card` (Compact), `cut` (expanded, text cut at Show
+  more) or `whole` (`NewsFeedPostComponent.View.readMetricsSubject`); height and seen are the shown part's, the row's
+  frame (`newsReadMetricsEntries`). A layout change (Show more, Collapse, a display-mode switch) ends the read and starts
+  the next, since a phase is keyed by its attribution (`MessageReadMetricsTracker`). The server must take the three
+  roles before this ships.
 - **Recommendations.** A `feed.getForYou` answer's `recommendation_id` and each message's rank come from TelegramCore
-  (`EngineFeedEntry.recommendations`, cached with the feed). For you's and the search's posts are read and acted on
-  with role `preview` (`newsFeedAttribution`); Added's carry none. A phase keeps the attribution it began with.
+  (`EngineFeedEntry.recommendations`, cached with the feed). Reads carry the recommendation with the layout as role;
+  Added's posts, which came with none, read with no slate and rank 0. Actions carry role `preview`
+  (`newsFeedAttribution`); Added's carry none, on surface `added`. The server's writer and engine must take `added`
+  before this ships. Reads are sent at most once: a refused `messages.reportReadMetrics` is not retried (reads.md O7).
 - **The visit.** Opening a recommended post's channel (the row's tap, Show in Chat) hands an
   `EngineFeedRecommendationVisit` to the chat (`NavigateToChatControllerParams.feedRecommendationVisit` →
   `ChatHistoryListNodeImpl.feedRecommendationVisit`): its tracker is on surface `channel` (every channel read has it),
@@ -398,15 +485,33 @@ is what News drives; its names (`EngineFeedSurface`, `EngineFeedAction`) are the
   (`ChatHistoryListNodeImpl.endMessageReadMetrics`, `endAllPhases`; the tracker's own deinit would put them into a
   subscription already gone). The history node's deinit only backs it up: an accessibility client (VoiceOver, a UI
   test driver such as `axe`) keeps a closed chat's view tree, its history node included, in UIKit's element cache
-  until the next navigation, so the node can outlive the chat by minutes.
-- **Actions** (`NewsFeedEvents` → `TelegramEngine.Feed.reportEvent`, whose reporter batches, persists and retries
-  them): `open_post` (the row's tap, Show in Chat), `hide_channel` (the panel's "Don't show posts from…"), `forward`
-  with kind `copy_link` (the share screen's Copy Link, `ShareControllerParams.onMediaTimestampLinkCopied`) or
-  `external` (its system share sheet, `externalShareStarted`); a forward to a chat is the server's to see. `open_link`
-  (kind `external` when the link resolves to a web page, `in_app` otherwise), `open_iv` and `open_media` (kind from
-  `EngineFeedMediaKind`) are timed: each waits until the user is back (News appears again, the app returns while News
-  shows, a list is dragged, or the next action) and goes out with that `duration_ms`; `open_media` waits for the media
-  viewer to close instead, and goes without a duration when no viewer shows the media within 2 s (audio, files). A
-  timed action still waiting when the app is killed is lost. Not Interested stays `feed.dislikePost`, which the server
-  logs as `hide_post`; votes, reactions and joins the server sees itself. Expanding a post (the Expand swipe, Show
-  more) has no action in the server's table and is not reported.
+  until the next navigation, so the node can outlive the chat by minutes. While the visit lasts, `open_link`,
+  `open_iv` and `open_media` from the chat go out on surface `channel` with the post's attribution, timed as News's
+  are: each ends when the chat is shown again after something covered it, at the next action, or when the chat closes
+  (`ChatHistoryListNodeImpl.beginFeedVisitAction`, called from `ChatControllerImpl`'s openMessage, openUrl and
+  openInstantPage). There is no `open_channel` on iOS: the News row has one tap, which opens the post (`open_post`).
+- **`list_view`** (reads.md N29, surface `chat_list`): a channel row with an unread post, whole on screen while the
+  main chat list stands still at least 2 s, once per (channel, post) per app session; `duration_ms` is the standstill,
+  `event_time` its start (`ChatListViewTracker`, fed by `ChatListNode.updateListViews`; only the current tab of the
+  root list on screen in the foreground reports, `ChatListControllerImpl.updateListViewsNode`). The server does not
+  take it yet.
+- **Actions** (`NewsFeedEvents` → `TelegramEngine.Feed.reportEvent`, whose reporter batches, persists and retries them):
+  `open_post` (the row's tap, Show in Chat), `hide_channel` (the panel's "Don't show posts from…"), `forward` with kind
+  `copy_link` (the share screen's Copy Link, `ShareControllerParams.onMediaTimestampLinkCopied`) or `external` (its
+  system share sheet, `externalShareStarted`); a forward to a chat is the server's to see. `open_link` (kind `external`
+  when the link resolves to a web page, `in_app` otherwise), `open_iv` (Instant View, a telegra.ph link in the text
+  too: N16) and `open_media` (kind from
+  `EngineFeedMediaKind`) are timed (`EngineFeedTimedAction`, the chat's too): held in the outbox from the tap; a screen
+  over News (the media viewer, a link preview's photo too; a link's chat or sheet, which takes the focus, a toast not;
+  Instant View pushed over News; the app in the background) starts its measure, and News back from under it sends it
+  with the time since the tap. A drag of a list, the next action or leaving the tab (`NewsScreenNode.leftTab`) ends it
+  too. Never covered, or first covered more than 2 s after the tap (audio, files, a link that only shows a toast), it
+  goes without a duration: never with the reading time after it. Killed while it waits, it is sent untimed at the next
+  start. Not Interested stays
+  `feed.dislikePost`, which the server logs as `hide_post`; votes, reactions and joins the server sees itself.
+  **`expand`** (no kind, no duration) is Show more and the row's Expand swipe (not Collapse), with the post's
+  attribution. The server does not take it yet. The outbox (`FeedEventReporter`) keeps its order: a refusal (a 4xx, a bad peer
+  among them) halves the batch at once, and an event refused alone 3 times is dropped (the count is saved with it);
+  no answer (`false`, a 5xx, a timeout, no network) sends the same batch again after a backoff; nothing older than 1 h
+  by its end is sent. A flood wait waits its X
+  seconds, at least the base delay; a new action or a hold ending at 1 h does not cut it short.

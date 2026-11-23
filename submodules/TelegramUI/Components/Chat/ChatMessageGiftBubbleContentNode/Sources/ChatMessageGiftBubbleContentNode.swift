@@ -953,7 +953,8 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 animationFile = gift.file
                             }
                         case let .starGiftOnchainOffer(offer):
-                            // An accepted offer of the user's (the only state shown here): the gift it bought.
+                            // The status message of an accepted offer of the user's (the only one shown here): the gift
+                            // it bought.
                             if case let .unique(uniqueGiftValue) = offer.gift {
                                 isStarGift = true
                                 let strings = item.presentationData.strings

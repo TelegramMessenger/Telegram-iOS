@@ -76,6 +76,15 @@ public final class SeedConfiguration {
     /// stored of a copy whose kinds a pending read keeps out, so the UI shows it read and a later rewrite of it counts
     /// nothing again.
     public let messageCounterKeptOutVersion: (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media])
+    /// The chats that keep a history anchor (`MessageHistoryAnchor`, the no-hidden-gap design), by peer namespace, and
+    /// the message namespaces each keeps one in.
+    public let messageHistoryAnchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>]
+    /// An anchored chat's anchor the first time it is read with none stored (a database from before anchors): stored, the
+    /// hook is not asked again for that chat.
+    public let initialMessageHistoryAnchor: (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor
+    /// An anchored chat's stored anchor as it is read, given the stored one: what it returns is stored and read instead (a
+    /// channel's anchor an older build moved elsewhere, after a downgrade and an upgrade again).
+    public let storedMessageHistoryAnchor: (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor
 
     public init(
         globalMessageIdsPeerIdNamespaces: Set<GlobalMessageIdsNamespace>,
@@ -111,7 +120,10 @@ public final class SeedConfiguration {
         legacyMessageCounterTags: [MessageCounterKind: MessageTags] = [:],
         messageCounterKeptKinds: @escaping (PeerId, Peer?, Int64?) -> MessageCounterKind = { _, _, _ in [.mention, .reaction, .pollVote] },
         messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind] = [:],
-        messageCounterKeptOutVersion: @escaping (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media]) = { _, attributes, media in (attributes, media) }
+        messageCounterKeptOutVersion: @escaping (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media]) = { _, attributes, media in (attributes, media) },
+        messageHistoryAnchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:],
+        initialMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none },
+        storedMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor }
     ) {
         self.globalMessageIdsPeerIdNamespaces = globalMessageIdsPeerIdNamespaces
         self.initializeChatListWithHole = initializeChatListWithHole
@@ -143,5 +155,8 @@ public final class SeedConfiguration {
         self.messageCounterKeptKinds = messageCounterKeptKinds
         self.messageCounterPendingReads = messageCounterPendingReads
         self.messageCounterKeptOutVersion = messageCounterKeptOutVersion
+        self.messageHistoryAnchoredNamespaces = messageHistoryAnchoredNamespaces
+        self.initialMessageHistoryAnchor = initialMessageHistoryAnchor
+        self.storedMessageHistoryAnchor = storedMessageHistoryAnchor
     }
 }

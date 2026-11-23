@@ -43,9 +43,14 @@ public struct EngineFeedRecommendation: Codable, Hashable {
 }
 
 public enum EngineFeedRecommendationRole: String, Codable {
+    /// An action on a News post.
     case preview
     case opened
     case neighbour
+    /// A News read: the layout the post is shown in, a compact card, a text cut before Show more, or the whole post.
+    case card
+    case cut
+    case whole
 }
 
 public struct EngineFeedAttribution: Equatable {
@@ -92,12 +97,19 @@ public struct EngineFeedRecommendationVisit: Equatable {
 public enum EngineFeedSurface: String, Codable {
     case channel
     case discussion
+    /// For you.
     case feed
+    /// News' Added: the user's own channels, never `feed`.
+    case added
     case channelRecommendation = "channel_rec"
     case search
+    /// A forwarded channel post in a private chat, a bot's chat, a group (reads.md §6), sent under the source channel.
     case chat
+    case bot
+    case group
     case story
     case saved
+    case chatList = "chat_list"
 }
 
 /// One feed row: a post, or an album as one entry. The messages live in Postbox; this holds references.

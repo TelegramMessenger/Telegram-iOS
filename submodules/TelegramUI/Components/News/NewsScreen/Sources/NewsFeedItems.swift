@@ -48,8 +48,6 @@ struct NewsFeedItemEnvironment {
     let feedback: NewsFeedItemFeedback?
     /// A post row's context menu (a long press): the row, its channel, its messages and identity.
     let postContextMenu: ((NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void)?
-    /// A row's floating avatar moved or stuck: the header's edge effects follow.
-    let floatingAvatarsChanged: (() -> Void)?
     /// Compact rows, or the expanded posts.
     let displayMode: NewsFeedDisplayMode
     /// The posts a swipe switched to the other mode on their own (`NewsPostSwipeAction.expand` / `.collapse`).
@@ -168,7 +166,6 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
                 menu(row, gesture, peer, resolved, identity)
             }
         },
-        floatingAvatarsChanged: environment.floatingAvatarsChanged,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)

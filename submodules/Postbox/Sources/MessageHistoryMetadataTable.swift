@@ -18,6 +18,7 @@ private enum MetadataPrefix: Int8 {
     case PeerHistoryCustomTagInitialized = 15
     case PeerHistoryCustomTagWithTagInitialized = 16
     case PeerHistoryCustomTagWithTagReindexed = 17
+    case PeerHistoryThreadFillMark = 18
 }
 
 public struct ChatListTotalUnreadCounters: PostboxCoding, Equatable {
@@ -278,6 +279,58 @@ final class MessageHistoryMetadataTable: Table {
     
     func setIsThreadHoleIndexInitialized(peerId: PeerId, threadId: Int64) {
         self.valueBox.set(self.table, key: self.peerThreadHoleIndexInitializedKey(peerId: peerId, threadId: threadId), value: MemoryBuffer())
+    }
+
+    private func threadFillMarkKey(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 8 + 1 + 8 + 4)
+        key.setInt64(0, value: peerId.toInt64())
+        key.setInt8(8, value: MetadataPrefix.PeerHistoryThreadFillMark.rawValue)
+        key.setInt64(8 + 1, value: threadId)
+        key.setInt32(8 + 1 + 8, value: namespace)
+        return key
+    }
+
+    /// A thread's fill mark (`Transaction.raiseMessageHistoryThreadFillMark`), nil when it has none.
+    func threadFillMark(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> MessageId.Id? {
+        guard let value = self.valueBox.get(self.table, key: self.threadFillMarkKey(peerId: peerId, threadId: threadId, namespace: namespace)) else {
+            return nil
+        }
+        var id: Int32 = 0
+        value.read(&id, offset: 0, length: 4)
+        return id
+    }
+
+    func setThreadFillMark(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, id: MessageId.Id) {
+        self.sharedBuffer.reset()
+        var id = id
+        self.sharedBuffer.write(&id, offset: 0, length: 4)
+        self.valueBox.set(self.table, key: self.threadFillMarkKey(peerId: peerId, threadId: threadId, namespace: namespace), value: self.sharedBuffer)
+    }
+
+    /// Drops the fill marks of `threadId` (every namespace), or of every thread of `peerId` when nil.
+    func removeThreadFillMarks(peerId: PeerId, threadId: Int64?) {
+        let start = ValueBoxKey(length: threadId == nil ? 8 + 1 : 8 + 1 + 8)
+        start.setInt64(0, value: peerId.toInt64())
+        start.setInt8(8, value: MetadataPrefix.PeerHistoryThreadFillMark.rawValue)
+        if let threadId {
+            start.setInt64(8 + 1, value: threadId)
+        }
+        self.valueBox.removeRange(self.table, start: start, end: start.successor)
+    }
+
+    /// The threads of `peerId` whose hole index is initialized, those with nothing stored included.
+    func threadIdsWithInitializedHoleIndex(peerId: PeerId) -> [Int64] {
+        let start = ValueBoxKey(length: 8 + 1)
+        start.setInt64(0, value: peerId.toInt64())
+        start.setInt8(8, value: MetadataPrefix.PeerHistoryThreadHoleIndexInitialized.rawValue)
+        var threadIds: [Int64] = []
+        self.valueBox.range(self.table, start: start, end: start.successor, keys: { key in
+            if key.length == 8 + 1 + 8 {
+                threadIds.append(key.getInt64(8 + 1))
+            }
+            return true
+        }, limit: 0)
+        return threadIds
     }
     
     func setPeerTagInitialized(peerId: PeerId, tag: MessageTags) {

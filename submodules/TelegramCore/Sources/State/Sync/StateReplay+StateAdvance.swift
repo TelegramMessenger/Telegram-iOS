@@ -57,9 +57,11 @@ extension ReplayContext {
     }
     
     func applyUpdateChannelSynchronizedUntilMessage(_ peerId: PeerId, _ id: MessageId.Id) {
-        var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: 0, invalidatedPts: nil, synchronizedUntilMessageId: id)
-        state = state.withUpdatedSynchronizedUntilMessageId(id)
-        transaction.setPeerChatState(peerId, state: state)
-        Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(state)")
+        if transaction.getPeerChatState(peerId) == nil {
+            transaction.setPeerChatState(peerId, state: ChannelState(pts: 0, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        }
+        // The anchor (the no-hidden-gap design): raised only, Postbox's and the state's mirror together.
+        raiseHistoryAnchor(transaction: transaction, peerId: peerId, to: id)
+        Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(String(describing: transaction.getPeerChatState(peerId)))")
     }
 }

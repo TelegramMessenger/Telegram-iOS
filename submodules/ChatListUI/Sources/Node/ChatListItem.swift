@@ -491,7 +491,7 @@ public class ChatListItem: ListViewItem {
     
     let presentationData: ChatListPresentationData
     let context: AccountContext
-    let chatListLocation: ChatListControllerLocation
+    public let chatListLocation: ChatListControllerLocation
     let filterData: ChatListItemFilterData?
     /// The title's, message's and date's colours animate as layer properties (`TextNodeTint`: each drawn white with its
     /// colour as its layer's tint, its emoji in an untinted twin); the avatar draws in `baseTheme`. The host sets the
@@ -517,7 +517,7 @@ public class ChatListItem: ListViewItem {
         }
         return false
     }
-    let index: EngineChatList.Item.Index
+    public let index: EngineChatList.Item.Index
     public let content: ChatListItemContent
     let editing: Bool
     let hasActiveRevealControls: Bool
@@ -668,6 +668,11 @@ public class ChatListItem: ListViewItem {
     }
     
     public func selected(listView: ListView) {
+        self.activate()
+    }
+
+    /// What a tap on the row does (`selected(listView:)`, which needs no list): chat list v2 runs it for its hosted rows.
+    public func activate() {
         switch self.content {
         case .loading:
             break
@@ -2433,7 +2438,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         self.separatorNode.isHidden = self.separatorBaseIsHidden || self.reallyHighlighted || nextIsHighlighted
     }
     
-    func updateIsHighlighted(transition: ContainedViewLayoutTransition) {
+    public func updateIsHighlighted(transition: ContainedViewLayoutTransition) {
         defer {
             self.updateSideListSeparatorVisibility()
         }
@@ -6331,7 +6336,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         return false
     }
     
-    func flashHighlight() {
+    public func flashHighlight() {
         if self.highlightedBackgroundNode.supernode == nil {
             self.insertSubnode(self.highlightedBackgroundNode, aboveSubnode: self.separatorNode)
             self.highlightedBackgroundNode.alpha = 0.0
@@ -6342,7 +6347,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         })
     }
     
-    func playArchiveAnimation() {
+    public func playArchiveAnimation() {
         guard let item = self.item, case .groupReference = item.content else {
             return
         }

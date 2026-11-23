@@ -20,7 +20,7 @@ queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.l
 | `SyncCore/Tests/` | `#guard` tests of the linked modules (`SequencingTests`, `AccountTests`, `ChannelTests`, `ChatListTests`, `HistoryTests`, `TopicListTests`, `ReadStateTests`, `OutboxTests`, `PriorityTests`, `RefsTests`, `CountersTests`), built by `SyncCoreLeanTests` | no |
 | `SyncCoreExport` (generated) | the `@[export]` wrappers Swift calls through | yes |
 | `Proofs/*.lean` | the theorems; `Proofs/Trailing.txt` lists liveness theorems allowed to trail (empty since M2b; a new entry needs the owner's sign-off) | no |
-| `Proofs/History/` | history's theorems (M5): `Window` (a `getHistory` page holds every server id of what it closes: downward to 1, upward, and around an anchor with the server's counts), `Confirm` (no unconfirmed candidate inside a confirmation's cut), `Safety` (`history_agrees_always`), `Machine` (the machine's rows: owners distinct, nothing ready left unstarted, the drain's weight), `Live` (`hmInv_always`: what is in flight carries every running fill, pause and backoff), `Liveness` (`history_synced_reachable`) | no |
+| `Proofs/History/` | history's theorems (M5): `Window` (a `getHistory` page holds every server id of what it closes: downward to 1, upward, and around an anchor with the server's counts), `Confirm` (no unconfirmed candidate inside a confirmation's cut), `Safety` (`history_agrees_always`: G on the main history), `Spaces` (`spacesOk_always`, `history_agrees_in_always`, `historyAgrees_b_always`: G in every space), `Machine` (the machine's rows: owners distinct, nothing ready left unstarted, the drain's weight), `Live` (`hmInv_always`: what is in flight carries every running fill, pause and backoff), `Liveness` (`history_synced_reachable`), `Revalidation` (`history_revalidated_reachable`), `Views` (`history_views_always`: what an open view shows, R6) | no |
 | `Proofs/ChatList/` | the chat list's theorems (M4): `Order`, `Safety`; the liveness `Machine`, `Live`, `Link`, `Measure`, `Liveness` | no |
 | `Proofs/TopicList/` | the topic lists' theorems (M5c): `Machine` (a commit removes only what its confirmation answered; the tokens a step issues), `Order` (`TopicIndex.above`, `highestTopic`), `Safety` (`tlInv_always`, `removes_only_deleted`, `read_never_lowered`, …), `Coverage` (`tl_covered_always`: the account reset drops the answered pages, the host's reset epoch); the liveness `Live` (`lInv_always`), `Liveness` (`tl_synced_reachable`, `tl_clean_reachable`) | no |
 | `Proofs/ReadState/` | the read state's theorems (M6a): `Machine` (`step_noReject`: a `rejected` commit only from a definite answer), `Safety` (`rsInv_always`; `rs_step_main`, `rs_main_reachable`, `rs_local_never_lowered`, `rs_server_never_lowered`, `rs_commit_guarded`, `rs_commit_never_below_local`, `rs_owed_always`: a local mark ahead of the server's always has its push stored); the liveness `Live` (`start_live`, `step_live`, `rsLInv_always`), `Liveness` (`rs_synced_reachable`: M3's run, a drain, then one cycle per stored operation, lowering `rsPending`) | no |
@@ -265,32 +265,116 @@ Where each theorem is checked:
   core) hold of every reachable world (`cInv_always`). The theorem is existential and its runs have no page failures
   (`.fail` is not quiescent), so "a failing hole starves no other" (D-b) is the machine's own lemma,
   `start_sends_of_ready` (`Machine`): with nothing running, any wanted hole not backing off is sent.
-  History (M5, `Proofs/History/`): `history_agrees_always`, every reachable `HistoryWorld` agrees with the server outside
-  its holes, its unverified ids and the ids a channel's difference still owes (F-1: `missed`), whatever the machine
-  plans and whatever other fills store (`foreignWrite`: a thread's, the pinned list's, a reply target's). A channel's
-  too-long answer is the host's (`tooLong`, `HInv.tooLong`): its hole starts just above the store's anchor (`synced`,
-  Swift's `synchronizedUntilMessageId`, moved only by in-order delivery and the too-long answer), at 1 without one, and
-  `SyncOk` keeps every owed id above the anchor; an anchor at the newest stored id loses a message (the
-  `oldAnchorWorld` guard in `HistoryWorldTests`). Otherwise: the host's commit is guarded by its own page records
-  (`closeOk`: the page justifies the range, by `window_down`/`window_up`/`window_around`; on a confirming chat every
-  candidate it read inside the range was confirmed; a page sent before a gap writes nothing, except on a chat that does
-  not confirm when its range ends below the store's next id when it was answered, its ids then unverified:
-  `staleCloseOk`, the channel's `invalidatedPts`, carried by every record's `StaleOk`). A revalidation (M5b, a fill whose
-  shape `validates`, over a viewed channel's stored unverified ids outside holes) closes no hole: sent under the current
-  gaps it stores its page, deletes what its confirmation found gone and settles its page's ids and the ones the
-  confirmation found the server still has (`RecOk.found`), and `HInv.commitValidate` keeps the agreement; sent before a
-  gap it writes nothing (`raced`). Its shapes (`safeShape`)
+  History (M5, `Proofs/History/`): `history_agrees_always` is G (`docs/state-sync.md` rule 31) on the main history:
+  in every reachable `HistoryWorld` a server id that is neither stored nor in a hole is above every stored id, and a
+  stored id outside holes is the server's or unverified (`HAgrees`); the ids a channel's difference still owes
+  (`behind`) excuse nothing. G holds in every space too (`Proofs/History/Spaces.lean`: `history_agrees_in_always`, as
+  a Boolean `historyAgrees_b_always` of `HistoryAgrees.b`): a message lies in the main history and in the spaces fixed
+  with the world (`HistoryWorld.spaces`, `MsgSpaces`: a thread at most, tags of `hTags`; `spacesOf`, `serverIn`), and
+  each space but the main history keeps its own holes (`spaceHoles`, `holesIn`; a space no store touched is one hole
+  over every id). It follows from `SpacesOk` (`spacesOk_always`): P, an unstored server id of a space under no hole of
+  it is above what the space proves (`provenIn`: its newest stored id, the anchor and, in a thread's own space, the
+  thread's fill mark, as the host's `historyFillSpaceProvenTop`); a fill mark is 0, stored or not the server's
+  (`MarkOk`); a confirming chat without an anchor holds every unstored server id of a space under a hole of it but the
+  ids it is owed (`ConfOk`). It holds in channels, private chats and basic groups alike (the confirming chats,
+  `reconciles`): a confirming chat's stored id the server lacks is under a hole or unverified and, without an anchor,
+  below every owed id (`ChatOk.confGhosts`: its fills confirm such ids gone, in-order delivery anchors above them), and
+  only a chat that does not confirm finds, without an anchor, every server id made after a page's answer stored or owed
+  (`AnchorOk.afterNone`). It holds whatever the machine plans and whatever other writers store, through Postbox's
+  anchor rules (`AnchorOk`, the anchor `synced`): a store out of order holes `[A + 1, id − 1]` below itself
+  (`foreignWrite`: a thread's, the pinned list's, a reply target's, `.Random`); in-order delivery (`newMessage`;
+  `newMessages`, a push of several messages of one chat stored as one batch, which `newMessages_chain` proves the world
+  `missed` for each of them and then a page of all of them makes, so the invariants take its step as those moves,
+  `HChain`; the quiescent `deliverOwed peer more`, a page of the difference delivering the lowest `more + 1` owed ids as
+  one batch) clears the holes it proves complete and moves the anchor
+  (`deliverInOrder`, R1's `[1, x − 1]` without one), and clears the holes above it where nothing is stored above only
+  for a batch above the anchor (`clearsAbove`: one at or below it, an owed id a fill to the top passed, proves nothing
+  of the next owed id or of a message stored just above the anchor); a fill's other spaces are holed below its page for
+  its new ids above `A + 1` (`fillOthers`, as `.Fill`); a push while the channel is behind is owed, not stored; a gap
+  holes `[min lo (A + 1), hi]` and raises the anchor, a confirming chat's without an anchor from 1 (the account's gap);
+  the too-long answer (`tooLong`) holes from just above the anchor, at 1 without one, and on a confirming chat is the
+  account reset's write (`accountResetStoreAll`, `ResetState.swift`: every space holed from 1, the anchor dropped and
+  nothing owed, then the server's top stored, every stored id above it deleted, the holes from it up gone and the anchor
+  at the top), or, with an answer older than the store (another writer moved the account past it and the core path
+  keeps the newer pts: `resetPast`, `accountResetPastStoreAll`, its condition every server id above the answer's top
+  stored or owed), the same holes with every stored id and what is owed kept, the answer's top stored clearing nothing
+  (that writer may have deleted it since: its next fill confirms it), and the chat anchored at its newest stored id, so
+  in-order delivery clears only above it (`resetPastNoTop`, `accountResetPastNoTopAll`, when the
+  answer's dialog lists no top: its condition every server id stored or owed, nothing stored, and the chat anchored at
+  its newest stored id, without an anchor when it stores nothing); a channel's account reset (`channelReset`,
+  `channelResetStoreAll`, by `ChannelResetHow`: not in the answer, past, at or behind the answer's pts, without a stored
+  state, or moved or stateless with no top) holes every space from 1, keeps the anchor and every stored id (none is
+  deleted), stores the answer's top and clears the holes from it up where nothing is stored above it (past the answer
+  only above the anchor; at it whatever the anchor, an anchor above the top brought down to it), and on a pts jump makes
+  the top the anchor, drops what is owed up to it and marks what is stored unverified (a stateless channel's only when
+  it stored any before), with no top leaving no anchor; its condition is what the host's case says of the server: every
+  server id above the top owed, for `past` stored or owed, with no top every one owed. The host's cases outside a
+  condition are reached through other moves (rows in `HistoryWorldTests`): a channel a too-long answer moved past the
+  answer is the reset's hole and then its top's store (`unlisted`, `foreignWrite`); a top deleted while the answer was
+  in flight, the move, the deletion and the hole again; a forum's topic top newer than the dialog's, the hole, its store
+  and then the move; a dialog's top
+  (`dialogTop`, `.UpperHistoryBlock`; `HStore.dialogTopAll`) is stored with R2's hole below
+  it, clears the holes above it when nothing is stored above and it lies above the anchor, on a confirming chat leaves
+  the stored ids above it under a hole from the lowest of them up, and gives a chat without an anchor its first one with
+  `[1, top − 1]` holed in every space (`setHistoryAnchorFromDialogTop`), but not a confirming chat that keeps stored ids
+  above it (`setFirstHistoryAnchorsFromDialogTops`); Postbox's derived anchor (`raised`) follows every store. A fill's
+  commit
+  is guarded by its own page records (`closeOk`: the page justifies the range, by `window_down`/`window_up`/
+  `window_around`; on a confirming chat every candidate it read inside the range was confirmed, on any other the range
+  starts at or below the page, `fromPage`, the host's `syncCoreHistoryClosesFromAnswer`; a page sent before a gap
+  writes nothing, except on a chat that does not confirm when its range ends below the store's next id when it was
+  answered, its ids then unverified: `staleCloseOk`, the channel's `invalidatedPts`, carried by every record's
+  `StaleOk`). It holes its own space below where it proves it from (`provenFrom`: the range's start when the page
+  reaches it, else the page's lowest id) down to what the store held (`fillHoleBelowPage`), keeps the holes
+  below a newer id its chat proved while it was in flight (I-2, `keptBelowNewer`, from the newest id proved at the send,
+  `sentNewest`), and on a chat that does not confirm a fill to the top raises the anchor to its page's newest id
+  (`fillToTop`). Every rule acts per space as Postbox's `.everywhere` hole index does: R2 holes every space the message
+  lies in (`storeOutAll`); R1's, a gap's and the too-long answer's holes go in every space, a thread's above its fill
+  mark (`addOthersEvery`, the host's `addHoleInEverySpace`); in-order delivery clears the main history, every tag and
+  each delivered message's thread over the whole batch (`deliverAll`); a fill holes its own space below its page down
+  to the space's floor (`fillFloor`, a thread's mark
+  counted) and each id it newly stores in the id's other spaces (`fillOthers`); a main fill's close takes from every
+  tag what it takes from the main history (`closeFillIn`); I-2 keeps per space (`keptBelowNewerIn`, from `provenIn`);
+  a channel thread's fill of its own space raises the thread's fill mark (`raiseMark`, `markAfter`); a fill to the top
+  first puts the main holes it passes into every other space (`copyMainHoles`, the host's
+  `raiseHistoryAnchorOverMainHoles`: every space shares the anchor); `closeOk`'s range
+  tops at an Int32 (`int32Max`, the host's `ClosedRange<Int32>`). A link (`link`: the comments opener's or a comment
+  link's around fill of any space, an `opener` want; `unlink` withdraws one) goes through the same request, answer and
+  commit as a hole's fill. A revalidation (M5b, a fill whose shape `validates`, over a viewed channel's stored unverified ids
+  outside holes) closes no hole: sent under the current gaps it stores its page (holed below its new ids, R2),
+  deletes what its confirmation found gone and settles its page's ids and the ones the confirmation found the server
+  still has (`RecOk.found`), and `HInv.commitValidate` keeps the agreement; sent before a gap it writes nothing
+  (`raced`). Its shapes (`safeShape`)
   are every shape Postbox's views and the preloader ask (downward to 1, upward to the top, around with a count of 2 to
   100) but live locations, which close on the server's word alone; around closes rest on the server's `count` and
   `offset_id_offset` as the world answers them (the chat's total, its ids at or above the anchor). `history_synced_reachable`: from every
-  reachable history world whose core runs, quiescent steps reach one where no viewed chat has a hole (measure: the
-  viewed holes' summed length; a drain that fires no timer, then the first hole's fill, whose commit closes its top).
-  `history_revalidated_reachable` (M5b, `Proofs/History/Revalidation.lean`): the same runs also leave no stored id
-  unverified outside a viewed chat's holes (`HStore.toValidate`). Its measure is lexicographic: `hV`, then `vV`, the ids
-  to validate plus twice what a page sent before a gap can still write (`staleW`: each token's first record and each
-  request sent before a gap, so `setRecord` and a fresh answer leave it as it is). It rests on two invariants of every
-  reachable world: an unverified id is stored (`unvOk_always`: a deleted or gone message's tag goes with it, as in
-  Postbox) and a chat is viewed once (`viewing_nodup`).
+  reachable history world whose core runs, quiescent steps reach one where no viewed space of a chat has a hole
+  (`viewing` holds (chat, space) pairs; `HistorySynced.b`). Its measure (`mu`) is lexicographic: the pages sent before
+  a gap (requests, and each token's first record), the ids the chats are owed (`owingN`), the server ids not stored, how
+  far the viewed chats' anchors are below the next id (`anchorGapN`, once per view), the ids the viewed spaces hold
+  under holes (`hV`, `holeCount`). No quiescent step raises it (a commit that holes a space anew stores a server id, or
+  raises the chat's anchor as a fill to the top's copy of the main holes does; an owed delivery takes its batch's ids
+  off a chat's `behind`); a drain that fires no timer, then
+  the fill of a viewed space's first hole lowers it: its commit stores a server id, raises the anchor, or, its space
+  proving no more than at the send so that I-2 keeps nothing, takes the hole's top out of the space
+  (`commit_progress`). `history_revalidated_reachable` (M5b, `Proofs/History/Revalidation.lean`): the same runs also
+  leave no stored id unverified outside the holes of a chat viewed in its main history (`HStore.toValidate`,
+  `mainViews`: the model's revalidation is a main-history batch, fed for a main view; the host's batches of thread and
+  tag views, keyed by their space, are outside the model). Its measure is lexicographic: `mu`, then `vV`, the
+  main-viewed chats' ids to validate; a step that can add one (a stale page's commit, a close that uncovers tagged ids,
+  an owed delivery) lowers `mu`. It rests on two invariants of every reachable world: an unverified id is stored
+  (`AnchorOk.unverified`: a deleted or gone message's tag goes with it, as in Postbox) and a space is viewed once
+  (`viewing_nodup`). What an open view shows (R6, `Proofs/History/Views.lean`): the view world (`HViewWorld`) runs the
+  history world's moves, each followed by every open view's update (`updateViews`, `HStore.viewAfter`, Postbox's
+  `MessageHistoryView`): opened at the bottom, a view shows its space's stored ids above the space's highest hole; then
+  it keeps what it showed that is still stored and shows every other stored id of its space unless a hole id the store
+  lacks lies strictly between it and the kept block (`holdsBack`, `HistoryViewHoldBack`: an id at the block's edge shows
+  under a hole of its own); with nothing kept it opens again. `history_views_always`: every open view shows ids the store
+  holds in its space, and every server id of the space between two of them (`ViewsOk`), from G in every space and what a
+  history step keeps (`HKeeps`: a server id below the old next id was one before, a stored server id stays stored). The
+  host's clipping of a stored id inside a hole the view was made with is not modeled; the host shows at most what the
+  model shows, less a lowest segment. The views steer no move, so the history theorems hold of the view world's runs
+  (`hv_reachable`).
   `Proofs/Trailing.txt` is empty.
 - What the world reaches, and so what the theorems and world runs cover: pushes of one `withPts` update each (a new
   message, an edit, a deletion) and `[.reset]`; differences whose other updates are edits, deletions and `.other`;

@@ -158,7 +158,7 @@ extension AccountStateManager.Impl {
             // Stored first (M7b): what the page's messages reference is registered as follow-ups in its transaction.
             signal = withResolvedAssociatedMessagesOrStoringFirst(storesFirst: SyncCoreHost.storesFirst, register: { transaction, messages in
                 syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: openPeers, skeletons: skeletons)
-            }, postbox: postbox, source: .network(self.network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> (SyncCoreChatListCommitResult, Bool, [(PeerId, Int32, SyncCoreChannelState?, Bool)]) in
+            }, postbox: postbox, source: .network(self.network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages + fetchedChats.topicTopMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> (SyncCoreChatListCommitResult, Bool, [(PeerId, Int32, SyncCoreChannelState?, Bool)]) in
                 if resetSince() {
                     Logger.shared.log("State", "SyncCoreHost: chat list \(groupId) page over \(hole.index): an account reset committed since it was sent, writing nothing")
                     return (.holeGone, true, [])

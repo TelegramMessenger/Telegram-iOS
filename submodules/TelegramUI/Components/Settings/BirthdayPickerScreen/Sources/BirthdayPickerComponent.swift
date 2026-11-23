@@ -18,13 +18,19 @@ public final class BirthdayPickerComponent: Component {
     
     public struct Theme: Equatable {
         let backgroundColor: UIColor
-        let textColor: UIColor
+        var textColor: UIColor
         let selectionColor: UIColor
         
         public init(presentationTheme: PresentationTheme) {
             self.backgroundColor = presentationTheme.list.itemBlocksBackgroundColor
             self.textColor = presentationTheme.list.itemPrimaryTextColor
             self.selectionColor = presentationTheme.list.itemHighlightedBackgroundColor
+        }
+
+        /// The theme's, with the text in `textColor` (a profile card's colours: white over a coloured look).
+        public init(presentationTheme: PresentationTheme, textColor: UIColor) {
+            self.init(presentationTheme: presentationTheme)
+            self.textColor = textColor
         }
     }
         

@@ -759,6 +759,25 @@ public final class CoreVirtualListView: UIView {
     /// loaded, is placed as without it. Set it before the first rows: a pass measures the old placement with the
     /// current value, so flipping it under rows misreads where they were.
     public var stacksFromBottom = false
+    /// With the first row loaded, the content from its top is treated as at least this tall
+    /// (`ListViewImpl.keepMinimalScrollHeightWithTopInset`): a list shorter than that can scroll by the rest and rest
+    /// anywhere in it. Read wherever the loaded bottom is (`effectiveMaxY(of:)`: the maximum edge, the underfill
+    /// placements, a held build's slack), so they agree. 0: none.
+    public var minimumContentHeight: CGFloat = 0 {
+        didSet {
+            guard minimumContentHeight != oldValue, !isApplyingChanges, !activeWindow.isEmpty else { return }
+            let edges = loadedEdgeRange(for: activeWindow, originY: containerOriginY)
+            engine.setEdges(min: edges.min, max: edges.max)
+            declaredEdges = (edges.min, edges.max)
+        }
+    }
+
+    /// The window's bottom as the edges read it: extended to `minimumContentHeight` below the first row while that row
+    /// is loaded.
+    private func effectiveMaxY(of window: Window) -> CGFloat {
+        guard minimumContentHeight > 0, window.startIndex == 0, !window.isEmpty else { return window.maxY }
+        return max(window.maxY, window.minY + minimumContentHeight)
+    }
     /// Ends the band rows are visible in (`CoreListItemView.visibleRectUpdated`) this far inside the viewport, for a host
     /// whose list runs on under something opaque (the keyboard). Default none: the insets are visible, interactive list
     /// space, and the band is the whole viewport.
@@ -900,6 +919,8 @@ public final class CoreVirtualListView: UIView {
     /// its floating attachments under what is still on screen. nil means the content insets. Set through
     /// `updateAttachmentDisplayInsets(_:)`, which re-solves the attachments.
     var attachmentDisplayInsets: UIEdgeInsets?
+    /// Where top attachments stick (`updateAttachmentDisplayTop`): the display insets' top, or the first row's top.
+    var attachmentDisplayTop: CoreListAttachmentDisplayTop = .insets
     // Fired when the user starts an interactive drag (the scroll engine's pan reaches `.began`); not
     // fired for programmatic scrolls or momentum/bounce. Analogous to ListViewImpl's
     // `beganInteractiveDragging`.
@@ -3694,8 +3715,8 @@ public final class CoreVirtualListView: UIView {
 
         func alignBottomIfUnderfilled() -> Bool {
             guard window.endIndex == _items.count - 1,
-                  window.maxY < bottomEdge else { return false }
-            translate(&window, by: bottomEdge - window.maxY)
+                  effectiveMaxY(of: window) < bottomEdge else { return false }
+            translate(&window, by: bottomEdge - effectiveMaxY(of: window))
             return true
         }
 
@@ -3827,16 +3848,16 @@ public final class CoreVirtualListView: UIView {
             placeWholeCollection()
         } else if !holdsAnchor,
            window.endIndex == _items.count - 1,
-           window.maxY < bottomEdge {
+           effectiveMaxY(of: window) < bottomEdge {
             let wholeCollectionIsUnderfilled = window.startIndex == 0
-                && window.height + viewportInsets.top + viewportInsets.bottom
+                && effectiveMaxY(of: window) - window.minY + viewportInsets.top + viewportInsets.bottom
                     <= logicalSize.height
             if wholeCollectionIsUnderfilled {
                 placeWholeCollection()
             } else if alignBottomIfUnderfilled() {
                 prependUntilCoveredOrAtTop()
                 if window.startIndex == 0,
-                   window.height + viewportInsets.top + viewportInsets.bottom
+                   effectiveMaxY(of: window) - window.minY + viewportInsets.top + viewportInsets.bottom
                         <= logicalSize.height {
                     placeWholeCollection()
                 } else {
@@ -3992,7 +4013,7 @@ public final class CoreVirtualListView: UIView {
                                                stackFromBottomSlack(for: window, itemCount: _items.count))
         let bottomEdge = logicalSize.height - viewportInsets.bottom
         let minimum = window.startIndex == 0 ? max(0, window.minY - topEdge) : 0
-        let maximum = window.endIndex == _items.count - 1 ? max(0, bottomEdge - window.maxY) : 0
+        let maximum = window.endIndex == _items.count - 1 ? max(0, bottomEdge - effectiveMaxY(of: window)) : 0
         return (minimum, maximum)
     }
 
@@ -4038,7 +4059,7 @@ public final class CoreVirtualListView: UIView {
             : nil
         let maximum: CGFloat? = window.endIndex == count - 1
             ? viewportGeometry.maximumOffset(
-                contentBottom: originY - window.minY + window.maxY
+                contentBottom: originY - window.minY + effectiveMaxY(of: window)
             ) + slack.max
             : nil
         return (minimum, maximum)

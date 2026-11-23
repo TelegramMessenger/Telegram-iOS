@@ -1,6 +1,42 @@
 import Foundation
 
 class MessageHistoryThreadsTable: Table {
+    /// The threads of `peerId` with a message of `namespace` stored: per thread, one key read to find it and one to see
+    /// whether it holds the namespace, then on past the thread's keys (a plain channel's thread 1 holds every post).
+    func threadIds(peerId: PeerId, namespace: MessageId.Namespace) -> Set<Int64> {
+        var result = Set<Int64>()
+        let peerKey = ValueBoxKey(length: 8)
+        peerKey.setInt64(0, value: peerId.toInt64())
+        let end = peerKey.successor
+        var lower = peerKey
+        while true {
+            var found: Int64?
+            self.valueBox.range(self.table, start: lower, end: end, keys: { key in
+                if key.length >= 8 + 8 {
+                    found = key.getInt64(8)
+                }
+                return false
+            }, limit: 1)
+            guard let threadId = found else {
+                break
+            }
+            let namespaceStart = self.lowerBound(threadId: threadId, peerId: peerId, namespace: namespace)
+            var holdsNamespace = false
+            self.valueBox.range(self.table, start: namespaceStart, end: namespaceStart.successor, keys: { _ in
+                holdsNamespace = true
+                return false
+            }, limit: 1)
+            if holdsNamespace {
+                result.insert(threadId)
+            }
+            let threadKey = ValueBoxKey(length: 8 + 8)
+            threadKey.setInt64(0, value: peerId.toInt64())
+            threadKey.setInt64(8, value: threadId)
+            lower = threadKey.successor
+        }
+        return result
+    }
+
     struct ItemId: Hashable {
         var peerId: PeerId
         var threadId: Int64

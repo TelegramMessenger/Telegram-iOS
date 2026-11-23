@@ -26,6 +26,17 @@ public struct ProfileGiftBakeDrop: Equatable {
     }
 }
 
+/// The gifts becoming `ids` at `t`, seconds from a bake's start (gifts arriving or leaving during the motion).
+public struct ProfileGiftIdsChange: Equatable {
+    public let t: Double
+    public let ids: [String]
+
+    public init(t: Double, ids: [String]) {
+        self.t = t
+        self.ids = ids
+    }
+}
+
 /// A vertex of the bake: its time from the bake's start and its drops in depth order, with what the simulation needs to go
 /// on from it.
 public struct ProfileGiftBakeVertex {
@@ -57,32 +68,53 @@ public final class ProfileGiftOrbitBake {
     private let startTime: Double
 
     public private(set) var vertices: [ProfileGiftBakeVertex] = []
+    /// Every change of the gifts this bake applies, in time order: the ones it was made with and `resimulate`'s. Kept
+    /// through a truncate, so vertices recorded again apply them again.
+    public private(set) var idsChanges: [ProfileGiftIdsChange]
 
     /// A bake from the orbit's `orbit` state, its drops' `flights` and its clock `orbitTime` (the orbit's `now`), at bake
-    /// time 0, stepping with `pulse` without its beats.
-    public init(orbit: ProfileOrbitState, flights: [String: ProfileGiftFlight], orbitTime: Double, pulse: ProfileOrbitPulse) {
+    /// time 0, stepping with `pulse` without its beats. `idsChanges`: the gifts' changes carried from an earlier bake of the
+    /// same motion (a re-record), on this bake's clock.
+    public init(orbit: ProfileOrbitState, flights: [String: ProfileGiftFlight], orbitTime: Double, pulse: ProfileOrbitPulse, idsChanges: [ProfileGiftIdsChange] = []) {
         self.startOrbit = orbit
         self.startFlights = flights
         self.startTime = orbitTime
         self.pulse = pulse.withoutBeats
+        self.idsChanges = idsChanges.sorted(by: { $0.t < $1.t })
+    }
+
+    /// The changes later than `t`, on the clock of a bake that begins `t` into this one.
+    public func idsChanges(after t: Double) -> [ProfileGiftIdsChange] {
+        return self.idsChanges.filter({ $0.t > t }).map({ ProfileGiftIdsChange(t: $0.t - t, ids: $0.ids) })
     }
 
     /// The next vertex, `t` seconds from the bake's start, placed with `inputs`: stepped from the last vertex by
     /// `t − last.t` in equal substeps of at most `maxStep` (the first vertex takes no step).
+    ///
+    /// A change of the gifts (`idsChanges`) applies from the last vertex at or before its time, as `resimulate` applies
+    /// it: so a bake made with an earlier one's changes, or recorded again after a truncate, keeps them.
     public func append(t: Double, inputs: ProfileGiftBakeInputs) {
-        guard let last = self.vertices.last else {
+        guard var last = self.vertices.last else {
             self.orbit.restore(self.startOrbit)
+            if let change = self.idsChanges.last(where: { $0.t <= t }) {
+                self.orbit.setIds(change.ids)
+            }
             var flights = self.startFlights
             self.apply(inputs)
             let drops = self.place(self.orbit.step(dt: 0.0, now: self.startTime, pulse: self.pulse), flights: &flights, dt: 0.0, inputs: inputs)
             self.vertices.append(ProfileGiftBakeVertex(t: t, drops: drops, orbit: self.orbit.snapshot(), flights: flights, orbitTime: self.startTime, inputs: inputs, idsAfter: nil))
             return
         }
+        if let change = self.idsChanges.last(where: { last.t <= $0.t && $0.t < t }), last.idsAfter != change.ids {
+            last = ProfileGiftBakeVertex(t: last.t, drops: last.drops, orbit: last.orbit, flights: last.flights, orbitTime: last.orbitTime, inputs: last.inputs, idsAfter: change.ids)
+            self.vertices[self.vertices.count - 1] = last
+        }
         let stepped = self.simulate(from: last, by: t - last.t, inputs: inputs)
         self.vertices.append(ProfileGiftBakeVertex(t: t, drops: stepped.drops ?? last.drops, orbit: stepped.orbit, flights: stepped.flights, orbitTime: stepped.orbitTime, inputs: inputs, idsAfter: nil))
     }
 
-    /// Keeps the first `count` vertices (a brake's shared ones); later appends go on from the last kept.
+    /// Keeps the first `count` vertices (a brake's shared ones); later appends go on from the last kept. The gifts'
+    /// changes are kept, so the appends apply the ones past the cut again.
     public func truncate(to count: Int) {
         self.vertices = Array(self.vertices.prefix(max(0, count)))
     }
@@ -149,6 +181,8 @@ public final class ProfileGiftOrbitBake {
     /// The gifts become `ids` at `t`: the vertices at or before `t` are kept (one at `t` added from the state there when
     /// none is), and every later vertex is stepped again at its time with its inputs, the new set applied past `t`.
     public func resimulate(from t: Double, ids: [String]) {
+        self.idsChanges.removeAll(where: { $0.t >= t })
+        self.idsChanges.append(ProfileGiftIdsChange(t: t, ids: ids))
         let later = self.vertices.filter { $0.t > t }
         var kept = self.vertices.filter { $0.t <= t }
         if let last = kept.last {

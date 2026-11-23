@@ -622,7 +622,7 @@ extension ChatControllerImpl {
                 }
             case .movedToForumTopics:
                 if let peerView = contentData.state.peerView, let navigationController = self.effectiveNavigationController {
-                    let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerView.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                    let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerView.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                     navigationController.replaceController(self, with: chatListController, animated: true)
                 }
             case .dismiss:
@@ -999,7 +999,7 @@ extension ChatControllerImpl {
         
         self.chatDisplayNode.sendMessages = { [weak self] messages, silentPosting, scheduleTime, repeatPeriod, isAnyMessageTextPartitioned, postpone in
             guard let strongSelf = self else {
-                return
+                return false
             }
             strongSelf.companionNoteOutgoing(messages)
 
@@ -1016,6 +1016,8 @@ extension ChatControllerImpl {
             }
             strongSelf.commitPurposefulAction()
             
+            // Whether the messages were taken to be sent: past the refusals below.
+            var isAccepted = false
             if let peerId = strongSelf.chatLocation.peerId {
                 var hasDisabledContent = false
                 if "".isEmpty {
@@ -1050,9 +1052,10 @@ extension ChatControllerImpl {
                             ]
                         )
                         strongSelf.present(alertController, in: .window(.root))
-                        return
+                        return false
                     }
                 }
+                isAccepted = true
                 
                 let effectiveSilentPosting = silentPosting ?? strongSelf.presentationInterfaceState.interfaceState.silentPosting
                 let transformedMessages = strongSelf.transformEnqueueMessages(messages, silentPosting: effectiveSilentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone)
@@ -1151,6 +1154,7 @@ extension ChatControllerImpl {
                     break
                 case .quickReplyMessageInput, .welcomeMessages:
                     customChatContents.enqueueMessages(messages: messages)
+                    isAccepted = true
                     strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                 case let .businessLinkSetup(link):
                     if messages.count > 1 {
@@ -1163,8 +1167,9 @@ extension ChatControllerImpl {
                             ]
                         )
                         strongSelf.present(alertController, in: .window(.root))
-                        return
+                        return false
                     }
+                    isAccepted = true
                     
                     var text: String = ""
                     var entities: [MessageTextEntity] = []
@@ -1188,6 +1193,7 @@ extension ChatControllerImpl {
                 }
             }
             strongSelf.updateChatPresentationInterfaceState(interactive: true, { $0.updatedShowCommands(false) })
+            return isAccepted
         }
         
         if case let .customChatContents(customChatContents) = self.subject {
@@ -4805,6 +4811,25 @@ extension ChatControllerImpl {
             return self
         }, statuses: ChatPanelInterfaceInteractionStatuses(editingMessage: self.editingMessage.get(), startingBot: self.startingBot.get(), unblockingPeer: self.unblockingPeer.get(), searching: self.searching.get(), loadingMessage: self.loadingMessage.get(), inlineSearch: self.performingInlineSearch.get()))
         
+        interfaceInteraction.replaceVoiceDraft = { [weak self] mediaDraft, textState, transition in
+            guard let self else {
+                return
+            }
+            self.updateChatPresentationInterfaceState(transition: transition, interactive: true, {
+                $0.updatedInterfaceState { $0.withUpdatedMediaDraftState(mediaDraft).withUpdatedEffectiveInputState(textState) }
+            })
+            if mediaDraft == nil, self.audioRecorderValue != nil {
+                // A paused recording's draft keeps its recorder here (for resuming), and a new recording only starts
+                // once there is none: the draft is gone, so is the recorder. The dictation keeps its own reference for
+                // Undo, which brings back the draft, and resuming from that draft makes a new recorder from its data.
+                self.recorderDataDisposable.set(nil)
+                self.audioRecorder.set(.single(nil))
+            }
+            self.updateDownButtonVisibility()
+            // Laid out now rather than with the next frame (as interactive changes are), so that the dictation moves its
+            // own pieces from where everything is going, on the same transition.
+            self.chatDisplayNode.view.layoutIfNeeded()
+        }
         self.interfaceInteraction = interfaceInteraction
         
         if let search = self.focusOnSearchAfterAppearance {
@@ -5291,6 +5316,9 @@ extension ChatControllerImpl {
                         moreInfo = false
                     case .voiceMessagesForbidden:
                         strongSelf.interfaceInteraction?.displayRestrictedInfo(.premiumVoiceMessages, .alert)
+                        return
+                    case .starsBalanceTooLow:
+                        strongSelf.presentStarsTopUpForFailedPaidMessage()
                         return
                     case .nonPremiumMessagesForbidden:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer {

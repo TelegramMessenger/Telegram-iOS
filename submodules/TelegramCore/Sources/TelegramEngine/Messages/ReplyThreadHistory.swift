@@ -3,9 +3,6 @@ import Postbox
 import SwiftSignalKit
 internal import TelegramApi
 
-/// Numbers the thread contexts on the core path (`ReplyThreadHistoryContextImpl.coreContext`).
-private let replyThreadCoreContexts = Atomic<Int>(value: 0)
-
 /// The hole a thread context fills: the first of `entries` in its thread, and of its peer when `matchesPeer` (the core
 /// path, H-f; the old path matches the thread id alone, so a thread of another chat with the same id counts).
 func replyThreadHoleEntry(_ entries: Set<MessageHistoryHolesViewEntry>, peerId: PeerId, threadId: Int64, matchesPeer: Bool) -> MessageHistoryHolesViewEntry? {
@@ -37,9 +34,7 @@ private class ReplyThreadHistoryContextImpl {
     private let account: Account
     private let peerId: PeerId
     private let threadId: Int64
-    
-    private var currentHole: (MessageHistoryHolesViewEntry, Disposable)?
-    
+
     struct State: Equatable {
         var messageId: MessageId
         var holeIndices: [MessageId.Namespace: IndexSet]
@@ -78,13 +73,8 @@ private class ReplyThreadHistoryContextImpl {
         }
     }
     
-    private var initialStateDisposable: Disposable?
-    private var holesDisposable: Disposable?
-    /// On the core path (`usesLeanSyncCore`) the thread's hole goes to the history machine (`showThreadHole`) under this
-    /// number, instead of being filled here.
-    private let coreContext: Int?
-    /// On the core path, the machine's commits of this thread (F-2): each reads the thread's stored holes again.
-    private var coreCommitsDisposable: Disposable?
+    /// The thread's holes, which its view takes, and their fills.
+    private var holeTracker: ReplyThreadHoleTracker?
     private var readStateDisposable: Disposable?
     private var updateInitialStateDisposable: Disposable?
     private let readDisposable = MetaDisposable()
@@ -104,56 +94,18 @@ private class ReplyThreadHistoryContextImpl {
 
         self.unreadCountValue = data.unreadCount
         self.unreadCount.set(.single(self.unreadCountValue))
-        self.coreContext = account.stateManager.usesLeanSyncCore ? replyThreadCoreContexts.modify { $0 + 1 } : nil
-        
-        self.initialStateDisposable = (account.postbox.transaction { transaction -> State in
-            var indices = transaction.getThreadIndexHoles(peerId: data.peerId, threadId: data.threadId, namespace: Namespaces.Message.Cloud)
-            indices.subtract(data.initialFilledHoles)
-            
-            if let maxMessageId = data.maxMessage {
-                indices.remove(integersIn: Int(maxMessageId.id + 1) ..< Int(Int32.max))
+
+        self.holeTracker = ReplyThreadHoleTracker(queue: queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId, stateManager: account.stateManager, pendingReferences: account.viewTracker.pendingMessageReferences, peerId: data.peerId, threadId: data.threadId, maxMessage: data.maxMessage, initialFilledHoles: data.initialFilledHoles, updated: { [weak self] holes in
+            guard let self else {
+                return
+            }
+            if self.stateValue == nil {
+                self.stateValue = State(messageId: referencedMessageId, holeIndices: [Namespaces.Message.Cloud: holes], maxReadIncomingMessageId: data.maxReadIncomingMessageId, maxReadOutgoingMessageId: data.maxReadOutgoingMessageId)
             } else {
-                indices.removeAll()
+                self.stateValue?.holeIndices[Namespaces.Message.Cloud] = holes
             }
-            
-            return State(messageId: referencedMessageId, holeIndices: [Namespaces.Message.Cloud: indices], maxReadIncomingMessageId: data.maxReadIncomingMessageId, maxReadOutgoingMessageId: data.maxReadOutgoingMessageId)
-        }
-        |> deliverOn(self.queue)).start(next: { [weak self] state in
-            guard let strongSelf = self else {
-                return
-            }
-            strongSelf.stateValue = state
-            strongSelf.state.set(.single(state))
-        })
-        
-        let threadId = self.threadId
-        let peerId = self.peerId
-        // On the core path the hole is matched by its peer too (H-f: a thread of another chat with the same id is not
-        // this one's).
-        let matchesPeer = self.coreContext != nil
-        
-        self.holesDisposable = (account.postbox.messageHistoryHolesView()
-        |> map { view -> MessageHistoryHolesViewEntry? in
-            return replyThreadHoleEntry(view.entries, peerId: peerId, threadId: threadId, matchesPeer: matchesPeer)
-        }
-        |> distinctUntilChanged
-        |> deliverOn(self.queue)).start(next: { [weak self] entry in
-            guard let strongSelf = self else {
-                return
-            }
-            strongSelf.setCurrentHole(entry: entry)
         })
 
-        if self.coreContext != nil {
-            // The machine fills the thread's holes, not this context, and the thread's view takes its holes from
-            // `state.holeIndices`: without reading them again after each commit the view kept showing the filled hole,
-            // which the machine asked again after every pause (F-2).
-            self.coreCommitsDisposable = (account.stateManager.historyThreadCommits(peerId: peerId, threadId: threadId)
-            |> deliverOn(self.queue)).start(next: { [weak self] _ in
-                self?.readStoredHoles()
-            })
-        }
-        
         self.readStateDisposable = (account.stateManager.threadReadStateUpdates
         |> deliverOn(self.queue)).start(next: { [weak self] (_, outgoing) in
             guard let strongSelf = self else {
@@ -221,70 +173,12 @@ private class ReplyThreadHistoryContextImpl {
     }
     
     deinit {
-        if let coreContext = self.coreContext {
-            self.account.stateManager.showThreadHole(context: coreContext, entry: nil)
-        }
-        self.initialStateDisposable?.dispose()
-        self.holesDisposable?.dispose()
-        self.coreCommitsDisposable?.dispose()
+        self.holeTracker?.dispose()
         self.readStateDisposable?.dispose()
         self.readDisposable.dispose()
         self.updateInitialStateDisposable?.dispose()
     }
-    
-    func setCurrentHole(entry: MessageHistoryHolesViewEntry?) {
-        if let coreContext = self.coreContext {
-            // The core path: the machine fills the hole; the context's hole indices follow what the store keeps.
-            if self.currentHole?.0 != entry {
-                self.currentHole?.1.dispose()
-                self.currentHole = entry.map { ($0, EmptyDisposable) }
-                self.account.stateManager.showThreadHole(context: coreContext, entry: entry)
-                self.readStoredHoles()
-            }
-            return
-        }
-        if self.currentHole?.0 != entry {
-            self.currentHole?.1.dispose()
-            if let entry = entry {
-                self.currentHole = (entry, self.fetchHole(entry: entry).start(next: { [weak self] removedHoleIndices in
-                    guard let strongSelf = self, let removedHoleIndices = removedHoleIndices else {
-                        return
-                    }
-                    if var currentHoles = strongSelf.stateValue?.holeIndices[Namespaces.Message.Cloud] {
-                        currentHoles.subtract(removedHoleIndices.removedIndices)
-                        strongSelf.stateValue?.holeIndices[Namespaces.Message.Cloud] = currentHoles
-                    }
-                }))
-            } else {
-                self.currentHole = nil
-            }
-        }
-    }
-    
-    /// The core path: the context's hole indices narrowed to the thread's stored holes, which the machine's commits close.
-    private func readStoredHoles() {
-        let peerId = self.peerId
-        let threadId = self.threadId
-        let _ = (self.account.postbox.transaction { transaction -> IndexSet in
-            return transaction.getThreadIndexHoles(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud)
-        }
-        |> deliverOn(self.queue)).start(next: { [weak self] stored in
-            guard let self, var currentHoles = self.stateValue?.holeIndices[Namespaces.Message.Cloud] else {
-                return
-            }
-            currentHoles.formIntersection(stored)
-            self.stateValue?.holeIndices[Namespaces.Message.Cloud] = currentHoles
-        })
-    }
 
-    private func fetchHole(entry: MessageHistoryHolesViewEntry) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
-        switch entry.hole {
-        case let .peer(hole):
-            let fetchCount = min(entry.count, 100)
-            return fetchMessageHistoryHole(accountPeerId: self.account.peerId, source: .network(self.account.network), postbox: self.account.postbox, peerInput: .direct(peerId: hole.peerId, threadId: hole.threadId), namespace: hole.namespace, direction: entry.direction, space: entry.space, count: fetchCount, pendingReferences: self.account.viewTracker.pendingMessageReferences)
-        }
-    }
-    
     func applyMaxReadIndex(messageIndex: MessageIndex) {
         let peerId = self.peerId
         let threadId = self.threadId
@@ -1166,6 +1060,9 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                                         for range in result.removedIndices.rangeView {
                                             transaction.removeHole(peerId: commentsPeerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
                                         }
+                                        // As a `.direct` fill's store does: a too-long answer right after the open
+                                        // (the view's first poll of a group with no state) asks the thread nothing again.
+                                        raiseHistoryThreadFillMark(transaction: transaction, peerId: commentsPeerId, threadId: threadId, closed: result.removedIndices, answerIds: result.ids.filter { $0.peerId == commentsPeerId }.map { $0.id })
                                     }
                                     acceptedResult = result
                                 }

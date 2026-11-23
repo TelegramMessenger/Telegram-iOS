@@ -144,7 +144,7 @@ extension HarnessSharedAccountContext {
     public func makeComposeController(context: AccountContext) -> ViewController {
         fatalError("harness: SharedAccountContext.makeComposeController is not provided")
     }
-    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool) -> ChatListController {
+    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
         fatalError("harness: SharedAccountContext.makeChatListController is not provided")
     }
     public func makeChatController(context: AccountContext, chatLocation: ChatLocation, subject: ChatControllerSubject?, botStart: ChatControllerInitialBotStart?, mode: ChatControllerPresentationMode, params: ChatControllerParams?) -> ChatController {

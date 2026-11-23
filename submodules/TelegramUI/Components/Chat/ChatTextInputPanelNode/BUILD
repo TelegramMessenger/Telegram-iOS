@@ -39,6 +39,7 @@ swift_library(
         "//submodules/TextInputMenu",
         "//submodules/Pasteboard",
         "//submodules/ChatPresentationInterfaceState",
+        "//submodules/ChatInterfaceState:ChatInterfaceState",
         "//submodules/ManagedAnimationNode",
         "//submodules/TelegramUI/Components/EditableChatTextNode",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
@@ -105,6 +106,7 @@ swift_library(
         "//submodules/Display",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode",
         "//submodules/LegacyComponents",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
     ],
 )
 

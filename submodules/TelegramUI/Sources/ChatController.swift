@@ -46,6 +46,7 @@ import PeerAvatarGalleryUI
 import PeerInfoUI
 import RaiseToListen
 import UrlHandling
+import NewsFeedSupport
 import AvatarNode
 import AppBundle
 import LocalizedPeerData
@@ -359,6 +360,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let controllerNavigationDisposable = MetaDisposable()
     let sentMessageEventsDisposable = MetaDisposable()
     let failedMessageEventsDisposable = MetaDisposable()
+    var isLoadingFailedPaidMessageTopUp = false
+    weak var failedPaidMessageTopUpController: ViewController?
     let sentPeerMediaMessageEventsDisposable = MetaDisposable()
     weak var currentFailedMessagesAlertController: ViewController?
     let messageActionCallbackDisposable = MetaDisposable()
@@ -958,7 +961,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self, self.isNodeLoaded, let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id)?._asMessage() else {
                 return false
             }
-            
             if let request = walletTonConnectRequestRoute(message: EngineMessage(message), accountPeerId: self.context.account.peerId) {
                 guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
                     self.refreshWalletAvailability(available: { [weak self] in
@@ -1471,16 +1473,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         let controller = AvatarEditorScreen(context: self.context, inputData: AvatarEditorScreen.inputData(context: self.context, isGroup: false), peerType: .user, markup: emojiMarkup)
                                         controller.imageCompletion = { [weak self] image, commit in
                                             if let self {
-                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                    settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                    settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                                     commit()
                                                 }
                                             }
                                         }
                                         controller.videoCompletion = { [weak self] image, url, values, markup, commit in
                                             if let self {
-                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                    settingsController.updateProfileVideo(image, video: nil, values: nil, markup: markup, mode: .accept, uploadStatus: nil)
+                                                if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                    settingsController.acceptSuggestedVideo(image, video: nil, values: nil, markup: markup, uploadStatus: nil)
                                                     commit()
                                                 }
                                             }
@@ -1505,14 +1507,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         }
                                         
                                         if self.context.routesToChatMediaEditorV2(.suggestedAvatar), let controller = self.context.sharedContext.makeSuggestedAvatarEditor(context: self.context, message: EngineMessage(message), image: image, senderName: senderName ?? "", sourceView: transitionView, completion: { [weak self] result, release in
-                                            guard let self, let result = result as? MediaEditorScreenImpl.MediaResult, let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl else {
+                                            guard let self, let result = result as? MediaEditorScreenImpl.MediaResult, let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen else {
                                                 release()
                                                 return
                                             }
                                             switch result {
                                             case let .image(image, _):
                                                 release()
-                                                settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                             case let .video(video, coverImage, values, _, _):
                                                 guard let coverImage else {
                                                     release()
@@ -1530,7 +1532,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                                 |> deliverOnMainQueue).startStandalone(next: { _ in
                                                     release()
                                                 })
-                                                settingsController.updateProfileVideo(coverImage, video: video, values: values, markup: nil, mode: .accept, uploadStatus: uploadStatus)
+                                                settingsController.acceptSuggestedVideo(coverImage, video: video, values: values, markup: nil, uploadStatus: uploadStatus)
                                             default:
                                                 release()
                                             }
@@ -1541,14 +1543,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                                 self?.present(c, in: .window(.root), with: a)
                                             }, imageCompletion: { [weak self] image in
                                                 if let self {
-                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                        settingsController.updateProfilePhoto(image, mode: .accept, uploadStatus: nil)
+                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                        settingsController.acceptSuggestedPhoto(image, uploadStatus: nil)
                                                     }
                                                 }
                                             }, videoCompletion: { [weak self] image, url, adjustments in
                                                 if let self {
-                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? PeerInfoScreenImpl {
-                                                        settingsController.oldUpdateProfileVideo(image, asset: AVURLAsset(url: url), adjustments: adjustments, mode: .accept)
+                                                    if let rootController = self.effectiveNavigationController as? TelegramRootController, let settingsController = rootController.accountSettingsController as? SettingsTabScreen {
+                                                        settingsController.acceptSuggestedLegacyVideo(image, asset: AVURLAsset(url: url), adjustments: adjustments)
                                                     }
                                                 }
                                             })
@@ -1566,8 +1568,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             return true
                         case let .starGiftOnchainOffer(offer):
                             // The offer's status line (the message the server sends in reply to the offer's own one when
-                            // the offer ends) leads to that message.
-                            if let attribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
+                            // the offer ends) leads to that message; the status shown as the bought gift opens the gift.
+                            if !offer.statusShowsBoughtGift, let attribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
                                 self.navigateToMessage(from: message.id, to: .id(attribute.messageId, NavigateToMessageParams(timestamp: nil, quote: nil)))
                                 return true
                             }
@@ -1632,6 +1634,18 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     self.controllerInteraction?.activateAdAction(message.id, nil, true, false)
                     return true
                 }
+            }
+            
+            // Reported where the media opens, past the voice-recording prompt and an ad's action: a cancel sends nothing,
+            // and the confirm's second call sends the one event. One open per media per viewing: an inline video turned
+            // to the landscape viewer is the same viewing. Begun before the open, so the viewer's cover is its own.
+            var reportsOpen = true
+            if case .landscape = mode {
+                reportsOpen = false
+            }
+            var begun: EngineFeedTimedAction?
+            if reportsOpen, let kind = newsOpenMediaKind(EngineMessage(message)) {
+                begun = self.chatDisplayNode.historyNode.beginFeedVisitAction(.openMedia(kind), messageId: message.id)
             }
             
             let openChatMessageParams = OpenChatMessageParams(
@@ -1935,7 +1949,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             self.controllerInteraction?.isOpeningMediaSignal = openChatMessageParams.blockInteraction.get()
             
-            return context.sharedContext.openChatMessage(openChatMessageParams)
+            // Nothing opened (no gallery data: a link preview of a type the viewer does not show): no open_media. An embed
+            // goes on to its link, which sends open_link.
+            let opened = context.sharedContext.openChatMessage(openChatMessageParams)
+            if !opened {
+                begun?.drop()
+            }
+            return opened
         }, openPeer: { [weak self] peer, navigation, fromMessage, source in
             var expandAvatar = false
             if case let .groupParticipant(storyStats, avatarHeaderNode) = source {
@@ -3561,6 +3581,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             let message = urlData.message
             let progress = urlData.progress
             let forceExternal = urlData.external ?? false
+            // The visit's action begins once the link opens: after its "Open Link" prompt, if any, so a cancel sends nothing.
+            let confirmed: (() -> Void)? = message.map { message in { [weak self] in
+                let action: EngineFeedAction = isTelegraPhLink(url) ? .openInstantView : .openLink(isTelegramMeLink(url) || url.hasPrefix("tg:") ? .inApp : .external)
+                self?.chatDisplayNode.historyNode.beginFeedVisitAction(action, messageId: message.id)
+            } }
             
             var skipConcealedAlert = false
             if let author = message?.author, author.isVerified {
@@ -3574,9 +3599,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             
             if let performOpenURL = strongSelf.performOpenURL {
-                if !urlData.forceConcealed { performOpenURL(message, url, progress) } // a link that must be confirmed (a widget's) gets no preview fetched here
+                if !urlData.forceConcealed { confirmed?(); performOpenURL(message, url, progress) } // a link that must be confirmed (a widget's) gets no preview fetched here
             } else {
-                strongSelf.openUrl(url, concealed: concealed, forceConcealed: urlData.forceConcealed, forceExternal: forceExternal, skipConcealedAlert: skipConcealedAlert, message: message, allowInlineWebpageResolution: urlData.allowInlineWebpageResolution, progress: progress, fullUrl: urlData.fullUrl, alertDisplayUpdated: urlData.alertDisplayUpdated)
+                strongSelf.openUrl(url, concealed: concealed, forceConcealed: urlData.forceConcealed, forceExternal: forceExternal, skipConcealedAlert: skipConcealedAlert, message: message, allowInlineWebpageResolution: urlData.allowInlineWebpageResolution, progress: progress, fullUrl: urlData.fullUrl, alertDisplayUpdated: urlData.alertDisplayUpdated, confirmed: confirmed)
             }
         }, openExternalInstantPage: { [weak self] instantPage in
             guard let self else {
@@ -3745,6 +3770,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         }, openInstantPage: { [weak self] message, associatedData in
             if let strongSelf = self, strongSelf.isNodeLoaded, let navigationController = strongSelf.effectiveNavigationController, let message = strongSelf.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id) {
+                strongSelf.chatDisplayNode.historyNode.beginFeedVisitAction(.openInstantView, messageId: message.id)
                 let _ = strongSelf.presentVoiceMessageDiscardAlert(action: {
                     strongSelf.chatDisplayNode.dismissInput()
                     if let controller = strongSelf.context.sharedContext.makeInstantPageController(context: strongSelf.context, message: message, sourcePeerType: associatedData?.automaticDownloadPeerType) {
@@ -6167,6 +6193,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         controllerInteraction.enableFullTranslucency = context.sharedContext.energyUsageSettings.fullTranslucency
         
         self.controllerInteraction = controllerInteraction
+        controllerInteraction.feedMentionTapped = { [weak self] messageId in
+            self?.chatDisplayNode.historyNode.beginFeedVisitAction(.openLink(.inApp), messageId: messageId)
+        }
+        controllerInteraction.feedForwardHeaderTapped = { [weak self] messageId in
+            self?.chatDisplayNode.historyNode.reportFeedForwardHeaderTap(messageId: messageId)
+        }
         controllerInteraction.requestWalletTransferArrival = { [weak self] message in
             self?.walletTransferAnimationCoordinator().requestArrival(message)
         }
@@ -10252,6 +10284,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         progress: Promise<Bool>? = nil,
         fullUrl: Bool = false,
         alertDisplayUpdated: ((ViewController?) -> Void)? = nil,
+        confirmed: (() -> Void)? = nil,
         commit: @escaping () -> Void = {}
     ) {
         self.commitPurposefulAction()
@@ -10264,6 +10297,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         break
                     default:
                         progress?.set(.single(false))
+                        confirmed?()
                         if let controller = self.context.sharedContext.makeInstantPageController(context: self.context, message: EngineMessage(message), sourcePeerType: nil) {
                             navigationController.pushViewController(controller)
                         }
@@ -10273,6 +10307,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             } else if content.file == nil, (content.image == nil || content.isMediaLargeByDefault == true || content.isMediaLargeByDefault == nil), let embedUrl = content.embedUrl, !embedUrl.isEmpty {
                 progress?.set(.single(false))
                 if let controllerInteraction = self.controllerInteraction {
+                    // One tap, one event (D118): openMessage reports open_media for a media kind; an embed it does not
+                    // open goes on to the link below, which sends open_link after its prompt.
                     if controllerInteraction.openMessage(message, OpenMessageParams(mode: .default)) {
                         return
                     }
@@ -10287,6 +10323,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             let disposable = OpenUserGeneratedUrl.openUserGeneratedUrl(context: self.context, peerId: self.contentData?.state.peerView?.peerId, url: url, webpage: nil, concealed: concealed, forceConcealed: forceConcealed, skipUrlAuth: skipUrlAuth, skipConcealedAlert: skipConcealedAlert, forceDark: false, present: { [weak self] c in
                 self?.present(c, in: .window(.root))
             }, openResolved: { [weak self] resolved in
+                confirmed?()
                 self?.openResolved(result: resolved, sourceMessageId: message?.id, progress: progress, forceExternal: forceExternal, concealed: concealed, commit: commit)
             }, progress: progress, alertDisplayUpdated: alertDisplayUpdated, concealedAlertOption: nil, fullUrl: fullUrl)
             self.navigationActionDisposable.set(disposable)

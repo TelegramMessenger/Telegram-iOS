@@ -51,6 +51,130 @@ final class TruthSessionTests: XCTestCase {
 
     // MARK: - The oracle
 
+    /// G after every step (the no-hidden-gap design): a message the server has, below the app's newest stored message of
+    /// its space and outside the space's holes, is a hidden gap. Here the app's store is given one directly: channel 302
+    /// has 1...5 on the server, the app 1, 2, 3 and 5 with no hole.
+    func testAStoredMessageAboveAMissingOneIsAHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 5 ... 5, baseDate: self.baseDate)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        let peerId = TruthPeer.channel(302).peerId
+        driver.fixture.removeAllHoles(peerId: peerId)
+        for id: Int32 in [1, 2, 3, 5] {
+            driver.fixture.storeMessage(peerId: peerId, id: id, timestamp: self.baseDate - 100 + id, authorId: StateSyncFixture.userPeerId(201), text: "m\(id)", location: .Random)
+        }
+
+        driver.run([.deliverPushes])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap }
+        XCTAssertEqual(gaps.map { $0.ids }, [[4]])
+        XCTAssertEqual(gaps.first?.chat, .channel(302))
+        XCTAssertTrue(gaps.first?.note.hasSuffix("main") ?? false, "\(gaps)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same of what an open view shows: channel 302 has 1...3 (the launch's chat-list page stored its top, 3; the rest
+    /// is stored by hand, no hole); a view at the bottom opens with no gap. Then 4 and 5 are made on the server (no push)
+    /// and 5 alone is stored, its hole then removed by hand (a hole under it would hold it back from the open view, R6):
+    /// the view shows 3 and 5 side by side, a hidden gap of the view (as of the removal).
+    func testAnOpenViewShowingAMissingMessagesNeighboursIsAHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        let peerId = TruthPeer.channel(302).peerId
+        driver.fixture.removeAllHoles(peerId: peerId)
+        for id: Int32 in [1, 2, 3] {
+            driver.fixture.storeMessage(peerId: peerId, id: id, timestamp: self.baseDate - 100 + id, authorId: StateSyncFixture.userPeerId(201), text: "m\(id)", location: .Random)
+        }
+        driver.run([.openView(.channel(302))])
+        XCTAssertTrue(driver.problems.filter { $0.kind == .hiddenGap }.isEmpty, "\(driver.problems)")
+
+        driver.withWorld {
+            world.receive(in: .channel(302), from: nil, text: "m4")
+            world.receive(in: .channel(302), from: nil, text: "m5")
+        }
+        driver.fixture.storeMessage(peerId: peerId, id: 5, timestamp: self.baseDate - 95, authorId: StateSyncFixture.userPeerId(201), text: "m5", location: .Random)
+        driver.fixture.removeAllHoles(peerId: peerId)
+        driver.run([.deliverPushes])
+
+        let viewGaps = driver.problems.filter { $0.kind == .hiddenGap && $0.note.hasSuffix("view") }
+        XCTAssertEqual(viewGaps.map { $0.ids }, [[4]], "\(driver.problems)")
+        driver.run([.closeView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    // MARK: - The hidden gap incident (the no-hidden-gap design), until each rule lands
+
+    /// Channel 302 (archived) has its history filled; 4 and 5 are made, their pushes not delivered; opening the archive
+    /// stores 302's top, 5, from its dialog page. 4 must be under a hole, never shown between 3 and 5. The old path's page
+    /// jumps the channel's pts, so nothing brings 4 in; on the core path the page's too-long hint polls the channel at
+    /// once, so that poll is held, as an answer that never parses would leave it (the incident).
+    func testAChannelPagesNewerTopShowsNoHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .receive(.channel(302)), .receive(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same in private chat 202 (archived): two messages made, their pushes not delivered (so the account's
+    /// difference is not asked); the archive's page stores the chat's top.
+    func testAPrivateChatPagesNewerTopShowsNoHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.user(202)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.user(202)), .receive(.user(202)), .receive(.user(202)), .openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .user(202) }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The channel scenario with 302's view open at the bottom before the archive's page stores 5: the view must not
+    /// show 3 and 5 side by side (R6: it holds 5 back until 4's hole fills).
+    func testAnOpenChatShowsNoHiddenGapWhenANewerTopIsStored() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .openView(.channel(302)), .receive(.channel(302)), .receive(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) && $0.note.hasSuffix("view") }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        driver.run([.closeView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same in a comment thread's view (`.external(.thread)`, its holes `ReplyThreadHoleTracker`'s): megagroup 302
+    /// (archived) has two replies in its thread delivered, the thread opened and its view open at the bottom; two more
+    /// replies are made, their pushes not delivered, and opening the archive stores 302's top, the second of them, holed
+    /// below in the thread. The view must not show it beside the last reply it loaded.
+    func testAnOpenCommentThreadShowsNoHiddenGapWhenANewerReplyIsStored() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .receiveInThread(.channel(302)), .receiveInThread(.channel(302)), .deliverPushes, .openThread(.channel(302)), .openThreadView(.channel(302))])
+        XCTAssertTrue(driver.problems.isEmpty, "\(driver.problems)")
+        driver.run([.receiveInThread(.channel(302)), .receiveInThread(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) && $0.note.hasSuffix("view") && $0.note.contains("thread") }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        driver.run([.closeThreadView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
     /// M4: with an archived chat and two pinned ones, the app lists the archived chat in the archive and the pinned ones
     /// in the server's order once the archive is opened and the list scrolled; a chat moved to the root list by hand
     /// afterwards is reported in the wrong folder.

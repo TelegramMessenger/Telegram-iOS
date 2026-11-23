@@ -1363,3 +1363,18 @@ extension PeerInfoScreenImpl {
         }))
     }
 }
+
+/// Today's Settings tab accepts a suggested photo from a chat (`SettingsTabScreen`, also adopted by Settings v2).
+extension PeerInfoScreenImpl: SettingsTabScreen {
+    public func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfilePhoto(image, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfileVideo(image, video: video as? MediaEditorScreenImpl.MediaResult.VideoResult, values: values as? MediaEditorValues, markup: markup, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedLegacyVideo(_ image: UIImage, asset: Any?, adjustments: Any?) {
+        self.oldUpdateProfileVideo(image, asset: asset, adjustments: adjustments as? TGVideoEditAdjustments, mode: .accept)
+    }
+}

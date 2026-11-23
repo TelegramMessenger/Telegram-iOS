@@ -1631,24 +1631,58 @@ func _internal_deleteStarGift(account: Account, reference: StarGiftReference) ->
     }
 }
 
-func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
-    var flags: Int32 = 0
-    if !added {
-        flags |= (1 << 0)
-    }
+private func requestStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Bool, NoError> {
     return account.postbox.transaction { transaction in
         return reference.apiStarGiftReference(transaction: transaction)
     }
     |> mapToSignal { starGift in
         guard let starGift else {
-            return .complete()
+            return .single(false)
         }
-        return account.network.request(Api.functions.payments.saveStarGift(flags: flags, stargift: starGift))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Bool?, NoError> in
-            return .single(nil)
+        return account.network.request(Api.functions.payments.saveStarGift(flags: added ? 0 : 1, stargift: starGift))
+        |> map { result in
+            if case .boolTrue = result {
+                return true
+            }
+            return false
         }
-        |> ignoreValues
+        |> `catch` { _ in .single(false) }
+    }
+}
+
+func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
+    return requestStarGiftAddedToProfile(account: account, reference: reference, added: added)
+    |> ignoreValues
+}
+
+func _internal_acceptOnchainStarGift(account: Account, messageId: MessageId) -> Signal<Bool, NoError> {
+    guard messageId.peerId.namespace == Namespaces.Peer.CloudUser, messageId.peerId != account.peerId else {
+        return .single(false)
+    }
+    return account.postbox.transaction { transaction in
+        return transaction.getMessage(messageId)?.flags.contains(.Incoming) == true
+    }
+    |> mapToSignal { incoming in
+        return incoming ? requestStarGiftAddedToProfile(account: account, reference: .message(messageId: messageId), added: true) : .single(false)
+    }
+    |> mapToSignal { accepted in
+        guard accepted else {
+            return .single(false)
+        }
+        return account.postbox.transaction { transaction in
+            transaction.updateMessage(messageId) { message in
+                let media: [Media] = message.media.map { media in
+                    guard let action = media as? TelegramMediaAction,
+                          case let .starGiftUnique(gift, upgraded, transferred, saved, canExportDate, transferStars, refunded, prepaidUpgrade, peerId, senderId, savedId, amount, canTransferDate, canResaleDate, dropStars, assigned, fromOffer, canCraftAt, crafted, text, entities, nameHidden) = action.action,
+                          assigned, !fromOffer, !saved, !refunded, amount?.currency == .ton else {
+                        return media
+                    }
+                    return TelegramMediaAction(action: .starGiftUnique(gift: gift, isUpgrade: upgraded, isTransferred: transferred, savedToProfile: true, canExportDate: canExportDate, transferStars: transferStars, isRefunded: refunded, isPrepaidUpgrade: prepaidUpgrade, peerId: peerId, senderId: senderId, savedId: savedId, resaleAmount: amount, canTransferDate: canTransferDate, canResaleDate: canResaleDate, dropOriginalDetailsStars: dropStars, assigned: assigned, fromOffer: fromOffer, canCraftAt: canCraftAt, isCrafted: crafted, text: text, entities: entities, nameHidden: nameHidden))
+                }
+                return .update(storeMessageRewritingCurrent(message).withUpdatedMedia(media))
+            }
+            return true
+        }
     }
 }
 
@@ -2122,6 +2156,8 @@ func giftsEntryId(peerId: EnginePeer.Id, collectionId: Int32?) -> ItemCacheEntry
     return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedProfileGifts, key: cacheKey)
 }
 
+private let confirmedProfileGiftUpdates = ValuePipe<(account: Account, peerId: PeerId, reference: StarGiftReference, gift: StarGift.UniqueGift)>()
+
 private final class ProfileGiftsContextImpl {
     private let queue: Queue
     private let account: Account
@@ -2131,6 +2167,7 @@ private final class ProfileGiftsContextImpl {
     private let disposable = MetaDisposable()
     private let cacheDisposable = MetaDisposable()
     private let actionDisposable = MetaDisposable()
+    private let confirmedGiftUpdatesDisposable = MetaDisposable()
     
     private var sorting: ProfileGiftsContext.Sorting
     private var filter: ProfileGiftsContext.Filters
@@ -2140,6 +2177,8 @@ private final class ProfileGiftsContextImpl {
     private var count: Int32?
     private var dataState: ProfileGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
     private var unfilteredDataStateBeforeLoad: ProfileGiftsContext.State.DataState?
+    private var loadGeneration = 0
+    private var confirmedGiftUpdatesDuringLoad: [Int64: StarGift.UniqueGift] = [:]
     
     private var filteredGifts: [ProfileGiftsContext.State.StarGift] = []
     private var filteredCount: Int32?
@@ -2169,7 +2208,12 @@ private final class ProfileGiftsContextImpl {
         self.sorting = sorting
         self.filter = filter
         self.limit = limit
-        
+
+        self.confirmedGiftUpdatesDisposable.set((confirmedProfileGiftUpdates.signal()
+        |> deliverOn(self.queue)).start(next: { [weak self] update in
+            guard let self, self.account === update.account, self.peerId == update.peerId else { return }
+            self.updateUniqueGiftLocally(reference: update.reference, gift: update.gift, confirmed: true)
+        }))
         self.loadMore()
     }
     
@@ -2177,6 +2221,7 @@ private final class ProfileGiftsContextImpl {
         self.disposable.dispose()
         self.cacheDisposable.dispose()
         self.actionDisposable.dispose()
+        self.confirmedGiftUpdatesDisposable.dispose()
     }
     
     func reload() {
@@ -2212,17 +2257,21 @@ private final class ProfileGiftsContextImpl {
         guard case let .ready(true, initialNextOffset) = dataState else {
             return
         }
+        self.loadGeneration &+= 1
+        let loadGeneration = self.loadGeneration
+        self.confirmedGiftUpdatesDuringLoad.removeAll()
         if !isFiltered || isUniqueOnlyFilter || isPeerColorFilter, self.gifts.isEmpty, initialNextOffset == nil, !reload {
             self.cacheDisposable.set((self.account.postbox.transaction { transaction -> CachedProfileGifts? in
                 let cachedGifts = transaction.retrieveItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId))?.get(CachedProfileGifts.self)
                 cachedGifts?.render(transaction: transaction)
                 return cachedGifts
             } |> deliverOn(self.queue)).start(next: { [weak self] cachedGifts in
-                guard let self, let cachedGifts else {
+                guard let self, self.loadGeneration == loadGeneration, let cachedGifts else {
                     return
                 }
+                let correctedGifts = self.applyingConfirmedGiftUpdates(to: cachedGifts.gifts)
                 if isPeerColorFilter, case .loading = self.filteredDataState {
-                    let gifts = cachedGifts.gifts.filter({ gift in
+                    let gifts = correctedGifts.filter({ gift in
                         if case let .unique(uniqueGift) = gift.gift, let _ = uniqueGift.peerColor {
                             return true
                         } else {
@@ -2234,7 +2283,7 @@ private final class ProfileGiftsContextImpl {
                     self.notificationsEnabled = cachedGifts.notificationsEnabled
                     self.pushState()
                 } else if isUniqueOnlyFilter, case .loading = self.filteredDataState {
-                    let gifts = cachedGifts.gifts.filter({ gift in
+                    let gifts = correctedGifts.filter({ gift in
                         if case .unique = gift.gift {
                             return true
                         } else {
@@ -2246,7 +2295,7 @@ private final class ProfileGiftsContextImpl {
                     self.notificationsEnabled = cachedGifts.notificationsEnabled
                     self.pushState()
                 } else if case .loading = self.dataState {
-                    self.gifts = cachedGifts.gifts
+                    self.gifts = correctedGifts
                     self.count = cachedGifts.count
                     self.notificationsEnabled = cachedGifts.notificationsEnabled
                     self.pushState()
@@ -2340,10 +2389,13 @@ private final class ProfileGiftsContextImpl {
         }
         
         self.disposable.set((signal
-        |> deliverOn(self.queue)).start(next: { [weak self] (gifts, count, nextOffset, notificationsEnabled) in
-            guard let self else {
+        |> deliverOn(self.queue)).start(next: { [weak self] (receivedGifts, receivedCount, nextOffset, notificationsEnabled) in
+            guard let self, self.loadGeneration == loadGeneration else {
                 return
             }
+            let gifts = self.applyingConfirmedGiftUpdates(to: receivedGifts, listedOnly: filter.contains(.onTonSale))
+            self.confirmedGiftUpdatesDuringLoad.removeAll()
+            let count = max(0, receivedCount - Int32(receivedGifts.count - gifts.count))
             if isFiltered {
                 if initialNextOffset == nil || reload {
                     self.filteredGifts = gifts
@@ -2851,7 +2903,20 @@ private final class ProfileGiftsContextImpl {
         }
     }
     
-    func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift) {
+    private func applyingConfirmedGiftUpdates(to gifts: [ProfileGiftsContext.State.StarGift], listedOnly: Bool = false) -> [ProfileGiftsContext.State.StarGift] {
+        guard !self.confirmedGiftUpdatesDuringLoad.isEmpty else { return gifts }
+        return gifts.compactMap { item in
+            guard case let .unique(original) = item.gift, let updated = self.confirmedGiftUpdatesDuringLoad[original.id] else { return item }
+            guard !listedOnly || updated.isListedOnchain else { return nil }
+            return item.withGift(.unique(updated))
+        }
+    }
+
+    func confirmUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift) {
+        confirmedProfileGiftUpdates.putNext((self.account, self.peerId, reference, gift))
+    }
+
+    func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift, confirmed: Bool) {
         let matches: (ProfileGiftsContext.State.StarGift) -> Bool = { item in
             if item.reference == reference {
                 return true
@@ -2865,7 +2930,28 @@ private final class ProfileGiftsContextImpl {
             self.gifts[index] = self.gifts[index].withGift(.unique(gift))
         }
         if let index = self.filteredGifts.firstIndex(where: matches) {
-            self.filteredGifts[index] = self.filteredGifts[index].withGift(.unique(gift))
+            if confirmed, self.filter.contains(.onTonSale), !gift.isListedOnchain {
+                self.filteredGifts.remove(at: index)
+                self.filteredCount = self.filteredCount.map { max(Int32(self.filteredGifts.count), $0 - 1) }
+            } else {
+                self.filteredGifts[index] = self.filteredGifts[index].withGift(.unique(gift))
+            }
+        }
+        if confirmed {
+            if case .loading = self.dataState {
+                self.confirmedGiftUpdatesDuringLoad[gift.id] = gift
+            } else if case .loading = self.filteredDataState {
+                self.confirmedGiftUpdatesDuringLoad[gift.id] = gift
+            }
+            let cacheId = giftsEntryId(peerId: self.peerId, collectionId: self.collectionId)
+            _ = self.account.postbox.transaction { transaction in
+                guard let cached = transaction.retrieveItemCacheEntry(id: cacheId)?.get(CachedProfileGifts.self),
+                      let index = cached.gifts.firstIndex(where: matches) else { return }
+                cached.gifts[index] = cached.gifts[index].withGift(.unique(gift))
+                if let entry = CodableEntry(cached) {
+                    transaction.putItemCacheEntry(id: cacheId, entry: entry)
+                }
+            }.startStandalone()
         }
         self.pushState()
     }
@@ -3524,11 +3610,15 @@ public final class ProfileGiftsContext {
         }
     }
     
-    /// Shows a unique gift as the server will report it once a transaction confirms (an on-chain listing or
-    /// cancellation sent from the user's wallet), without asking the server; the next reload replaces it.
-    public func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift) {
+    /// Replaces a gift in the profile. A confirmed update also reconciles other open contexts for the profile,
+    /// its profile cache, and in-flight responses that predate the update.
+    public func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift, confirmed: Bool = false) {
         self.impl.with { impl in
-            impl.updateUniqueGiftLocally(reference: reference, gift: gift)
+            if confirmed {
+                impl.confirmUniqueGiftLocally(reference: reference, gift: gift)
+            } else {
+                impl.updateUniqueGiftLocally(reference: reference, gift: gift, confirmed: false)
+            }
         }
     }
     
@@ -4514,7 +4604,7 @@ private final class ResaleGiftsContextImpl {
         self.forCrafting = forCrafting
         self.onchainFixedSalesOnly = onchainFixedSalesOnly
         self.ownListingsExcluded = ownListingsExcluded
-        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting))
+        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting, onchainFixedSalesOnly: onchainFixedSalesOnly))
         
         self.loadMore()
     }
@@ -4759,7 +4849,7 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting))
+        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting, onchainFixedSalesOnly: self.onchainFixedSalesOnly))
         guard self.currencyFilter != filter else {
             return
         }
@@ -4874,8 +4964,8 @@ public final class ResaleGiftsContext {
         public static let ton = CurrencyFilter(rawValue: 1 << 6)
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
 
-        static func supported(forCrafting: Bool) -> CurrencyFilter {
-            return forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
+        static func supported(forCrafting: Bool, onchainFixedSalesOnly: Bool = false) -> CurrencyFilter {
+            return forCrafting || onchainFixedSalesOnly ? [.stars, .ton] : [.stars, .ton, .fragment]
         }
 
         func requestFlags(forCrafting: Bool) -> Int32 {

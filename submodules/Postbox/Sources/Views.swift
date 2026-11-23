@@ -94,6 +94,8 @@ public enum PostboxViewKey: Hashable {
     case peerTimeoutAttributes
     case messageHistoryThreadIndex(id: PeerId, summaryComponents: ChatListEntrySummaryComponents)
     case messageHistoryThreadInfo(peerId: PeerId, threadId: Int64)
+    /// One thread's stored holes and newest stored message (`MessageHistoryThreadHolesView`).
+    case messageHistoryThreadHoles(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace)
     case storySubscriptions(key: PostboxStorySubscriptionsKey)
     case storiesState(key: PostboxStoryStatesKey)
     case storyItems(peerId: PeerId)
@@ -214,6 +216,10 @@ public enum PostboxViewKey: Hashable {
         case let .messageHistoryThreadInfo(peerId, threadId):
             hasher.combine(peerId)
             hasher.combine(threadId)
+        case let .messageHistoryThreadHoles(peerId, threadId, namespace):
+            hasher.combine(peerId)
+            hasher.combine(threadId)
+            hasher.combine(namespace)
         case let .storySubscriptions(key):
             hasher.combine(18)
             hasher.combine(key)
@@ -511,6 +517,12 @@ public enum PostboxViewKey: Hashable {
             } else {
                 return false
             }
+        case let .messageHistoryThreadHoles(peerId, threadId, namespace):
+            if case .messageHistoryThreadHoles(peerId, threadId, namespace) = rhs {
+                return true
+            } else {
+                return false
+            }
         case let .storySubscriptions(key):
             if case .storySubscriptions(key) = rhs {
                 return true
@@ -677,6 +689,8 @@ func postboxViewForKey(postbox: PostboxImpl, key: PostboxViewKey) -> MutablePost
         return MutableMessageHistoryThreadIndexView(postbox: postbox, peerId: id, summaryComponents: summaryComponents)
     case let .messageHistoryThreadInfo(peerId, threadId):
         return MutableMessageHistoryThreadInfoView(postbox: postbox, peerId: peerId, threadId: threadId)
+    case let .messageHistoryThreadHoles(peerId, threadId, namespace):
+        return MutableMessageHistoryThreadHolesView(postbox: postbox, peerId: peerId, threadId: threadId, namespace: namespace)
     case let .storySubscriptions(key):
         return MutableStorySubscriptionsView(postbox: postbox, key: key)
     case let .storiesState(key):

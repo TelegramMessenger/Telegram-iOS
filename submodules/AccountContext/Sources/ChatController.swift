@@ -1141,6 +1141,17 @@ public enum PeerInfoAvatarUploadStatus {
     case done
 }
 
+/// The Settings tab, today's (`PeerInfoScreenImpl(isSettings: true)`) or Settings v2's (`SettingsScreen`): the chat
+/// accepts a suggested photo through it (`TelegramRootController.accountSettingsController`).
+public protocol SettingsTabScreen: AnyObject {
+    /// A suggested photo accepted as the account's photo.
+    func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?)
+    /// A suggested video (`video`: the media editor's video result, `values`: its values) or emoji avatar (`markup`).
+    func acceptSuggestedVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?)
+    /// A suggested video from the legacy editor (`asset`: its asset or URL, `adjustments`: its `TGVideoEditAdjustments`).
+    func acceptSuggestedLegacyVideo(_ image: UIImage, asset: Any?, adjustments: Any?)
+}
+
 public protocol PeerInfoScreen: ViewController {
     var peerId: EnginePeer.Id { get }
     /// The chat the profile describes: `.peer` for a peer's profile, a thread for a topic's.

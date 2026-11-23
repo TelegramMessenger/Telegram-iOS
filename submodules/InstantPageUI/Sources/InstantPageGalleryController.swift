@@ -233,6 +233,9 @@ public class InstantPageGalleryController: ViewController, StandalonePresentable
         
         super.init(navigationBarPresentationData: NavigationBarPresentationData(theme: GalleryController.darkNavigationTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)))
         
+        // As `GalleryController`: the screens under the viewer learn they are covered (their reads end).
+        self.acceptsFocusWhenInOverlay = true
+        
         let backItem = UIBarButtonItem(backButtonAppearanceWithTitle: presentationData.strings.Common_Back, target: self, action: #selector(self.donePressed))
         self.navigationItem.leftBarButtonItem = backItem
         

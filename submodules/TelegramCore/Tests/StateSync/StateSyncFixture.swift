@@ -342,8 +342,8 @@ final class StateSyncFixture {
 
     /// A stored cloud message. Channel posts carry `threadId = 1`, as every channel message the
     /// server sends is stored (StoreMessage_Telegram.swift:1207-1209). `.UpperHistoryBlock` also
-    /// removes the hole from `id` upward, as a live sync leaves it (Postbox.swift:2204-2219);
-    /// `.Random` leaves the holes alone.
+    /// removes the holes from `id` upward when nothing is stored above it and it lies above the
+    /// anchor (Postbox's `storeKeepingHistoryAnchor`); `.Random` leaves the holes alone.
     func storeMessage(peerId: PeerId, id: Int32, timestamp: Int32, authorId: PeerId?, text: String, incoming: Bool = true, location: AddMessagesLocation = .UpperHistoryBlock, media: [Media] = []) {
         let threadId: Int64? = peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : nil
         let flags: StoreMessageFlags = incoming ? [.Incoming] : []

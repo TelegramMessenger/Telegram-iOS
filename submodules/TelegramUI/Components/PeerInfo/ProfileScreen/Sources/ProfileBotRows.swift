@@ -188,7 +188,7 @@ extension ProfileScreenComponent {
     }
 
     /// A disclosure row (`ProfileDisclosureRowContent`) keyed by `id` in `contents`: tappable, no menu.
-    static func disclosureRow(id: String, icon: UIImage?, title: String, value: ProfileDisclosureRowContent.Value, titleIcon: UIImage? = nil, hasArrow: Bool = true, rowsContext c: ProfileBotRowsContext, contents: inout [String: ProfileInfoRowCustomContent]) -> ProfileInfoCardView.Row {
+    static func disclosureRow(id: String, icon: UIImage?, title: String, value: ProfileDisclosureRowContent.Value, titleIcon: UIImage? = nil, titleBadge: ProfileDisclosureRowContent.TitleBadge? = nil, valueAccessibilityText: String? = nil, hasArrow: Bool = true, rowsContext c: ProfileBotRowsContext, contents: inout [String: ProfileInfoRowCustomContent]) -> ProfileInfoCardView.Row {
         let content = (contents[id] as? ProfileDisclosureRowContent) ?? ProfileDisclosureRowContent()
         contents[id] = content
         content.context = c.context
@@ -203,7 +203,9 @@ extension ProfileScreenComponent {
             badgeColor: c.theme.list.itemCheckColors.fillColor,
             badgeTextColor: c.theme.list.itemCheckColors.foregroundColor,
             arrow: hasArrow ? PresentationResourcesItemList.disclosureArrowImage(c.theme) : nil,
-            titleIcon: titleIcon
+            titleIcon: titleIcon,
+            titleBadge: titleBadge,
+            valueAccessibilityText: valueAccessibilityText
         )
         return ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: true, hasMenu: false, accessibilityLabel: title, custom: content)
     }

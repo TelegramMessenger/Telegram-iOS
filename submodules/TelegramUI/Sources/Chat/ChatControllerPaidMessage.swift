@@ -97,6 +97,35 @@ extension ChatControllerImpl {
         }
     }
     
+    /// The server refused a paid message with `BALANCE_TOO_LOW`: the cached balance was wrong, so
+    /// reload it and offer a top-up instead of leaving only the failed message.
+    func presentStarsTopUpForFailedPaidMessage() {
+        guard let starsContext = self.context.starsContext, let peer = self.presentationInterfaceState.renderedPeer?.peer, let sendPaidMessageStars = self.presentationInterfaceState.sendPaidMessageStars else {
+            return
+        }
+        starsContext.load(force: true)
+        
+        guard !self.isLoadingFailedPaidMessageTopUp, self.failedPaidMessageTopUpController == nil else {
+            return
+        }
+        self.isLoadingFailedPaidMessageTopUp = true
+        
+        let peerId = peer.id
+        let _ = (self.context.engine.payments.starsTopUpOptions()
+        |> take(1)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] options in
+            guard let self else {
+                return
+            }
+            self.isLoadingFailedPaidMessageTopUp = false
+            let controller = self.context.sharedContext.makeStarsPurchaseScreen(context: self.context, starsContext: starsContext, options: options, purpose: .sendMessage(peerId: peerId, requiredStars: sendPaidMessageStars.value), targetPeerId: nil, customTheme: nil, completion: { stars in
+                starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
+            })
+            self.failedPaidMessageTopUpController = controller
+            self.push(controller)
+        })
+    }
+    
     func displayPaidMessageUndo(count: Int32, amount: StarsAmount) {
         guard let peerId = self.chatLocation.peerId else {
             return

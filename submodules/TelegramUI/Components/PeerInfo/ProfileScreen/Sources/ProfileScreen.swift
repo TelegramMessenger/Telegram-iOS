@@ -31,6 +31,13 @@ private let profileGiftsDebugDelay: Double = {
     }
     return ms / 1000.0
 }()
+
+/// `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG), read once: on the first page flight after the gifts' intro landed, with
+/// two or more gifts, the orbits lose their last gift 0.1 s in and the page lays out again 0.05 s later, which records the
+/// running motion again. It reproduces the gifts' review finding I1 (a gifts change during a page motion lost by a
+/// re-record) on a simulator. Once per process.
+private let profileGiftsDebugChangeOnFling: Bool = ProcessInfo.processInfo.environment["TG_PROFILE_GIFTS_CHANGE_ON_FLING"] == "1"
+private var profileGiftsDebugDidChangeOnFling = false
 #endif
 
 public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScreen {
@@ -664,51 +671,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return
         }
         self.orbitGiftsContext = giftsContext
-        let limit = (self.context.currentAppConfiguration.with({ $0 }).data?["stargifts_pinned_to_top_limit"] as? Double).map { Int($0) } ?? 6
-        // The gift the peer wears as its emoji status leaves the orbits (a user's or a channel's, P §5 #6).
-        let worn = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
-        |> map { peer -> Int64? in
-            if case let .starGift(id, _, _, _, _, _, _, _, _) = peer?.emojiStatus?.content {
-                return id
-            }
-            return nil
-        }
-        |> distinctUntilChanged
         self.orbitGiftsDisposable?.dispose()
-        self.orbitGiftsDisposable = (combineLatest(queue: Queue.mainQueue(), giftsContext.state, worn)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] state, wornId in
+        self.orbitGiftsDisposable = (profileOrbitGiftsSignal(context: self.context, giftsContext: giftsContext, peerId: peer.id)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] gifts in
             guard let self else {
                 return
             }
-            var details: [String: ProfileGiftOrbitsView.Gift] = [:]
-            var candidates: [ProfileOrbitGiftCandidate] = []
-            for item in state.gifts {
-                guard case let .unique(gift) = item.gift else {
-                    candidates.append(ProfileOrbitGiftCandidate(id: "", isPinned: item.pinnedToTop, uniqueId: nil))
-                    continue
-                }
-                var model: TelegramMediaFile?
-                var pattern: TelegramMediaFile?
-                var color = UIColor.white
-                for attribute in gift.attributes {
-                    switch attribute {
-                    case let .model(_, file, _, _):
-                        model = file
-                    case let .pattern(_, file, _):
-                        pattern = file
-                    case let .backdrop(_, _, innerColor, _, _, _, _):
-                        color = UIColor(rgb: UInt32(bitPattern: innerColor))
-                    default:
-                        break
-                    }
-                }
-                guard let model else {
-                    continue
-                }
-                candidates.append(ProfileOrbitGiftCandidate(id: gift.slug, isPinned: item.pinnedToTop, uniqueId: gift.id))
-                details[gift.slug] = ProfileGiftOrbitsView.Gift(id: gift.slug, title: gift.title, number: gift.number, model: model, pattern: pattern, color: color)
-            }
-            let gifts = profileOrbitGifts(candidates, wornGiftId: wornId, limit: limit).compactMap { details[$0] }
             if !gifts.isEmpty {
                 // Their drops' Metal, built off the main thread while the open runs (once per process).
                 profileGiftDropWarmUp()
@@ -727,6 +695,27 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             }
         })
     }
+
+    #if DEBUG
+    /// A page flight started (`TG_PROFILE_GIFTS_CHANGE_ON_FLING`).
+    func debugPageFlightStarted() {
+        guard profileGiftsDebugChangeOnFling, !profileGiftsDebugDidChangeOnFling, self.orbitIntro.hasLanded, self.orbitGifts.count >= 2 else {
+            return
+        }
+        profileGiftsDebugDidChangeOnFling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: { [weak self] in
+            guard let self, !self.orbitGifts.isEmpty else {
+                return
+            }
+            self.orbitGifts.removeLast()
+            NSLog("PROFILE-GIFTS change-on-fling gifts=%d t=%.3f", self.orbitGifts.count, CACurrentMediaTime())
+            self.updateGiftOrbits()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: { [weak self] in
+                self?.relayoutPage()
+            })
+        })
+    }
+    #endif
 
     private func deliverOrbitGifts(_ gifts: [ProfileGiftOrbitsView.Gift]) {
         #if DEBUG
@@ -1437,5 +1426,21 @@ final class ProfileBarGlassShown {
     init(tintColor: UIColor?, buttonColor: UIColor) {
         self.tintColor = tintColor
         self.buttonColor = buttonColor
+    }
+}
+
+/// The profile serves its page core (`ProfilePageCore`): the gifts, the music, the avatar's setup and menus, the bar, and
+/// the routing of the core's actions through the profile's router.
+extension ProfileScreen: ProfilePageCoreController {
+    var pageThread: ChatReplyThreadMessage? {
+        return self.actionEnvironment.thread
+    }
+
+    var pageMenuPresenter: ProfileMenuPresenter? {
+        return self.menuPresenter
+    }
+
+    func pageCoreRoute(_ action: ProfileAction, source: ProfileActionSource) {
+        self.actionRouter.perform(action, source: source)
     }
 }

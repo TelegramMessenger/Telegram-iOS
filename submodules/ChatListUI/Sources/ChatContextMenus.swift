@@ -17,7 +17,7 @@ import TelegramStringFormatting
 import ChatTimerScreen
 import NotificationPeerExceptionController
 
-func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Group, chatListController: ChatListControllerImpl?) -> Signal<[ContextMenuItem], NoError> {
+public func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Group, chatListController: ChatListMenuHost?) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
     return combineLatest(
@@ -49,7 +49,7 @@ func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Grou
     }
 }
 
-enum ChatContextMenuSource {
+public enum ChatContextMenuSource {
     case chatList(filter: ChatListFilter?)
     case search(ChatListSearchContextActionSource)
 }
@@ -81,7 +81,7 @@ private func chatContextMenuPeerIsMuted(peer: EnginePeer, notificationSettings: 
     }
 }
 
-func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
+public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListMenuHost?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
 
@@ -955,7 +955,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             if canDeleteMessages {
                 items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak chatListController] c, _ in
                     c?.dismiss(completion: {
-                        if let chatListController = chatListController as? ChatListControllerImpl {
+                        if let chatListController = chatListController as? ChatListMenuHost {
                             chatListController.deletePeerThread(peerId: peerId, threadId: threadId)
                         } else if let chatListController {
                             let alertScreen = AlertScreen(
@@ -978,7 +978,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             }
         }
         
-        if canSelect, let chatListController = chatListController as? ChatListControllerImpl {
+        if canSelect, let chatListController = chatListController as? ChatListMenuHost {
             items.append(.separator)
             items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Select, textColor: .primary, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
                 f(.default)
@@ -1039,7 +1039,7 @@ public func savedMessagesPeerMenuItems(context: AccountContext, threadId: Int64,
 
 /// The long-press menu of a row of a sub-chat list (`chatListSubChatActions`): every item acts on `parentPeerId`'s
 /// thread with `peerId`, never on `peerId`'s own chat.
-func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], chatListController: ChatListControllerImpl) -> [ContextMenuItem] {
+public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], chatListController: ChatListMenuHost) -> [ContextMenuItem] {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
     let threadId = peerId.toInt64()
 

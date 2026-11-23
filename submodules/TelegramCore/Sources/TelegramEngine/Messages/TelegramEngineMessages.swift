@@ -77,7 +77,8 @@ public struct TelegramMessageReadMetric {
     public let seenRangeRatio: Double
     public let attribution: EngineFeedAttribution?
     public let surface: EngineFeedSurface?
-    public let eventTime: Int32?
+    /// The phase's end by the device clock; `reportPeerReadMetrics` sends it in server time.
+    public var eventTime: Int32?
     
     public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double, attribution: EngineFeedAttribution? = nil, surface: EngineFeedSurface? = nil, eventTime: Int32? = Int32(clamping: Int64(Date().timeIntervalSince1970))) {
         self.id = id
@@ -92,6 +93,9 @@ public struct TelegramMessageReadMetric {
     }
 }
 
+/// The most reads one `messages.reportReadMetrics` call carries.
+let readMetricsPerCall = 100
+
 func requestPeerReadMetrics(
     peer: Api.InputPeer,
     metrics: [TelegramMessageReadMetric],
@@ -103,9 +107,10 @@ func requestPeerReadMetrics(
             #if TELEGRAM_NEWS_FEED_API
             let recommendation = metric.attribution?.recommendation
             var flags: Int32 = 0
-            if recommendation?.id != nil { flags |= 1 << 0 }
-            if metric.surface != nil { flags |= (1 << 1) | (1 << 3) }
-            if metric.attribution != nil { flags |= (1 << 1) | (1 << 2) }
+            // No slate: neither id nor rank (reads.md §5; rank 0 goes only with an id).
+            if recommendation?.id != nil { flags |= (1 << 0) | (1 << 1) }
+            if metric.surface != nil { flags |= 1 << 3 }
+            if metric.attribution != nil { flags |= 1 << 2 }
             if metric.eventTime != nil { flags |= 1 << 4 }
             return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
                 msgId: metric.messageId.id,
@@ -116,7 +121,7 @@ func requestPeerReadMetrics(
                 seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
                 flags: flags,
                 recommendationId: recommendation?.id,
-                recommendationRank: recommendation?.rank ?? (metric.surface == nil ? nil : 0),
+                recommendationRank: recommendation?.id == nil ? nil : recommendation?.rank,
                 recommendationRole: metric.attribution?.role.rawValue,
                 surface: metric.surface?.rawValue,
                 eventTime: metric.eventTime
@@ -135,20 +140,26 @@ func requestPeerReadMetrics(
         }
     ))
     |> `catch` { error -> Signal<Api.Bool, NoError> in
-        Logger.shared.log("ReadMetrics", "reportReadMetrics: \(error.errorDescription ?? "error")")
-        return .single(.boolFalse)
+        Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → \(error.errorDescription ?? "error")")
+        return .complete()
     }
-    |> ignoreValues
+    |> mapToSignal { result -> Signal<Never, NoError> in
+        if case .boolTrue = result {
+            Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → ok")
+        } else {
+            Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → false")
+        }
+        return .complete()
+    }
 }
 
 extension TelegramMessageReadMetric {
-    /// For the log: the post, its times, the two ratios in permille, then where and for which recommendation it was read.
+    /// The capture line (reads-tests §1): `<peer>:<post> <in>/<active>ms <h>/<seen>‰ <surface> <S>#<r> <role>
+    /// @<event_time>`; no slate `-#0`, no role `-`.
     var logDescription: String {
-        var result = "\(self.messageId.id) \(self.timeInViewMs)/\(self.activeTimeInViewMs)ms \(Int((self.heightToViewportRatio * 1000.0).rounded()))/\(Int((self.seenRangeRatio * 1000.0).rounded()))‰ \(self.surface?.rawValue ?? "-")"
-        if let attribution = self.attribution {
-            result += " \(attribution.recommendation.id.flatMap { "\($0)" } ?? "-")#\(attribution.recommendation.rank) \(attribution.role.rawValue)"
-        }
-        return result
+        let recommendation = self.attribution?.recommendation
+        let slate = recommendation?.id.map { "\($0)#\(recommendation?.rank ?? 0)" } ?? "-#0"
+        return "\(self.messageId.peerId.id._internalGetInt64Value()):\(self.messageId.id) \(self.timeInViewMs)/\(self.activeTimeInViewMs)ms \(Int((self.heightToViewportRatio * 1000.0).rounded()))/\(Int((self.seenRangeRatio * 1000.0).rounded()))‰ \(self.surface?.rawValue ?? "-") \(slate) \(self.attribution?.role.rawValue ?? "-") @\(self.eventTime.map { "\($0)" } ?? "-")"
     }
 }
 
@@ -999,6 +1010,22 @@ public extension TelegramEngine {
             public let version: Int32
         }
 
+        /// The stored speech model list (`managedSynchronizeTranscriptionModels` keeps it fresh); updates as it changes.
+        public func cachedTranscriptionModels() -> Signal<CachedTranscriptionModels?, NoError> {
+            return _internal_cachedTranscriptionModels(postbox: self.account.postbox)
+        }
+
+        /// Asks for the list again as soon as the schedule allows (at most once a minute): the speech settings opened, or
+        /// a model download failed.
+        public func requestTranscriptionModelsRefresh() {
+            transcriptionModelsRefreshRequests.putNext(Void())
+        }
+
+        /// Asks for the list now (Debug Settings ▸ Speech Models ▸ Refresh List).
+        public func refreshTranscriptionModels() -> Signal<Never, NoError> {
+            return _internal_refreshTranscriptionModels(postbox: self.account.postbox, network: self.account.network)
+        }
+
         public func getTranscriptionModels(version: Int32) -> Signal<[TranscriptionModel], MTRpcError> {
             return self.account.network.request(Api.functions.messages.getTranscriptionModels(version: version), automaticFloodWait: false)
             |> map { models in
@@ -1029,6 +1056,24 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        /// Sets one key of the message's local derived data, keeping its other keys; nil removes the key. (The variant
+        /// below replaces all of it.)
+        public func storeLocallyDerivedData(messageId: MessageId, key: String, value: CodableEntry?) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction { transaction -> Void in
+                transaction.updateMessage(messageId, update: { currentMessage in
+                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                    var data = currentMessage.derivedDataAttribute?.data ?? [:]
+                    data[key] = value
+                    var attributes = currentMessage.attributes.filter { !($0 is DerivedDataMessageAttribute) }
+                    if !data.isEmpty {
+                        attributes.append(DerivedDataMessageAttribute(data: data))
+                    }
+                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                })
+            }
+            |> ignoreValues
+        }
+
         public func storeLocallyDerivedData(messageId: MessageId, data: [String: CodableEntry]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.updateMessage(messageId, update: { currentMessage in
@@ -2131,18 +2176,36 @@ public extension TelegramEngine {
             return GroupCallMessagesContext(account: self.account, appConfig: appConfig, callId: callId, reference: reference, e2eContext: e2eContext, messageLifetime: messageLifetime, isLiveStream: isLiveStream)
         }
         
-        public func reportPeerReadMetrics(peerId: EnginePeer.Id, metrics: [TelegramMessageReadMetric]) -> Signal<Never, NoError> {
+        /// `via`: a forward of a post of `peerId` in the chat it was read in, for the channel's peer when its access hash
+        /// is missing (`inputPeerChannelFromMessage`, reads.md §6).
+        public func reportPeerReadMetrics(peerId: EnginePeer.Id, via: EngineMessage.Id? = nil, metrics: [TelegramMessageReadMetric]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Api.InputPeer? in
-                return transaction.getPeer(peerId).flatMap(apiInputPeer)
+                return transaction.getPeer(peerId).flatMap { apiInputPeer($0, sourceMessageId: via, transaction: transaction) }
             }
             |> mapToSignal { inputPeer -> Signal<Never, NoError> in
                 guard let inputPeer else {
                     return .complete()
                 }
-                Logger.shared.log("ReadMetrics", "reportReadMetrics(\(peerId.id._internalGetInt64Value())): \(metrics.map(\.logDescription).joined(separator: ", "))")
-                return requestPeerReadMetrics(peer: inputPeer, metrics: metrics, request: { request in
-                    self.account.network.request(request)
-                })
+                // event_time in server time (events.md D14).
+                let offset = feedTimeOffset(self.account.network)
+                let metrics = metrics.map { metric -> TelegramMessageReadMetric in
+                    var metric = metric
+                    metric.eventTime = metric.eventTime.map { $0 &+ offset }
+                    return metric
+                }
+                for metric in metrics {
+                    Logger.shared.log("ReadMetrics", metric.logDescription)
+                }
+                // A read is sent at most once (reads.md §5): no resend on a flood wait or a server error. At most 100 per
+                // call, the rest in the next calls one after another: the server refuses a larger call whole (its flood
+                // limits count reads, 600 a minute and 1500 in five minutes).
+                var signal: Signal<Never, NoError> = .complete()
+                for start in stride(from: 0, to: metrics.count, by: readMetricsPerCall) {
+                    signal = signal |> then(requestPeerReadMetrics(peer: inputPeer, metrics: Array(metrics[start ..< min(start + readMetricsPerCall, metrics.count)]), request: { request in
+                        self.account.network.request(request, automaticFloodWait: false, failOnServerErrors: true)
+                    }))
+                }
+                return signal
             }
         }
         

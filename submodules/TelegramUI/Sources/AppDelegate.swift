@@ -15,6 +15,7 @@ import BuildConfig
 import BuildConfigExtra
 import DeviceCheck
 import AccountContext
+import ChatInputDictation
 import OverlayStatusController
 import UndoUI
 import LegacyUI
@@ -342,6 +343,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         precondition(!testIsLaunched)
         testIsLaunched = true
         CrashReportCollector.shared.start()
+        // Before any account asks for the speech model list: the library's version and this build.
+        ChatInputDictationModels.registerClient()
         
         let _ = voipTokenPromise.get().start(next: { token in
             self.voipDeviceToken.set(.single(token))
@@ -1297,6 +1300,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 return sharedContext.currentPresentationData.with({ $0 })
             })
             let sharedApplicationContext = SharedApplicationContext(sharedContext: sharedContext, notificationManager: notificationManager, wakeupManager: wakeupManager)
+            // The dictation's speech models follow the accounts' stored lists (messages.getTranscriptionModels).
+            ChatInputDictationModels.bind(sharedContext: sharedContext)
+            #if DEBUG
+            ChatInputDictationModels.runBenchmarkIfAsked()
+            #endif
             sharedApplicationContext.sharedContext.mediaManager.overlayMediaManager.attachOverlayMediaController(sharedApplicationContext.overlayMediaController)
             
             return accountManager.transaction { transaction -> (SharedApplicationContext, LoggingSettings) in

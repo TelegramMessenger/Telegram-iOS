@@ -313,6 +313,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
     private var bottomBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
+    /// Where the bottom fade was lifted to for a recording written out over the input field.
+    private var raisedBottomEdgeEffectTop: CGFloat?
     
     private(set) var inputPanelNode: ChatInputPanelNode?
     private weak var currentDismissedInputPanelNode: ChatInputPanelNode?
@@ -347,8 +349,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
 
+    /// Off for now (2026-11-19): no chat shows the companion, its Debug Settings switch is hidden and
+    /// `CompanionResources.bundle` is not shipped (`submodules/CompanionRenderer/BUILD`). Turning it back on means
+    /// all three.
+    private static let isCompanionAvailable: Bool = false
+
     /// The companion lives in private chats with people: no bots, Saved Messages or secret chats.
     private var isCompanionEligible: Bool {
+        guard ChatControllerNode.isCompanionAvailable else { return false }
         guard self.context.sharedContext.immediateExperimentalUISettings.chatCompanion else { return false }
         guard case .standard(.default) = self.chatPresentationInterfaceState.mode else { return false }
         guard case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != self.context.account.peerId else { return false }
@@ -429,7 +437,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     var requestUpdateChatInterfaceState: (ContainedViewLayoutTransition, Bool, (ChatInterfaceState) -> ChatInterfaceState) -> Void = { _, _, _ in }
     var requestUpdateInterfaceState: (ContainedViewLayoutTransition, Bool, (ChatPresentationInterfaceState) -> ChatPresentationInterfaceState) -> Void = { _, _, _ in }
-    var sendMessages: ([EnqueueMessage], Bool?, Int32?, Int32?, Bool, Bool) -> Void = { _, _, _, _, _, _ in }
+    /// Hands the messages over to be sent: false when the chat refused them, nothing enqueued (slow mode's one message at a
+    /// time, a business link's one message, nowhere to send them).
+    var sendMessages: ([EnqueueMessage], Bool?, Int32?, Int32?, Bool, Bool) -> Bool = { _, _, _, _, _, _ in return false }
     var displayAttachmentMenu: () -> Void = { }
     var paste: (ChatTextInputPanelPasteData) -> Void = { _ in }
     var updateTypingActivity: (Bool) -> Void = { _ in }
@@ -1438,6 +1448,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var isInFocus: Bool = false
     func inFocusUpdated(isInFocus: Bool) {
         self.isInFocus = isInFocus
+        self.historyNode.isCoveredByAnotherScreen = !isInFocus
         
         if let inputNode = self.inputNode as? ChatEntityKeyboardInputNode {
             inputNode.simulateUpdateLayout(isVisible: isInFocus)
@@ -2857,15 +2868,38 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if let bottomBackgroundEdgeEffectNode {
             var blurFrame = inputBackgroundFrame
             blurFrame.origin.y -= 20.0
+            // A recording written out over the input field lifts the fade to what it puts over the chat (the second
+            // field, Enhance over it), so the messages give way under it as they do under the input field: from as far
+            // above its top as above the field's.
+            var raisedTop: CGFloat?
+            if let inputPanelFrame, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode, let panelRaisedTop = textInputPanelNode.raisedEdgeEffectTop {
+                let top = inputPanelFrame.minY + panelRaisedTop - 20.0
+                if top < blurFrame.minY {
+                    blurFrame.origin.y = top
+                    raisedTop = top
+                }
+            }
             blurFrame.size.height = max(100.0, layout.size.height - blurFrame.origin.y)
-            transition.updateFrame(node: bottomBackgroundEdgeEffectNode, frame: blurFrame)
+            // It rises and settles with the second field when the chat changes with it (its way into the input field
+            // and out of it), and on a curve of its own otherwise, not on the panel's quick height steps.
+            var edgeTransition = transition
+            if raisedTop != self.raisedBottomEdgeEffectTop {
+                if case let .animated(duration, _) = transition, duration >= 0.4 {
+                    edgeTransition = transition
+                } else {
+                    // With the second field as it grows a line or gets its controls' row: on its own curve.
+                    edgeTransition = ChatTextInputPanelNode.raisedEdgeEffectTransition
+                }
+            }
+            self.raisedBottomEdgeEffectTop = raisedTop
+            edgeTransition.updateFrame(node: bottomBackgroundEdgeEffectNode, frame: blurFrame)
             bottomBackgroundEdgeEffectNode.update(
                 rect: blurFrame,
                 edge: WallpaperEdgeEffectEdge(edge: .bottom, size: min(60.0, blurFrame.height)),
                 alpha: edgeEffectAlpha,
                 blur: false,
                 containerSize: wallpaperBounds.size,
-                transition: transition
+                transition: edgeTransition
             )
         }
         
@@ -4588,7 +4622,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     func sendButtonFrame() -> CGRect? {
-        if let sendActionButtons = self.textInputPanelNode?.sendActionButtons {
+        // The send button is usually in the input field's glass, not in the panel itself: converted from its own view.
+        if let sendActionButtons = self.textInputPanelNode?.sendActionButtons, sendActionButtons.isNodeLoaded {
             return sendActionButtons.view.convert(sendActionButtons.bounds, to: self.view)
         } else {
             return nil
@@ -5494,7 +5529,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     if !resolved.entities.isEmpty {
                         attributes.append(TextEntitiesMessageAttribute(entities: resolved.entities))
                     }
-                    self.sendMessages([.message(text: resolved.text, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: self.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])], nil, nil, nil, false, false)
+                    let _ = self.sendMessages([.message(text: resolved.text, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: self.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])], nil, nil, nil, false, false)
                 } else {
                     sendNormally()
                 }
@@ -5944,8 +5979,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     }, usedCorrelationId)
                     completion()
-                    
-                    self.sendMessages(messages, silentPosting, scheduleTime, repeatPeriod, messages.count > 1, postpone)
+
+                    let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode
+                    let isAccepted = self.sendMessages(messages, silentPosting, scheduleTime, repeatPeriod, messages.count > 1, postpone)
+                    // Dictation tells a send that went (the field empties on the history's next update) from one the chat
+                    // refused (the text stays) by this.
+                    if isAccepted {
+                        textInputPanelNode?.textMessageEnqueued()
+                    } else if textInputPanelNode?.textMessageRefused() == true {
+                        // Dictation holds a voice behind this text: the field keeps it, with its reply and forward. The
+                        // clear set up above would otherwise fire on the history's next update of any kind when the send
+                        // has no correlation id (a forward last, Reduce Motion, scrolled up, commands shown).
+                        self.historyNode.layoutActionOnViewTransition = nil
+                        self.controller?.layoutActionOnViewTransitionAction = nil
+                    }
                 }
                 
                 var targetThreadId: Int64?

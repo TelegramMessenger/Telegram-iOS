@@ -156,4 +156,106 @@ final class ProfileHeaderBakeTests: XCTestCase {
         bake.settle(at: ProfileMotionState(offset: 4, expand: 0))
         XCTAssertEqual(removals, [false, true, false])
     }
+
+    // MARK: - A launch recorded in two turns (the jump at a fling's lift, 2026-11-21)
+
+    private final class Clock {
+        var now: CFTimeInterval = 10.0
+    }
+
+    private final class Scheduler {
+        var blocks: [() -> Void] = []
+
+        func schedule(_ block: @escaping () -> Void) {
+            self.blocks.append(block)
+        }
+
+        func run() {
+            let blocks = self.blocks
+            self.blocks = []
+            blocks.forEach { $0() }
+        }
+    }
+
+    /// A 1 s fling launched at 10: a vertex every 1/120 s, 2 pt apart. Its head is the 31 vertices up to 0.25 s.
+    private func fling() -> MotionTimeline {
+        MotionTimeline(beginTime: 10.0, vertices: (0 ..< 120).map { MotionTimeline.Vertex(t: Double($0) / 120.0, channels: [CGFloat($0) * 2.0, 0.5]) })
+    }
+
+    private func makeStaged(_ stub: Stub, clock: Clock, scheduler: Scheduler) -> ProfileHeaderBake {
+        ProfileHeaderBake(staging: MotionBakeStaging(now: { [clock] in clock.now }, scheduleAfterCommit: scheduler.schedule), pass: stub.pass)
+    }
+
+    func testALaunchPastTheHorizonRecordsItsHeadNowAndTheWholeAfterTheCommit() {
+        let stub = Stub()
+        let clock = Clock()
+        let scheduler = Scheduler()
+        let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
+        var installs = 0
+        bake.onInstall = { _ in installs += 1 }
+        bake.bake(self.fling())
+        XCTAssertEqual(stub.passes, 31, "the launching turn records the head alone")
+        let head = self.positions(stub.view) ?? []
+        XCTAssertEqual(head.count, 31)
+        XCTAssertEqual(installs, 1)
+        XCTAssertTrue(bake.isBaked)
+        scheduler.run()
+        let whole = self.positions(stub.view) ?? []
+        XCTAssertEqual(whole.count, 120, "the whole flight after the commit")
+        XCTAssertEqual(Array(whole.prefix(31)), head, "on the head's own vertices: the swap is exact")
+        XCTAssertEqual(installs, 2, "the drops install the whole with it")
+        XCTAssertEqual(stub.view.layer.position.y, 238, "parked at the rest")
+    }
+
+    func testABrakeDuringTheHeadKeepsItsPrefixAndDropsTheTail() {
+        let stub = Stub()
+        let clock = Clock()
+        let scheduler = Scheduler()
+        let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
+        let whole = self.fling()
+        bake.bake(whole)
+        stub.passes = 0
+        clock.now = 10.03
+        bake.brake(to: whole.truncated(at: 10.05))
+        XCTAssertEqual(stub.passes, 1, "only the stop's vertex is recorded")
+        let braked = self.positions(stub.view) ?? []
+        XCTAssertEqual(braked.count, 7)
+        scheduler.run()
+        XCTAssertEqual(self.positions(stub.view) ?? [], braked, "the braked recording stays")
+    }
+
+    func testARebakeDuringTheHeadRecordsTheWholeMotion() {
+        // A layout in the head's window: the bake's motion is the whole flight, not the head it installed.
+        let stub = Stub()
+        let clock = Clock()
+        let scheduler = Scheduler()
+        let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
+        bake.bake(self.fling())
+        clock.now = 10.1
+        stub.scale = 2.0
+        bake.rebake()
+        let values = self.positions(stub.view) ?? []
+        XCTAssertEqual(values.count, 120)
+        XCTAssertEqual(values.last ?? 0.0, 476.0, accuracy: 1e-9)
+        scheduler.run()
+        XCTAssertEqual(self.positions(stub.view) ?? [], values, "the head's tail no longer runs")
+    }
+
+    func testSettleWhileTheTailIsPendingEndsTheBake() {
+        // The head's models are parked at its last pose, not at the rest.
+        let stub = Stub()
+        let clock = Clock()
+        let scheduler = Scheduler()
+        let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
+        var removals: [Bool] = []
+        bake.onRemove = { removals.append($0) }
+        bake.bake(self.fling())
+        bake.settle(at: ProfileMotionState(offset: 238, expand: 0.5))
+        XCTAssertFalse(bake.isBaked)
+        XCTAssertNil(self.positions(stub.view))
+        XCTAssertEqual(removals, [false])
+        XCTAssertEqual(stub.view.layer.position.y, 238)
+        scheduler.run()
+        XCTAssertNil(self.positions(stub.view))
+    }
 }

@@ -154,6 +154,17 @@ final class ProfileHeaderView: UIView {
     private var nameLabels: [ProfileTintText] = []
     private var nameMasks: [CAGradientLayer] = []
     private let badge = ComponentView<Empty>()
+    /// The name's emoji status, else its badge (the Premium star): Settings' Set Emoji Status row and link open the status
+    /// picker there (today's anchor: the credibility icon, the status when one is set).
+    var badgeView: UIView? {
+        if let view = self.statusMark.view, !view.isHidden, view.superview != nil {
+            return view
+        }
+        if let view = self.badge.view, !view.isHidden, view.superview != nil {
+            return view
+        }
+        return nil
+    }
     /// The emoji status's slot (right of the name, before `badge`) and the verifier's icon (left of the name): today's
     /// three slots.
     private let statusMark = ComponentView<Empty>()
@@ -171,6 +182,23 @@ final class ProfileHeaderView: UIView {
     var onStatusBadgeTap: (() -> Void)?
     /// A forum topic's subtitle pill (slice 5d): the group's chat.
     var onStatusTap: (() -> Void)?
+    /// Settings' "+phone • @username" line (Settings v2): a long press opens its copy menu, with the line's view (today's
+    /// `displayCopyContextMenu`, whose hit target is the raw subtitle container). The line takes touches only while set.
+    var onStatusLongPress: ((UIView) -> Void)? {
+        didSet {
+            if self.onStatusLongPress != nil, self.statusLongPress == nil {
+                let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.statusLongPressed(_:)))
+                self.statusContainer.addGestureRecognizer(recognizer)
+                self.statusLongPress = recognizer
+                self.statusContainer.isUserInteractionEnabled = true
+            } else if self.onStatusLongPress == nil, let recognizer = self.statusLongPress {
+                self.statusContainer.removeGestureRecognizer(recognizer)
+                self.statusLongPress = nil
+                self.statusContainer.isUserInteractionEnabled = false
+            }
+        }
+    }
+    private var statusLongPress: UILongPressGestureRecognizer?
     /// A forum topic's icon in the avatar's place (today's `EmojiStatusComponent`, `PeerInfoAvatarTransformContainerNode
     /// .swift:366-405`).
     private var topicIcon: ComponentView<Empty>?
@@ -293,6 +321,10 @@ final class ProfileHeaderView: UIView {
         if (result === self.avatarContainer || result === self.avatar.view || (self.topicIcon?.view.map { result.isDescendant(of: $0) } ?? false)) && self.avatarTakesTaps && self.onAvatarTap != nil {
             return self.avatarContainer
         }
+        // Settings' status line takes its long press while it shows (it fades as the name becomes the bar's title).
+        if self.statusLongPress != nil, (result === self.statusContainer || result.isDescendant(of: self.statusContainer)), self.statusLabel.alpha > 0.01 {
+            return self.statusContainer
+        }
         if result === self || result === self.avatarContainer || result === self.avatar.view || result === self.nameContainer || result === self.statusContainer {
             return nil
         }
@@ -305,6 +337,12 @@ final class ProfileHeaderView: UIView {
 
     @objc private func statusPillTapped() {
         self.onStatusTap?()
+    }
+
+    @objc private func statusLongPressed(_ recognizer: UILongPressGestureRecognizer) {
+        if case .began = recognizer.state {
+            self.onStatusLongPress?(self.statusContainer)
+        }
     }
 
     /// The pill (fill and arrow) fades as the name becomes the bar's title, as today's button does (`PeerInfoHeaderNode
@@ -973,7 +1011,8 @@ final class ProfileHeaderView: UIView {
         writer.center(self.nameContent, CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.nameContent, CGAffineTransform(scaleX: nameScale, y: nameScale))
         writer.alpha(self.nameContent, titles.nameBlockAlpha)
-        writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
+        // The one-line title sits at the docked title's centre: the band's, slid into the room between the keys.
+        writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX + titles.titleShift - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.titleLineLabel, CGAffineTransform(scaleX: titles.titleLineScale, y: titles.titleLineScale))
         writer.alpha(self.titleLineLabel, titles.titleLineAlpha)
         for view in [self.verificationMark.view, self.statusMark.view, self.badge.view] {

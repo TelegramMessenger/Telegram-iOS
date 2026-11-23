@@ -490,7 +490,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             
                             for message in result.messages {
                                 if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-                                    fetchedChatList.storeMessages.append(message)
+                                    fetchedChatList.topicTopMessages.append(message)
                                 }
                             }
                             

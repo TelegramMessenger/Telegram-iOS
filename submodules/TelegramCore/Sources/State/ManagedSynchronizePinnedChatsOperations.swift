@@ -158,6 +158,7 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
             var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
             var channelStates: [PeerId: Int32] = [:]
             var channelTopMessages: [PeerId: Int32] = [:]
+            var dialogTopMessages: [PeerId: Int32] = [:]
             var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
             var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
             
@@ -216,6 +217,9 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                     if apiTopMessage != 0 {
                         channelTopMessages[peerId] = apiTopMessage
                     }
+                }
+                if apiTopMessage != 0 {
+                    dialogTopMessages[peerId] = apiTopMessage
                 }
                 
                 notificationSettings[peerId] = TelegramPeerNotificationSettings(apiSettings: apiNotificationSettings)
@@ -290,10 +294,15 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                     if let _ = transaction.getPeerChatState(peerId) as? ChannelState {
                         // skip changing state
                     } else {
-                        // The dialog's top is the channel's anchor (F-1).
+                        // The dialog's top is the channel's anchor (F-1), its history below unknown (R1).
                         transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: channelTopMessages[peerId]))
+                        if let top = channelTopMessages[peerId] {
+                            setHistoryAnchorFromDialogTop(transaction: transaction, peerId: peerId, topMessageId: top)
+                        }
                     }
                 }
+                // A private chat or basic group without an anchor takes its dialog's top (R1).
+                setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: dialogTopMessages)
                 
                 if remoteItemIds == resultingItemIds {
                     return .complete()

@@ -172,7 +172,7 @@ final class ForumSettingsScreenComponent: Component {
                         if self.isOn && self.mode == .list {
                             for i in 0 ..< viewControllers.count {
                                 if let chatController = viewControllers[i] as? ChatController, chatController.chatLocation.peerId == component.peerId {
-                                    let chatListController = component.context.sharedContext.makeChatListController(context: component.context, location: .forum(peerId: component.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                                    let chatListController = component.context.sharedContext.makeChatListController(context: component.context, location: .forum(peerId: component.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                                     viewControllers[i] = chatListController
                                 }
                             }
@@ -238,7 +238,7 @@ final class ForumSettingsScreenComponent: Component {
                                     if self.mode == .list {
                                         for i in 0 ..< viewControllers.count {
                                             if let chatController = viewControllers[i] as? ChatController, chatController.chatLocation.peerId == component.peerId {
-                                                let chatListController = component.context.sharedContext.makeChatListController(context: component.context, location: .forum(peerId: resultPeerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                                                let chatListController = component.context.sharedContext.makeChatListController(context: component.context, location: .forum(peerId: resultPeerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                                                 viewControllers[i] = chatListController
                                             }
                                         }

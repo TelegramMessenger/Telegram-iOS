@@ -7,14 +7,23 @@ internal import TelegramApi
 private let forYouSnapshotLimit = 300
 
 #if TELEGRAM_NEWS_FEED_API
+/// `refresh` marks a batch the user asked for anew (`ForYouFeedContext.refresh()`), not the next one of a load-more.
 func requestForYouBatch(
     query: String?,
     limit: Int32,
+    refresh: Bool,
     request: (NewsRPC<Api.feed.ForYouFeed>) -> Signal<Api.feed.ForYouFeed, MTRpcError>,
     store: @escaping (ParsedForYouFeed) -> Signal<[FeedPageMessage], NoError>,
     onError: @escaping (MTRpcError) -> Void
 ) -> Signal<[EngineForYouItem]?, NoError> {
-    return request(Api.functions.feed.getForYou(flags: query == nil ? 0 : 1 << 0, query: query, limit: limit))
+    var flags: Int32 = 0
+    if query != nil {
+        flags |= 1 << 0
+    }
+    if refresh {
+        flags |= 1 << 1
+    }
+    return request(Api.functions.feed.getForYou(flags: flags, query: query, limit: limit))
     |> map(Optional.init)
     |> `catch` { error -> Signal<Api.feed.ForYouFeed?, NoError> in
         onError(error)
@@ -41,10 +50,12 @@ func requestForYouBatch(
 #endif
 
 /// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error. With a
-/// `query` the batch is the server's search results instead of the feed's next batch.
-private func fetchForYouBatch(account: Account, query: String?, limit: Int32) -> Signal<[EngineForYouItem]?, NoError> {
+/// `query` the batch is the server's search results instead of the feed's next batch; `refresh` is set for a
+/// `refresh()`'s batch only.
+private func fetchForYouBatch(account: Account, query: String?, limit: Int32, refresh: Bool) -> Signal<[EngineForYouItem]?, NoError> {
 #if TELEGRAM_NEWS_FEED_API
-    return requestForYouBatch(query: query, limit: limit, request: { request in
+    let requestDescription = "getForYou(\(query == nil ? "" : "query, ")\(refresh ? "refresh, " : "")limit: \(limit))"
+    return requestForYouBatch(query: query, limit: limit, refresh: refresh, request: { request in
         account.network.request(request)
     }, store: { parsed in
         return account.postbox.transaction { transaction -> [FeedPageMessage] in
@@ -59,11 +70,11 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32) ->
                 }
             }
             let stored = storeFeedMessages(transaction: transaction, accountPeerId: account.peerId, messages: apiMessages, chats: parsed.chats, users: parsed.users)
-            Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(parsed.elements.count) items (\(apiMessages.count) messages), \(parsed.chats.count) chats, \(parsed.users.count) users; stored \(stored.count); recommendation \(parsed.recommendationId.flatMap { "\($0)" } ?? "none")")
+            Logger.shared.log("ForYouFeed", "\(requestDescription): \(parsed.elements.count) items (\(apiMessages.count) messages), \(parsed.chats.count) chats, \(parsed.users.count) users; stored \(stored.count); recommendation \(parsed.recommendationId.flatMap { "\($0)" } ?? "none")")
             return stored
         }
     }, onError: { error in
-        Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(error.errorDescription ?? "error")")
+        Logger.shared.log("ForYouFeed", "\(requestDescription): \(error.errorDescription ?? "error")")
     })
 #else
     // Parked (TELEGRAM_NEWS_FEED_API off): an empty batch, nothing sent.
@@ -74,7 +85,7 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32) ->
 /// The posts `feed.getForYou` finds for `query`, in server order. nil on a network error. They are stored as the
 /// feed's are, so their rows resolve the same way; the For you feed's own list is untouched.
 func _internal_searchForYouPosts(account: Account, query: String, limit: Int32) -> Signal<[EngineFeedEntry]?, NoError> {
-    return fetchForYouBatch(account: account, query: query, limit: limit)
+    return fetchForYouBatch(account: account, query: query, limit: limit, refresh: false)
     |> map { items -> [EngineFeedEntry]? in
         return items?.compactMap { item -> EngineFeedEntry? in
             if case let .post(entry) = item {
@@ -139,7 +150,7 @@ private final class ForYouFeedContextImpl {
         self.state.isLoadingMore = true
         self.state.hasError = false
         self.pushState()
-        self.loadMoreDisposable.set((fetchForYouBatch(account: self.account, query: nil, limit: forYouBatchLimit(for: self.state.items))
+        self.loadMoreDisposable.set((fetchForYouBatch(account: self.account, query: nil, limit: forYouBatchLimit(for: self.state.items), refresh: false)
         |> deliverOn(self.queue)).start(next: { [weak self] batch in
             guard let self else {
                 return
@@ -169,7 +180,7 @@ private final class ForYouFeedContextImpl {
         self.state.isRefreshing = true
         self.state.hasError = false
         self.pushState()
-        self.refreshDisposable.set((fetchForYouBatch(account: self.account, query: nil, limit: forYouRefreshBatchLimit)
+        self.refreshDisposable.set((fetchForYouBatch(account: self.account, query: nil, limit: forYouRefreshBatchLimit, refresh: true)
         |> deliverOn(self.queue)).start(next: { [weak self] batch in
             guard let self else {
                 return

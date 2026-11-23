@@ -137,8 +137,8 @@ final class NewsSegmentNode: ASDisplayNode {
     }
 
     /// The refresh drop for `pose`, below the island (spec §2).
-    func updateRefreshDrop(pose: NewsRefreshDropPose, theme: PresentationTheme) {
-        self.refreshDrop.update(pose: pose, islandSize: self.bounds.size, theme: theme)
+    func updateRefreshDrop(pose: NewsRefreshDropPose, theme: PresentationTheme, isRecording: Bool = false) {
+        self.refreshDrop.update(pose: pose, islandSize: self.bounds.size, theme: theme, isRecording: isRecording)
     }
 
     /// Mid-swipe, without laying the tabs out again.

@@ -13,8 +13,8 @@ import EncryptionProvider
 struct ReplayPrepass {
     /// The latest message time of each author of an incoming, non-automatic message added at the top of its history.
     let peerActivityTimestamps: [PeerId: Int32]
-    /// Where each previous-state hole starts: one above the channel's `synchronizedUntilMessageId` (cloud namespace)
-    /// or else above the stored top message, 1 when there is neither. Read after the pre-cached stories are stored.
+    /// Where each previous-state hole starts: one above the chat's history anchor (cloud namespace; 1 for `.none`) or
+    /// else above the stored top message, 1 when there is neither. Read after the pre-cached stories are stored.
     let holesFromPreviousStateMessageIds: [MessageId]
     /// Each peer's highest cloud read-inbox id over the `.ReadInbox`, `.ResetIncomingReadState` and `.ResetReadState`,
     /// without those the replay skips for a channel the account is not a member of (`cloudReadInboxMarks`).
@@ -48,13 +48,16 @@ struct ReplayPrepass {
         for (peerId, namespaces) in finalState.state.namespacesWithHolesFromPreviousState {
             for namespace in namespaces {
                 var topId: Int32?
-                if namespace == Namespaces.Message.Cloud && peerId.namespace == Namespaces.Peer.CloudChannel {
-                    // A channel's too-long answer (F-1): the hole starts just above the channel's anchor, the newest id
-                    // known to have no gap below it, which only in-order updates, too-long answers, dialogs that set the
-                    // channel's state and fills that reach the top move. Without one it starts at 1: the newest stored
-                    // message is no anchor, since a thread's fill, the pinned list or a reply target may have stored
-                    // one newer than messages the channel missed (Lean: `tooLongStore`, `HInv.tooLong`).
-                    topId = (transaction.getPeerChatState(peerId) as? ChannelState)?.synchronizedUntilMessageId
+                if namespace == Namespaces.Message.Cloud, let anchor = historyAnchor(transaction: transaction, peerId: peerId) {
+                    // A too-long answer (F-1; the no-hidden-gap design's R1): the hole starts just above the chat's
+                    // anchor, the newest id known to have nothing missing below it, which only in-order delivery,
+                    // too-long answers, dialogs that create it and fills that reach the top move. Without one it starts
+                    // at 1: the newest stored message is no anchor, since a thread's fill, the pinned list or a reply
+                    // target may have stored one newer than messages the chat missed (Lean: `tooLongStore`,
+                    // `HInv.tooLong`).
+                    if case let .id(id) = anchor {
+                        topId = id
+                    }
                 } else {
                     topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: namespace)?.id
                 }
@@ -79,7 +82,7 @@ struct ReplayPrepass {
         for operation in finalState.state.operations {
             switch operation {
             case let .AddMessages(messages, location):
-                if case .UpperHistoryBlock = location {
+                if location == .UpperHistoryBlock || location == .InOrder {
                     for message in messages {
                         if case let .Id(id) = message.id {
                             if message.flags.contains(.Incoming) {

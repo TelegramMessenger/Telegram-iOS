@@ -32,8 +32,13 @@ public final class LiquidMorphTransition {
     /// in-flight coordinator as `previousAnimation`). The interrupted transition's completion
     /// still fires, typically together with the new one's, but only the newest transition
     /// clears `isAnimating`.
+    ///
+    /// `hidesCollapsedSource` hides the source as it collapses into the pivot, once it has entered the destination: from
+    /// there it is a darker disc in the destination that shrinks to a speck, and UIKit would keep it at the pivot as a
+    /// glass droplet until the whole morph completes, about 0.6 s after the motion looks done. For a close: an opening's
+    /// droplet sits under its menu.
     @discardableResult
-    public func animate(from: UITargetedPreview, to: UITargetedPreview, attachment: CGPoint, in container: UIView, sourceIdentity: UIView? = nil, interruptingCurrent: Bool = false, alongsideAnimations: (() -> Void)? = nil, completion: @escaping () -> Void) -> Bool {
+    public func animate(from: UITargetedPreview, to: UITargetedPreview, attachment: CGPoint, in container: UIView, sourceIdentity: UIView? = nil, interruptingCurrent: Bool = false, hidesCollapsedSource: Bool = false, alongsideAnimations: (() -> Void)? = nil, completion: @escaping () -> Void) -> Bool {
         assert(Thread.isMainThread)
         guard !isAnimating || interruptingCurrent, Self.isSupported, container.window != nil,
               from.target.container.window != nil, to.target.container.window != nil,
@@ -67,6 +72,7 @@ public final class LiquidMorphTransition {
                 }
             }
         }
+        animation.hidesCollapsedSource = hidesCollapsedSource
         animation.start(completion: finished)
         return true
     }

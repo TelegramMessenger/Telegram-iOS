@@ -277,15 +277,18 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
                 } else if case let .starGiftOnchainOffer(offer) = action.action {
                     if message.attributes.contains(where: { $0 is ReplyMessageAttribute }) {
                         // The offer's status: when an offer ends the server sends a message in reply to the offer's own
-                        // one. The card stays with that one; this is its service line alone.
-                        if !canAddMessageReactions(message: EngineMessage(message)) {
-                            needReactions = false
+                        // one. An accepted offer of the user's is the gift they bought; every other status is a
+                        // service line.
+                        if offer.statusShowsBoughtGift {
+                            result.append((message, ChatMessageGiftBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
+                        } else {
+                            if !canAddMessageReactions(message: EngineMessage(message)) {
+                                needReactions = false
+                            }
+                            result.append((message, ChatMessageActionBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                         }
-                        result.append((message, ChatMessageActionBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-                    } else if offer.flags.contains(.accepted), offer.flags.contains(.buyer), case .unique = offer.gift {
-                        // An accepted offer of the user's is shown as the gift it bought; every other state is the offer's card.
-                        result.append((message, ChatMessageGiftBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                     } else {
+                        // The offer's own message is its card in every state.
                         result.append((message, ChatMessageGiftOfferBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                     }
                 } else if case .copyProtectionRequest = action.action {
@@ -3642,7 +3645,17 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             
             lastNodeTopPosition = .None(.Both)
         } else if let replyMarkup = replyMarkup, !item.presentationData.isPreview {
-            let (minWidth, buttonsLayout) = actionButtonsLayout(item.context, item.presentationData.theme, item.presentationData.chatBubbleCorners, item.presentationData.strings, item.controllerInteraction.presentationContext.backgroundNode, replyMarkup, [:], EngineMessage(item.message), maximumNodeWidth)
+            // A host that hides the bubble's background (the News feed) has no wallpaper under the buttons to draw
+            // their plates from: they stand on glass capsules, as in a chat without bubbles.
+            var buttonsBubbleCorners = item.presentationData.chatBubbleCorners
+            var buttonsConstrainedWidth = maximumNodeWidth
+            if item.associatedData.hidesBubbleBackground {
+                buttonsBubbleCorners.bubbleMode = false
+                // Measured at the width they are laid out at, the text column (see below): the titles are not
+                // measured again.
+                buttonsConstrainedWidth = maximumContentWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right
+            }
+            let (minWidth, buttonsLayout) = actionButtonsLayout(item.context, item.presentationData.theme, buttonsBubbleCorners, item.presentationData.strings, item.controllerInteraction.presentationContext.backgroundNode, replyMarkup, [:], EngineMessage(item.message), buttonsConstrainedWidth)
             maxContentWidth = max(maxContentWidth, minWidth)
             actionButtonsFinalize = buttonsLayout
         } else if item.content.firstMessageAttributes.displayContinueThreadFooter {
@@ -4105,6 +4118,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 // Without bubbles buttons are as wide as media in the same place, rather than as the message's text
                 // happens to be.
                 actionButtonsWidth = max(actionButtonsWidth, min(bubblelessColumn.width, layoutConstants.image.maxDimensions.width))
+            }
+            if item.associatedData.hidesBubbleBackground {
+                // With no background the text column's edges show: the buttons span the column, as its link previews
+                // do, whatever the width of the text above them.
+                actionButtonsWidth = maximumContentWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right
             }
             actionButtonsSizeAndApply = actionButtonsFinalize(actionButtonsWidth)
         }
@@ -6179,6 +6197,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             } else {
                 actionButtonsOriginX += incoming ? layoutConstants.bubble.contentInsets.left : layoutConstants.bubble.contentInsets.right
             }
+            if item.associatedData.hidesBubbleBackground {
+                // On the text column (the width is the column's, see the layout).
+                actionButtonsOriginX += layoutConstants.text.bubbleInsets.left
+            }
             let actionButtonsFrame = CGRect(origin: CGPoint(x: actionButtonsOriginX, y: backgroundFrame.maxY - bubblelessActionButtonsLift), size: actionButtonsSizeAndApply.0)
             if actionButtonsNode !== strongSelf.actionButtonsNode {
                 strongSelf.actionButtonsNode = actionButtonsNode
@@ -6631,6 +6653,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     }
     
     override public func ownsGesture(_ gesture: TapLongTapOrDoubleTapGesture, at point: CGPoint) -> Bool {
+        // A tap on a button under the bubble is the button's (the bubble's own recogniser fails there). Its long
+        // press is the host's: the feed's button menu does nothing.
+        if case .tap = gesture, let actionButtonsNode = self.actionButtonsNode, actionButtonsNode.hitTest(self.view.convert(point, to: actionButtonsNode.view), with: nil) != nil {
+            return true
+        }
         guard let action = self.gestureRecognized(gesture: gesture, location: point, recognizer: nil) else {
             return false
         }
@@ -6864,9 +6891,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                     }
                                 }
                                 if let forwardInfoNode {
+                                    item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                     item.controllerInteraction.navigateToMessage(item.message.id, sourceMessageId, NavigateToMessageParams(timestamp: nil, quote: nil, progress: forwardInfoNode.makeActivate()?()))
                                 }
                             } else if let peer = forwardInfo.source ?? forwardInfo.author {
+                                item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                 item.controllerInteraction.openPeer(EnginePeer(peer), peer is TelegramUser ? .info(nil) : .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
                             } else if let _ = forwardInfo.authorSignature {
                                 if let forwardInfoNode {
@@ -6992,6 +7021,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     case let .peerMention(peerId, _, openProfile):
                         return .action(InternalBubbleTapAction.Action { [weak self] in
                             if let item = self?.item {
+                                item.controllerInteraction.feedMentionTapped?(item.message.id)
                                 let _ = (item.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                                 |> deliverOnMainQueue).startStandalone(next: { peer in
                                     if let self = self, let item = self.item, let peer = peer {
@@ -7002,6 +7032,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         })
                     case let .textMention(name):
                         return .action(InternalBubbleTapAction.Action {
+                            if let item = self.item {
+                                item.controllerInteraction.feedMentionTapped?(item.message.id)
+                            }
                             self.item?.controllerInteraction.openPeerMention(name, tapAction.activate?())
                         })
                     case let .botCommand(command):
@@ -8775,6 +8808,17 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     
     override public func contentFrame() -> CGRect {
         return self.backgroundNode.frame
+    }
+
+    override public func contentBottom() -> CGFloat {
+        var bottom = self.backgroundNode.frame.maxY
+        if let actionButtonsNode = self.actionButtonsNode {
+            bottom = max(bottom, actionButtonsNode.frame.maxY)
+        }
+        if let reactionButtonsNode = self.reactionButtonsNode {
+            bottom = max(bottom, reactionButtonsNode.frame.maxY)
+        }
+        return bottom
     }
     
     override public func makeContentSnapshot() -> (UIImage, CGRect)? {

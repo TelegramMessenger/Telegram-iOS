@@ -346,13 +346,18 @@ final class MessageHistoryHoleIndexTable: Table {
         return result
     }
 
-    func add(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+    /// `includeTags` false: an `.everywhere` hole without the tag spaces (the no-hidden-gap design's R2 holes only the
+    /// spaces its message lies in).
+    func add(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, includeTags: Bool = true, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         self.ensureInitialized(peerId: peerId)
-        
+
         self.addInternal(peerId: peerId, namespace: namespace, space: space, range: range, operations: &operations)
-        
+
         switch space {
             case .everywhere:
+                if !includeTags {
+                    break
+                }
                 if let namespaceHoleTags = self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] {
                     for tag in namespaceHoleTags {
                         self.addInternal(peerId: peerId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
@@ -434,6 +439,22 @@ final class MessageHistoryHoleIndexTable: Table {
         addMessageHistoryHoleOperation(.insert(clippedRange), peerId: peerId, threadId: nil, namespace: namespace, space: MessageHistoryHoleOperationSpace(space), to: &operations)
     }
     
+    /// The lowest id above `above` that a hole of `space` covers, nil without one.
+    func lowestHoleBound(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, above: MessageId.Id) -> MessageId.Id? {
+        self.ensureInitialized(peerId: peerId)
+        var result: MessageId.Id?
+        self.valueBox.range(self.table, start: self.key(id: MessageId(peerId: peerId, namespace: namespace, id: above), space: space), end: self.upperBound(peerId: peerId, namespace: namespace, space: space), values: { key, value in
+            let (upperId, _) = decomposeKey(key)
+            let lowerId = decodeValue(value: value, peerId: peerId, namespace: namespace)
+            if upperId.id > above {
+                result = max(lowerId.id, above + 1)
+                return false
+            }
+            return true
+        }, limit: 0)
+        return result
+    }
+
     func remove(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         self.ensureInitialized(peerId: peerId)
         

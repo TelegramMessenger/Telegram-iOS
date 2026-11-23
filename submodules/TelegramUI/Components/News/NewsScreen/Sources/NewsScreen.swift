@@ -139,6 +139,22 @@ public final class NewsScreen: ViewController {
         self.newsNode.didDisappear()
     }
 
+    /// News is no longer the selected tab (`TabBarControllerImpl` takes it out): a timed action ends now.
+    override public func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil && self.isNodeLoaded {
+            self.newsNode.leftTab()
+        }
+    }
+
+    /// The tab bar's focus (`TabBarControllerImpl`): out of it while the media viewer or the in-app browser covers News.
+    override public func inFocusUpdated(isInFocus: Bool) {
+        super.inFocusUpdated(isInFocus: isInFocus)
+        if self.isNodeLoaded {
+            self.newsNode.setCovered(!isInFocus)
+        }
+    }
+
     private func searchContentNode() -> NavigationBarSearchContentNode? {
         return self.newsNode.headerView.searchContentNode
     }
@@ -170,14 +186,16 @@ public final class NewsScreen: ViewController {
         let strings = self.presentationData.strings
         var items: [ContextMenuItem] = []
         if menu.hasFeedbackActions {
+            // The two assets' names are swapped (ThumbsDown draws a thumb up, ThumbsUp a thumb down); the chat's
+            // transcription rating uses them the same way.
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_Interesting, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 menu.interesting()
             })))
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_NotInterested, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 // Feed2 Motion.afterMenu: the menu closes first.

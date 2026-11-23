@@ -186,13 +186,27 @@ final class ProfileSectionStackView: UIView {
         }
     }
 
-    /// Re-samples the cards' colour only (the per-scroll pass). `background(y)` is in the stack's coordinates.
-    func updateBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil) {
+    /// Re-samples the cards' colour only (the per-scroll pass). `background(y)` is in the stack's coordinates. A
+    /// recording leaves out the cards in `skipping` (`backgroundParts`' ids): their colours are the same at every vertex.
+    func updateBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil, skipping: Set<ObjectIdentifier> = []) {
         for id in self.order {
             guard let views = self.sectionViews[id], let frame = views.cardFrame, !views.card.isHidden else {
                 continue
             }
+            if !skipping.isEmpty, skipping.contains(ObjectIdentifier(views.card)) {
+                continue
+            }
             views.card.updateBackground({ background(frame.minY + $0) }, writer: writer)
+        }
+    }
+
+    /// The visible cards and their tops in the stack, as `updateBackground` samples them.
+    var backgroundParts: [(id: ObjectIdentifier, minY: CGFloat)] {
+        return self.order.compactMap { id in
+            guard let views = self.sectionViews[id], let frame = views.cardFrame, !views.card.isHidden else {
+                return nil
+            }
+            return (ObjectIdentifier(views.card), frame.minY)
         }
     }
 

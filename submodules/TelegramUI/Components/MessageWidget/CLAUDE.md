@@ -158,7 +158,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   the DEBUG channel insertion and the harness's automatic set leave them out (`MessageWidgetMessageKind.isProfile`,
   `ConformanceManifest.loadProfileSet`). Tests: the runtime's `ProfilePageTests`, `DeviceSafeAreaTests`,
   `SafeAreaCSSTests`; `PageSurfaceTests`; the equality gate's page pass over `corpus/safe-area`.
-- **The widget's API is parked** (2026-11-18: the server's layer drops it; `TELEGRAM_BOT_PROFILE_WIDGET_API`,
+- **The widget's API can be parked** (`TELEGRAM_BOT_PROFILE_WIDGET_API`, on at layer 235;
   `submodules/TelegramApi/CLAUDE.md`, "Parking an API"). While `botProfileWidgetApiIsAvailable` is false no bot opens on
   its page; Debug Settings ▸ "Open widget profile page" still shows one, and the page's queries fail.
 - **The page's host is the profile screen** (`ProfileScreen/Sources/ProfileWidgetPage.swift`, made and kept by

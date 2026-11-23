@@ -115,11 +115,9 @@ public final class NewsFeedPostComponent: Component {
     /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
     /// (`contextContentView`). nil for rows without one.
     public let contextMenu: ((View, ContextGesture) -> Void)?
-    /// A floating avatar over this row moved (`floatingAvatarFrames`).
-    public let floatingAvatarsChanged: (() -> Void)?
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, floatingAvatarsChanged: (() -> Void)? = nil, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -137,7 +135,6 @@ public final class NewsFeedPostComponent: Component {
         self.displayMode = displayMode
         self.expanded = expanded
         self.contextMenu = contextMenu
-        self.floatingAvatarsChanged = floatingAvatarsChanged
         self.action = action
     }
 
@@ -245,9 +242,6 @@ public final class NewsFeedPostComponent: Component {
         private var lensRevealTime: Double?
         private var highlightTimer: SwiftSignalKit.Timer?
         private var isHighlighted = false
-        /// The row's tap is running its action. UIKit delivers `touchesEnded`, where the tap's highlight flashes, only
-        /// after the action, so a Show more pass the tap runs finds no highlight yet although one is about to show.
-        private var isRunningTap = false
         /// In a window and the app in the foreground: only then does the time need checking.
         private let hierarchyTrackingLayer = HierarchyTrackingLayer()
 
@@ -671,9 +665,6 @@ public final class NewsFeedPostComponent: Component {
                     }
                     return (contentView.convert(galleryFrame, to: view), contentView.galleryScrolledDistance)
                 }, for: self)
-                view.frameChanged = { [weak self] in
-                    self?.component?.floatingAvatarsChanged?()
-                }
                 view.obstacleChanged()
             }
             self.updateFloatingAvatarSwipe(self.revealView.revealOffset)
@@ -706,10 +697,6 @@ public final class NewsFeedPostComponent: Component {
                 self.closeSwipe(animated: true)
                 return
             }
-            self.isRunningTap = true
-            defer {
-                self.isRunningTap = false
-            }
             self.open()
         }
 
@@ -723,17 +710,17 @@ public final class NewsFeedPostComponent: Component {
             self.component?.action()
         }
 
-        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and whether the
-        /// row shows the whole post (an expanded row whose text is not cut), so its height is the post's full height.
-        public var readMetricsSubject: (messageId: EngineMessage.Id, showsWholePost: Bool)? {
+        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and its layout:
+        /// a compact `card`, an expanded post `cut` before Show more, or the `whole` post.
+        public var readMetricsSubject: (messageId: EngineMessage.Id, layout: EngineFeedRecommendationRole)? {
             guard let component = self.component, let first = component.messages.first else {
                 return nil
             }
-            var showsWholePost = false
-            if component.displayMode == .expanded, let contentView = self.expandedContentView, contentView.superview != nil {
-                showsWholePost = !contentView.hasShowMore
+            guard component.displayMode == .expanded else {
+                return (first.id, .card)
             }
-            return (first.id, showsWholePost)
+            let isCut = self.expandedContentView.map { $0.superview != nil && $0.hasShowMore } ?? false
+            return (first.id, isCut ? .cut : .whole)
         }
 
         /// How much taller this post grows once Show more is tapped, for the list to keep the rows under it loaded while
@@ -836,6 +823,12 @@ public final class NewsFeedPostComponent: Component {
             }
         }
 
+        /// Whether a press highlights the row: a compact row only. An expanded post is read in place, as a feed of
+        /// posts, and its row does not light up under the finger.
+        private var highlightsOnPress: Bool {
+            return self.component?.displayMode != .expanded
+        }
+
         /// As our lists highlight (`ListView`: shown 0.08 s after touch-down unless a scroll starts first;
         /// `ItemListDisclosureItem`: faded out over 0.4 s).
         private func setHighlighted(_ highlighted: Bool, animated: Bool) {
@@ -863,6 +856,9 @@ public final class NewsFeedPostComponent: Component {
             if self.revealView.isRevealOptionsActive {
                 return
             }
+            if !self.highlightsOnPress {
+                return
+            }
             if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) {
                 return
             }
@@ -882,8 +878,8 @@ public final class NewsFeedPostComponent: Component {
             }
             self.highlightTimer?.invalidate()
             self.highlightTimer = nil
-            // Nor a tap's flash, and a highlight from before the morph goes.
-            if self.isMorphInFlight {
+            // Nor a tap's flash, and a highlight from before the morph (or the switch to expanded) goes.
+            if self.isMorphInFlight || !self.highlightsOnPress {
                 self.setHighlighted(false, animated: true)
                 return
             }
@@ -1172,9 +1168,9 @@ public final class NewsFeedPostComponent: Component {
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
             // Show more's reveal crossfades the cut's last lines on the list's colour, which is what lies under the row
-            // except on a fresh row's tint and under the row's highlight: shown, still fading, or about to flash for
-            // the tap on the text that shows the rest (`isRunningTap`).
-            let revealBacking = component.fresh == nil && !self.isRunningTap && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
+            // except on a fresh row's tint and under the highlight view: the swipe's surface, or a compact row's
+            // highlight still fading after a switch to expanded (an expanded row is not highlighted).
+            let revealBacking = component.fresh == nil && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
             let layout = contentView.update(component: component, content: content, width: width, timeSize: timeSize, synchronousLoad: component.loading.isSynchronous, revealBacking: revealBacking, transition: transition)
             contentFrameTransition.setFrame(view: contentView, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: layout.height)))
 

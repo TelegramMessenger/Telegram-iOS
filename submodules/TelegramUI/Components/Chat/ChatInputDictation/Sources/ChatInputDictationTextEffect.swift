@@ -170,8 +170,8 @@ public final class ChatInputDictationTextEffect {
         if added > 0 {
             let words = ChatInputDictationTextEffect.words(in: updated, from: prefix)
             // A burst (what was said before the recognizer caught up, or while the stop button was on its way) comes
-            // in word after word, at about a quick speaker's pace, all of it within a second and a half.
-            var stagger = words.count > 1 ? min(0.12, 1.5 / Double(words.count)) : 0.0
+            // in word after word, quicker than anyone speaks, all of it within three quarters of a second.
+            var stagger = words.count > 1 ? min(0.06, 0.75 / Double(words.count)) : 0.0
             if let burstDuration = self.burstDuration {
                 stagger = burstDuration / Double(max(1, words.count))
             }
@@ -463,6 +463,49 @@ public final class ChatInputDictationTextEffect {
         let runs = [ChatInputDictationTextColorRun(range: NSRange(location: location, length: (text as NSString).length), color: .clear)]
         self.lastAppliedRuns = runs
         self.apply?(runs)
+    }
+
+    /// Words were put back into the text anywhere in it (`insertedRanges`, in the new text, which is the old one with
+    /// them added): they come in, one after another in the text's order; the rest stays as it was.
+    public func insertText(_ text: String, insertedRanges: [NSRange], location: Int) {
+        let updated = text as NSString
+        let now = CACurrentMediaTime()
+        self.removeOverlays()
+        self.pendingWords.removeAll()
+        self.location = location
+        let inserted = insertedRanges.sorted(by: { $0.location < $1.location })
+        var words: [NSRange] = []
+        for range in inserted {
+            words.append(contentsOf: ChatInputDictationTextEffect.words(in: updated, from: range.location).filter { NSMaxRange($0) <= NSMaxRange(range) })
+        }
+        // Typed back in quickly.
+        let stagger = words.count > 1 ? min(0.035, 0.25 / Double(words.count)) : 0.0
+        var births: [Double] = []
+        var volatility: [CGFloat] = []
+        var oldIndex = 0
+        for i in 0 ..< updated.length {
+            if let wordIndex = words.firstIndex(where: { NSLocationInRange(i, $0) }) {
+                births.append(now + Double(wordIndex) * stagger)
+                volatility.append(0.0)
+            } else if inserted.contains(where: { NSLocationInRange(i, $0) }) {
+                births.append(now)
+                volatility.append(0.0)
+            } else {
+                births.append(oldIndex < self.births.count ? self.births[oldIndex] : -Double.infinity)
+                volatility.append(oldIndex < self.volatility.count ? self.volatility[oldIndex] : 0.0)
+                oldIndex += 1
+            }
+        }
+        for (index, word) in words.enumerated() {
+            let birth = now + Double(index) * stagger
+            self.pendingWords.append((word, birth, birth))
+        }
+        self.text = updated
+        self.births = births
+        self.volatility = volatility
+        self.volatileStart = updated.length
+        self.lastAppliedRuns = nil
+        self.startIfNeeded()
     }
 
     /// Adopts the text as already shown (nothing animates for it).

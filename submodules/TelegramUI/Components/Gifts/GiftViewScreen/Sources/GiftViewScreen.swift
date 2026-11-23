@@ -1929,6 +1929,13 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         func transferGift() {
+            // A listed lot is unlisted first: a fixed sale holds the NFT in its contract, and `isMyWalletGift` counts
+            // such a lot as the wallet's own, so this is checked before the wallet's transfer.
+            if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isMyListedOnchainSale(gift) {
+                (self.getController() as? GiftViewScreen)?.dismissAllTooltips()
+                self.presentActionLockedForHostedGift(gift: gift)
+                return
+            }
             if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isMyWalletGift(gift) {
                 self.transferWalletGift(gift)
                 return
@@ -5263,7 +5270,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                     title: strings.Gift_View_Header_Transfer,
                                     buttonColor: buttonColor,
                                     iconName: "Premium/Collectible/Transfer",
-                                    isLocked: isMyHostedUniqueGift && !isMyWalletGift,
+                                    isLocked: (isMyHostedUniqueGift && !isMyWalletGift) || state.isMyListedOnchainSale(uniqueGift),
                                     action: { [weak state] in
                                         state?.transferGift()
                                     }

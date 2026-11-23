@@ -178,11 +178,7 @@ private final class SheetContent: CombinedComponent {
                     maxAmount = StarsAmount(value: resaleConfiguration.starGiftResaleMaxStarsAmount, nanos: 0)
                 case .ton:
                     amountTitle = environment.strings.Stars_SellGift_TonAmountTitle
-                    #if DEBUG
-                    minAmount = StarsAmount(value: 48000000000, nanos: 0)
-                    #else
                     minAmount = StarsAmount(value: resaleConfiguration.starGiftResaleMinTonAmount, nanos: 0)
-                    #endif
                     maxAmount = StarsAmount(value: resaleConfiguration.starGiftResaleMaxTonAmount, nanos: 0)
                 }
             case let .paidMessages(_, minAmountValue, _, _, _):

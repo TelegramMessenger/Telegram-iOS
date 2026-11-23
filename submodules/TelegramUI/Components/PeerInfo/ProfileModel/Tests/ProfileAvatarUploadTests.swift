@@ -39,4 +39,17 @@ final class ProfileAvatarUploadTests: XCTestCase {
         XCTAssertTrue(ProfileAvatarEditMode.custom.showsUploadOnAvatar)
         XCTAssertFalse(ProfileAvatarEditMode.suggest.showsUploadOnAvatar)
     }
+
+    /// Settings v2's modes (today's `setupProfilePhotoUpload`): an accepted suggestion uploads on the avatar, the public
+    /// photo shows the global overlay only.
+    func test_upload_acceptShowsOnAvatarFallbackDoesNot() {
+        XCTAssertTrue(ProfileAvatarEditMode.accept.showsUploadOnAvatar)
+        XCTAssertFalse(ProfileAvatarEditMode.fallback.showsUploadOnAvatar)
+    }
+
+    /// The public photo's emoji editor starts from the shown photo's emoji, as today's in every Settings mode
+    /// (PeerInfoScreenAvatarSetup's header item, the review's minor 5).
+    func test_publicPhotoEmojiEditor_startsFromTheShownPhoto() {
+        XCTAssertTrue(profileEmojiEditorStartsFromCurrentPhoto(mode: .fallback))
+    }
 }

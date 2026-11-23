@@ -191,6 +191,9 @@ public final class AccountStateManager {
         /// instead of resetting a torn-down account's storage. `reset()` leaves it running, because it keeps the
         /// running poll at the head of the queue and only the reset's completion removes that poll.
         let accountResetDisposable = MetaDisposable()
+        /// What an account reset leaves running after its write (the confirmation of what it keeps above a chat's top
+        /// past the answer), not awaited by the poll; disposed in `deinit`, so it ends with the account.
+        let accountResetFollowUps = DisposableSet()
         /// The account resets the core path has committed, counted inside each reset's transaction: a chat-list page
         /// sent before one commits writes nothing (the reset put its holes back, possibly at the same index).
         let chatListResetEpoch = Atomic<Int>(value: 0)
@@ -465,6 +468,7 @@ public final class AccountStateManager {
             self.updateServiceDisposable.dispose()
             self.appliedQtsDisposable.dispose()
             self.accountResetDisposable.dispose()
+            self.accountResetFollowUps.dispose()
         }
         
         public func reset() {

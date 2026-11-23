@@ -222,7 +222,7 @@ func chatListUnreadOnlyFilterPredicate(base: ChatListFilterPredicate?) -> ChatLi
     })
 }
 
-public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false) -> Signal<ChatListNodeViewUpdate, NoError> {
+public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80) -> Signal<ChatListNodeViewUpdate, NoError> {
     let accountPeerId = account.peerId
 
     switch chatListLocation {
@@ -253,7 +253,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                 return .never()
             }
             var first = true
-            return account.viewTracker.aroundChatListView(groupId: groupId._asGroup(), filterPredicate: filterPredicate, index: index, count: 80, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+            return account.viewTracker.aroundChatListView(groupId: groupId._asGroup(), filterPredicate: filterPredicate, index: index, count: navigationCount, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
             |> map { view, updateType -> ChatListNodeViewUpdate in
                 let genericType: ViewUpdateType
                 if first {
@@ -275,7 +275,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             let directionHint: ListViewScrollToItemDirectionHint = sourceIndex > .chatList(index) ? .Down : .Up
             let chatScrollPosition: ChatListNodeViewScrollPosition = .index(index: index, position: scrollPosition, directionHint: directionHint, animated: animated)
             var first = true
-            return account.viewTracker.aroundChatListView(groupId: groupId._asGroup(), filterPredicate: filterPredicate, index: index, count: 80, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+            return account.viewTracker.aroundChatListView(groupId: groupId._asGroup(), filterPredicate: filterPredicate, index: index, count: navigationCount, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
             |> map { view, updateType -> ChatListNodeViewUpdate in
                 let genericType: ViewUpdateType
                 let scrollPosition: ChatListNodeViewScrollPosition? = first ? chatScrollPosition : nil
@@ -504,6 +504,80 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             }
             isFirst = false
             return ChatListNodeViewUpdate(list: list, type: type, scrollPosition: nil)
+        }
+    }
+}
+
+/// Marks every chat of `groupId` (and of the groups the folder also includes) read, within `filter` when given: the
+/// selection toolbar's Read All and a folder's Read All, on both chat list screens.
+public func chatListMarkAllChatsRead(context: AccountContext, groupId: EngineChatList.Group, filter: ChatListFilter?) -> Signal<Never, NoError> {
+    let filterPredicate: ChatListFilterPredicate?
+    if let filter, case let .filter(_, _, _, data) = filter {
+        filterPredicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
+    } else {
+        filterPredicate = nil
+    }
+    var markItems: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)] = []
+    markItems.append((groupId, filterPredicate))
+    if let filterPredicate = filterPredicate {
+        for additionalGroupId in filterPredicate.includeAdditionalPeerGroupIds {
+            markItems.append((EngineChatList.Group(additionalGroupId), filterPredicate))
+        }
+    }
+    return context.engine.messages.markAllChatsAsReadInteractively(items: markItems)
+}
+
+/// Whether every chat of a folder is muted, and the chats (`ChatListControllerImpl.tabContextGesture`'s Mute All /
+/// Unmute All); nil for a folder that is gone.
+public func chatListFolderPeersMuteState(context: AccountContext, filterId: Int32?) -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> {
+    return context.engine.peers.currentChatListFilters()
+    |> take(1)
+    |> mapToSignal { filters -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> in
+        guard let filter = filters.first(where: { $0.id == filterId }) else {
+            return .single(nil)
+        }
+        guard case let .filter(_, _, _, data) = filter else {
+            return .single(nil)
+        }
+
+        let filterPredicate: ChatListFilterPredicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
+        return context.engine.peers.getChatListPeers(filterPredicate: filterPredicate)
+        |> mapToSignal { peers -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> in
+            let peerIds = peers.map(\.id)
+            return context.engine.data.get(
+                EngineDataMap(peerIds.map(TelegramEngine.EngineData.Item.Peer.NotificationSettings.init(id:))),
+                TelegramEngine.EngineData.Item.NotificationSettings.Global()
+            )
+            |> map { list, globalSettings -> (areMuted: Bool, peerIds: [EnginePeer.Id])? in
+                for peer in peers {
+                    switch list[peer.id]?.muteState {
+                    case .unmuted:
+                        return (false, peerIds)
+                    case .default:
+                        let globalValue: EngineGlobalNotificationSettings.CategorySettings
+                        switch peer {
+                        case .user, .secretChat:
+                            globalValue = globalSettings.privateChats
+                        case .legacyGroup:
+                            globalValue = globalSettings.groupChats
+                        case let .channel(channel):
+                            if case .broadcast = channel.info {
+                                globalValue = globalSettings.channels
+                            } else {
+                                globalValue = globalSettings.groupChats
+                            }
+                        case .community:
+                            globalValue = globalSettings.channels
+                        }
+                        if globalValue.enabled {
+                            return (false, peerIds)
+                        }
+                    default:
+                        break
+                    }
+                }
+                return (true, peerIds)
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import Display
+import MotionBake
 import ComponentFlow
 import AccountContext
 import TelegramPresentationData
@@ -10,6 +11,7 @@ import ChatListHeaderComponent
 import NavigationBarComponent
 import GlassBackgroundComponent
 import EdgeEffect
+import SideColumnLayout
 import NewsFeedSupport
 
 /// The top row's content. It spans the header, above the search block, so its children keep the header's coordinates;
@@ -43,11 +45,14 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let selectedSegment: Int
         let tabSwitchFraction: CGFloat
         let isSwitchingByDragging: Bool
+        /// iPhone Duo: where the "…" button goes in the side strip (`sideColumnRegion`, above the vertical tab bar), as
+        /// Chats' buttons do; nil lays it out in the top row.
+        let sideColumn: SideColumnRegion?
     }
 
-    /// The mockup's header gradient, as written (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % →
-    /// clear, from the screen top to 22 pt below the header. Always shown; at rest it barely touches the search
-    /// (0.13 at the capsule's top edge, as on the mockup).
+    /// The mockup's header gradient (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % → clear, from the
+    /// screen top to the folded header's bottom (`NewsHeaderGeometry.edgeEffectHeight`; the mockup ran it 22 pt further,
+    /// over the floating avatars stuck there). Always shown.
     private static let staticGradient: [EdgeEffectView.GradientStop] = [
         EdgeEffectView.GradientStop(location: 0.0, alpha: 0.92),
         EdgeEffectView.GradientStop(location: 0.55, alpha: 0.6),
@@ -57,7 +62,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     /// once content scrolls under the header (`newsHeaderSoftEdgeAlpha`). With the static gradient over it, these
     /// stops give the combined whitening measured on K1 with content scrolled under the mockup's header (the
     /// darkest content pixel at each height over 12 scroll positions: y 48: 246, 72: 238, 96: 196, 108: 154,
-    /// 120: 105, 132: 45, 144: 8), less what the blur adds.
+    /// 120: 105, 132: 45, 144: 8), less what the blur adds. Measured over the mockup's 150 pt edge; the edge now ends at
+    /// the folded header's bottom, so the stops spread over that height.
     private static let softEdgeGradient: [EdgeEffectView.GradientStop] = [
         EdgeEffectView.GradientStop(location: 0.0, alpha: 0.625),
         EdgeEffectView.GradientStop(location: 0.32, alpha: 0.72),
@@ -69,9 +75,6 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         EdgeEffectView.GradientStop(location: 0.96, alpha: 0.03),
         EdgeEffectView.GradientStop(location: 1.0, alpha: 0.0)
     ]
-    /// How far the soft edge reaches past the static gradient (measured: whitening ends ~150 pt, the gradient at
-    /// 136 on the reference device).
-    private static let softEdgeExtension: CGFloat = 14.0
 
     let segmentNode = NewsSegmentNode()
     let shutterView = UIView()
@@ -94,11 +97,12 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     /// The search field's frame in its node, measured while the field was whole: what the header's geometry is built
     /// on (`newsHeaderWholeSearchField`).
     private var wholeSearchFieldFrame: CGRect?
-    /// Holes in the edge effects for the floating avatars stuck under the header's edge (`updateEdgeHoles`).
-    private let softEdgeMask = CAShapeLayer()
-    private let gradientMask = CAShapeLayer()
-    private var edgeHoles: [CGRect] = []
     private(set) var geometry: NewsHeaderGeometry?
+    /// iPhone Duo: hosts the header component's side column at its region, in a glass container of its own (as
+    /// `ChatListNavigationBar`): hidden with search open and while a transition draws the bar's glass.
+    private var sideColumnContainer: GlassBackgroundContainerView?
+    private var appliedSideColumn: SideColumnRegion?
+    private var sideColumnIsVisible = false
     private(set) var blockOffset: CGFloat = 0.0
     private var params: Params?
     private var searchTheme: PresentationTheme?
@@ -138,10 +142,22 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if self.glassHold.isHeld, event.flatMap({ $0.type == .touches }) ?? true, let geometry = self.geometry, newsHeaderTopBandContains(y: point.y, geometry: geometry) {
-            // A touch on the top row while the transition's glass finishes above it: it hands over now, so the touch
-            // finds the row's own capsule.
-            self.glassHold.interrupt()
+        if self.glassHold.isHeld, event.flatMap({ $0.type == .touches }) ?? true, let geometry = self.geometry {
+            var isOnHeader = newsHeaderTopBandContains(y: point.y, geometry: geometry)
+            if !isOnHeader, let sideColumnContainer = self.sideColumnContainer, self.sideColumnIsVisible, let columnView = self.headerComponentView?.sideColumnView {
+                isOnHeader = sideColumnContainer.frame.contains(point) && columnView.hitTest(self.convert(point, to: columnView), with: event) != nil
+            }
+            if isOnHeader {
+                // A touch on the top row or the side column while the transition's glass finishes above it: it hands
+                // over now, so the touch finds the header's own capsule.
+                self.glassHold.interrupt()
+            }
+        }
+        // iPhone Duo: the side column hangs in the strip; only its capsules take touches (`sideColumnView` is sparse).
+        if let sideColumnContainer = self.sideColumnContainer, sideColumnContainer.isUserInteractionEnabled, sideColumnContainer.alpha > 0.0, let headerView = self.headerComponentView, let columnView = headerView.sideColumnView {
+            if let result = headerView.navigationBarComponentView?.sideColumnHitTest(self.convert(point, to: columnView), with: event) {
+                return result
+            }
         }
         guard let result = super.hitTest(point, with: event) else {
             return nil
@@ -155,6 +171,10 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             return self
         }
         if result === self || result === self.shutterView || result === self.softEdgeView || result === self.gradientView {
+            return nil
+        }
+        if let sideColumnContainer = self.sideColumnContainer, result === sideColumnContainer || result.isDescendant(of: sideColumnContainer) {
+            // The column's capsules were asked above; the rest of the strip lets touches through.
             return nil
         }
         return result
@@ -171,7 +191,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         guard let geometry = self.geometry else {
             return 0.0
         }
-        return geometry.listTopInset - self.blockOffset
+        return newsHeaderBottom(geometry: geometry, blockOffset: self.blockOffset)
     }
 
     func update(params: Params, transition: ComponentTransition) -> NewsHeaderGeometry {
@@ -194,9 +214,10 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
                 self?.activateSearch?()
             })
             searchContentNode.view.layer.anchorPoint = CGPoint()
-            // Under the edges and the shutter, so a tab switch whitens it with the lists (the mockup's search is a
-            // list row).
-            self.insertSubview(searchContentNode.view, belowSubview: self.softEdgeView)
+            // Above the edges, as the chat list's search is the bar's own content (under them the static gradient
+            // faded the resting field's top), and under the pages' overlays and the shutter, so a tab switch whitens
+            // it with the lists.
+            self.insertSubview(searchContentNode.view, aboveSubview: self.gradientView)
             self.searchContentNode = searchContentNode
         }
         self.searchTheme = theme
@@ -255,17 +276,21 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
                 openStatusSetup: { _ in
                 },
                 toggleIsLocked: {
-                }
+                },
+                sideColumnLength: params.sideColumn?.frame.height
             )),
             environment: {},
             containerSize: CGSize(width: width, height: NewsHeaderMetrics.topRowHeight)
         )
-        // ChatListHeaderComponent puts its right buttons this far from the right edge.
-        let moreButtonMinX = width - rightInset - layout.navigationBarTrailingButtonsInset - 44.0
+        self.updateSideColumn(params: params, transition: transition)
+        // What the island keeps clear of at the row's end: the "…" button, or the band's edge once it is in the column.
+        let moreButtonMinX = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: layout.safeInsets.right, trailingButtonsInset: layout.navigationBarTrailingButtonsInset, moreButtonInSideColumn: params.sideColumn != nil)
 
         let geometry = newsHeaderGeometry(
             width: width,
             statusBarHeight: statusBarHeight,
+            leftInset: layout.safeInsets.left,
+            rightInset: layout.safeInsets.right,
             islandFittingWidth: self.segmentNode.fittingWidth(context: params.context, theme: theme, strings: params.strings),
             moreButtonMinX: moreButtonMinX,
             searchNodeHeight: navigationBarSearchContentHeight,
@@ -278,7 +303,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
 
         // With search open the edge ends where the results begin, under the field, so it does not lie over them;
         // the mockup's header gradient belongs to the resting header and fades out with its row.
-        let softEdgeHeight = params.isSearchActive ? self.activeSearchNavigationHeight : geometry.edgeEffectHeight + NewsHeaderView.softEdgeExtension
+        // Resting, both edges end at the folded header's bottom, where the stuck floating avatars begin.
+        let softEdgeHeight = params.isSearchActive ? self.activeSearchNavigationHeight : geometry.edgeEffectHeight
         let softEdgeFrame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: softEdgeHeight))
         transition.setFrame(view: self.softEdgeView, frame: softEdgeFrame)
         self.softEdgeView.update(content: theme.list.plainBackgroundColor, blur: true, alpha: 1.0, contentGradient: NewsHeaderView.softEdgeGradient, rect: softEdgeFrame, edge: .top, edgeSize: softEdgeFrame.height, transition: transition)
@@ -287,14 +313,14 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         self.gradientView.update(content: theme.list.plainBackgroundColor, blur: false, alpha: 1.0, contentGradient: NewsHeaderView.staticGradient, rect: gradientFrame, edge: .top, edgeSize: gradientFrame.height, transition: transition)
         transition.setAlpha(view: self.gradientView, alpha: params.isSearchActive ? 0.0 : 1.0)
 
-        // An open search field takes the top row and is drawn above the edge, as the bar's own content is; at
-        // rest the search block is content and passes under it (and under the tab-switch shutter).
+        // An open search field takes the top row and is drawn above everything, as the bar's own content is; at
+        // rest the search block lies above the edges and under the pages' overlays and the tab-switch shutter.
         if params.isSearchActive {
             if searchContentNode.view.superview === self, self.subviews.last !== searchContentNode.view {
                 self.bringSubviewToFront(searchContentNode.view)
             }
-        } else if let index = self.subviews.firstIndex(of: searchContentNode.view), let softEdgeIndex = self.subviews.firstIndex(of: self.softEdgeView), index > softEdgeIndex {
-            self.insertSubview(searchContentNode.view, belowSubview: self.softEdgeView)
+        } else if let index = self.subviews.firstIndex(of: searchContentNode.view), let gradientIndex = self.subviews.firstIndex(of: self.gradientView), index != gradientIndex + 1 {
+            self.insertSubview(searchContentNode.view, aboveSubview: self.gradientView)
         }
 
         // Search takes the top row, as in the chat list: the row's content leaves upwards.
@@ -401,9 +427,65 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         return true
     }
 
-    private func applyGlassVisibility() {
+    /// iPhone Duo: the header component's side column at the region, in its own glass container (`ChatListNavigationBar`'s
+    /// `updateSideColumn`): it fades with search open, and a rotation or the strip switching sides fades it across.
+    private func updateSideColumn(params: Params, transition: ComponentTransition) {
+        self.sideColumnIsVisible = params.sideColumn != nil && !params.isSearchActive
+        let change = sideColumnPlacementChange(from: self.appliedSideColumn, to: params.sideColumn)
+        self.appliedSideColumn = params.sideColumn
+        guard let sideColumnView = self.headerComponentView?.sideColumnView else {
+            return
+        }
+        if params.sideColumn == nil && self.sideColumnContainer == nil {
+            return
+        }
+        let container: GlassBackgroundContainerView
+        if let current = self.sideColumnContainer {
+            container = current
+        } else {
+            container = GlassBackgroundContainerView()
+            container.alpha = 0.0
+            self.sideColumnContainer = container
+            // Above the edges and the shutter, with the top row.
+            self.insertSubview(container, aboveSubview: self.rowContentView)
+        }
+        if sideColumnView.superview !== container.contentView {
+            container.contentView.addSubview(sideColumnView)
+        }
+        if let region = params.sideColumn {
+            var frameTransition = transition
+            switch change {
+            case .appear:
+                frameTransition = .immediate
+            case .move:
+                frameTransition = .immediate
+                if case let .curve(duration, _) = transition.animation, container.alpha > 0.0, let snapshotView = container.snapshotView(afterScreenUpdates: false) {
+                    snapshotView.isUserInteractionEnabled = false
+                    snapshotView.frame = container.frame
+                    self.insertSubview(snapshotView, aboveSubview: container)
+                    snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration * 0.5, removeOnCompletion: false, completion: { [weak snapshotView] _ in
+                        snapshotView?.removeFromSuperview()
+                    })
+                    container.layer.animateAlpha(from: 0.0, to: 1.0, duration: duration * 0.5, delay: duration * 0.5)
+                }
+            case .none, .disappear, .animate:
+                break
+            }
+            frameTransition.setFrame(view: container, frame: region.frame)
+            container.update(size: region.frame.size, isDark: params.theme.overallDarkAppearance, transition: frameTransition)
+            frameTransition.setFrame(view: sideColumnView, frame: CGRect(origin: CGPoint(), size: region.frame.size))
+        }
+        self.applyGlassVisibility(transition: transition)
+    }
+
+    private func applyGlassVisibility(transition: ComponentTransition = .immediate) {
         let detached = self.transitionRole != nil || self.glassHold.isHeld
         self.headerComponentView?.navigationBarComponentView?.plattersDetached = detached
+        if let sideColumnContainer = self.sideColumnContainer {
+            let isVisible = self.sideColumnIsVisible && !detached
+            transition.setAlpha(view: sideColumnContainer, alpha: isVisible ? 1.0 : 0.0)
+            sideColumnContainer.isUserInteractionEnabled = isVisible
+        }
         self.segmentNode.isIslandDetached = detached && self.transitionTitlePill != nil
         if !detached {
             self.segmentNode.reclaimTabs()
@@ -452,7 +534,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             leftInset: layout.safeInsets.left + 16.0,
             rightInset: layout.safeInsets.right + 16.0,
             trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
-            sideColumnFrame: nil,
+            sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, geometry.edgeEffectHeight - 24.0),
             backdropColor: nil,
@@ -466,38 +548,19 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         )
     }
 
-    /// Cuts the edge effects out over `circles` (in this view), the floating avatars stuck at the header's edge,
-    /// so they stay crisp; the effects lie over everything else, an avatar passing under the header included.
-    func updateEdgeHoles(_ circles: [CGRect]) {
-        guard circles != self.edgeHoles else {
-            return
-        }
-        self.edgeHoles = circles
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (view, mask) in [(self.softEdgeView, self.softEdgeMask), (self.gradientView, self.gradientMask)] {
-            guard !circles.isEmpty else {
-                view.layer.mask = nil
-                continue
-            }
-            let path = UIBezierPath(rect: CGRect(origin: CGPoint(), size: view.bounds.size))
-            for circle in circles {
-                path.append(UIBezierPath(ovalIn: self.convert(circle, to: view).insetBy(dx: -1.0, dy: -1.0)))
-            }
-            mask.frame = view.bounds
-            mask.fillRule = .evenOdd
-            mask.path = path.cgPath
-            view.layer.mask = mask
-        }
-        CATransaction.commit()
-    }
-
     /// Folds the search block for the list's scroll offset (0 at rest, positive scrolled, negative overscrolled), as
-    /// the chat list folds its field: the field shrinks and fades while the node lifts a little.
-    func applyScroll(listOffset: CGFloat, transition: ComponentTransition) {
+    /// the chat list folds its field: the field shrinks and fades while the node lifts a little. `mode` is the recording's
+    /// (`MotionBake`): `.record` writes one vertex's pose at once (laid out, so the capture reads it), `.events` updates
+    /// the fold's state only, for a tick of a recorded flight.
+    func applyScroll(listOffset: CGFloat, transition: ComponentTransition, mode: MotionBake.PassMode = .apply) {
         guard let geometry = self.geometry, let params = self.params, let searchContentNode = self.searchContentNode else {
             return
         }
+        if mode == .events {
+            self.blockOffset = params.isSearchActive ? 0.0 : newsHeaderBlockOffset(listOffset: listOffset, blockHeight: geometry.blockHeight)
+            return
+        }
+        let transition: ComponentTransition = mode == .record ? .immediate : transition
         transition.setAlpha(view: self.softEdgeView, alpha: newsHeaderSoftEdgeAlpha(listOffset: listOffset, isSearchActive: params.isSearchActive))
         let frame: CGRect
         let expansion: CGFloat

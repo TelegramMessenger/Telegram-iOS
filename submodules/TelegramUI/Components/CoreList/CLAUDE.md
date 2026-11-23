@@ -78,6 +78,11 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no
   `shouldBeRequiredToFailBy`. Read the limbo gotcha before adding either or moving anything onto `.began`.
+  **A touch that will catch never reaches a row**: while `touchWouldCatchMovingContent` (the one predicate
+  `noteTouchDown` uses too) the content host's hit test answers the host for a real touch event, so rows'
+  recognizers and controls never see the stopping tap, whatever holds the pan (`ContentMotionHostView`,
+  `CatchSwallowsTouchTests`). A recognizer on the host or an ancestor still sees it and must read
+  `lastTouchCaughtMovingContent` before acting (hosted rows' selection, MediaGrid's and SparseItemGrid's taps).
 - `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch; on a scroll chain's trailer (below) it is a wish the chain reads.
 - `.keyframe` plays `KeyframeFlight`. A coordinate-only rebase updates its persistent shift without a
   restart, but only while both edges are open; with a finite edge, shift and latest edges fold into one
@@ -249,6 +254,12 @@ witness (inset compensation, pin slack, `additionalScrollDistance`), with the sa
 viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
 `.preserveVisibleContent` one. `PreservedItemAnchorTests`.
 
+`minimumContentHeight` (opt-in, the chat list; `ListViewImpl.keepMinimalScrollHeightWithTopInset`): while the first
+row is loaded, the content from its top counts as at least that tall (`effectiveMaxY(of:)`), so a list shorter than it
+scrolls by the rest and rests anywhere in that range. Every reader of the loaded bottom goes through it: the maximum
+edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. Setting it outside a
+pass re-declares the edges. `MinimumContentHeightTests`.
+
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,
 overscroll excluded; recomputed after construction, settlement, rebalancing and margin changes.
@@ -369,8 +380,10 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
   pass, which after the latch's release re-anchors on the natural newest edge and drops a short reply's pin
   slack in one jump. `ScrollByTests`.
 - `lastTouchCaughtMovingContent` (`PhysicsScrollEngine` only): whether the latest touch landed on a flight or a
-  deceleration and stopped it; set at touch-down, kept until the next. A host's tap selection reads it at the lift, as
-  the drag's `.began` can be held until then by an ancestor's pop recognizer.
+  deceleration and stopped it; set at touch-down, kept until the next, and cleared when scrolling is turned off
+  (`isScrollEnabled = false`: no touch reaches the disabled pan, and a kept catch dropped every tap of a profile grid
+  locked below the pin; `CatchWithoutDragTests`). A host's tap selection reads it at the lift, as the drag's `.began`
+  can be held until then by an ancestor's pop recognizer.
 - `viewportAnimationOffset`: what a pass's viewport track still adds to the content host's `bounds.origin.y` (model
   clock), a flight's motion excluded; a view on a content motion mirror reads its mirror's presented motion less this
   as the flight's part, which a later pass does not fold into its own track (`ViewportAnimationOffsetTests`).
@@ -774,6 +787,12 @@ clock); `TestScrollEngine` has no render server.
     `isComplete`, `beginTick`, `braked(stoppingAt:)` and `multiplierResetTime` use. Implicit would drift with
     the release turn's cost. `localNow()` from the top of the touch turn is vsync-locked, and right because
     the trajectory's `t = 0` (last drag update) and first presentation are each one frame off and cancel.
+    **So the release turn must commit within its frame**: the first frame shows the path at that frame's time
+    whenever the turn commits, so every frame it overruns is a frame of travel the content jumps at the lift
+    (2026-11-21: a header recorded on the whole flight held Settings v2's release turn 35–65 ms; chat history,
+    recording nothing, commits in about 1 ms). A host that records onto a launch (`MotionBake`,
+    `ProfileHeaderBake`) records its head in that turn and the whole timeline after the commit
+    (`MotionBakeStaging`, `MotionBakeStagingTests`).
   - **Accepted residual:** the model LEADS the screen by the commit delay δ (unbounded, measured only on the
     demo) for model-vs-screen queries (`presentedFrame(of:)`); unresumed properties lose
     `velocity × (δ_new − δ_old)` per retarget, and an equal-endpoint track finishes δ early. Don't "fix" it by
@@ -891,9 +910,15 @@ clock); `TestScrollEngine` has no render server.
     pan cannot recognize until the interactive-pop recognizer fails (~2pt off-axis, or at lift) — fine for a
     drag (~10pt hysteresis), unresolved at the forced `.began`. Nothing time-critical may ride `.began`
     (derived from source, not observed): the flight catch lives in `noteTouchDown`, `.began` keeps an
-    idempotent catch for trackpad. Absorption still degrades meanwhile; the candidate cure
-    (`disablesInteractiveTransitionGestureRecognizerNow` while content moves) kills the edge swipe during a
-    fling and needs a device pass. Don't answer it from the engine's own delegate.
+    idempotent catch for trackpad. The stopping tap is kept from the rows by the content host's hit test instead
+    (above); recognizers on the host or its ancestors read `lastTouchCaughtMovingContent`. Don't answer it from the
+    engine's own delegate.
+  - **UIKit asks the `UIEvent` delegate about touches too, before the touch reaches the pan**
+    (`-[UIGestureRecognizer _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first,
+    UIKitCore 27). The engine's `gestureRecognizer(_:shouldReceive: UIEvent)` is the trackpad's and the wheel's catch and
+    returns at once for `.touches`: catching there stopped the flight before `noteTouchDown`, which then recorded no
+    catch, and a tap on a fling opened the row under it (`testATouchEventAskedBeforeTheTouchDown_isStillACatch`). Tests
+    that call `noteTouchDown` alone skip this order; drive both.
   - **A pan that FAILS reports the lift from `reset()`**: `PhysicsPanGestureRecognizer` reports it once (`PhysicsPanTouchUpTests`), or content caught
     overscrolled stays off its edge.
   - **`delaysTouchesEnded` must stay `false`** (the recognizer default is `true`; match
@@ -911,6 +936,16 @@ clock); `TestScrollEngine` has no render server.
     this handler (dispatched to the next turn), so a drag still ends here, at rest, and the window lets go of the rest.
 
 ### Attachments
+
+- **Where top attachments stick** (`updateAttachmentDisplayTop(_:)`, `CoreListAttachmentDisplayTop`): `.insets` (the
+  display insets' top, as always) or `.followsFirstRow(minimum:)`, for a host whose header's bottom edge folds with the
+  list (News): the anchor rides the content's top and never sits above `minimum`, and is `minimum` while row 0 is not in
+  the window. It is one frame-space floor on the map (`AttachmentOffsetMap.anchorFloor`: row 0's frame top less its
+  reserved space; row 0's own top pushed a reserving first run's attachment down over the row), so the solve at rest
+  and the flight tracks composed from it agree, and offsets re-based deep in the list cannot reach it. Every run's band
+  starts at or below that floor, so it never binds: `.followsFirstRow(minimum:)` places every attachment, at rest and
+  along flights, exactly as a display top fixed at `minimum` does (pinned for overlaid and reserving attachments). Set it
+  once per layout, not per frame. `AttachmentDisplayTopTests`; the demo's `-ridingAttachmentTop`.
 
 - **Every view in the attachment chain must be a passthrough.** `AttachmentContainerView` answers
   `point(inside:)` by asking its subviews (never bounds); a host asks its hosted content's `hitTest`, not its

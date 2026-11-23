@@ -89,4 +89,16 @@ final class CatchWithoutDragTests: XCTestCase {
         XCTAssertEqual(engine.offset, caught, accuracy: 1e-9, "a touch on still content moved it")
         engine.tearDown()
     }
+
+    /// No touch reaches a disabled pan, so no later touch can catch anything: turning scrolling off forgets the catch. Kept,
+    /// it answered for every tap while the pan was off (a profile grid locked below the pin dropped its taps until it
+    /// was pinned and touched again).
+    func testTurningScrollingOffForgetsTheCatch() {
+        let engine = self.flungEngine()
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(engine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        engine.isScrollEnabled = false
+        XCTAssertFalse(engine.lastTouchCaughtMovingContent, "a catch outlived the pan that saw it")
+        engine.tearDown()
+    }
 }

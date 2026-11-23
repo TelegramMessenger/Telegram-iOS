@@ -73,6 +73,31 @@ final class ProfilePageScroller: UIView {
         return max(0.0, self.contentHeight + self.bottomInset - self.bounds.height)
     }
 
+    /// The end edge: a deceleration that reaches it bounces past it and back (a `UIScrollView`'s bounce), where the page
+    /// itself ends (Settings, the edit page, a profile without tabs); off (the default), it stops dead there, where tabs
+    /// are pinned at the end and today's profile turned its bounce off.
+    var bouncesAtEnd = false {
+        didSet {
+            if self.bouncesAtEnd != oldValue {
+                self.applyEdgeBehavior()
+            }
+        }
+    }
+
+    /// The top edge: bounces where no pull owns it (the edit page); off (the default), it stops dead there, where the
+    /// pull's stretch and its return own the top.
+    var bouncesAtTop = false {
+        didSet {
+            if self.bouncesAtTop != oldValue {
+                self.applyEdgeBehavior()
+            }
+        }
+    }
+
+    private func applyEdgeBehavior() {
+        self.engine.setEdgeBehavior(min: self.bouncesAtTop ? .bounce : .stop, max: self.bouncesAtEnd ? .bounce : .stop)
+    }
+
     var onDidScroll: (() -> Void)?
     var onWillBeginDragging: (() -> Void)?
     var onDidEndDragging: (() -> Void)?
@@ -245,6 +270,22 @@ final class ProfilePageScroller: UIView {
 
     func play(_ motion: ScrollMotion) {
         self.engine.play(motion)
+    }
+
+    /// Ends the drag at once, the finger still down, as today's profile did for its gallery (its pan off and on, as
+    /// MediaGrid's rotation does): the release runs as a cancel's, through `releaseDecision`, and the rest of the touch
+    /// moves nothing. Never from inside a drag frame (`onDidScroll` under the engine's drag): the release would run
+    /// within it.
+    func endDrag() {
+        guard self.isDragging else {
+            return
+        }
+        // The recognizer itself, not the engine's `isScrollEnabled`, whose setter halts first and, on a chain, ends the
+        // drag its own way; the pan goes back to what it was.
+        let pan = self.engine.panGestureRecognizer
+        let isEnabled = pan.isEnabled
+        pan.isEnabled = false
+        pan.isEnabled = isEnabled
     }
 
     /// Stops any motion where the content is. Nothing moves under a finger, and a halt must not end its drag.
@@ -420,5 +461,12 @@ final class ProfilePageContentView: UIView {
             }
         }
         return nil
+    }
+}
+
+/// The page as its bake reads it (`ProfilePageMotion`).
+extension ProfilePageScroller: ProfilePageMotionSurface {
+    func layerNow() -> CFTimeInterval {
+        return self.contentView.layer.convertTime(CACurrentMediaTime(), from: nil)
     }
 }

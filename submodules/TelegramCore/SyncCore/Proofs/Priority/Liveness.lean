@@ -116,8 +116,8 @@ theorem hh_lift {a b : HistoryWorld} (r : HQRun a b) :
     obtain ⟨W', r', hm', hh'⟩ := ih { W with h := a1 } rfl hh
     exact ⟨W', .step (c := .inner c) hq hnext r', hm', hh'⟩
 
-/-- `held_not_starved` for history: the release, then history's own run, reach a world where every viewed chat has no
-hole, released. -/
+/-- `held_not_starved` for history: the release, then history's own run, reach a world where every viewed space of a
+chat has no hole, released. -/
 theorem hh_synced_reachable {w : HHeldWorld} (h : HHReachable w) (hc : w.h.core.isSome = true) :
     ∃ w', HHQRun w w' ∧ HistorySynced.b w'.h = true ∧ w'.held = false := by
   obtain ⟨b, r, hs⟩ := history_synced_reachable (hh_reachable h) hc

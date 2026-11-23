@@ -1,0 +1,101 @@
+import Foundation
+import XCTest
+import ChatInputDictationEngine
+
+final class EngineValuesTests: XCTestCase {
+    private func w(_ text: String) -> TinyASRWord {
+        return TinyASRWord(text: text, start: 0.0, end: 0.0)
+    }
+
+    /// The text only: the words' segments are `TranscriptSegmentsTests`'.
+    private func text(_ transcript: DictationTranscript) -> DictationTranscript {
+        return DictationTranscript(finalized: transcript.finalized, volatile: transcript.volatile)
+    }
+
+    func testParsesEveryEventType() {
+        let json = #"[{"type":"commit","words":[{"text":"Hello,","start":0.52,"end":0.9}]},{"type":"partial","open":[{"text":"how","start":1.0,"end":1.2}],"tail":[{"text":"are","start":1.3,"end":1.4}]},{"type":"language","lang":"uk"},{"type":"eou","at":3.1,"p":0.93},{"type":"future"}]"#
+        XCTAssertEqual(TinyASREvent.parse(json), [
+            .commit([TinyASRWord(text: "Hello,", start: 0.52, end: 0.9)]),
+            .partial(open: [TinyASRWord(text: "how", start: 1.0, end: 1.2)], tail: [TinyASRWord(text: "are", start: 1.3, end: 1.4)]),
+            .language("uk"),
+            .endOfTurn(at: 3.1, probability: 0.93)
+        ])
+        XCTAssertEqual(TinyASREvent.parse("not json"), [])
+    }
+
+    /// tinyasr 3's packs name their languages ("uz-Latn", "uz-Cyrl", "uz-Latin-Russian"): a language event says the
+    /// dictation's label, "uz".
+    func testALanguageEventSaysTheLabel() {
+        XCTAssertEqual(TinyASREvent.parse(#"[{"type":"language","lang":"uz-Cyrl"}]"#), [.language("uz")])
+        XCTAssertEqual(TinyASREvent.parse(#"[{"type":"language","lang":"uk"}]"#), [.language("uk")])
+    }
+
+    /// A label is its own code where the pack has it; else the code the person's keyboard asks for (the user,
+    /// 2026-11-21: Uzbek by keyboard, else Latin), else the Latin one, else the first; nil where the pack has none.
+    func testALabelIsThePacksCode() {
+        let uzbek = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ru", in: ["en", "ru", "uk"], preferred: [:]), "ru")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: [:]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-Cyrl"]), "uz-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-Arab"]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: ["en", "uz-Cyrl", "uz-Arab"], preferred: [:]), "uz-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "en", in: uzbek, preferred: ["uz": "uz-Cyrl"]), "en")
+        XCTAssertNil(TinyASRLanguageCodes.code(for: "km", in: ["en", "ru", "uk"], preferred: [:]))
+        XCTAssertEqual(TinyASRLanguageCodes.label(of: "uz-Latin-Russian"), "uz")
+        XCTAssertEqual(TinyASRLanguageCodes.label(of: "ru"), "ru")
+    }
+
+    func testBuilderAppendsCommitsAndReplacesPartials() {
+        var builder = TinyASRTranscriptBuilder()
+        XCTAssertEqual(self.text(builder.apply([.partial(open: [w("Hello")], tail: [])])), DictationTranscript(finalized: "", volatile: "Hello"))
+        XCTAssertEqual(self.text(builder.apply([.commit([w("Hello,"), w("world.")]), .partial(open: [], tail: [w("How")])])), DictationTranscript(finalized: "Hello, world.", volatile: " How"))
+        XCTAssertEqual(self.text(builder.apply([.commit([w("How"), w("are")]), .partial(open: [], tail: [])])), DictationTranscript(finalized: "Hello, world. How are", volatile: ""))
+    }
+
+    /// Khmer is cut into syllables, each with its own times; tinyasr marks the ones written without a space before.
+    func testJoinedWordsHaveNoSpace() {
+        let events = TinyASREvent.parse(#"[{"type":"commit","words":[{"text":"ក","start":0,"end":0.1},{"text":"ខ","start":0.1,"end":0.2,"join":true}]}]"#)
+        guard case let .commit(words)? = events.first else {
+            return XCTFail("\(events)")
+        }
+        XCTAssertEqual(words.map(\.joinsPrevious), [false, true])
+        var builder = TinyASRTranscriptBuilder()
+        XCTAssertEqual(self.text(builder.apply(events)), DictationTranscript(finalized: "កខ", volatile: ""))
+        // Joined across a commit and into the partial too.
+        let more = TinyASREvent.parse(#"[{"type":"commit","words":[{"text":"គ","start":0.2,"end":0.3,"join":true}]},{"type":"partial","open":[{"text":"ឃ","start":0.3,"end":0.4,"join":true}],"tail":[]}]"#)
+        XCTAssertEqual(self.text(builder.apply(more)), DictationTranscript(finalized: "កខគ", volatile: "ឃ"))
+    }
+
+    func testLabelsAreTheModels() throws {
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "ru_RU"), "ru")
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-Hans-CN"), "zh")
+        // Cantonese is a class of its own in v12; Apple names it zh-HK (and yue-CN).
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-HK"), "yue")
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "yue-CN"), "yue")
+        // Every mapped label of v12's languages is one tinylid really has.
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.url(TestResources.tinylidModelPath))))
+        for identifier in ["en-US", "ru_RU", "uk-UA", "es-ES", "it-IT", "pt-BR", "zh-Hans-CN", "zh-HK", "de-DE", "fr-FR", "ja-JP", "ko-KR", "uz-UZ", "fa-IR", "km-KH"] {
+            XCTAssertTrue(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: identifier)), identifier)
+        }
+        // A language outside its 15 has no class: `other` stands for it.
+        XCTAssertFalse(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "ar-SA")))
+        XCTAssertTrue(lid.languages.contains("other"))
+    }
+
+    func testAudioStoreCapsAndDiscards() {
+        var store = DictationAudioStore(capacitySeconds: 1.0)
+        store.append([Float](repeating: 0.1, count: 24000))
+        XCTAssertEqual(store.startIndex, 8000)
+        XCTAssertEqual(store.endIndex, 24000)
+        XCTAssertEqual(store.droppedSampleCount, 8000)
+        XCTAssertEqual(store.samples(from: 0, to: 9000).count, 1000)
+        store.discard(before: 20000)
+        XCTAssertEqual(store.startIndex, 20000)
+        XCTAssertEqual(store.samples(from: 0, to: 30000).count, 4000)
+    }
+
+    /// An arm64 Mac has `dotprod`.
+    func testHostSupportsTinyASR() {
+        XCTAssertTrue(DictationDeviceCapability.supportsTinyASR)
+    }
+}

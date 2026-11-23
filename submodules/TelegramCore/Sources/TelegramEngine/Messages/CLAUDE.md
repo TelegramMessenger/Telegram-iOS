@@ -29,10 +29,19 @@ A channel post's comments, a `?comment=` link and a group reply thread each open
   push, so fetching it after the opener cost a round trip. A reopen at the same anchor does not wait out the machine's
   20 s pause of the last opener fill's entry: a new opener want ends it (M-2).
   What follows here about the `.threadFromChannel` fill and the opener's own closes is the old path.
-- **On the core path an open thread's view keeps no hole the machine filled.** The view takes its holes from
-  `ReplyThreadHistoryContextImpl`'s `state.holeIndices`, which the context narrows to the stored thread holes after every
-  commit of the thread (`historyThreadCommits`), not only when its hole entry changes (F-2: the filled hole stayed in the
-  view and was asked again every 20 s). Code that adds another way for the machine to fill a thread must keep that.
+- **An open thread's view takes its holes from the store, as they change** (both paths). The view's holes are
+  `ReplyThreadHistoryContextImpl`'s `state.holeIndices`, kept by `ReplyThreadHoleTracker` (apart from the context so the
+  truth server's thread views run it): every change of the thread's stored holes or newest message
+  (`PostboxViewKey.messageHistoryThreadHoles`) gives them again, up to the thread's newest comment known (the open's
+  `maxMessage`, or a newer one stored since), the opener's filled holes left out while the store still holds them. So a
+  hole the machine or a fill closed leaves the view at once (F-2: it stayed and was asked again every 20 s), and a
+  comment stored out of order above missing ones, holed below by its store (rule 31), waits for the fill instead of
+  standing beside the last one loaded. Tests: `ReplyThreadHoleTrackerTests`, the truth server's `TruthThreadView`.
+- **The view's first poll asks the thread nothing again.** A discussion group the account is not in has no anchor, so
+  its first poll's too-long answer holes every space from 1. The opener's fill raised the thread's fill mark to its
+  page's newest comment (`raiseHistoryThreadFillMark`), so the thread's hole starts above it, above what the view
+  takes (`ReplyThreadHoleTracker`'s clip at the newest comment known): no second `getReplies`
+  (`testATooLongAnswerAfterTheOpenersFillAsksTheThreadNothingAgain`).
 - **A `.threadFromChannel` fill cannot close its own holes**, because it does not know the thread id. The opener
   removes its full `removedIndices` on the server's thread, exactly what a `.direct` fill of the same answer closes.
   Those indices are `IndexSet` ranges, half-open: a close runs to `upperBound - 1` (`replyThreadCloseFilledHoles`;
@@ -48,6 +57,9 @@ A channel post's comments, a `?comment=` link and a group reply thread each open
   (`RecentDiscussionMessageFetches`); both returned the same read state in every case measured.
 - **A comment link fetches its thread once.** The resolver fills around the linked comment and hands the thread to
   `openMessageReplies(resolvedThread:)`, which only preloads. A post that is not cached is fetched in the same turn.
+  Its page above a thread loaded to its top earlier is stored with the comments between them holed in the thread
+  (Postbox's `.Fill` below its page), so the view asks for them once instead of showing the page beside the last
+  comment loaded (`testACommentLinksPageAboveUnseenCommentsIsNeverShownBesideTheLastLoaded`).
 - **Debug builds have three measurement aids:**
   - `-resetCommentsCache <username/post,…>` clears those posts' discussion groups at launch.
     `-resetCommentsCacheDropPosts` also drops the posts and leaves a hole in their place; without the hole the channel

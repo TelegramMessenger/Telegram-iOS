@@ -7,8 +7,10 @@ import EncryptionProvider
 
 /// The steps of `ReplayContext.finalize`, after every operation, in its order.
 extension ReplayContext {
-    /// Adds each previous-state hole, from its start to just below the batch's top message there (to the end when the
-    /// batch added none), and in the pinned tag from 1.
+    /// Adds each previous-state hole (a too-long answer's, a channel reset's), from its start to just below the batch's top
+    /// message there (to the end when the batch added none), in every space (each tag, each stored thread: the no-hidden-gap
+    /// design's R1), and in the pinned tag from 1. The anchor moves to the answer's top with the channel's
+    /// synchronized-until message (`applyUpdateChannelSynchronizedUntilMessage`).
     func addHolesFromPreviousState() {
         for messageId in holesFromPreviousStateMessageIds {
             let upperId: MessageId.Id
@@ -18,7 +20,7 @@ extension ReplayContext {
                 upperId = Int32.max
             }
             if upperId >= messageId.id {
-                transaction.addHole(peerId: messageId.peerId, threadId: nil, namespace: messageId.namespace, space: .everywhere, range: messageId.id ... upperId)
+                transaction.addHoleInEverySpace(peerId: messageId.peerId, namespace: messageId.namespace, range: messageId.id ... upperId)
 
                 transaction.addHole(peerId: messageId.peerId, threadId: nil, namespace: messageId.namespace, space: .tag(.pinned), range: 1 ... upperId)
 
@@ -527,6 +529,11 @@ extension ReplayContext {
         }
     }
     
+    /// Gives each sent message kept for its Cloud id the id once this replay stored what lay before it (R6).
+    func applySentMessagesCloudIds() {
+        applyDeferredCloudIds(transaction: transaction)
+    }
+
     /// Requests a chat folder sync when an operation asked for one or could not apply a folder change.
     func requestChatListFiltersSyncIfNeeded() {
         if syncChatListFilters {

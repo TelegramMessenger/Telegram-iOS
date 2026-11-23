@@ -161,6 +161,16 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         var arrow: UIImage?
         /// Today's `additionalBadgeIcon`: an image 6 pt after the title (Appearance's boost level, slice 5c).
         var titleIcon: UIImage? = nil
+        /// Today's `additionalBadgeLabel` and `.titleBadge`: a pill 10 pt after the title, medium 11 in the check colours'
+        /// foreground on its colour, radius 5 (Settings' Money and new bot apps: "NEW").
+        var titleBadge: TitleBadge? = nil
+        /// What VoiceOver reads for the value instead of its text (today's `labelAccessibilityText`: "!" as attention).
+        var valueAccessibilityText: String? = nil
+    }
+
+    struct TitleBadge: Equatable {
+        var text: String
+        var color: UIColor
     }
 
     var state: State?
@@ -178,10 +188,13 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
     private let valueImageView = UIImageView()
     private let titleIconView = UIImageView()
     private var roundBadgeColor: UIColor?
+    private let titleBadgeBackground = UIImageView()
+    private let titleBadgeLabel = ProfileTintText()
+    private var titleBadgeColor: UIColor?
 
     override init() {
         super.init()
-        for view in [self.iconView, self.titleLabel, self.valueLabel, self.badgeBackground, self.badgeLabel, self.arrowView, self.valueImageView, self.titleIconView] as [UIView] {
+        for view in [self.iconView, self.titleLabel, self.valueLabel, self.badgeBackground, self.badgeLabel, self.arrowView, self.valueImageView, self.titleIconView, self.titleBadgeBackground, self.titleBadgeLabel] as [UIView] {
             self.view.addSubview(view)
         }
     }
@@ -190,14 +203,25 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         guard let state = self.state else {
             return nil
         }
-        switch state.value {
-        case .none, .image:
-            return nil
-        case let .text(text), let .badge(text), let .roundBadge(text, _):
-            return text
-        case let .attributed(text):
-            return text.string.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+        var values: [String] = []
+        if let valueAccessibilityText = state.valueAccessibilityText {
+            values.append(valueAccessibilityText)
+        } else {
+            switch state.value {
+            case .none, .image:
+                break
+            case let .text(text), let .badge(text), let .roundBadge(text, _):
+                values.append(text)
+            case let .attributed(text):
+                values.append(text.string.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces))
+            }
         }
+        // Today's: the title's pill is read too ("NEW", `additionalBadgeLabel`).
+        if let titleBadge = state.titleBadge, !titleBadge.text.isEmpty {
+            values.append(titleBadge.text)
+        }
+        let joined = values.filter { !$0.isEmpty }.joined(separator: ", ")
+        return joined.isEmpty ? nil : joined
     }
 
     override func measure(width: CGFloat, transition: ComponentTransition) -> CGFloat {
@@ -321,7 +345,8 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         let titleText = NSAttributedString(string: state.title, font: font, textColor: state.titleColor)
         let titleX = state.icon == nil ? ProfileInfoCardView.horizontalInset : ProfileInfoRowView.wideIconTextX
         let titleIconWidth = state.titleIcon.map { $0.size.width + 6.0 } ?? 0.0
-        let titleWidth = max(1.0, valueMinX - 8.0 - titleX - titleIconWidth)
+        let titleBadgeWidth = state.titleBadge.map { ceil(ProfileTintText.labelSize(NSAttributedString(string: $0.text, font: Font.medium(11.0), textColor: state.badgeTextColor), width: width).width) + 14.0 } ?? 0.0
+        let titleWidth = max(1.0, valueMinX - 8.0 - titleX - titleIconWidth - titleBadgeWidth)
         self.titleLabel.update(text: titleText, color: state.titleColor, transition: transition, maxWidth: titleWidth)
         let titleSize = ProfileTintText.labelSize(titleText, width: titleWidth)
         let titleFrame = CGRect(x: titleX, y: floor((height - ceil(titleSize.height)) / 2.0), width: min(titleWidth, ceil(titleSize.width)), height: ceil(titleSize.height))
@@ -331,6 +356,22 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         self.titleIconView.isHidden = state.titleIcon == nil
         if let titleIcon = state.titleIcon {
             self.titleIconView.frame = CGRect(x: titleFrame.maxX + 6.0, y: floor((height - titleIcon.size.height) / 2.0) + 1.0, width: titleIcon.size.width, height: titleIcon.size.height)
+        }
+        // Today's title badge: its text 10 pt after the title, 1 pt low; the pill 4 pt around it, 2 pt (less a pixel)
+        // above and below.
+        self.titleBadgeBackground.isHidden = state.titleBadge == nil
+        self.titleBadgeLabel.isHidden = state.titleBadge == nil
+        if let titleBadge = state.titleBadge {
+            let badgeText = NSAttributedString(string: titleBadge.text, font: Font.medium(11.0), textColor: state.badgeTextColor)
+            self.titleBadgeLabel.update(text: badgeText, color: state.badgeTextColor, transition: transition)
+            let textSize = ProfileTintText.labelSize(badgeText, width: width)
+            let textFrame = CGRect(x: titleFrame.maxX + 10.0, y: floor((height - ceil(textSize.height)) / 2.0) + 1.0, width: ceil(textSize.width), height: ceil(textSize.height))
+            self.titleBadgeLabel.frame = textFrame
+            if self.titleBadgeColor != titleBadge.color {
+                self.titleBadgeColor = titleBadge.color
+                self.titleBadgeBackground.image = generateFilledRoundedRectImage(size: CGSize(width: 16.0, height: 16.0), cornerRadius: 5.0, color: titleBadge.color)?.stretchableImage(withLeftCapWidth: 6, topCapHeight: 6)
+            }
+            self.titleBadgeBackground.frame = textFrame.insetBy(dx: -4.0, dy: -2.0 + UIScreenPixel)
         }
         return height
     }
@@ -443,6 +484,8 @@ final class ProfileBirthdayPickerRowContent: ProfileInfoRowCustomContent {
         var theme: PresentationTheme
         var strings: PresentationStrings
         var value: TelegramBirthday
+        /// The card's text colour (white over a coloured look); nil: the theme's.
+        var textColor: UIColor? = nil
     }
 
     var state: State?
@@ -457,7 +500,7 @@ final class ProfileBirthdayPickerRowContent: ProfileInfoRowCustomContent {
         let pickerSize = self.picker.update(
             transition: .immediate,
             component: AnyComponent(BirthdayPickerComponent(
-                theme: BirthdayPickerComponent.Theme(presentationTheme: state.theme),
+                theme: state.textColor.map { BirthdayPickerComponent.Theme(presentationTheme: state.theme, textColor: $0) } ?? BirthdayPickerComponent.Theme(presentationTheme: state.theme),
                 strings: state.strings,
                 value: state.value,
                 valueUpdated: { [weak self] value in

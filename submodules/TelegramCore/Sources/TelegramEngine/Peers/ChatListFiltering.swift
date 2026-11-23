@@ -911,6 +911,8 @@ private func loadAndStorePeerChatInfos(accountPeerId: PeerId, postbox: Postbox, 
             var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
             var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
             var channelStates: [PeerId: Int32] = [:]
+            // The channels this answer gives their first state: written once their tops are stored (R1).
+            var newChannelStates: [PeerId: (pts: Int32, top: Int32)] = [:]
             
             let parsedPeers: AccumulatedPeers
             
@@ -990,8 +992,7 @@ private func loadAndStorePeerChatInfos(accountPeerId: PeerId, postbox: Postbox, 
                         
                         if let pts = pts {
                             if transaction.getPeerChatState(peerId) == nil {
-                                // The dialog's top is the channel's anchor (F-1).
-                                transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: topMessage == 0 ? nil : topMessage))
+                                newChannelStates[peerId] = (pts, topMessage)
                             }
                             channelStates[peer.peerId] = pts
                         }
@@ -1028,6 +1029,17 @@ private func loadAndStorePeerChatInfos(accountPeerId: PeerId, postbox: Postbox, 
                         let _ = transaction.addMessages([message], location: topMessageIds.contains(id) ? .UpperHistoryBlock : .Random)
                     }
                 }
+
+                for (peerId, state) in newChannelStates {
+                    // The dialog's top is the channel's anchor (F-1), its history below unknown (R1). Written after the
+                    // top's store, which would otherwise read the anchor as already there and hole nothing below it.
+                    transaction.setPeerChatState(peerId, state: ChannelState(pts: state.pts, invalidatedPts: nil, synchronizedUntilMessageId: state.top == 0 ? nil : state.top))
+                    if state.top != 0 {
+                        setHistoryAnchorFromDialogTop(transaction: transaction, peerId: peerId, topMessageId: state.top)
+                    }
+                }
+                // A private chat or basic group without an anchor takes its dialog's top (R1).
+                setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: Dictionary(topMessageIds.map { ($0.peerId, $0.id) }, uniquingKeysWith: max))
             }
             
             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)

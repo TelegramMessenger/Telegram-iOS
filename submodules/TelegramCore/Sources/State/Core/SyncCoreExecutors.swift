@@ -520,7 +520,7 @@ extension AccountStateManager.Impl {
         }, registerReferences: SyncCoreHost.storesFirst ? { transaction, messages in
             // The page is stored first; what it references is a follow-up (M7b).
             syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: openPeers, skeletons: skeletons)
-        } : nil)
+        } : nil, followUps: self.accountResetFollowUps)
         self.accountResetDisposable.set((reset
         |> deliverOn(queue)).start(completed: { [weak self, weak host] in
             guard let self else {

@@ -2045,15 +2045,26 @@ public final class SparseItemGrid: ASDisplayNode {
     }
 
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
-        guard let currentViewport = self.currentViewport, let items = self.items else {
+        if case .ended = recognizer.state {
+            self.handleTap(at: recognizer.location(in: self.view))
+        }
+    }
+
+    /// A tap at `location` (in the grid's view). One that landed on a flight or a deceleration stopped it and is the
+    /// scroll's (as on a `UIScrollView`): this recognizer sits on the grid's view, above the engine's content host, whose
+    /// hit test keeps such a touch from the items only.
+    private func handleTap(at location: CGPoint) {
+        guard !self.scrollEngine.lastTouchCaughtMovingContent, let currentViewport = self.currentViewport, let items = self.items else {
             return
         }
-        if case .ended = recognizer.state {
-            let location = recognizer.location(in: self.view)
-            if let (item, itemLayer, point) = currentViewport.itemHitTest(at: self.view.convert(location, to: currentViewport.view)) {
-                items.itemBinding.onTap(item: item, itemLayer: itemLayer, point: point)
-            }
+        if let (item, itemLayer, point) = currentViewport.itemHitTest(at: self.view.convert(location, to: currentViewport.view)) {
+            items.itemBinding.onTap(item: item, itemLayer: itemLayer, point: point)
         }
+    }
+
+    /// Tests: a tap's lift at `location` (in the grid's view).
+    func _testTap(at location: CGPoint) {
+        self.handleTap(at: location)
     }
 
     public func update(size: CGSize, insets: UIEdgeInsets, useSideInsets: Bool, scrollIndicatorInsets: UIEdgeInsets, lockScrollingAtTop: Bool, fixedItemHeight: CGFloat?, fixedItemAspect: CGFloat?, adjustForSmallCount: Bool = true, items: Items, theme: PresentationTheme, synchronous: SparseItemGrid.Synchronous, transition: ComponentTransition = .immediate) {

@@ -73,7 +73,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
             peerIsForum = updatedState.isPeerForum(peerId: peerId)
         }
         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-            updatedState.addMessages([message], location: .UpperHistoryBlock)
+            updatedState.addMessages([message], location: accountInOrderLocation(message))
             topicMessages.append(message)
             
             if let reportDeliveryAttribute = message.attributes.first(where: { $0 is ReportDeliveryMessageAttribute }) as? ReportDeliveryMessageAttribute, case let .Id(id) = message.id, reportDeliveryAttribute.untilDate > currentTime {

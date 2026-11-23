@@ -5019,12 +5019,27 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             }
                             let context = self.context
                             let navigationController = controller.navigationController as? NavigationController
+                            let noPaidMessagesToken = controller.resolvedCodePeer?.id == peer.id ? controller.resolvedCodeNoPaidMessagesToken : nil
                             controller.requestDismiss(animated: true, interactive: false)
                             Queue.mainQueue().after(0.4) {
                                 guard let navigationController else {
                                     return
                                 }
-                                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                if let noPaidMessagesToken {
+                                    // The code removes the fee: the token is imported on the way to the chat, as the QR scanner does.
+                                    context.sharedContext.openResolvedUrl(.noPaidMessagesToken(peer: peer._asPeer(), token: noPaidMessagesToken), context: context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { [weak navigationController] peer, _ in
+                                        guard let navigationController else {
+                                            return
+                                        }
+                                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                    }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: { _, _, _ in
+                                    }, present: { [weak navigationController] c, a in
+                                        (navigationController?.viewControllers.last as? ViewController)?.present(c, in: .window(.root), with: a)
+                                    }, dismissInput: {
+                                    }, contentContext: nil, progress: nil, completion: nil)
+                                } else {
+                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                }
                             }
                         }
                     )
@@ -5398,6 +5413,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
     }
     private var resolvePeerDisposable = MetaDisposable()
     private var resolvedCodePeer: EnginePeer?
+    private var resolvedCodeNoPaidMessagesToken: String?
     
     private let hapticFeedback = HapticFeedback()
     
@@ -5620,15 +5636,18 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                          }
                          if case let .peer(peer, _) = resolvedUrl, let peer {
                              self.resolvedCodePeer = EnginePeer(peer)
+                             self.resolvedCodeNoPaidMessagesToken = nil
                              self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
-                         } else if case let .noPaidMessagesToken(peer, _) = resolvedUrl {
+                         } else if case let .noPaidMessagesToken(peer, token) = resolvedUrl {
                              self.resolvedCodePeer = EnginePeer(peer)
+                             self.resolvedCodeNoPaidMessagesToken = token
                              self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
                          }
                      })
                 )
             } else {
                 self.resolvedCodePeer = nil
+                self.resolvedCodeNoPaidMessagesToken = nil
                 self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
             }
         })

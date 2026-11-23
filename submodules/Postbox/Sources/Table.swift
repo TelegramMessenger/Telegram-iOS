@@ -14,6 +14,9 @@ open class Table {
     open func clearMemoryCache() {
     }
 
+    open func ageMemoryCache() {
+    }
+
     open var memoryCacheEntryCount: Int {
         return 0
     }

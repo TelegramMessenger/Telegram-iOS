@@ -39,6 +39,15 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// Whether the latest touch landed on moving content, which it stopped (`CoreVirtualListView.lastTouchCaughtMovingContent`).
     public var lastTouchCaughtMovingContent: Bool { caughtMovingContentAtTouchDown }
 
+    /// Whether a touch landing now would catch moving content: a flight, a deceleration, or (a chain's pan) the chain's
+    /// trailer moving, which counts as this pan's moving content (its own pan is the chain's: the chain's pan force-begins
+    /// and absorbs the stopping tap, as the trailer's own pan did unchained; plan 4's review C1). One predicate for the
+    /// touch-down catch (`noteTouchDown`) and the content host's hit test, which keeps such a touch from the rows.
+    var touchWouldCatchMovingContent: Bool {
+        let chainedTrailerMoving = leaderLink.map { $0.sharesDrag && ($0.trailer?.isChainedTrailer ?? false) && ($0.trailer?.isMoving ?? false) } ?? false
+        return flight != nil || core.isDecelerating || chainedTrailerMoving
+    }
+
     /// How a flick/bounce plays out after release. `.stepped` (default) integrates the physics on the
     /// main thread once per frame (the original behaviour); `.keyframe` precomputes the whole path and
     /// plays it as a render-server `CAKeyframeAnimation` on the host's `bounds.origin.y`, driving the
@@ -96,6 +105,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         core = PhysicsScrollCore(contentHost: host)
         super.init()
         pan.addTarget(self, action: #selector(handlePan(_:)))
+        host.absorbsTouches = { [weak self] in self?.touchWouldCatchMovingContent ?? false }
         pan.onTouchDown = { [weak self] timestamp in self?.noteTouchDown(at: timestamp) }
         pan.onTouchUp = { [weak self] in self?.handleTouchUp() }
         // Grab the scroll the instant a finger lands on MOVING content (UIScrollView's no-deadzone feel).
@@ -306,10 +316,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         beganWasForced = false
         // UIKit passes `event.timestamp`, which shares CACurrentMediaTime's timebase.
         core.beginTouchTracking(at: timestamp)
-        // A chain's trailer moving counts as this pan's moving content (its own pan is the chain's): the chain's pan
-        // force-begins and absorbs the stopping tap, as the trailer's own pan did unchained (plan 4's review C1).
-        let chainedTrailerMoving = leaderLink.map { $0.sharesDrag && ($0.trailer?.isChainedTrailer ?? false) && ($0.trailer?.isMoving ?? false) } ?? false
-        caughtMovingContentAtTouchDown = flight != nil || core.isDecelerating || chainedTrailerMoving
+        caughtMovingContentAtTouchDown = touchWouldCatchMovingContent
         // The chained trailer's rows read the trailer's catch (a list's selection), and its own pan, off while chained,
         // never sees this touch: the chain's catch is theirs too, written at every touch so none outlives the next
         // (a tap stopping a flinging Groups list opened the group under the finger; final review C1, 2026-11-17).
@@ -369,7 +376,14 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
                 endChainDrag()
             }
             hostScrollEnabled = newValue
-            if !newValue { haltMotionInPlace() }
+            if !newValue {
+                haltMotionInPlace()
+                // No touch reaches a disabled pan (`noteTouchDown` is its touch delivery), so none can catch: a catch kept
+                // from an earlier touch would answer for every tap until the pan saw one again (a profile grid locked
+                // below the pin dropped its taps). Hosts disable it for a lock, a pinch, a zoom or a selection, never
+                // during a tap.
+                caughtMovingContentAtTouchDown = false
+            }
             pan.isEnabled = newValue
             // A link chains only while its leader can scroll: its trailer takes its own pan back, or gives it up.
             leaderLink?.trailer?.updateChainedPan()
@@ -1939,13 +1953,21 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
     /// `beginDrag`, so a trackpad rest-then-lift over a bounce resumes the bounce — exactly as touch
     /// does. Gated on motion (mirrors `shouldBeginImmediately`'s condition) so a finger-rest on idle
     /// content lets the recognizer transition naturally on the user's first movement. The catch runs
-    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. Touch is
-    /// unaffected — UIKit consults this overload only for scroll events.
+    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. UIKit asks
+    /// here about touch events too, before the touch reaches the pan; those are left to `noteTouchDown`
+    /// (`CatchSwallowsTouchTests.testATouchEventAskedBeforeTheTouchDown_isStillACatch`).
     ///
     /// A mouse wheel (`.discrete`) takes this path too, its first notch standing in for the finger-down.
     /// The forced `.began` and the translation baseline were measured on the trackpad only; how a wheel
     /// notch landing on moving content behaves here is unverified on a device.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        // UIKit asks here about touches too, BEFORE the touch reaches the pan (`-[UIGestureRecognizer
+        // _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first, UIKitCore 27). A
+        // touch's catch is `noteTouchDown`'s, which records it (`lastTouchCaughtMovingContent`): caught here, the
+        // touch-down found the content still, recorded no catch, and the lift opened the row under the finger.
+        if event.type == .touches {
+            return true
+        }
         if gestureRecognizer.state == .possible {
             // An indirect scroll's finger-down (`sceneActivationChanged`). Were UIKit to ask here for touches too, the
             // count would only rise faster, which can only spare a drag from the activation's cancel.

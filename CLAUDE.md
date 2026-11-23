@@ -72,8 +72,11 @@ Host `swift_test`s run the same way (`… bazel-9.2.0-darwin-arm64 test //submod
 via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported): `MetalPipelineCacheTests` (runs
 on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests`,
 `//submodules/UrlWhitelist:UrlWhitelistTests`, `//third-party/widget-sandbox:WidgetSandboxIntlTests`,
+`//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests` (tinyasr + tinylid with
+their real models: the dictation's language choice, coordinator and replayed clips),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
-`//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`).
+`//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
+`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
@@ -123,6 +126,10 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests`,
 `//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests`,
 `//submodules/TelegramUI/Components/MediaScrubberComponent:MediaScrubberComponentTests`,
+`//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`,
+`//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (a layer subtree recorded onto a flight: the chat list's and
+News's headers),
+`//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`,
 `//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
 subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
@@ -259,8 +266,8 @@ subsystem from elsewhere.
   `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
 - **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
   `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
-  APIs sit behind `#if` conditions there, all four parked since 2026-11-18 ("Parking an API"); News, an agent bot's
-  provider rows and a bot's widget page follow them.
+  APIs sit behind `#if` conditions there, all four on at layer 235 ("Parking an API"); News, an agent bot's provider
+  rows and a bot's widget page follow them.
 - **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
   the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
   [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
@@ -315,15 +322,27 @@ subsystem from elsewhere.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
+- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the Debug Settings flag, the server
+  killswitch and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. Off by
+  default: Debug Settings ▸ "Chat List v2 [Restart App]" turns it on.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
   hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
   Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
+- **Settings v2** (the Settings tab on profile v2's page core, its flag, killswitch and launch latch, what it shares
+  with profile v2): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md` ("Settings v2"). Off by
+  default: Debug Settings ▸ "Settings v2 [Restart App]".
 - **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
   `submodules/TelegramUIPreferences/CLAUDE.md`.
-- **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter):
-  `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
+- **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
+  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`: tinyasr for the languages the server's packs list,
+  tinylid's verdicts and routes, Settings ▸ Language ▸ Speech Recognition; the models download from
+  `messages.getTranscriptionModels` on use):
+  `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
+  `third-party/tinylid/`.
+- **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
+  resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
 - **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
   (`third-party/libprisma/`), an Apple Metal binary-archive bug (`submodules/MetalEngine/`), wallpaper soft light
   (`submodules/GradientBackground/`), app-side tests ([`docs/app-unit-tests.md`](docs/app-unit-tests.md)), VoiceOver

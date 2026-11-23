@@ -33,7 +33,7 @@ final class Layer234WireTests: XCTestCase {
     func testCurrentFullUserWireFormat() throws {
         let (_, _, response) = Api.functions.users.getFullUser(id: .inputUserSelf)
         let raw = bytes(
-            "2e 15 6d 3b fd 2a 0c b9 00 00 00 00 00 00 00 00 " +
+            "2e 15 6d 3b ad 74 c7 12 00 00 00 00 00 00 00 00 " +
             "09 00 00 00 00 00 00 00 4b c8 41 24 00 00 00 00 " +
             "0c 2c 62 99 00 00 00 00 00 00 00 00 " +
             "15 c4 b5 1c 00 00 00 00 15 c4 b5 1c 00 00 00 00"
@@ -67,14 +67,29 @@ final class Layer234WireTests: XCTestCase {
 
     func testOnchainBuyRecipientAndFixedSaleReply() throws {
         let (_, selfPayload, _) = Api.functions.payments.buyStarGiftOnchain(
-            flags: 0, slug: "lot", expectedAmount: 42, peer: nil
+            flags: 0, slug: "lot", expectedAmount: 42, peer: nil, message: nil
         )
-        XCTAssertEqual(selfPayload.makeData(), bytes("31 a5 e8 f6 00 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00"))
+        XCTAssertEqual(selfPayload.makeData(), bytes("69 a3 76 5c 00 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00"))
 
-        let (_, recipientPayload, response) = Api.functions.payments.buyStarGiftOnchain(
-            flags: 1, slug: "lot", expectedAmount: 42, peer: .inputPeerUser(.init(userId: 5, accessHash: 7))
-        )
-        XCTAssertEqual(recipientPayload.makeData(), bytes("31 a5 e8 f6 01 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00 4c a5 e8 dd 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00"))
+        let recipient = Api.InputPeer.inputPeerUser(.init(userId: 5, accessHash: 7))
+        let recipientFields = "03 6c 6f 74 2a 00 00 00 00 00 00 00 4c a5 e8 dd 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00"
+        let caption = Api.TextWithEntities.textWithEntities(.init(text: "Hi!", entities: [.messageEntityBold(.init(offset: 0, length: 2))]))
+        let captionFields = "46 31 1f 75 03 48 69 21 15 c4 b5 1c 01 00 00 00 c9 0b 61 bd 00 00 00 00 02 00 00 00"
+
+        for (flags, flagByte, message) in [(1 as Int32, "01", nil), (3, "03", caption), (5, "05", nil), (7, "07", caption)] {
+            let (_, request, _) = Api.functions.payments.buyStarGiftOnchain(flags: flags, slug: "lot", expectedAmount: 42, peer: recipient, message: message)
+            let expected = "69 a3 76 5c \(flagByte) 00 00 00 \(recipientFields)" + (message == nil ? "" : " \(captionFields)")
+            XCTAssertEqual(request.makeData(), bytes(expected))
+        }
+
+        let (_, _, response) = Api.functions.payments.buyStarGiftOnchain(flags: 7, slug: "lot", expectedAmount: 42, peer: recipient, message: caption)
+        let mintReply = try XCTUnwrap(response.parse(Buffer(data: bytes("f0 56 13 3d 00 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00 01 ff 00 00"))))
+        guard case let .starGiftOnchainSalePayload(mint) = mintReply else {
+            return XCTFail("Expected the mint sale payload")
+        }
+        XCTAssertEqual(mint.nftAddress, "lot")
+        XCTAssertEqual(mint.amount, 42)
+        XCTAssertEqual(mint.payload.makeData(), Data([0xff]))
 
         let reply = try XCTUnwrap(response.parse(Buffer(data: bytes("b7 c2 f9 82 01 00 00 00 03 6c 6f 74 15 c4 b5 1c 00 00 00 00 15 c4 b5 1c 00 00 00 00"))))
         guard case let .starGiftOnchainFixedSalePayload(payload) = reply else {

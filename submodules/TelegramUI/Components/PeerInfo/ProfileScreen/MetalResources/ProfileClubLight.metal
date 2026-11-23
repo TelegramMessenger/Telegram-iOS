@@ -78,5 +78,15 @@ fragment half4 profileClubFragment(
     if (beat > 0.001 && r < 8.0) {
         light += mixed * exp(-r * r * 0.2) * 0.22 * beat;
     }
-    return half4(half3(light * club), half(dim));
+    float3 color = light * club;
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+    uint2 pixel = uint2(in.localPosition);
+    uint hash = (pixel.x * 0x8da6b343u) ^ (pixel.y * 0xd8163841u);
+    hash ^= hash >> 16;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15;
+    float noise = float(hash & 65535u) * (1.0 / 65536.0) - 0.5;
+    color = max(color + noise / 255.0, 0.0);
+#endif
+    return half4(half3(color), half(dim));
 }

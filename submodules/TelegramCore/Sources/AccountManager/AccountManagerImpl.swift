@@ -280,6 +280,11 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         assert(self.queue.isCurrent())
     }
 
+    fileprivate func releaseMemory() {
+        (self.valueBox as? SqliteValueBox)?.releaseMemory()
+        (self.guardValueBox as? SqliteValueBox)?.releaseMemory()
+    }
+
     fileprivate func transactionSync<T>(ignoreDisabled: Bool, _ f: (AccountManagerModifier<Types>) -> T) -> T {
         self.valueBox.begin()
 
@@ -828,6 +833,12 @@ public final class AccountManager<Types: AccountManagerTypes> {
         return AccountManager<Types>(basePath: basePath, queue: queue, temporarySessionId: temporarySessionId, removeDatabaseOnError: removeDatabaseOnError, impl: impl, mediaEncryptionKey: mediaEncryptionKey)
     }
     
+    public func releaseMemory() {
+        self.impl.with { impl in
+            impl.releaseMemory()
+        }
+    }
+
     public func transaction<T>(ignoreDisabled: Bool = false, _ f: @escaping (AccountManagerModifier<Types>) -> T) -> Signal<T, NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()

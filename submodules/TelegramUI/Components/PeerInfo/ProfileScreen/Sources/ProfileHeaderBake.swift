@@ -27,6 +27,10 @@ struct ProfileMotionState: Equatable {
 final class ProfileHeaderBake {
     private let pass: (ProfileMotionState, ProfileMotionWriter) -> Void
     private var recording: MotionRecording?
+    /// A launch's recording is made in two turns: its head now, the whole after the commit (`MotionBakeStaging`).
+    private let staging: MotionBakeStaging
+    /// The motion being recorded, whole: what `rebake` and `settle` read while only its head is installed.
+    private var motion: MotionTimeline?
     /// After every install (a bake, a brake, a re-bake), in its transaction: the gifts' drops, recorded by the same pass
     /// into their own recording, install theirs with it (the gifts' baked motion, 2026-11-18).
     var onInstall: ((MotionRecording) -> Void)?
@@ -34,12 +38,13 @@ final class ProfileHeaderBake {
     /// parked where it ends. Before the pass applies.
     var onRemove: ((_ isLeftToFinish: Bool) -> Void)?
 
-    init(pass: @escaping (ProfileMotionState, ProfileMotionWriter) -> Void) {
+    init(staging: MotionBakeStaging = MotionBakeStaging(), pass: @escaping (ProfileMotionState, ProfileMotionWriter) -> Void) {
+        self.staging = staging
         self.pass = pass
     }
 
     var isBaked: Bool {
-        return self.recording != nil
+        return self.recording != nil || self.staging.isTailPending
     }
 
     /// The timeline being played, while baked.
@@ -48,10 +53,20 @@ final class ProfileHeaderBake {
     }
 
     /// Records the pass at every vertex of `timeline` and installs it in place of a previous bake (whose keys the new
-    /// pass does not write stop playing). A timeline of one vertex is no motion: the pass applies at that state.
+    /// pass does not write stop playing). A timeline of one vertex is no motion: the pass applies at that state. A launch
+    /// running past `MotionBakeStaging.horizon` records its head now and the whole timeline after this turn's commit, so
+    /// the turn that starts the page's flight commits in time for its first frame.
     func bake(_ timeline: MotionTimeline) {
+        self.motion = timeline
+        let now = self.staging.stage(timeline, tail: { [weak self] in
+            self?.record(timeline)
+        })
+        self.record(now)
+    }
+
+    private func record(_ timeline: MotionTimeline) {
         guard timeline.vertices.count > 1 else {
-            self.end(at: ProfileMotionState(channels: timeline.finalState))
+            self.removeRecording(applyingAt: ProfileMotionState(channels: timeline.finalState))
             return
         }
         let recording = MotionRecording(timeline: timeline)
@@ -64,10 +79,12 @@ final class ProfileHeaderBake {
     /// A brake: the bake cut to `braked` (its timeline truncated at the stop), recording only the vertices it does not
     /// share with the running one.
     func brake(to braked: MotionTimeline) {
+        self.staging.cancel()
         guard let running = self.recording else {
             self.bake(braked)
             return
         }
+        self.motion = braked
         guard braked.vertices.count > 1 else {
             self.end(at: ProfileMotionState(channels: braked.finalState))
             return
@@ -82,7 +99,7 @@ final class ProfileHeaderBake {
 
     /// The pass's functions changed (a layout, data): the running timeline recorded again and re-installed.
     func rebake() {
-        guard let timeline = self.recording?.timeline else {
+        guard self.isBaked, let timeline = self.motion else {
             return
         }
         self.bake(timeline)
@@ -92,6 +109,12 @@ final class ProfileHeaderBake {
     /// ran to its end), the bake is left to finish there, its models already parked at `state`; elsewhere (a halt in
     /// place) it is removed. The pass applies at `state` either way, its events included.
     func settle(at state: ProfileMotionState) {
+        if self.staging.isTailPending {
+            // Only the head is installed, its models parked at its last pose rather than where the motion ends.
+            self.end(at: state)
+            return
+        }
+        self.motion = nil
         guard let recording = self.recording else {
             self.pass(state, ProfileMotionWriter(.apply))
             return
@@ -108,6 +131,12 @@ final class ProfileHeaderBake {
 
     /// The motion ended or was halted: the bake removed, the pass applied at `state`.
     func end(at state: ProfileMotionState) {
+        self.staging.cancel()
+        self.motion = nil
+        self.removeRecording(applyingAt: state)
+    }
+
+    private func removeRecording(applyingAt state: ProfileMotionState) {
         let wasBaked = self.recording != nil
         self.recording?.remove()
         self.recording = nil

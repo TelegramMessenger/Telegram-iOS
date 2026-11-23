@@ -72,8 +72,12 @@ enum StateSyncApi {
     /// `message#7600b9d3` in a private chat with `peerUserId`. Incoming unless `outgoing`
     /// (`out` flags.1). `from_id` flags.8 when `fromUserId` is set; `reply_to` flags.3.
     /// `mentioned` sets `mentioned` (flags.4) and `media_unread` (flags.5): an unseen mention of the account.
-    static func privateMessage(id: Int32, peerUserId: Int64, fromUserId: Int64? = nil, date: Int32, text: String = "text", outgoing: Bool = false, replyToMessageId: Int32? = nil, media: Api.MessageMedia? = nil, mentioned: Bool = false) -> Api.Message {
+    /// `edit_date` flags.15.
+    static func privateMessage(id: Int32, peerUserId: Int64, fromUserId: Int64? = nil, date: Int32, text: String = "text", outgoing: Bool = false, replyToMessageId: Int32? = nil, media: Api.MessageMedia? = nil, mentioned: Bool = false, editDate: Int32? = nil) -> Api.Message {
         var flags: Int32 = 0
+        if editDate != nil {
+            flags |= 1 << 15
+        }
         if mentioned {
             flags |= (1 << 4) | (1 << 5)
         }
@@ -89,7 +93,7 @@ enum StateSyncApi {
         if replyToMessageId != nil {
             flags |= 1 << 3
         }
-        return .message(.init(flags: flags, flags2: 0, id: id, fromId: fromUserId.flatMap { self.peerUser($0) }, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerUser(peerUserId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: media, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        return .message(.init(flags: flags, flags2: 0, id: id, fromId: fromUserId.flatMap { self.peerUser($0) }, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerUser(peerUserId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: media, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: editDate, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
     }
 
     /// widget-sandbox v0.2: a message widget with the bot's state (`messageMediaWidget`: the shared state flags.3, the

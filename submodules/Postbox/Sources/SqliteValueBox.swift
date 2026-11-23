@@ -236,6 +236,13 @@ private struct TablePairKey: Hashable {
 }
 
 public final class SqliteValueBox: ValueBox {
+    public func releaseMemory() {
+        precondition(self.queue.isCurrent())
+        if let database = self.database, let handle = database.handle {
+            sqlite3_db_release_memory(handle)
+        }
+    }
+
     private let lock = NSRecursiveLock()
     
     fileprivate let basePath: String

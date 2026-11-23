@@ -108,8 +108,17 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
         }
     }
     
+    // A sending copy kept for its Cloud id (`DeferredCloudIds.swift`) is the server's message by that id: the Cloud id is
+    // deleted with it, on the server and here, so an answer still carrying it does not bring it back.
+    for id in messageIds.map(\.messageId) {
+        let referenceId = sentMessageReferenceId(transaction: transaction, messageId: id)
+        if referenceId != id && !messageIds.contains(where: { $0.messageId == referenceId }) {
+            messageIds.append(MessageAndThreadId(messageId: referenceId, threadId: nil))
+        }
+    }
+
     var uniqueIds: [Int64: PeerId] = [:]
-    
+
     for (peerAndThreadId, peerMessageIds) in messagesIdsGroupedByPeerId(messageIds) {
         let peerId = peerAndThreadId.peerId
         let threadId = peerAndThreadId.threadId
@@ -223,6 +232,10 @@ func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threa
                     // can bring older messages never stored here, which must not be written under the cleared top.
                     // Nothing is left in the range to remove.
                     transaction.deleteMessagesInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, minId: 1, maxId: topIndex.id.id, forEachMedia: nil)
+                    // Nothing up to the cleared top is missing now: the anchor rises to it, so the cleared placeholder
+                    // stored there, or the chat's next store above it, holes nothing below over the cleared history (an
+                    // anchor below the account's own message, renamed in place, did).
+                    raiseHistoryAnchor(transaction: transaction, peerId: peerId, to: topIndex.id.id)
                 }
                 if let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData, let migrationReference = cachedData.migrationReference {
                     cloudChatAddClearHistoryOperation(transaction: transaction, peerId: migrationReference.maxMessageId.peerId, threadId: threadId, explicitTopMessageId: MessageId(peerId: migrationReference.maxMessageId.peerId, namespace: migrationReference.maxMessageId.namespace, id: migrationReference.maxMessageId.id + 1), minTimestamp: nil, maxTimestamp: nil, type: CloudChatClearHistoryType(type))

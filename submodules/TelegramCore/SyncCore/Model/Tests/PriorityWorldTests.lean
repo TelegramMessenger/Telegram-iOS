@@ -87,8 +87,8 @@ def extd := go launched [.main .extLaunch, .main (.extPerform 0)]
 def h0 : HHeldWorld := { h := { chats := [{ peer := 1, server := [1, 2, 3], reconciles := false }], nextId := 4, stores := [] } }
 def hLaunched : HHeldWorld := { h0 with h := h0.h.launched }
 -- An open chat's revalidation batch is visible: given while held too.
-#guard (hLaunched.next .hold).bind (·.next (.inner (.viewOn 1))) |>.isSome
-def hHeld := ((hLaunched.next .hold).bind (·.next (.inner (.viewOn 1)))).getD hLaunched
+#guard (hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main))) |>.isSome
+def hHeld := ((hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main)))).getD hLaunched
 #guard (hHeld.next (.inner (.validate 1))).isSome == (hHeld.h.next (.validate 1)).isSome
 #guard ((hHeld.next .release).map (·.held)) == some false
 

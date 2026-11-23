@@ -83,11 +83,11 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
         
         if case let .peer(peer) = params.chatLocation, case let .channel(channel) = peer, channel.flags.contains(.isForum), !viewForumAsMessages {
             for controller in params.navigationController.viewControllers.reversed() {
-                var chatListController: ChatListControllerImpl?
-                if let controller = controller as? ChatListControllerImpl {
+                var chatListController: ChatListController?
+                if let controller = controller as? ChatListController {
                     chatListController = controller
                 } else if let controller = controller as? TabBarController {
-                    chatListController = controller.currentController as? ChatListControllerImpl
+                    chatListController = controller.currentController as? ChatListController
                 }
                 
                 if let chatListController = chatListController {
@@ -117,7 +117,7 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                 chatListLocation = .forum(peerId: peer.id)
             }
             
-            let controller = ChatListControllerImpl(context: params.context, location: chatListLocation, controlsHistoryPreload: false, enableDebugActions: false)
+            let controller = params.context.sharedContext.makeChatListController(context: params.context, location: chatListLocation, controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
             
             let activateMessageSearch = params.activateMessageSearch
             let chatListCompletion = params.chatListCompletion
@@ -559,7 +559,7 @@ public func chatControllerForForumThreadImpl(context: AccountContext, peerId: En
 }
 
 public func navigateToForumChannelImpl(context: AccountContext, peerId: EnginePeer.Id, navigationController: NavigationController) {
-    let controller = ChatListControllerImpl(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, enableDebugActions: false)
+    let controller = context.sharedContext.makeChatListController(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
     controller.navigationPresentation = .master
     navigationController.pushViewController(controller)
 }

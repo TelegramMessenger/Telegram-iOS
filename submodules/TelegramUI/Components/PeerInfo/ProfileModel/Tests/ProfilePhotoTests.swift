@@ -174,4 +174,25 @@ final class ProfilePhotoTests: XCTestCase {
         let round = profilePhoto(self.input(expand: 0.0))
         XCTAssertEqual(round.topRadius, round.photoRect.width * 0.5, accuracy: 1e-9)
     }
+
+    // MARK: - The stand-in under the photo list hands over to the page (the user, 2026-11-20)
+
+    // Before the list has a page (its photos still loading; the chat's expansion lends the square at once), the stand-in
+    // is all there is.
+    func test_standIn_showsBeforeThereIsAPage() {
+        XCTAssertTrue(profilePhotoStandInShows(currentPageIndex: nil, currentPageHasPicture: false))
+    }
+
+    func test_standIn_showsUnderTheFirstPageUntilItHasAPicture() {
+        XCTAssertTrue(profilePhotoStandInShows(currentPageIndex: 0, currentPageHasPicture: false))
+        // The page draws its own picture from here (its thumbnail, then the full photo): the stand-in goes, so a page the
+        // gallery hides leaves a hole, not a lower-quality copy.
+        XCTAssertFalse(profilePhotoStandInShows(currentPageIndex: 0, currentPageHasPicture: true))
+    }
+
+    // The stand-in is the main photo: never under another page, loaded or not.
+    func test_standIn_neverUnderALaterPage() {
+        XCTAssertFalse(profilePhotoStandInShows(currentPageIndex: 2, currentPageHasPicture: false))
+        XCTAssertFalse(profilePhotoStandInShows(currentPageIndex: 2, currentPageHasPicture: true))
+    }
 }

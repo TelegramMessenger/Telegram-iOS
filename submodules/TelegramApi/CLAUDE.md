@@ -103,9 +103,9 @@ Compiler-invisible rules:
 
 ## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-Four APIs each sit behind a condition so that it can be parked when a server layer drops it, and **all four are
-parked** (the maintainer's schema of 2026-11-18; the feed and the agent were last parked on 2026-10-30): TelegramCore
-wraps only the lines that name one of their Api symbols, and nothing defines the conditions.
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **All four are on**
+(layer 235): TelegramCore wraps only the lines that name one of their Api symbols, and its `BUILD` and `Package.swift`
+define all four conditions for TelegramCore and its tests.
 
 - **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`,
   `channels.joinChannel`'s `for_news`, `inputFeedEvent`, `messages.reportFeedEvents`, and `inputMessageReadMetric`'s
@@ -120,8 +120,8 @@ wraps only the lines that name one of their Api symbols, and nothing defines the
 None of this shows up as a build error:
 
 - **Each `#else` sends nothing.** The feed answers with empty successes (an empty For you batch or Added page, a read
-  mark kept local, the interests unchanged, a vote dropped), so no context retries; a join is always the plain one and
-  asserts that nothing asked for a News-only one. The agent's requests fail with `.notAvailable` and its provider
+  mark kept local, the interests unchanged, a vote dropped), so no context retries; a join is always the plain one and a
+  News-only one fails (`.generic`). The agent's requests fail with `.notAvailable` and its provider
   refresh completes. The widget's requests fail (`.failed`, `.generic`), its updates are not decoded, and a full user
   refresh drops a widget cached before (`withUpdatedBotProfileWidget(nil)`). Without groups a rich message's blocks are
   parsed as they come and a streaming draft carries no groups. Every feature's models, contexts, caches and read state
