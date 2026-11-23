@@ -3633,6 +3633,13 @@ public final class DrawingToolsInteraction {
         }
     }
     
+    /// Removes the entity through the same gate as the context menu's Delete.
+    public func removeEntityIfAllowed(_ entity: DrawingEntity, animated: Bool = true) {
+        if self.shouldDeleteEntity(entity) {
+            self.entitiesView.remove(uuid: entity.uuid, animated: animated)
+        }
+    }
+    
     public func duplicateEntity(_ entity: DrawingEntity) {
         let newEntity = self.entitiesView.duplicate(entity)
         self.entitiesView.selectEntity(newEntity)
@@ -4247,7 +4254,7 @@ public final class DrawingToolsInteraction {
                         }
                     },
                     toggleKeyboard: nil,
-                    animationIcon: captionsAnimationIcon(payload.animation),
+                    animationIcon: captionsAnimationIcons[payload.animation],
                     showsFont: showsFont
                 )
             ),
@@ -4266,30 +4273,28 @@ public final class DrawingToolsInteraction {
 
 private let captionsFontTag = GenericComponentViewTag()
 
-private var captionsAnimationIcons: [CaptionsAnimation: UIImage] = [:]
-
-/// The animation button's icon: one SF Symbol per caption animation.
-private func captionsAnimationIcon(_ animation: CaptionsAnimation) -> UIImage? {
-    if let image = captionsAnimationIcons[animation] {
-        return image
-    }
-    let names: [String]
-    switch animation {
-    case .words:
-        names = ["textformat.size.larger", "textformat.size"]
-    case .typewriter:
-        names = ["character.cursor.ibeam", "keyboard"]
-    case .phrases:
-        names = ["captions.bubble", "text.bubble"]
-    case .highlight:
-        names = ["highlighter", "pencil.tip"]
-    }
+/// The animation button's icons: one SF Symbol per caption animation (with a fallback name), made once.
+private let captionsAnimationIcons: [CaptionsAnimation: UIImage] = {
     let configuration = UIImage.SymbolConfiguration(pointSize: 19.0, weight: .semibold)
-    for name in names {
-        if let image = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-            captionsAnimationIcons[animation] = image
-            return image
+    var result: [CaptionsAnimation: UIImage] = [:]
+    for animation in CaptionsAnimation.allCases {
+        let names: [String]
+        switch animation {
+        case .words:
+            names = ["textformat.size.larger", "textformat.size"]
+        case .typewriter:
+            names = ["character.cursor.ibeam", "keyboard"]
+        case .phrases:
+            names = ["captions.bubble", "text.bubble"]
+        case .highlight:
+            names = ["highlighter", "pencil.tip"]
+        }
+        for name in names {
+            if let image = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                result[animation] = image
+                break
+            }
         }
     }
-    return nil
-}
+    return result
+}()

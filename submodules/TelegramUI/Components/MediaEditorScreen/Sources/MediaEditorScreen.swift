@@ -355,7 +355,16 @@ final class MediaEditorScreenComponent: Component {
         private var appliedIsEditingTextEntity = false
         private let textSize =  ComponentView<Empty>()
         /// Holds the captions' style panel (laid out by the drawing tools interaction) while captions are selected.
-        let captionsSettingsContainer = UIView()
+        let captionsSettingsContainer: UIView = {
+            // Transparent contents: a layer that renders nothing gets no real touches (root CLAUDE.md, "iOS 26/27
+            // windows and touch delivery"), so a tap between or beside the panel's glyphs would fall through to the
+            // canvas and deselect the captions.
+            let view = UIView()
+            view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+            })?.cgImage
+            return view
+        }()
         
         private var isDismissed = false
         
@@ -5720,7 +5729,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
                 if words != entity.payload.words {
                     if words.isEmpty {
-                        self.entitiesView.remove(uuid: entity.uuid, animated: true)
+                        self.interaction?.removeEntityIfAllowed(entity)
                     } else {
                         entity.payload.words = words
                         if let captionsView = self.entitiesView.getView(for: entity.uuid) as? DrawingCaptionsEntityView {
