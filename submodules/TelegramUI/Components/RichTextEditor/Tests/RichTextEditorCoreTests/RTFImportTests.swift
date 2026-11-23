@@ -235,8 +235,10 @@ final class RTFImportTests: XCTestCase {
         """)
         guard let t = onlyTable(d) else { return XCTFail("expected a table") }
         XCTAssertEqual(t.rows.map { $0.cells.count }, [3, 3])
-        XCTAssertEqual(t.columns.count, 3)
+        // The outer row's own edges, not the nested table's (which left one wide column and two narrow ones).
+        XCTAssertEqual(t.columns.map { Int($0.width) }, [144, 144, 144])
         XCTAssertTrue(TableMap(t).isWellFormed)
+        XCTAssertEqual(cellText(t, 0, 0), "n"); XCTAssertEqual(cellText(t, 0, 2), "C")
     }
 
     func test_table_laterRowWithMoreCells_addsColumns() {

@@ -658,14 +658,16 @@ final class TableBlockBox: CanvasBlock {
                 // the DECLARED `(r, c)` slot IN PLACE via the cumulative `colLeft`/`rowTop` sums, exactly as
                 // `recompute`/`solveRowHeights` fall back to the declared index — so a dropped cell degrades
                 // at its own position, NOT at the table's (0,0) origin.
-                // A cell declared past the last column (a row with more cells than the table has columns)
-                // has no slot to fill.
                 let originRow = anchor?.row ?? r
                 let originColumn = anchor?.column ?? c
-                guard let rect = cellRect(row: originRow, column: originColumn)
-                    ?? (colLeft.indices.contains(c) && rowTop.indices.contains(r)
-                        ? CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r]) : nil)
-                else { continue }
+                let rect: CGRect
+                if let anchorRect = cellRect(row: originRow, column: originColumn) {
+                    rect = anchorRect
+                } else if colLeft.indices.contains(c), rowTop.indices.contains(r) {
+                    rect = CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r])
+                } else {
+                    continue   // declared past the last column (a row with more cells than columns): no slot
+                }
                 fill.setFill(); ctx.fill(rect)
             }
         }

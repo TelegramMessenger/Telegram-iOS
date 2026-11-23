@@ -113,6 +113,11 @@ final class RTFDocumentParser {
     private var inTable = false
     private var currentParagraphInTable = false
     private var rowIsHeader = false
+    /// The paragraph's table nesting level (`\itapN`; `\pard` resets it). A nested table's row definition
+    /// (Cocoa writes `\itap2\trowd\cellx…` inside the outer row, after the outer row's own `\cellx`es) is
+    /// not the outer table's: nested tables are flattened into their cell's text, so their `\trowd`,
+    /// `\trhdr` and `\cellx` are ignored rather than replacing the outer row's edges.
+    private var tableNestingLevel = 0
     private var cellEdges: [Int] = []
     private var curCellBlocks: [Block] = []
     private var curRowCells: [Cell] = []
@@ -465,6 +470,10 @@ final class RTFDocumentParser {
             state.underline = false
             state.strike = false
             flushRunBoundary()
+        case "itap":
+            tableNestingLevel = param ?? 1
+        case "trowd" where tableNestingLevel > 1, "trhdr" where tableNestingLevel > 1, "cellx" where tableNestingLevel > 1:
+            break
         case "trowd":
             // A pre-table paragraph (Cocoa/TextEdit emits NO \par before \trowd) must be flushed as its own
             // top-level block BEFORE the table starts, else its pending runs leak into the first cell.
@@ -502,6 +511,7 @@ final class RTFDocumentParser {
             // \pard resets paragraph formatting. Clear the per-paragraph in-cell flag.
             let wasInCellParagraph = currentParagraphInTable
             currentParagraphInTable = false
+            tableNestingLevel = 0
             if wasInCellParagraph {
                 // \pard inside a cell: flush any accumulated in-cell runs but remain in the table.
                 // The next \intbl will re-establish the cell context.
