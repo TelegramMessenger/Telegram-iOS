@@ -77,7 +77,37 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
         }
     }
 
-    private func request(payload: Data, completed: @escaping (Result<NetworkEngineResponse, NetworkEngineRequestFailure>) -> Void) -> NetworkEngineRequest {
+    /// Never answers; counts the disposals of the disposables it returns, each of which holds its request. With
+    /// `onAdd`, runs it before `add` returns.
+    private final class SilentService: NetworkEngineRequestService {
+        private let lock = NSLock()
+        private var disposals = 0
+        var onAdd: (() -> Void)?
+
+        var disposedCount: Int {
+            self.lock.lock()
+            defer {
+                self.lock.unlock()
+            }
+            return self.disposals
+        }
+
+        func add(_ request: NetworkEngineRequest) -> Disposable {
+            self.onAdd?()
+            return ActionDisposable { [weak self] in
+                withExtendedLifetime(request) {
+                }
+                guard let self else {
+                    return
+                }
+                self.lock.lock()
+                self.disposals += 1
+                self.lock.unlock()
+            }
+        }
+    }
+
+    private static func request(payload: Data, completed: @escaping (Result<NetworkEngineResponse, NetworkEngineRequestFailure>) -> Void) -> NetworkEngineRequest {
         return NetworkEngineRequest(
             payload: payload,
             metadata: WrappedRequestMetadata(metadata: "upload.saveBigFilePart", tag: nil),
@@ -97,7 +127,7 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
     private func send(through gate: NetworkRequestGate, to service: NetworkEngineRequestService, payload: Data) {
         let answered = self.expectation(description: "answered")
         let disposable = Signal<Void, NoError> { subscriber in
-            return gate.add(self.request(payload: payload, completed: { _ in
+            return gate.add(NetworkRequestGateReleaseTests.request(payload: payload, completed: { _ in
                 subscriber.putCompletion()
             }), to: service)
         }.start(completed: {
@@ -137,6 +167,50 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
         XCTAssertEqual(payloads.count, 0, "a request answered at once kept its payload")
     }
 
+    /// The caller's cancellation reaches the engine once, and the request lets go of its payload.
+    func testACancelledRequestIsCancelledInTheEngineAndLetsGoOfItsPayload() {
+        let gate = NetworkRequestGate()
+        let service = SilentService()
+        let payloads = LivePayloads()
+        let ended = Atomic<Int>(value: 0)
+
+        let disposable = gate.add(NetworkRequestGateReleaseTests.request(payload: payloads.make(Data(count: 512 * 1024)), completed: { _ in
+            let _ = ended.modify { $0 + 1 }
+        }), to: service)
+        disposable.dispose()
+        disposable.dispose()
+
+        XCTAssertEqual(service.disposedCount, 1, "the cancellation did not reach the engine once")
+        XCTAssertEqual(ended.with { $0 }, 0, "a cancelled request completed")
+        self.waitUntilReleased(payloads)
+        XCTAssertEqual(payloads.count, 0, "a cancelled request kept its payload")
+    }
+
+    /// The gate closes while the engine takes the request, before the gate has its disposable: the request is
+    /// cancelled in the engine, fails once, and lets go of its payload.
+    func testARequestTheGateClosesOnWhileTheEngineTakesItIsCancelledAndFailsOnce() {
+        let gate = NetworkRequestGate()
+        let service = SilentService()
+        service.onAdd = {
+            gate.close()
+        }
+        let payloads = LivePayloads()
+        let errors = Atomic<[String]>(value: [])
+
+        let disposable = gate.add(NetworkRequestGateReleaseTests.request(payload: payloads.make(Data(count: 512 * 1024)), completed: { result in
+            if case let .failure(failure) = result {
+                let _ = errors.modify { $0 + [failure.error.errorDescription] }
+            }
+        }), to: service)
+        service.onAdd = nil
+        disposable.dispose()
+
+        XCTAssertEqual(service.disposedCount, 1, "the close did not cancel the request in the engine once")
+        XCTAssertEqual(errors.with { $0 }, ["ACCOUNT_REMOVED"])
+        self.waitUntilReleased(payloads)
+        XCTAssertEqual(payloads.count, 0, "a request the gate closed on kept its payload")
+    }
+
     /// The report's case: a file over 1 GB uploads part by part through the gate, and its parts never pile up in
     /// memory. The file is sparse (truncated, not written), so it takes no disk space.
     func testAnUploadPastOneGigabyteKeepsOnlyItsPartsInFlight() throws {
@@ -157,10 +231,10 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
         let result = Atomic<MultipartIntermediateResult??>(value: nil)
         let finished = self.expectation(description: "upload finished")
 
-        let manager = MultipartUploadManager(headerSize: { 0 }, data: .single(.resourceData(MediaResourceData(path: path, offset: 0, size: size, complete: true))), encryptionKey: nil, hintFileSize: size, hintFileIsLarge: false, forceNoBigParts: false, useLargerParts: false, increaseParallelParts: false, uploadPart: { [unowned self] part in
+        let manager = MultipartUploadManager(headerSize: { 0 }, data: .single(.resourceData(MediaResourceData(path: path, offset: 0, size: size, complete: true))), encryptionKey: nil, hintFileSize: size, hintFileIsLarge: false, forceNoBigParts: false, useLargerParts: false, increaseParallelParts: false, uploadPart: { part in
             let _ = partCount.modify { $0 + 1 }
             return Signal { subscriber in
-                return gate.add(self.request(payload: payloads.make(part.data), completed: { result in
+                return gate.add(NetworkRequestGateReleaseTests.request(payload: payloads.make(part.data), completed: { result in
                     switch result {
                     case .success:
                         subscriber.putCompletion()

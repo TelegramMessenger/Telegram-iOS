@@ -17,6 +17,11 @@ The Rust MTProto engine (engine selection, `RustEngineActions`, and the gates a 
   never reaches the engine, so telemetry does not record it. Tests: `NetworkRequestGateTests`.
 - **New request paths go through the gate too** (`requestGate.add(request, to: service)`), never straight to a
   `NetworkEngineRequestService`.
+- **Nothing above an engine keeps its disposable once the request is answered.** An engine's disposable may hold the
+  request (MtProtoKit's does, through its pending request), and the request's completion holds whoever waits for it:
+  kept after the answer, the two hold each other for good. The gate's entry did until #296, and every answered request
+  stayed in memory with its payload, so an upload over 1 GB had the app killed for memory. The entry hands the
+  disposable over when it is claimed (`Entry.claim`). Tests: `NetworkRequestGateReleaseTests`.
 
 ## Network telemetry (`NetworkTelemetry`)
 
