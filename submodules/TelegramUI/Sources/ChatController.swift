@@ -360,6 +360,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let controllerNavigationDisposable = MetaDisposable()
     let sentMessageEventsDisposable = MetaDisposable()
     let failedMessageEventsDisposable = MetaDisposable()
+    var isLoadingFailedPaidMessageTopUp = false
+    weak var failedPaidMessageTopUpController: ViewController?
     let sentPeerMediaMessageEventsDisposable = MetaDisposable()
     weak var currentFailedMessagesAlertController: ViewController?
     let messageActionCallbackDisposable = MetaDisposable()

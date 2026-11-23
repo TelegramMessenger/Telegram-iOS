@@ -84,10 +84,27 @@ public enum PendingMessageFailureReason {
     case voiceMessagesForbidden
     case sendingTooFast
     case nonPremiumMessagesForbidden
+    case starsBalanceTooLow
+}
+
+extension AccountStateManager {
+    /// Takes a sent paid message's price off the cached Stars balance. The server does not push
+    /// `updateStarsBalance` to the session that sent the message, so without this the balance stays
+    /// stale and the next send is not offered a top-up, in a private chat as well as a channel.
+    func subtractPaidMessageStars(attributes: [MessageAttribute]) {
+        for attribute in attributes {
+            if let attribute = attribute as? PaidStarsMessageAttribute {
+                self.starsContext?.add(balance: StarsAmount(value: -attribute.stars.value, nanos: (attribute.stars.value == 0 && attribute.stars.nanos != 0 ? -1 : 1) * attribute.stars.nanos))
+                break
+            }
+        }
+    }
 }
 
 public func sendMessageReasonForError(_ error: String) -> PendingMessageFailureReason? {
-    if error.hasPrefix("PEER_FLOOD") {
+    if error.hasPrefix("BALANCE_TOO_LOW") {
+        return .starsBalanceTooLow
+    } else if error.hasPrefix("PEER_FLOOD") {
         return .flood
     } else if error.hasPrefix("SENDING_TOO_FAST") {
         return .sendingTooFast
@@ -2190,14 +2207,7 @@ public final class PendingMessageManager {
     }
     
     private func applySentMessage(postbox: Postbox, stateManager: AccountStateManager, message: Message, content: PendingMessageUploadedContentAndReuploadInfo, result: Api.Updates) -> Signal<Void, NoError> {
-        if let _ = message.peers[message.id.peerId] as? TelegramChannel {
-            for attribute in message.attributes {
-                if let attribute = attribute as? PaidStarsMessageAttribute {
-                    stateManager.starsContext?.add(balance: StarsAmount(value: -attribute.stars.value, nanos: (attribute.stars.value == 0 && attribute.stars.nanos != 0 ? -1 : 1) * attribute.stars.nanos))
-                    break
-                }
-            }
-        }
+        stateManager.subtractPaidMessageStars(attributes: message.attributes)
         
         var apiMessage: Api.Message?
         for resultMessage in result.messages {
@@ -2255,16 +2265,11 @@ public final class PendingMessageManager {
     
     private func applySentGroupMessages(postbox: Postbox, stateManager: AccountStateManager, messages: [Message], result: Api.Updates) -> Signal<Void, NoError> {
         var namespace = Namespaces.Message.Cloud
+        // The price is per message: the request allowed `stars * messages.count`.
+        for message in messages {
+            stateManager.subtractPaidMessageStars(attributes: message.attributes)
+        }
         if let message = messages.first {
-            if let channel = message.peers[message.id.peerId] as? TelegramChannel, channel.isMonoForum {
-                for attribute in message.attributes {
-                    if let attribute = attribute as? PaidStarsMessageAttribute {
-                        stateManager.starsContext?.add(balance: StarsAmount(value: -attribute.stars.value, nanos: (attribute.stars.value == 0 && attribute.stars.nanos != 0 ? -1 : 1) * attribute.stars.nanos))
-                        break
-                    }
-                }
-            }
-            
             if message.id.namespace == Namespaces.Message.QuickReplyLocal {
                 namespace = Namespaces.Message.QuickReplyCloud
             } else if let apiMessage = result.messages.first, message.scheduleTime != nil && message.scheduleTime == apiMessage.timestamp {

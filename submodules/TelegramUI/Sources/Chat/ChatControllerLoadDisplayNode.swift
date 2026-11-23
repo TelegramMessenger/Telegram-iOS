@@ -5317,6 +5317,9 @@ extension ChatControllerImpl {
                     case .voiceMessagesForbidden:
                         strongSelf.interfaceInteraction?.displayRestrictedInfo(.premiumVoiceMessages, .alert)
                         return
+                    case .starsBalanceTooLow:
+                        strongSelf.presentStarsTopUpForFailedPaidMessage()
+                        return
                     case .nonPremiumMessagesForbidden:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer {
                             text = strongSelf.presentationData.strings.Conversation_SendMessageErrorNonPremiumForbidden(EnginePeer(peer).compactDisplayTitle).string
