@@ -36,6 +36,8 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     /// The editor's playback position in asset seconds, and the current trim; set by `DrawingEntitiesView`.
     var currentPlaybackTime: (() -> Double?)?
     var videoTrimRange: (() -> Range<Double>?)?
+    /// Whether the editor's video is playing now; the display link runs only then.
+    var isPlaybackActive: (() -> Bool)?
 
     private struct LayoutKey: Equatable {
         let words: [CaptionWord]
@@ -80,6 +82,9 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
             self.stopDisplayLink()
         } else {
             self.redraw(force: true)
+            if self.isPlaybackActive?() == true {
+                self.startDisplayLink()
+            }
         }
     }
 
@@ -186,7 +191,14 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
             return
         }
         let target = DrawingCaptionsDisplayLinkTarget { [weak self] in
-            self?.redraw(force: false)
+            guard let self else {
+                return
+            }
+            self.redraw(force: false)
+            // `play()` also comes from inserting an entity while the video is paused: stop once nothing plays.
+            if let isPlaybackActive = self.isPlaybackActive, !isPlaybackActive() {
+                self.stopDisplayLink()
+            }
         }
         let displayLink = CADisplayLink(target: target, selector: #selector(DrawingCaptionsDisplayLinkTarget.tick))
         displayLink.add(to: .main, forMode: .common)

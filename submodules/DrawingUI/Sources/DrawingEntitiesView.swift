@@ -99,6 +99,7 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
     /// The editor's playback position (asset seconds) and trim, read by time-dependent entities (captions).
     public var currentPlaybackTime: (() -> Double?)?
     public var videoTrimRange: (() -> Range<Double>?)?
+    public var isPlaybackActive: (() -> Bool)?
     public var hasSelectionChanged: (Bool) -> Void = { _ in }
     var selectionChanged: (DrawingEntity?) -> Void = { _ in }
     var requestedMenuForEntityView: (DrawingEntityView, Bool) -> Void = { _, _ in }
@@ -527,6 +528,10 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
             }
             view.videoTrimRange = { [weak self] in
                 return self?.videoTrimRange?()
+            }
+            view.isPlaybackActive = { [weak self] in
+                // Without a host that says, assume it plays (the link then runs as before).
+                return self?.isPlaybackActive?() ?? true
             }
         }
     }

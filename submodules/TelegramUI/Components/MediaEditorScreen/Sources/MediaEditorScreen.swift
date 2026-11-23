@@ -3284,6 +3284,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.entitiesView.videoTrimRange = { [weak self] in
                 return self?.mediaEditor?.values.videoTrimRange
             }
+            self.entitiesView.isPlaybackActive = { [weak self] in
+                return self?.mediaEditor?.isPlaying ?? false
+            }
             self.entitiesView.present = { [weak self] c in
                 if let self {
                     self.controller?.dismissAllTooltips()

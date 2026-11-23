@@ -353,9 +353,12 @@ public enum ChatInputDictationModels {
     /// but lets go once it is empty.
     private static var isDictating = false
     private static var isTranscribing = false
+    /// Story captions' transcriptions running (each holds once and lets go once), separate from the message queue's
+    /// flag so one ending does not release the models under the other.
+    private static var storyTranscriptionCount = 0
 
     private static var isHeld: Bool {
-        return ChatInputDictationModels.isDictating || ChatInputDictationModels.isTranscribing
+        return ChatInputDictationModels.isDictating || ChatInputDictationModels.isTranscribing || ChatInputDictationModels.storyTranscriptionCount > 0
     }
 
     /// Whether deleting the downloaded files (Debug Settings) also releases what is loaded: not while something uses it,
@@ -410,16 +413,34 @@ public enum ChatInputDictationModels {
         ChatInputDictationModels.scheduleIdleReleaseIfUnused()
     }
 
+    /// Whether the message transcriptions' queue has work (from its hold until it is empty): a story's captions
+    /// transcription waits for it, as message transcription waits for a dictation.
+    public static let messageTranscriptionActivity = ValuePromise<Bool>(false, ignoreRepeated: true)
+
     /// The message transcriptions' queue uses the models: no idle release meanwhile.
     public static func holdModels() {
         ChatInputDictationModels.isTranscribing = true
         ChatInputDictationModels.cancelIdleRelease()
+        ChatInputDictationModels.messageTranscriptionActivity.set(true)
     }
 
     /// The message transcriptions' queue is empty: the models go after `idleRelease`, unless a dictation holds them or
     /// something holds them again.
     public static func releaseModelsWhenIdle() {
         ChatInputDictationModels.isTranscribing = false
+        ChatInputDictationModels.messageTranscriptionActivity.set(false)
+        ChatInputDictationModels.scheduleIdleReleaseIfUnused()
+    }
+
+    /// A story's captions transcription uses the models: no idle release until it lets go. Main queue.
+    public static func holdModelsForStory() {
+        ChatInputDictationModels.storyTranscriptionCount += 1
+        ChatInputDictationModels.cancelIdleRelease()
+    }
+
+    /// A story's captions transcription ended: the models go after `idleRelease` unless something else holds them.
+    public static func releaseStoryModelsWhenIdle() {
+        ChatInputDictationModels.storyTranscriptionCount = max(0, ChatInputDictationModels.storyTranscriptionCount - 1)
         ChatInputDictationModels.scheduleIdleReleaseIfUnused()
     }
 

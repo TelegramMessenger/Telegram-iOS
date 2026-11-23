@@ -49,10 +49,11 @@ func storyCaptionWords(_ words: [TinyASRWord]) -> [CaptionWord] {
     return result
 }
 
-/// Transcribes the story video's audio on the device, as a voice message's on-device transcription does
-/// (`LocalMessageTranscription.work`): the default route's candidates, the shared models held for the job, a step's
-/// models downloaded when missing. A dictation comes first: it stops the run, which starts over when the dictation
-/// ends. Disposal cancels the reader and the transcriber and releases the models. Word times are asset seconds.
+/// Transcribes the story video's audio on the device with the transcriber voice and video messages use
+/// (`ChatInputDictationModels.makeMessageTranscriber`): the same route, packs and downloads. The models are held for the
+/// job with a hold of its own. A dictation or a running message transcription comes first: the run waits for it, and a
+/// run it interrupts starts over after it. Disposal (on the main queue) cancels the reader and the transcriber and
+/// lets go of the models at once. Word times are asset seconds.
 func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset) -> Signal<StoryCaptionsStatus, NoError> {
     return Signal { subscriber in
         let job = StoryCaptionsJob(context: context, asset: asset, status: { status in
@@ -63,8 +64,14 @@ func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset) -> Signal<
         })
         job.start()
         return ActionDisposable {
-            Queue.mainQueue().async {
+            // Synchronous on the main queue, so a new job started right after (Cancel, then Captions again) never
+            // finds the old one still holding or running.
+            if Thread.isMainThread {
                 job.cancel()
+            } else {
+                Queue.mainQueue().async {
+                    job.cancel()
+                }
             }
         }
     }
@@ -73,28 +80,6 @@ func storyCaptionsTranscribe(context: AccountContext, asset: AVAsset) -> Signal<
 
 /// Main queue only.
 private final class StoryCaptionsJob {
-    /// The download a step waits for, so a cancel can let the job go (the download goes on for next time).
-    private final class Preparation: @unchecked Sendable {
-        let lock = NSLock()
-        var isCancelled = false
-        var request: SpeechModelRequest?
-        var semaphore: DispatchSemaphore?
-
-        func cancel() {
-            self.lock.lock()
-            self.isCancelled = true
-            let request = self.request
-            let semaphore = self.semaphore
-            self.lock.unlock()
-            request?.release()
-            semaphore?.signal()
-        }
-    }
-
-    private final class Answer: @unchecked Sendable {
-        var success = false
-    }
-
     private let context: AccountContext
     private let asset: AVAsset
     private let status: (StoryCaptionsStatus) -> Void
@@ -103,12 +88,12 @@ private final class StoryCaptionsJob {
     private var holdsModels = false
     private var samples: [Float]?
     private var readDisposable: Disposable?
-    private var dictationDisposable: Disposable?
-    private var isDictationActive = false
+    private var blockingDisposable: Disposable?
+    /// A dictation or a message transcription is running: the story's run waits.
+    private var isBlocked = false
 
     private var generation = 0
-    private var transcriber: MessageTranscriber?
-    private var preparation: Preparation?
+    private var transcription: ChatInputDictationMessageTranscription?
 
     init(context: AccountContext, asset: AVAsset, status: @escaping (StoryCaptionsStatus) -> Void) {
         self.context = context
@@ -118,12 +103,16 @@ private final class StoryCaptionsJob {
 
     func start() {
         self.status(.transcribing)
-        ChatInputDictationModels.holdModels()
+        ChatInputDictationModels.holdModelsForStory()
         self.holdsModels = true
 
-        self.dictationDisposable = (ChatInputDictationModels.dictationActivity.get()
-        |> deliverOnMainQueue).start(next: { [weak self] active in
-            self?.dictationActivityUpdated(active)
+        self.blockingDisposable = (combineLatest(ChatInputDictationModels.dictationActivity.get(), ChatInputDictationModels.messageTranscriptionActivity.get())
+        |> map { dictation, messages -> Bool in
+            return dictation || messages
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] blocked in
+            self?.blockingUpdated(blocked)
         })
 
         let start = CFAbsoluteTimeGetCurrent()
@@ -144,8 +133,10 @@ private final class StoryCaptionsJob {
             }
             storyCaptionsLog("audio read in \(Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())) ms, \(String(format: "%.1f", Double(samples.count) / 16000.0)) s")
             self.samples = samples
-            if !self.isDictationActive {
+            if !self.isBlocked {
                 self.run()
+            } else {
+                storyCaptionsLog("waiting for a dictation or a message transcription")
             }
         })
     }
@@ -173,38 +164,39 @@ private final class StoryCaptionsJob {
     private func cleanUp() {
         self.readDisposable?.dispose()
         self.readDisposable = nil
-        self.dictationDisposable?.dispose()
-        self.dictationDisposable = nil
+        self.blockingDisposable?.dispose()
+        self.blockingDisposable = nil
         self.samples = nil
         if self.holdsModels {
             self.holdsModels = false
-            ChatInputDictationModels.releaseModelsWhenIdle()
+            ChatInputDictationModels.releaseStoryModelsWhenIdle()
             storyCaptionsLog("models released")
         }
     }
 
-    private func dictationActivityUpdated(_ active: Bool) {
-        self.isDictationActive = active
+    private func blockingUpdated(_ blocked: Bool) {
+        self.isBlocked = blocked
         guard !self.isDone else {
             return
         }
-        if active {
-            if self.transcriber != nil {
-                storyCaptionsLog("a dictation started: the run stops and starts over after it")
+        if blocked {
+            if self.transcription != nil {
+                storyCaptionsLog("a dictation or a message transcription started: the run stops and starts over after it")
                 self.stopRun()
                 self.status(.transcribing)
             }
-        } else if self.transcriber == nil, self.samples != nil {
+        } else if self.transcription == nil, self.samples != nil {
             self.run()
         }
     }
 
     private func stopRun() {
         self.generation += 1
-        self.transcriber?.cancel()
-        self.transcriber = nil
-        self.preparation?.cancel()
-        self.preparation = nil
+        if let transcription = self.transcription {
+            self.transcription = nil
+            transcription.transcriber.cancel()
+            transcription.cancelPreparation()
+        }
     }
 
     private func run() {
@@ -214,66 +206,15 @@ private final class StoryCaptionsJob {
         self.generation += 1
         let generation = self.generation
 
-        let catalog = ChatInputDictationModels.catalog
-        let library = ChatInputDictationModels.library
-        let preparation = Preparation()
-        self.preparation = preparation
-
-        // The default route's candidates (the guide's §6.1, without a chat): the app's language, the keyboards', the
-        // device's and the phone number's country's.
-        let keyboards = UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }
-        let candidateLocales = ChatInputDictationLanguages.candidates(remembered: nil, currentKeyboard: nil, appLanguage: self.context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode, keyboards: keyboards, deviceLanguages: Locale.preferredLanguages, phoneRegion: ChatInputDictationModels.phoneRegion, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages).locales
-        let candidates = candidateLocales.map { DictationLanguageLabel.label(forIdentifier: $0.identifier) }
-        let speechAnalyzer = ChatInputDictationSpeechAnalyzer.messageAnalyzer(forced: ChatInputDictationModels.isSpeechAnalyzerForced(context: self.context), candidates: candidateLocales)
-        let packRecords = DictationDeviceCapability.supportsTinyASR ? catalog.packs : []
-        let routing = SpeechRouting(packs: packRecords.compactMap(\.pack), downloaded: Set(packRecords.filter { library.isDownloaded($0) }.compactMap(\.pack)), candidates: candidates, systemLanguages: [], siblingRule: false)
-        var configuration = MessageTranscriber.Configuration()
-        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: keyboards)
-
-        let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
-            return routing
-        }, prepare: { need, progress in
-            let records: [SpeechModelRecord]
-            switch need {
-            case .languageIdentifier:
-                guard let languageIdentifier = catalog.languageIdentifier else {
-                    return false
-                }
-                records = [languageIdentifier]
-            case let .recognizer(pack):
-                guard let record = catalog.packs.first(where: { $0.pack == pack }), let voiceActivity = catalog.voiceActivity else {
-                    return false
-                }
-                records = [record, voiceActivity]
-            }
-            let semaphore = DispatchSemaphore(value: 0)
-            let answer = Answer()
-            preparation.lock.lock()
-            if preparation.isCancelled {
-                preparation.lock.unlock()
-                return false
-            }
-            let request = library.ensure(records, progress: { value in
-                progress(value)
-            }, completion: { success in
-                answer.success = success
-                semaphore.signal()
-            })
-            preparation.request = request
-            preparation.semaphore = semaphore
-            preparation.lock.unlock()
-            semaphore.wait()
-            preparation.lock.lock()
-            preparation.request = nil
-            preparation.semaphore = nil
-            preparation.lock.unlock()
-            return answer.success
-        }, configuration: configuration, analyzer: speechAnalyzer.analyzer, log: { line in
+        let transcription = ChatInputDictationModels.makeMessageTranscriber(context: self.context, log: { line in
             storyCaptionsLog(line)
         })
-        self.transcriber = transcriber
+        if let off = transcription.speechAnalyzerOff {
+            storyCaptionsLog("SpeechAnalyzer: \(off)")
+        }
+        self.transcription = transcription
 
-        transcriber.transcribe(samples, callbackQueue: DispatchQueue.main, downloadProgress: { [weak self] value in
+        transcription.transcriber.transcribe(samples, callbackQueue: DispatchQueue.main, downloadProgress: { [weak self] value in
             guard let self, !self.isDone, self.generation == generation else {
                 return
             }
@@ -287,8 +228,7 @@ private final class StoryCaptionsJob {
             guard let self, !self.isDone, self.generation == generation else {
                 return
             }
-            self.transcriber = nil
-            self.preparation = nil
+            self.transcription = nil
             switch outcome {
             case let .transcribed(language, _, words):
                 let captionWords = storyCaptionWords(words)
@@ -313,7 +253,7 @@ private final class StoryCaptionsJob {
                     self.finish(.failed)
                 }
             case .cancelled:
-                // A dictation or the editor stopped it; whoever did decides what follows.
+                // A dictation, a message transcription or the editor stopped it; whoever did decides what follows.
                 break
             }
         })
