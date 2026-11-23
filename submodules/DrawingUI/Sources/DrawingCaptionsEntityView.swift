@@ -274,8 +274,13 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     }
 }
 
+/// The text entity's selection (dashed border, a handle at each side), with its semantics: a handle scales the object
+/// uniformly and turns it around its centre, the body moves it. The captions' `width` never changes here, so a handle
+/// never re-flows the words.
 final class DrawingCaptionsEntitySelectionView: DrawingEntitySelectionView {
     private let border = SimpleShapeLayer()
+    private let leftHandle = SimpleShapeLayer()
+    private let rightHandle = SimpleShapeLayer()
 
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
 
@@ -289,6 +294,16 @@ final class DrawingCaptionsEntitySelectionView: DrawingEntitySelectionView {
         self.border.fillColor = UIColor.clear.cgColor
         self.border.strokeColor = UIColor(rgb: 0xffffff, alpha: 0.75).cgColor
         self.layer.addSublayer(self.border)
+
+        let handleBounds = CGRect(origin: .zero, size: entitySelectionViewHandleSize)
+        for handle in [self.leftHandle, self.rightHandle] {
+            handle.bounds = handleBounds
+            handle.fillColor = UIColor(rgb: 0x0a60ff).cgColor
+            handle.strokeColor = UIColor(rgb: 0xffffff).cgColor
+            handle.rasterizationScale = UIScreen.main.scale
+            handle.shouldRasterize = true
+            self.layer.addSublayer(handle)
+        }
 
         self.snapTool.onSnapUpdated = { [weak self] type, snapped in
             if let self, let entityView = self.entityView {
@@ -327,10 +342,13 @@ final class DrawingCaptionsEntitySelectionView: DrawingEntitySelectionView {
         }
     }
 
+    private var currentHandle: CALayer?
+
     override func handlePan(_ gestureRecognizer: UIPanGestureRecognizer) {
         guard let entityView = self.entityView, let entity = entityView.entity as? DrawingCaptionsEntity else {
             return
         }
+        let location = gestureRecognizer.location(in: self)
         switch gestureRecognizer.state {
         case .began:
             self.tapGestureRecognizer?.isEnabled = false
@@ -340,22 +358,71 @@ final class DrawingCaptionsEntitySelectionView: DrawingEntitySelectionView {
             self.longPressGestureRecognizer?.isEnabled = true
 
             self.snapTool.maybeSkipFromStart(entityView: entityView, position: entity.position)
+
+            for handle in [self.leftHandle, self.rightHandle] where handle.frame.contains(location) {
+                self.currentHandle = handle
+                self.snapTool.maybeSkipFromStart(entityView: entityView, rotation: entity.rotation)
+                entityView.onInteractionUpdated(true)
+                return
+            }
+            self.currentHandle = self.layer
             entityView.onInteractionUpdated(true)
         case .changed:
+            if self.currentHandle == nil {
+                self.currentHandle = self.layer
+            }
+
             let delta = gestureRecognizer.translation(in: entityView.superview)
+            let parentLocation = gestureRecognizer.location(in: self.superview)
             let velocity = gestureRecognizer.velocity(in: entityView.superview)
 
+            var updatedScale = entity.scale
             var updatedPosition = entity.position
-            updatedPosition.x += delta.x
-            updatedPosition.y += delta.y
-            updatedPosition = self.snapTool.update(entityView: entityView, velocity: velocity, delta: delta, updatedPosition: updatedPosition, size: entityView.frame.size)
+            var updatedRotation = entity.rotation
 
+            if self.currentHandle === self.leftHandle || self.currentHandle === self.rightHandle {
+                if gestureRecognizer.numberOfTouches > 1 {
+                    return
+                }
+                var deltaX = gestureRecognizer.translation(in: self).x
+                if self.currentHandle === self.leftHandle {
+                    deltaX *= -1.0
+                }
+                let scaleDelta = (self.bounds.size.width + deltaX * 2.0) / self.bounds.size.width
+                // The pinch's bounds: the image's pixel scale follows `scale`, and `CaptionsCanvas` caps its size.
+                updatedScale = min(4.0, max(0.1, updatedScale * scaleDelta))
+
+                let newAngle: CGFloat
+                if self.currentHandle === self.leftHandle {
+                    newAngle = atan2(self.center.y - parentLocation.y, self.center.x - parentLocation.x)
+                } else {
+                    newAngle = atan2(parentLocation.y - self.center.y, parentLocation.x - self.center.x)
+                }
+                var delta = newAngle - updatedRotation
+                if delta < -.pi {
+                    delta = 2.0 * .pi + delta
+                }
+                let velocityValue = sqrt(velocity.x * velocity.x + velocity.y * velocity.y) / 1000.0
+                updatedRotation = self.snapTool.update(entityView: entityView, velocity: velocityValue, delta: delta, updatedRotation: newAngle, skipMultiplier: 1.0)
+            } else if self.currentHandle === self.layer {
+                updatedPosition.x += delta.x
+                updatedPosition.y += delta.y
+
+                updatedPosition = self.snapTool.update(entityView: entityView, velocity: velocity, delta: delta, updatedPosition: updatedPosition, size: entityView.frame.size)
+            }
+
+            entity.scale = updatedScale
             entity.position = updatedPosition
+            entity.rotation = updatedRotation
             entityView.update()
 
             gestureRecognizer.setTranslation(.zero, in: entityView)
         case .ended, .cancelled:
             self.snapTool.reset()
+            if self.currentHandle != nil {
+                self.snapTool.rotationReset()
+            }
+            self.currentHandle = nil
             entityView.onInteractionUpdated(false)
         default:
             break
@@ -426,6 +493,19 @@ final class DrawingCaptionsEntitySelectionView: DrawingEntitySelectionView {
 
     override func layoutSubviews() {
         let inset = self.selectionInset - 10.0
+
+        let handleBounds = CGRect(origin: .zero, size: CGSize(width: entitySelectionViewHandleSize.width / self.scale, height: entitySelectionViewHandleSize.height / self.scale))
+        let handleSize = CGSize(width: 9.0 / self.scale, height: 9.0 / self.scale)
+        let handlePath = CGPath(ellipseIn: CGRect(origin: CGPoint(x: (handleBounds.width - handleSize.width) / 2.0, y: (handleBounds.height - handleSize.height) / 2.0), size: handleSize), transform: nil)
+        let handleLineWidth = (1.0 + UIScreenPixel) / self.scale
+        for handle in [self.leftHandle, self.rightHandle] {
+            handle.path = handlePath
+            handle.bounds = handleBounds
+            handle.lineWidth = handleLineWidth
+        }
+        // On the border's rect: its left and right edges, at mid height.
+        self.leftHandle.position = CGPoint(x: inset, y: self.bounds.midY)
+        self.rightHandle.position = CGPoint(x: self.bounds.maxX - inset, y: self.bounds.midY)
 
         let width: CGFloat = self.bounds.width - inset * 2.0
         let height: CGFloat = self.bounds.height - inset * 2.0
