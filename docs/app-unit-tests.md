@@ -403,6 +403,11 @@ ones.
 `minimumLabelSpacing` a row names (Data and Storage's usage rows use 6pt, so «Использование трафика» and a compact
 size share a 390pt line; on 375pt and narrower the value truncates). Titles are never shortened for the value.
 
+`//submodules/ItemListPeerActionItem:ItemListPeerActionItemTests` covers `itemListPeerActionTitleConstrainedWidth`,
+the room an `ItemListPeerActionItem` row gives its title: up to 12pt before the row's right inset, as
+`ItemListPeerItem`'s titles end, so a long title ("Create Group with [Name]" in a profile's Groups tab, #279) truncates
+inside the card instead of running past its edge.
+
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests` covers `DocumentPickerPresentation`, which tells when the
 system document picker of `legacyICloudFilePicker` ("Select from Files") is gone without a word to its delegate. The
 picker is presented over an invisible full-screen host that leaves only through the picker's callbacks. UIKit holds the
