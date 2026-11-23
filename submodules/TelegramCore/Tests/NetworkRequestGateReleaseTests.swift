@@ -167,7 +167,8 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
         XCTAssertEqual(payloads.count, 0, "a request answered at once kept its payload")
     }
 
-    /// The caller's cancellation reaches the engine once, and the request lets go of its payload.
+    /// The caller's cancellation reaches the engine once, a later close does nothing more to the request, and the
+    /// request lets go of its payload.
     func testACancelledRequestIsCancelledInTheEngineAndLetsGoOfItsPayload() {
         let gate = NetworkRequestGate()
         let service = SilentService()
@@ -178,7 +179,8 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
             let _ = ended.modify { $0 + 1 }
         }), to: service)
         disposable.dispose()
-        disposable.dispose()
+        // The gate's close afterwards neither cancels it again nor fails it.
+        gate.close()
 
         XCTAssertEqual(service.disposedCount, 1, "the cancellation did not reach the engine once")
         XCTAssertEqual(ended.with { $0 }, 0, "a cancelled request completed")
@@ -230,6 +232,8 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
         let partCount = Atomic<Int>(value: 0)
         let result = Atomic<MultipartIntermediateResult??>(value: nil)
         let finished = self.expectation(description: "upload finished")
+        // Every failing part in flight reports the upload's failure.
+        finished.assertForOverFulfill = false
 
         let manager = MultipartUploadManager(headerSize: { 0 }, data: .single(.resourceData(MediaResourceData(path: path, offset: 0, size: size, complete: true))), encryptionKey: nil, hintFileSize: size, hintFileIsLarge: false, forceNoBigParts: false, useLargerParts: false, increaseParallelParts: false, uploadPart: { part in
             let _ = partCount.modify { $0 + 1 }
