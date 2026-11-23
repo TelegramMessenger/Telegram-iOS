@@ -677,6 +677,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
     
     var hasPinned = false
     
+    // The Saved Messages chat, when it is in the view: a picker lists it first (`savedMessagesPeer`), with its last message.
+    var savedMessagesItem: EngineChatList.Item?
+    
     loop: for entry in view.items {
         var peerId: EnginePeer.Id?
         var threadId: Int64?
@@ -691,6 +694,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
         }
         
         if let savedMessagesPeer = savedMessagesPeer, let peerId = peerId, savedMessagesPeer.id == peerId || foundPeerIds.contains(peerId) {
+            if savedMessagesPeer.id == peerId, threadId == nil {
+                savedMessagesItem = entry
+            }
             continue loop
         }
         if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
@@ -838,8 +844,8 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
             result.append(.PeerEntry(ChatListNodeEntry.PeerEntryData(
                 index: .chatList(EngineChatList.Item.Index.ChatList.absoluteUpperBound.predecessor),
                 presentationData: state.presentationData,
-                messages: [],
-                readState: nil,
+                messages: savedMessagesItem?.messages ?? [],
+                readState: savedMessagesItem?.readCounters,
                 isRemovedFromTotalUnreadCount: false,
                 draftState: nil,
                 mediaDraftContentType: nil,
