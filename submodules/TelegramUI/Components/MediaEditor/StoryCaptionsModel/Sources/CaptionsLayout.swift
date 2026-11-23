@@ -29,14 +29,17 @@ public struct CaptionsFrameState: Equatable {
     public var runs: [Run]
     public var cursor: CGRect?
     public var backgroundRects: [CGRect]
+    /// Parallel to `backgroundRects`: the max alpha of that line's visible runs.
+    public var backgroundAlphas: [CGFloat]
     public var isEmpty: Bool {
         return self.runs.isEmpty
     }
 
-    public init(runs: [Run] = [], cursor: CGRect? = nil, backgroundRects: [CGRect] = []) {
+    public init(runs: [Run] = [], cursor: CGRect? = nil, backgroundRects: [CGRect] = [], backgroundAlphas: [CGFloat]? = nil) {
         self.runs = runs
         self.cursor = cursor
         self.backgroundRects = backgroundRects
+        self.backgroundAlphas = backgroundAlphas ?? backgroundRects.map { _ in 1.0 }
     }
 }
 
@@ -254,7 +257,7 @@ public final class CaptionsLayout {
 
     private func build(group: Group, time: Double, trimRange: Range<Double>?, primary: Int?, scale: CGFloat, placeholder: Bool) -> CaptionsFrameState {
         var runs: [CaptionsFrameState.Run] = []
-        var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat)] = [:]
+        var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat, alpha: CGFloat)] = [:]
         var cursor: CGRect?
 
         for placement in group.placements {
@@ -302,21 +305,23 @@ public final class CaptionsLayout {
             }
 
             if let extent = lineExtents[placement.line] {
-                lineExtents[placement.line] = (min(extent.minX, frame.minX), max(extent.maxX, frame.maxX))
+                lineExtents[placement.line] = (min(extent.minX, frame.minX), max(extent.maxX, frame.maxX), max(extent.alpha, alpha * scale))
             } else {
-                lineExtents[placement.line] = (frame.minX, frame.maxX)
+                lineExtents[placement.line] = (frame.minX, frame.maxX, alpha * scale)
             }
             runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
         }
 
         var backgroundRects: [CGRect] = []
+        var backgroundAlphas: [CGFloat] = []
         if self.style.background == .filled || self.style.background == .semi {
             for (index, rect) in group.lineRects.enumerated() {
                 if let extent = lineExtents[index] {
                     backgroundRects.append(CGRect(x: extent.minX, y: rect.minY, width: extent.maxX - extent.minX, height: rect.height))
+                    backgroundAlphas.append(extent.alpha)
                 }
             }
         }
-        return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects)
+        return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects, backgroundAlphas: backgroundAlphas)
     }
 }

@@ -182,3 +182,18 @@ final class CaptionsBackgroundRectTests: XCTestCase {
         XCTAssertGreaterThan(late.backgroundRects[0].width, early.backgroundRects[0].width)
     }
 }
+
+final class CaptionsBackgroundAlphaTests: XCTestCase {
+    func testBackgroundAlphaFollowsRuns() {
+        let phrases = layout(.phrases, background: .filled, width: 400)
+        let fading = phrases.state(at: 0.075, trimRange: nil)
+        XCTAssertEqual(fading.backgroundAlphas.count, fading.backgroundRects.count)
+        XCTAssertEqual(fading.backgroundAlphas[0], 0.5, accuracy: 1e-9)
+        XCTAssertEqual(phrases.state(at: 1.2, trimRange: nil).backgroundAlphas[0], 1.0, accuracy: 1e-9)
+
+        let highlight = layout(.highlight, background: .semi, width: 400, extra: [("a", 0, 0.5), ("b.", 0.5, 1.0), ("c", 1.2, 1.5)])
+        let state = highlight.state(at: 0.7, trimRange: nil)
+        XCTAssertEqual(state.backgroundRects.count, 2)
+        XCTAssertEqual(state.backgroundAlphas.sorted(), [0.45, 1.0])
+    }
+}

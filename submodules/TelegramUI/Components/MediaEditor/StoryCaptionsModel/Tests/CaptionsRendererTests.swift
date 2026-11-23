@@ -144,4 +144,44 @@ final class CaptionsRendererTests: XCTestCase {
         let boxPixels = CGRect(x: pad * 2, y: pad * 2, width: box.width * 2, height: box.height * 2)
         XCTAssertTrue(boxPixels.insetBy(dx: -1, dy: -1).contains(ink), "\(ink) not in \(boxPixels)")
     }
+
+    func testPillAlphaScalesInk() {
+        var state = singleRun("Hello")
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let rect = state.backgroundRects[0]
+        let full = Pixels(CaptionsRenderer.image(state, style: style(background: .filled, color: red), size: self.canvas, scale: 1.0)!)
+        state.backgroundAlphas = [0.5]
+        let half = Pixels(CaptionsRenderer.image(state, style: style(background: .filled, color: red), size: self.canvas, scale: 1.0)!)
+        let x = Int(rect.minX) - 3, y = Int(rect.midY)
+        XCTAssertEqual(Double(half.at(x, y)), Double(full.at(x, y)) * 0.5, accuracy: 255 * 0.1)
+    }
+
+    func testStyleStrokeSemiRegularDrawInk() {
+        for background in [CaptionsBackground.stroke, .semi, .regular] {
+            let pixels = Pixels(CaptionsRenderer.image(singleRun("Hello"), style: style(background: background), size: self.canvas, scale: 2.0)!)
+            XCTAssertGreaterThan(pixels.maxAlpha, 200, "\(background)")
+        }
+    }
+
+    func testStrokeFadeHasNoInnerRing() {
+        // At alpha 0.5 no pixel is more opaque than 0.5 (stroke and fill are composited once).
+        let pixels = Pixels(CaptionsRenderer.image(singleRun("Hello", alpha: 0.5), style: style(background: .stroke), size: self.canvas, scale: 2.0)!)
+        XCTAssertLessThanOrEqual(Int(pixels.maxAlpha), 135)
+    }
+
+    func testFilledTextColourDiffersFromPill() {
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let state = singleRun("Hello")
+        let image = CaptionsRenderer.image(state, style: style(background: .filled, color: red), size: self.canvas, scale: 1.0)!
+        var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        // BGRA: a white-ish text pixel has a high blue channel; the pill is pure red (blue 0).
+        var hasWhite = false
+        for i in stride(from: 0, to: data.count, by: 4) where data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200 {
+            hasWhite = true
+            break
+        }
+        XCTAssertTrue(hasWhite)
+    }
 }

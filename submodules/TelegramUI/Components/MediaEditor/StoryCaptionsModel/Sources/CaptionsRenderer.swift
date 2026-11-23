@@ -64,8 +64,9 @@ private func captionsCGColor(_ color: CaptionsColor, alpha: CGFloat = 1.0) -> CG
 }
 
 public enum CaptionsRenderer {
+    /// Internal: relies on a bitmap context whose base space is bottom-left (the shadow offset is not CTM-relative), which `image` guarantees.
     /// Top-left origin; `scale` = pixels per layout point.
-    public static func draw(_ state: CaptionsFrameState, style: CaptionsStyle, in context: CGContext, size: CGSize, scale: CGFloat) {
+    static func draw(_ state: CaptionsFrameState, style: CaptionsStyle, in context: CGContext, size: CGSize, scale: CGFloat) {
         if state.isEmpty {
             return
         }
@@ -97,18 +98,31 @@ public enum CaptionsRenderer {
         }
 
         if let backgroundColor = backgroundColor {
-            // One path, one fill: overlapping padded lines do not double a translucent colour.
-            let path = CGMutablePath()
-            for rect in state.backgroundRects {
-                let radius = rect.height * 0.2
-                let horizontal = rect.height * 0.3
-                let vertical = rect.height * 0.05
-                let padded = rect.insetBy(dx: -horizontal, dy: -vertical)
-                path.addPath(CGPath(roundedRect: padded, cornerWidth: min(radius, padded.width / 2.0), cornerHeight: min(radius, padded.height / 2.0), transform: nil))
+            // Pills of equal alpha share one path and one fill: overlapping padded lines do not double a translucent colour.
+            var alphas: [CGFloat] = []
+            for (index, _) in state.backgroundRects.enumerated() {
+                let alpha = index < state.backgroundAlphas.count ? state.backgroundAlphas[index] : 1.0
+                if !alphas.contains(alpha) {
+                    alphas.append(alpha)
+                }
             }
-            context.setFillColor(backgroundColor)
-            context.addPath(path)
-            context.fillPath(using: .winding)
+            for alpha in alphas {
+                let path = CGMutablePath()
+                for (index, rect) in state.backgroundRects.enumerated() {
+                    let rectAlpha = index < state.backgroundAlphas.count ? state.backgroundAlphas[index] : 1.0
+                    if rectAlpha != alpha {
+                        continue
+                    }
+                    let radius = rect.height * 0.2
+                    let horizontal = rect.height * 0.3
+                    let vertical = rect.height * 0.05
+                    let padded = rect.insetBy(dx: -horizontal, dy: -vertical)
+                    path.addPath(CGPath(roundedRect: padded, cornerWidth: min(radius, padded.width / 2.0), cornerHeight: min(radius, padded.height / 2.0), transform: nil))
+                }
+                context.setFillColor(backgroundColor.copy(alpha: backgroundColor.alpha * alpha) ?? backgroundColor)
+                context.addPath(path)
+                context.fillPath(using: .winding)
+            }
         }
 
         for run in state.runs {
@@ -118,26 +132,28 @@ public enum CaptionsRenderer {
             let leading = CTFontGetLeading(font)
             let position = CGPoint(x: run.frame.minX, y: run.frame.minY + leading / 2.0 + ascent)
 
+            // Opaque ink inside a transparency layer, composited once at the run's alpha: a fade is uniform.
             context.saveGState()
+            context.setAlpha(run.alpha)
+            if style.background == .regular {
+                let offset = run.fontSize * 0.08 * scale
+                context.setShadow(offset: CGSize(width: 0.0, height: -offset), blur: run.fontSize * 0.08 * scale, color: CGColor(gray: 0.0, alpha: 0.4))
+            }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
             context.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
             context.textPosition = position
-            switch style.background {
-            case .regular:
-                let offset = run.fontSize * 0.08 * scale
-                context.setShadow(offset: CGSize(width: 0.0, height: -offset), blur: run.fontSize * 0.08 * scale, color: CGColor(gray: 0.0, alpha: 0.4 * run.alpha))
-            case .stroke:
-                context.setStrokeColor(captionsCGColor(color, alpha: run.alpha))
+            if style.background == .stroke {
+                context.setStrokeColor(captionsCGColor(color))
                 context.setLineJoin(.round)
                 context.setLineWidth(run.fontSize / 9.0)
                 context.setTextDrawingMode(.stroke)
                 CTLineDraw(line, context)
                 context.textPosition = position
-            default:
-                break
             }
             context.setTextDrawingMode(.fill)
-            context.setFillColor(captionsCGColor(textColor, alpha: run.alpha))
+            context.setFillColor(captionsCGColor(textColor))
             CTLineDraw(line, context)
+            context.endTransparencyLayer()
             context.restoreGState()
         }
 
