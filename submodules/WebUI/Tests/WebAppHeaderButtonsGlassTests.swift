@@ -50,10 +50,12 @@ final class WebAppHeaderButtonsGlassTests: XCTestCase {
     }
 
     func testDarknessFollowsTheHeaderTextColour() {
-        // The header's title turns black above lightness 0.5 (`updateHeaderBackgroundColor`); the glass turns light
-        // with it, so glyphs and title always agree.
+        // The title (`updateHeaderBackgroundColor` takes `glyphColor`) turns black above lightness 0.5, as it did
+        // before the glass followed the header; the glass turns light with it.
         XCTAssertTrue(webAppHeaderButtonsGlass(headerColor: UIColor(white: 0.5, alpha: 1.0)).isDark)
+        XCTAssertEqual(webAppHeaderButtonsGlass(headerColor: UIColor(white: 0.5, alpha: 1.0)).glyphColor, UIColor(rgb: 0xffffff))
         XCTAssertFalse(webAppHeaderButtonsGlass(headerColor: UIColor(white: 0.51, alpha: 1.0)).isDark)
+        XCTAssertEqual(webAppHeaderButtonsGlass(headerColor: UIColor(white: 0.51, alpha: 1.0)).glyphColor, UIColor(rgb: 0x000000))
         XCTAssertTrue(webAppHeaderButtonsGlass(headerColor: .black).isDark)
         XCTAssertFalse(webAppHeaderButtonsGlass(headerColor: .white).isDark)
     }

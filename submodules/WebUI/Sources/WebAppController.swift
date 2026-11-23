@@ -2139,7 +2139,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             let secondaryBackgroundColor = self.presentationData.theme.list.blocksBackgroundColor
             if let headerColor = self.headerColor {
                 color = headerColor
-                let textColor = headerColor.lightness > 0.5 ? UIColor(rgb: 0x000000) : UIColor(rgb: 0xffffff)
+                let textColor = webAppHeaderButtonsGlass(headerColor: headerColor).glyphColor
                 func calculateSecondaryAlpha(luminance: CGFloat, targetContrast: CGFloat) -> CGFloat {
                     let targetLuminance = luminance > 0.5 ? 0.0 : 1.0
                     let adaptiveAlpha = (luminance - targetLuminance + targetContrast) / targetContrast
