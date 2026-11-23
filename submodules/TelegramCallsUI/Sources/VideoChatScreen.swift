@@ -1305,13 +1305,7 @@ final class VideoChatScreenComponent: Component {
                     ))
                 }
                 if let remotePeer {
-                    var remoteVideoDescription: GroupCallParticipantsContext.Participant.VideoDescription?
-                    switch state.remoteVideoState {
-                    case .active:
-                        remoteVideoDescription = GroupCallParticipantsContext.Participant.VideoDescription(endpointId: "temp-remote", ssrcGroups: [], audioSsrc: nil, isPaused: false)
-                    default:
-                        break
-                    }
+                    let remoteVideoDescription = state.remoteVideoState.conferenceSourceVideoDescription()
                     
                     participants.append(GroupCallParticipantsContext.Participant(
                         id: .peer(remotePeer.id),
