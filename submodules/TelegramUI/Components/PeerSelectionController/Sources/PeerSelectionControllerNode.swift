@@ -1780,7 +1780,9 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     }
                 }
             } else if let contactListNode = self.contactListNode {
-                if let controller = self.controller, controller.chatListFiltersNonEmpty {
+                // While searching, the navigation bar is hidden without its folder tabs (`activateSearch`); putting them
+                // back there would lower the search field under them. Closing the search puts them back.
+                if let controller = self.controller, controller.chatListFiltersNonEmpty, self.searchDisplayController == nil {
                     self.navigationBar?.setSecondaryContentNode(self.controller?.tabContainerNode, animated: false)
                 }
                 contactListNode.enableUpdates = false
