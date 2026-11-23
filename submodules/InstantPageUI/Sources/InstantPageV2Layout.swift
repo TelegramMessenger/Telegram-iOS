@@ -1057,7 +1057,10 @@ private func layoutBlockSequence(
     }
 
     centerBlockFormulas(in: &items, contentWidth: contentSize.width, horizontalInset: horizontalInset)
-    instantPageV2CenterShrunkCollages(in: &items, contentWidth: contentSize.width)
+    // A details body is drawn in its block's full width (`layoutDetails` sizes the item to `boundingWidth`), whatever
+    // width its content shrank to, so its collages centre in that; a table cell's sub-layout is placed by its content
+    // width, so its collages centre in that.
+    instantPageV2CenterShrunkCollages(in: &items, contentWidth: kind == .detail ? boundingWidth : contentSize.width, isPage: kind == .topLevel)
 
     return InstantPageV2Layout(contentSize: contentSize, items: items, detailsIndices: detailsIndices, media: context.media, webpage: context.webpage)
 }
@@ -1114,14 +1117,17 @@ private func instantPageV2CollageCentering(of item: InstantPageV2LaidOutItem) ->
 }
 
 /// Centres every shrunk collage (`InstantPageV2CollageCentering`) in its column, cut down to the width
-/// that survived the `fitToWidth` shrink. This runs after `contentSize` for the reason
-/// `centerBlockFormulas` does: centred in the width it was laid out against, a collage in a page that
-/// then shrank sat off to the right (issue #270). All cells of a collage move by the distance their
-/// common mosaic does. A collage that comes to rest away from its column's leading edge gives back the
-/// right-edge cells' bleed, which is there only for the bubble's rounded clip; one that stays on it (a
-/// page as wide as the collage) keeps it. The marker is cleared once applied, so a sequence that
+/// the sequence is drawn in (`contentWidth`; for the page, the width that survived the `fitToWidth`
+/// shrink). This runs after `contentSize` for the reason `centerBlockFormulas` does: centred in the
+/// width it was laid out against, a collage in a page that then shrank sat off to the right (issue
+/// #270). All cells of a collage move by the distance their
+/// common mosaic does. The right-edge cells' bleed is there only for the bubble's rounded clip, so a
+/// collage keeps it only where its right edge comes to rest on the page's own trailing edge
+/// (`isPage`: the top-level sequence, whose content width is the bubble's; a page as wide as the
+/// collage) and gives it back everywhere else: centred in a wider page, or inside a details body or a
+/// table cell, whose edge is not the bubble's. The marker is cleared once applied, so a sequence that
 /// encloses this one leaves the cells where this one put them.
-func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem], contentWidth: CGFloat) {
+func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem], contentWidth: CGFloat, isPage: Bool) {
     for i in items.indices {
         guard let centering = instantPageV2CollageCentering(of: items[i]) else {
             continue
@@ -1132,7 +1138,8 @@ func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem
         let x = band.minX + max(0.0, floor((trailingEdge - band.minX - mosaic.width) / 2.0))
         let dx = x - mosaic.minX
         var frame = items[i].frame.offsetBy(dx: dx, dy: 0.0)
-        if x > band.minX {
+        let reachesPageEdge = isPage && mosaic.maxX + dx >= contentWidth - 1.0
+        if !reachesPageEdge {
             frame.size.width = min(frame.width, mosaic.maxX + dx - frame.minX)
         }
         switch items[i] {

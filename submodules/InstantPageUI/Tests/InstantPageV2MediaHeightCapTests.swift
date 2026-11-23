@@ -174,11 +174,13 @@ final class InstantPageV2MediaHeightCapTests: XCTestCase {
         return .divider(InstantPageV2DividerItem(frame: CGRect(x: self.pageInset, y: 0.0, width: width, height: 20.0), color: .gray))
     }
 
-    /// What `layoutBlockSequence` does after its blocks: the `fitToWidth` shrink, then the collage centring.
-    private func finish(_ items: [InstantPageV2LaidOutItem]) -> (width: CGFloat, items: [InstantPageV2LaidOutItem]) {
+    /// What `layoutBlockSequence` does after its blocks: the `fitToWidth` shrink, then the collage centring. A details
+    /// body (`isPage` false, `drawnInFullWidth`) centres in its block's full width, a table cell (`isPage` false) in the
+    /// width it shrank to.
+    private func finish(_ items: [InstantPageV2LaidOutItem], isPage: Bool = true, drawnInFullWidth: Bool = false) -> (width: CGFloat, items: [InstantPageV2LaidOutItem]) {
         var items = items
         let width = instantPageV2FitContentWidth(items, boundingWidth: self.pageWidth, horizontalInset: self.pageInset)
-        instantPageV2CenterShrunkCollages(in: &items, contentWidth: width)
+        instantPageV2CenterShrunkCollages(in: &items, contentWidth: drawnInFullWidth ? self.pageWidth : width, isPage: isPage)
         return (width, items)
     }
 
@@ -230,6 +232,29 @@ final class InstantPageV2MediaHeightCapTests: XCTestCase {
         XCTAssertGreaterThan(left, 0.0)
         XCTAssertEqual(left, right, accuracy: 1.0)
         XCTAssertEqual((after.map(\.maxX).max() ?? 0.0) - left, collage.size.width, accuracy: 0.01)
+    }
+
+    // A details body is drawn in its block's full width whatever its content shrank to: the collage is centred in that,
+    // and gives the bleed back.
+    func testAShrunkCollageInsideADetailsBodyIsCentredInTheBlock() {
+        let collage = self.collage(self.tallCollageSizes, y: 30.0, maxMediaHeight: 440.0)
+        let laidOut = self.finish([self.line(width: 200.0)] + collage.items, isPage: false, drawnInFullWidth: true)
+
+        let after = self.mediaFrames(laidOut.items)
+        let left = after.map(\.minX).min() ?? 0.0
+        XCTAssertEqual(left, floor((self.pageWidth - collage.size.width) / 2.0))
+        XCTAssertEqual((after.map(\.maxX).max() ?? 0.0) - left, collage.size.width, accuracy: 0.01)
+    }
+
+    // A table cell's edge is not the bubble's either: a collage that fills the cell stays at its leading edge (the table
+    // places the cell's content) without the bleed.
+    func testAShrunkCollageFillingATableCellGivesTheBleedBack() {
+        let collage = self.collage(self.tallCollageSizes, y: 30.0, maxMediaHeight: 440.0)
+        let laidOut = self.finish([self.line(width: 200.0)] + collage.items, isPage: false)
+
+        let after = self.mediaFrames(laidOut.items)
+        XCTAssertEqual(after.map(\.minX).min(), 0.0)
+        XCTAssertEqual(after.map(\.maxX).max() ?? 0.0, collage.size.width, accuracy: 0.01)
     }
 
     // A line as wide as the page: the collage is centred in the whole page.
