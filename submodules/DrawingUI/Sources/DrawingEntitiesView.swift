@@ -32,12 +32,18 @@ private func makeEntityView(context: AccountContext, entity: DrawingEntity) -> D
         return DrawingLinkEntityView(context: context, entity: entity)
     } else if let entity = entity as? DrawingWeatherEntity {
         return DrawingWeatherEntityView(context: context, entity: entity)
+    } else if let entity = entity as? DrawingCaptionsEntity {
+        return DrawingCaptionsEntityView(context: context, entity: entity)
     } else {
         return nil
     }
 }
 
 private func prepareForRendering(entityView: DrawingEntityView) {
+    if entityView is DrawingCaptionsEntityView {
+        // Drawn per frame from the playback time in export; nothing to pre-render.
+        return
+    }
     if let entityView = entityView as? DrawingStickerEntityView {
         entityView.entity.renderImage = entityView.getRenderImage()
         entityView.entity.renderSubEntities = entityView.getRenderSubEntities()
@@ -89,6 +95,10 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
     public var push: (ViewController) -> Void = { _ in }
     
     public var canInteract: () -> Bool = { return true }
+    
+    /// The editor's playback position (asset seconds) and trim, read by time-dependent entities (captions).
+    public var currentPlaybackTime: (() -> Double?)?
+    public var videoTrimRange: (() -> Range<Double>?)?
     public var hasSelectionChanged: (Bool) -> Void = { _ in }
     var selectionChanged: (DrawingEntity?) -> Void = { _ in }
     var requestedMenuForEntityView: (DrawingEntityView, Bool) -> Void = { _, _ in }
@@ -412,6 +422,15 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
                 weather.width = floor(self.size.width * 0.85)
                 weather.scale = zoomScale
             }
+        } else if let captions = entity as? DrawingCaptionsEntity {
+            captions.position = center
+            if setup {
+                captions.rotation = rotation
+                captions.referenceDrawingSize = self.size
+                captions.width = floor(self.size.width * 0.8)
+                captions.payload.fontSize = 0.06
+                captions.scale = zoomScale
+            }
         }
         if setup {
             self.newEntityPrepared(entity)
@@ -424,6 +443,7 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
             fatalError()
         }
         view.containerView = self
+        self.setupTimeSources(view)
         
         let processSnap: (Bool, UIView) -> Void = { [weak self] snapped, snapView in
             guard let self else {
@@ -500,6 +520,17 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
         return view
     }
     
+    private func setupTimeSources(_ view: DrawingEntityView) {
+        if let view = view as? DrawingCaptionsEntityView {
+            view.currentPlaybackTime = { [weak self] in
+                return self?.currentPlaybackTime?()
+            }
+            view.videoTrimRange = { [weak self] in
+                return self?.videoTrimRange?()
+            }
+        }
+    }
+    
     public func invalidate() {
         for case let view as DrawingEntityView in self.subviews {
             view.invalidate()
@@ -513,6 +544,7 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
         guard let view = makeEntityView(context: self.context, entity: newEntity) else {
             fatalError()
         }
+        self.setupTimeSources(view)
         
         if let initialView = self.getView(for: entity.uuid) {
             view.onSnapUpdated = initialView.onSnapUpdated
@@ -731,6 +763,9 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
                     selectionView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak selectionView] _ in
                         selectionView?.removeFromSuperview()
                     })
+                }
+                if let captionsEntityView = selectedEntityView as? DrawingCaptionsEntityView {
+                    captionsEntityView.selectionDidChange()
                 }
             }
             selectionChanged = true

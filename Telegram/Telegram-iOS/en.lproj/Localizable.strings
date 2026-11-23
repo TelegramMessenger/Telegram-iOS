@@ -9758,6 +9758,13 @@ Sorry for the inconvenience.";
 "Story.Editor.MediaUnavailableSomeSkipped" = "Some media isn't stored on your device and couldn't be downloaded from iCloud. Only the available items will be posted.";
 "Story.Editor.DownloadingMedia" = "Downloading from iCloud...";
 
+"Story.Editor.Captions.Title" = "Captions";
+"Story.Editor.Captions.Transcribing" = "Transcribing audio…";
+"Story.Editor.Captions.Downloading" = "Downloading…";
+"Story.Editor.Captions.NoSpeech" = "No speech detected";
+"Story.Editor.Captions.UnsupportedLanguage" = "Captions aren't available for this language";
+"Story.Editor.Captions.EditHint" = "Tap a word to edit";
+
 "Story.Editor.DraftDiscardMedia" = "Discard Media?";
 "Story.Editor.DraftDiscardDraft" = "Discard Draft?";
 "Story.Editor.DraftKeepMedia" = "Save Draft";

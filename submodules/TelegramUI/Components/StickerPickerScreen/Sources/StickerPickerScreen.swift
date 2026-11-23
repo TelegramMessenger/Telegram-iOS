@@ -581,6 +581,10 @@ public class StickerPickerScreen: ViewController {
                 self.storyStickersContentView?.imageAction = { [weak self] in
                     self?.controller?.addImage()
                 }
+                self.storyStickersContentView?.hasCaptions = controller.hasCaptions
+                self.storyStickersContentView?.captionsAction = { [weak self] in
+                    self?.controller?.addCaptions()
+                }
             }
             
             let gifItems: Signal<EntityKeyboardGifContent?, NoError>
@@ -2081,6 +2085,9 @@ public class StickerPickerScreen: ViewController {
     public var addLink: () -> Void = { }
     public var addWeather: () -> Void = { }
     public var addImage: () -> Void = { }
+    /// Whether the "Captions" tile is shown: the editor's subject is a video with sound it can transcribe.
+    public var hasCaptions: Bool = false
+    public var addCaptions: () -> Void = { }
     
     public init(context: AccountContext, inputData: Signal<StickerPickerInput, NoError>, forceDark: Bool = false, expanded: Bool = false, defaultToEmoji: Bool = false, hasEmoji: Bool = true, hasGifs: Bool = false, hasInteractiveStickers: Bool = true, weather: Signal<StickerPickerScreen.Weather, NoError> = .single(.none)) {
         self.context = context
@@ -2645,6 +2652,8 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
     var linkAction: () -> Void = {}
     var weatherAction: () -> Void = {}
     var imageAction: () -> Void = {}
+    var captionsAction: () -> Void = {}
+    var hasCaptions = false
         
     private var params: (theme: PresentationTheme, strings: PresentationStrings, useOpaqueTheme: Bool, availableSize: CGSize)?
     
@@ -2822,6 +2831,35 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                 )
             )
         )
+        
+        if self.hasCaptions {
+            items.append(
+                AnyComponentWithIdentity(
+                    id: "captions",
+                    component: AnyComponent(
+                        CameraButton(
+                            content: AnyComponentWithIdentity(
+                                id: "captions",
+                                component: AnyComponent(
+                                    InteractiveStickerButtonContent(
+                                        context: self.context,
+                                        theme: theme,
+                                        title: strings.Story_Editor_Captions_Title,
+                                        iconName: "Chat/Context Menu/Caption",
+                                        useOpaqueTheme: useOpaqueTheme,
+                                        tintContainerView: self.tintContainerView
+                                    )
+                                )
+                            ),
+                            action: { [weak self] in
+                                if let self {
+                                    self.captionsAction()
+                                }
+                            })
+                    )
+                )
+            )
+        }
         
         if #available(iOS 18.1, *), ImagePlaygroundViewController.isAvailable {
             maxHorizontalItems = 3

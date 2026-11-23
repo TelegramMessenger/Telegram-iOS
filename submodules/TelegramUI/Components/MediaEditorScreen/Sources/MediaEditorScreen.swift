@@ -58,6 +58,8 @@ import Weather
 import UniformTypeIdentifiers
 import MediaAssetsContext
 import MediaEditorBottomControls
+import ChatInputDictation
+import StoryCaptionsModel
 
 /// iPhone Duo, sticker editor: the square sticker frame (0.97 of the preview's width), the undo button above it and the
 /// cut-out and outline buttons below it have to fit between the top of the screen and the editor's bottom bar, and keep
@@ -2866,6 +2868,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var gradientColorsDisposable: Disposable?
         private var sourceLoadStateDisposable: Disposable?
         private weak var sourceLoadingTooltip: SaveProgressScreen?
+        private weak var captionsProgressScreen: SaveProgressScreen?
+        private var captionsDisposable: Disposable?
         
         fileprivate var cropScrollView: CropScrollView?
         private var cropScrollViewFrame: CGRect = .zero
@@ -3256,6 +3260,16 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.entitiesView.getAvailableReactions = { [weak self] in
                 return self?.availableReactions ?? []
             }
+            self.entitiesView.currentPlaybackTime = { [weak self] in
+                guard let mediaEditor = self?.mediaEditor, mediaEditor.sourceIsVideo else {
+                    return nil
+                }
+                let seconds = mediaEditor.currentPosition.seconds
+                return seconds.isFinite ? seconds : nil
+            }
+            self.entitiesView.videoTrimRange = { [weak self] in
+                return self?.mediaEditor?.values.videoTrimRange
+            }
             self.entitiesView.present = { [weak self] c in
                 if let self {
                     self.controller?.dismissAllTooltips()
@@ -3298,6 +3312,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         }
         
         deinit {
+            self.captionsDisposable?.dispose()
+            self.captionsProgressScreen?.dismiss()
             self.subjectDisposable?.dispose()
             self.gradientColorsDisposable?.dispose()
             self.sourceLoadStateDisposable?.dispose()
@@ -4503,6 +4519,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.isUserInteractionEnabled = false
             
             self.saveTooltip?.dismiss()
+            self.cancelCaptionsTranscription()
             
             if self.entitiesView.hasSelection {
                 self.entitiesView.selectEntity(nil)
@@ -5539,6 +5556,111 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             )
         }
         
+        /// Whether the sticker picker offers "Captions": a single new video with sound, on-device speech available,
+        /// and no captions on the canvas yet.
+        var canAddCaptions: Bool {
+            guard let controller = self.controller, let mediaEditor = self.mediaEditor else {
+                return false
+            }
+            if controller.isEditingStory || controller.isEditingStoryCover {
+                return false
+            }
+            if self.items.count > 1 || !mediaEditor.values.collage.isEmpty {
+                return false
+            }
+            guard mediaEditor.sourceIsVideo, let asset = mediaEditor.mainVideoAsset, !asset.tracks(withMediaType: .audio).isEmpty else {
+                return false
+            }
+            if !ChatInputDictationModels.isOfferedOnDevice(context: self.context) {
+                return false
+            }
+            if self.entitiesView.entities.contains(where: { $0 is DrawingCaptionsEntity }) {
+                return false
+            }
+            return true
+        }
+        
+        func addCaptions() {
+            guard let controller = self.controller, let mediaEditor = self.mediaEditor, let asset = mediaEditor.mainVideoAsset else {
+                return
+            }
+            self.cancelCaptionsTranscription()
+            mediaEditor.maybePauseVideo()
+            
+            let strings = self.presentationData.strings
+            let progressScreen = SaveProgressScreen(context: self.context, content: .progress(strings.Story_Editor_Captions_Transcribing, 0.0))
+            progressScreen.cancelled = { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.captionsDisposable?.dispose()
+                self.captionsDisposable = nil
+                self.captionsProgressScreen = nil
+                self.mediaEditor?.maybeUnpauseVideo()
+            }
+            controller.present(progressScreen, in: .window(.root))
+            self.captionsProgressScreen = progressScreen
+            
+            self.captionsDisposable = (storyCaptionsTranscribe(context: self.context, asset: asset)
+            |> deliverOnMainQueue).start(next: { [weak self] status in
+                guard let self else {
+                    return
+                }
+                switch status {
+                case .transcribing:
+                    self.captionsProgressScreen?.content = .progress(strings.Story_Editor_Captions_Transcribing, 0.0)
+                case let .downloading(progress):
+                    self.captionsProgressScreen?.content = .progress(strings.Story_Editor_Captions_Downloading, progress)
+                case let .done(result):
+                    self.captionsDisposable = nil
+                    self.captionsProgressScreen?.dismiss()
+                    self.captionsProgressScreen = nil
+                    self.captionsTranscriptionFinished(result)
+                }
+            })
+        }
+        
+        private func cancelCaptionsTranscription() {
+            self.captionsDisposable?.dispose()
+            self.captionsDisposable = nil
+            if let captionsProgressScreen = self.captionsProgressScreen {
+                self.captionsProgressScreen = nil
+                captionsProgressScreen.cancelled = {}
+                captionsProgressScreen.dismiss()
+            }
+        }
+        
+        private func captionsTranscriptionFinished(_ result: StoryCaptionsResult) {
+            let strings = self.presentationData.strings
+            switch result {
+            case let .captions(language, words):
+                let entity = DrawingCaptionsEntity(words: words, language: language)
+                self.interaction?.insertEntity(entity, scale: nil, position: CGPoint(x: storyDimensions.width / 2.0, y: floor(storyDimensions.height * 0.72)))
+                
+                self.hasAnyChanges = true
+                self.controller?.isSavingAvailable = true
+                self.controller?.requestLayout(transition: .immediate)
+            case .noSpeech:
+                self.presentCaptionsToast(strings.Story_Editor_Captions_NoSpeech)
+            case .unsupported:
+                self.presentCaptionsToast(strings.Story_Editor_Captions_UnsupportedLanguage)
+            case .failed:
+                self.presentCaptionsToast(strings.Login_UnknownError)
+            }
+            self.mediaEditor?.maybeUnpauseVideo()
+        }
+        
+        private func presentCaptionsToast(_ text: String) {
+            guard let controller = self.controller else {
+                return
+            }
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            let toast = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: text, timeout: nil, customUndoText: nil), elevatedLayout: true, position: .top, animateInAsReplacement: false, action: { _ in
+                return true
+            })
+            controller.present(toast, in: .window(.root))
+        }
+        
         func getCaption() -> NSAttributedString {
             return self.componentHostView?.getInputText() ?? NSAttributedString()
         }
@@ -6018,6 +6140,14 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                                             self.controller?.presentStickerGeneration(completion: { [weak self] content in
                                                 self?.addGeneratedSticker(content)
                                             })
+                                        }
+                                    }
+                                    controller.hasCaptions = hasInteractiveStickers && self.canAddCaptions
+                                    controller.addCaptions = { [weak self, weak controller] in
+                                        if let self {
+                                            self.stickerScreen = nil
+                                            controller?.dismiss(animated: true)
+                                            self.addCaptions()
                                         }
                                     }
                                     controller.pushController = { [weak self] c in
