@@ -88,7 +88,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     }
 
     /// Rebuilds the layout after a change of the words, style or width, then redraws.
-    func updateContent() {
+    public func updateContent() {
         self.layoutKey = nil
         self.update(animated: false)
     }

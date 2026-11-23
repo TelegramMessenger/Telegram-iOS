@@ -354,6 +354,8 @@ final class MediaEditorScreenComponent: Component {
         private let textDoneButtonContainer = UIView()
         private var appliedIsEditingTextEntity = false
         private let textSize =  ComponentView<Empty>()
+        /// Holds the captions' style panel (laid out by the drawing tools interaction) while captions are selected.
+        let captionsSettingsContainer = UIView()
         
         private var isDismissed = false
         
@@ -933,12 +935,16 @@ final class MediaEditorScreenComponent: Component {
             }
             
             var isEditingTextEntity = false
+            let isCaptionsSelected = component.selectedEntity is DrawingCaptionsEntity
             var sizeSliderVisible = false
             var sizeValue: CGFloat?
             if let textEntity = component.selectedEntity as? DrawingTextEntity, let entityView = component.entityViewForEntity(textEntity) as? DrawingTextEntityView {
                 sizeSliderVisible = true
                 isEditingTextEntity = entityView.isEditing
                 sizeValue = textEntity.fontSize
+            } else if let captionsEntity = component.selectedEntity as? DrawingCaptionsEntity {
+                sizeSliderVisible = true
+                sizeValue = captionsEntity.payload.fontSize
             } else if [.cutoutErase, .cutoutRestore].contains(component.isDisplayingTool) {
                 sizeSliderVisible = true
                 sizeValue = controller.node.stickerMaskDrawingView?.appliedToolState?.size ?? 0.5
@@ -1198,8 +1204,16 @@ final class MediaEditorScreenComponent: Component {
                         self.addSubview(inputPanelView)
                     }
                     transition.setFrame(view: inputPanelView, frame: inputPanelFrame)
-                    transition.setAlpha(view: inputPanelView, alpha: isEditingTextEntity || component.isDisplayingTool != nil || component.isDismissing || component.isInteractingWithEntities ? 0.0 : 1.0)
+                    transition.setAlpha(view: inputPanelView, alpha: isEditingTextEntity || isCaptionsSelected || component.isDisplayingTool != nil || component.isDismissing || component.isInteractingWithEntities ? 0.0 : 1.0)
                 }
+                
+                // The captions' style panel takes the caption field's place while captions are selected.
+                if self.captionsSettingsContainer.superview == nil {
+                    self.addSubview(self.captionsSettingsContainer)
+                }
+                transition.setFrame(view: self.captionsSettingsContainer, frame: CGRect(origin: CGPoint(x: inputPanelFrame.minX, y: inputPanelFrame.maxY - 44.0), size: CGSize(width: inputPanelFrame.width, height: 44.0)))
+                self.captionsSettingsContainer.isUserInteractionEnabled = isCaptionsSelected
+                transition.setAlpha(view: self.captionsSettingsContainer, alpha: isCaptionsSelected && !component.isDismissing && !component.isInteractingWithEntities ? 1.0 : 0.0)
                                                   
                 let saveContentComponent: AnyComponentWithIdentity<Empty>
                 if component.hasAppeared {
@@ -3952,6 +3966,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                         } else {
                             selectedEntity.color = color
                             selectedEntityView.update(animated: false)
+                            if selectedEntityView is DrawingCaptionsEntityView {
+                                self.requestLayout(forceUpdate: true, transition: .immediate)
+                            }
                         }
                     }
                 },
@@ -4047,6 +4064,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 DispatchQueue.main.async { [weak self] in
                     self?.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
                 }
+            }
+            self.interaction?.editCaptions = { [weak self] entity in
+                self?.presentCaptionsEdit(entity)
             }
             
             Queue.mainQueue().after(0.1) {
@@ -5571,7 +5591,11 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             guard mediaEditor.sourceIsVideo, let asset = mediaEditor.mainVideoAsset, !asset.tracks(withMediaType: .audio).isEmpty else {
                 return false
             }
-            if !ChatInputDictationModels.isOfferedOnDevice(context: self.context) {
+            var isOfferedOnDevice = ChatInputDictationModels.isOfferedOnDevice(context: self.context)
+            #if DEBUG
+            isOfferedOnDevice = isOfferedOnDevice || Node.captionsFixtureEnabled
+            #endif
+            if !isOfferedOnDevice {
                 return false
             }
             if self.entitiesView.entities.contains(where: { $0 is DrawingCaptionsEntity }) {
@@ -5601,7 +5625,13 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             controller.present(progressScreen, in: .window(.root))
             self.captionsProgressScreen = progressScreen
             
-            self.captionsDisposable = (storyCaptionsTranscribe(context: self.context, asset: asset)
+            var transcription = storyCaptionsTranscribe(context: self.context, asset: asset)
+            #if DEBUG
+            if Node.captionsFixtureEnabled {
+                transcription = Node.captionsFixtureTranscription()
+            }
+            #endif
+            self.captionsDisposable = (transcription
             |> deliverOnMainQueue).start(next: { [weak self] status in
                 guard let self else {
                     return
@@ -5619,6 +5649,30 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
             })
         }
+        
+        #if DEBUG
+        // MARK: - DEBUG captions fixture
+        // `TG_CAPTIONS_FIXTURE=1` in the environment (`SIMCTL_CHILD_TG_CAPTIONS_FIXTURE=1 xcrun simctl launch …`) shows
+        // the Captions tile without on-device speech models and delivers fixed Russian words ~1 s after the tap, through
+        // the same path as a real transcription. Debug builds only: lets the simulator, whose test account gets no
+        // speech models, show the captions flow.
+        private static var captionsFixtureEnabled: Bool {
+            return ProcessInfo.processInfo.environment["TG_CAPTIONS_FIXTURE"] == "1"
+        }
+        
+        private static func captionsFixtureTranscription() -> Signal<StoryCaptionsStatus, NoError> {
+            // «Раз, два, три, четыре, пять, говорю текст по-русски, ты должен будешь его транскрибировать.»
+            let items: [(String, Double, Double)] = [
+                ("Раз,", 0.5, 0.8), ("два,", 0.9, 1.2), ("три,", 1.3, 1.6), ("четыре,", 1.7, 2.1), ("пять,", 2.2, 2.6),
+                ("говорю", 2.8, 3.2), ("текст", 3.3, 3.6), ("по-русски,", 3.7, 4.2),
+                ("ты", 5.1, 5.3), ("должен", 5.4, 5.8), ("будешь", 5.9, 6.3), ("его", 6.4, 6.6), ("транскрибировать.", 6.7, 7.5)
+            ]
+            let words = items.map { CaptionWord(text: $0.0, start: $0.1, end: $0.2) }
+            return .single(.done(.captions(language: "ru", words: words)))
+            |> delay(1.0, queue: Queue.mainQueue())
+        }
+        // MARK: DEBUG captions fixture -
+        #endif
         
         private func cancelCaptionsTranscription() {
             self.captionsDisposable?.dispose()
@@ -5648,6 +5702,35 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 self.presentCaptionsToast(strings.Login_UnknownError)
             }
             self.mediaEditor?.maybeUnpauseVideo()
+        }
+        
+        /// The word correction screen over the paused editor; the corrected words replace the captions' words, and no
+        /// words left removes the captions (the tile comes back).
+        private func presentCaptionsEdit(_ entity: DrawingCaptionsEntity) {
+            guard let controller = self.controller else {
+                return
+            }
+            self.mediaEditor?.maybePauseVideo()
+            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, completion: { [weak self, weak entity] words in
+                guard let self, let entity else {
+                    return
+                }
+                if words != entity.payload.words {
+                    if words.isEmpty {
+                        self.entitiesView.remove(uuid: entity.uuid, animated: true)
+                    } else {
+                        entity.payload.words = words
+                        if let captionsView = self.entitiesView.getView(for: entity.uuid) as? DrawingCaptionsEntityView {
+                            captionsView.updateContent()
+                        }
+                    }
+                    self.hasAnyChanges = true
+                    self.controller?.isSavingAvailable = true
+                    self.requestLayout(forceUpdate: true, transition: .immediate)
+                }
+                self.mediaEditor?.maybeUnpauseVideo()
+            })
+            controller.present(screen, in: .window(.root))
         }
         
         private func presentCaptionsToast(_ text: String) {
@@ -6629,6 +6712,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
             }
             
+            self.interaction?.captionsSettingsContainer = self.componentHostView?.captionsSettingsContainer
             self.interaction?.containerLayoutUpdated(layout: layout, transition: transition)
             
             var layout = layout
