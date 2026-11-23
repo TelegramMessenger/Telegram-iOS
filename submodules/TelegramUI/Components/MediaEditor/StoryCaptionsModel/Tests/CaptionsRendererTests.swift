@@ -1,0 +1,147 @@
+import XCTest
+import CoreGraphics
+@testable import StoryCaptionsModel
+
+private let white = CaptionsColor(red: 1, green: 1, blue: 1, alpha: 1)
+
+private func style(_ animation: CaptionsAnimation = .phrases, background: CaptionsBackground = .regular, color: CaptionsColor = white, fontSize: CGFloat = 24) -> CaptionsStyle {
+    return CaptionsStyle(animation: animation, alignment: .center, background: background, fontName: nil, fontSize: fontSize, color: color)
+}
+
+private struct Pixels {
+    let width: Int
+    let height: Int
+    let alpha: [UInt8]
+
+    init(_ image: CGImage) {
+        self.width = image.width
+        self.height = image.height
+        var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var alpha = [UInt8](repeating: 0, count: image.width * image.height)
+        for i in 0 ..< alpha.count {
+            alpha[i] = data[i * 4 + 3]
+        }
+        self.alpha = alpha
+    }
+
+    func at(_ x: Int, _ y: Int) -> UInt8 {
+        return self.alpha[y * self.width + x]
+    }
+
+    var maxAlpha: UInt8 {
+        return self.alpha.max() ?? 0
+    }
+
+    /// Bounding box (top-left origin, pixels) of pixels with alpha above `threshold`.
+    func inkBounds(threshold: UInt8 = 128) -> CGRect? {
+        var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
+        for y in 0 ..< self.height {
+            for x in 0 ..< self.width where self.at(x, y) > threshold {
+                minX = min(minX, x); maxX = max(maxX, x)
+                minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        if maxX < 0 {
+            return nil
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+    }
+}
+
+private func singleRun(_ text: String, alpha: CGFloat = 1.0, fontSize: CGFloat = 24, origin: CGPoint = CGPoint(x: 20, y: 20), face: CaptionsFace = .system(bold: true)) -> CaptionsFrameState {
+    let measurer = CoreTextCaptionsMeasurer()
+    let frame = CGRect(origin: origin, size: CGSize(width: measurer.width(of: text, face: face, fontSize: fontSize), height: measurer.lineHeight(face: face, fontSize: fontSize)))
+    return CaptionsFrameState(runs: [CaptionsFrameState.Run(text: text, frame: frame, face: face, fontSize: fontSize, alpha: alpha)], cursor: nil, backgroundRects: [frame])
+}
+
+final class CaptionsRendererTests: XCTestCase {
+    private let canvas = CGSize(width: 300, height: 120)
+
+    func testImageNilForEmptyState() {
+        XCTAssertNil(CaptionsRenderer.image(CaptionsFrameState(), style: style(), size: self.canvas, scale: 2.0))
+    }
+
+    func testDrawsOpaquePixelsInsideRunFrame() {
+        let state = singleRun("Hello")
+        let image = CaptionsRenderer.image(state, style: style(), size: self.canvas, scale: 2.0)!
+        XCTAssertEqual(image.width, 600)
+        let pixels = Pixels(image)
+        let frame = state.runs[0].frame
+        var inside: UInt8 = 0
+        for y in Int(frame.minY * 2) ..< Int(frame.maxY * 2) {
+            for x in Int(frame.minX * 2) ..< Int(frame.maxX * 2) {
+                inside = max(inside, pixels.at(x, y))
+            }
+        }
+        XCTAssertGreaterThan(inside, 200)
+        XCTAssertEqual(pixels.at(590, 230), 0)
+        XCTAssertEqual(pixels.at(2, 2), 0)
+    }
+
+    func testAlphaScalesInk() {
+        let full = Pixels(CaptionsRenderer.image(singleRun("Hello", alpha: 1.0), style: style(), size: self.canvas, scale: 2.0)!)
+        let half = Pixels(CaptionsRenderer.image(singleRun("Hello", alpha: 0.5), style: style(), size: self.canvas, scale: 2.0)!)
+        XCTAssertEqual(Double(half.maxAlpha), Double(full.maxAlpha) * 0.5, accuracy: Double(full.maxAlpha) * 0.1)
+    }
+
+    func testFilledBackgroundCoversLineRect() {
+        let state = singleRun("Hello")
+        let red = CaptionsColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let pixels = Pixels(CaptionsRenderer.image(state, style: style(background: .filled, color: red), size: self.canvas, scale: 1.0)!)
+        let rect = state.backgroundRects[0]
+        // Corners of the line rect (inset by the corner radius) and the padding on both sides are solid.
+        XCTAssertEqual(pixels.at(Int(rect.minX) + 1, Int(rect.midY)), 255)
+        XCTAssertEqual(pixels.at(Int(rect.minX - rect.height * 0.2), Int(rect.midY)), 255)
+        XCTAssertEqual(pixels.at(Int(rect.maxX) - 1, Int(rect.minY) + 2), 255)
+        XCTAssertEqual(pixels.at(Int(rect.maxX) - 1, Int(rect.maxY) - 2), 255)
+        XCTAssertEqual(pixels.at(Int(rect.midX), Int(rect.minY) + 1), 255)
+        XCTAssertEqual(pixels.at(290, 110), 0)
+    }
+
+    func testMeasurerMatchesDrawnWidth() {
+        let measurer = CoreTextCaptionsMeasurer()
+        for text in ["Hello", "MMMM", "iii", "Wave"] {
+            let state = singleRun(text, fontSize: 40, origin: CGPoint(x: 10, y: 10))
+            let canvas = CGSize(width: 400, height: 100)
+            let pixels = Pixels(CaptionsRenderer.image(state, style: style(fontSize: 40), size: canvas, scale: 4.0)!)
+            let ink = pixels.inkBounds()!
+            let measured = measurer.width(of: text, face: .system(bold: true), fontSize: 40)
+            let inkWidth = ink.width / 4.0
+            // The ink lies inside the advance box and fills it up to side bearings (<= 0.2 em).
+            XCTAssertLessThanOrEqual(inkWidth, measured + 1.0, text)
+            XCTAssertGreaterThanOrEqual(inkWidth, measured - 8.0, text)
+        }
+        // Trailing whitespace is part of the typographic width.
+        let plain = measurer.width(of: "Hello", face: .system(bold: true), fontSize: 24)
+        let spaced = measurer.width(of: "Hello ", face: .system(bold: true), fontSize: 24)
+        XCTAssertGreaterThan(spaced, plain + 2.0)
+    }
+
+    func testWordsOnALineDoNotOverlap() {
+        let layout = CaptionsLayout(words: words([("Hello", 0, 0.5), ("world", 0.5, 1.0)]), style: style(), width: 300, measurer: CoreTextCaptionsMeasurer())
+        let state = layout.state(at: 0.9, trimRange: nil)
+        XCTAssertEqual(state.runs.count, 2)
+        XCTAssertGreaterThanOrEqual(state.runs[1].frame.minX, state.runs[0].frame.maxX)
+        XCTAssertGreaterThan(state.runs[1].frame.minX - state.runs[0].frame.maxX, 1.0)
+    }
+
+    func testRTLLineDrawsInsideBox() {
+        let items: [(String, Double, Double)] = [("سلام", 0, 0.5), ("دنیا", 0.5, 1.0), ("خوش", 1.0, 1.5), ("آمدید", 1.5, 2.0)]
+        let layout = CaptionsLayout(words: words(items), style: style(), width: 200, measurer: CoreTextCaptionsMeasurer())
+        let state = layout.state(at: 0.2, trimRange: nil)
+        XCTAssertFalse(state.isEmpty)
+        let box = layout.boxSize
+        let pad: CGFloat = 20
+        let size = CGSize(width: box.width + pad * 2, height: box.height + pad * 2)
+        let shifted = CaptionsFrameState(
+            runs: state.runs.map { CaptionsFrameState.Run(text: $0.text, frame: $0.frame.offsetBy(dx: pad, dy: pad), face: $0.face, fontSize: $0.fontSize, alpha: $0.alpha) },
+            cursor: nil, backgroundRects: []
+        )
+        let pixels = Pixels(CaptionsRenderer.image(shifted, style: style(), size: size, scale: 2.0)!)
+        let ink = pixels.inkBounds()!
+        let boxPixels = CGRect(x: pad * 2, y: pad * 2, width: box.width * 2, height: box.height * 2)
+        XCTAssertTrue(boxPixels.insetBy(dx: -1, dy: -1).contains(ink), "\(ink) not in \(boxPixels)")
+    }
+}

@@ -254,7 +254,7 @@ public final class CaptionsLayout {
 
     private func build(group: Group, time: Double, trimRange: Range<Double>?, primary: Int?, scale: CGFloat, placeholder: Bool) -> CaptionsFrameState {
         var runs: [CaptionsFrameState.Run] = []
-        var usedLines = Set<Int>()
+        var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat)] = [:]
         var cursor: CGRect?
 
         for placement in group.placements {
@@ -301,14 +301,20 @@ public final class CaptionsLayout {
                 }
             }
 
-            usedLines.insert(placement.line)
+            if let extent = lineExtents[placement.line] {
+                lineExtents[placement.line] = (min(extent.minX, frame.minX), max(extent.maxX, frame.maxX))
+            } else {
+                lineExtents[placement.line] = (frame.minX, frame.maxX)
+            }
             runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
         }
 
         var backgroundRects: [CGRect] = []
         if self.style.background == .filled || self.style.background == .semi {
-            for (index, rect) in group.lineRects.enumerated() where usedLines.contains(index) {
-                backgroundRects.append(rect)
+            for (index, rect) in group.lineRects.enumerated() {
+                if let extent = lineExtents[index] {
+                    backgroundRects.append(CGRect(x: extent.minX, y: rect.minY, width: extent.maxX - extent.minX, height: rect.height))
+                }
             }
         }
         return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects)

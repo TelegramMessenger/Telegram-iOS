@@ -167,3 +167,18 @@ final class CaptionsLayoutTests: XCTestCase {
         XCTAssertTrue(layout(.phrases).state(at: 0.5, trimRange: nil).backgroundRects.isEmpty)
     }
 }
+
+final class CaptionsBackgroundRectTests: XCTestCase {
+    func testBackgroundRectIsUnionOfVisibleRuns() {
+        let l = layout(.words, background: .filled, width: 400, extra: [("a", 0, 0.5), ("b", 1.0, 1.5)])
+        let early = l.state(at: 0.2, trimRange: nil)
+        XCTAssertEqual(early.runs.count, 1)
+        XCTAssertEqual(early.backgroundRects.count, 1)
+        XCTAssertEqual(early.backgroundRects[0].maxX, early.runs[0].frame.maxX, accuracy: 1e-9)
+        XCTAssertEqual(early.backgroundRects[0].minX, early.runs[0].frame.minX, accuracy: 1e-9)
+        let late = l.state(at: 1.2, trimRange: nil)
+        XCTAssertEqual(late.runs.count, 2)
+        XCTAssertEqual(late.backgroundRects[0].maxX, late.runs[1].frame.maxX, accuracy: 1e-9)
+        XCTAssertGreaterThan(late.backgroundRects[0].width, early.backgroundRects[0].width)
+    }
+}
