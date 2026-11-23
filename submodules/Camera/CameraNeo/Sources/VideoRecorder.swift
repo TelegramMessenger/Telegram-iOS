@@ -214,8 +214,7 @@ final class VideoRecorder {
     private let processor: RoundVideoFrameProcessor
     private let statistics: VideoRecordingStatistics
     private let url: URL
-    /// Off only before writing starts, when the microphone cannot be used with a USB or wired headset audio device (#288).
-    private var hasAudio: Bool
+    private let hasAudio: Bool
     private let log: ((String) -> Void)?
     private let durationUpdated: (Double) -> Void
     private let transitionImageUpdated: (UIImage?) -> Void
@@ -280,19 +279,6 @@ final class VideoRecorder {
         self.runtimeFailure = runtimeFailure
         self.completion = completion
         self.audioReachedStopTarget = !hasAudio
-    }
-
-    /// Records the video alone: possible only before writing starts, since a writer's inputs are fixed from then on.
-    private func continueWithoutAudio(_ reason: String) {
-        guard self.hasAudio, self.state == .arming, self.audioInput == nil else {
-            return
-        }
-        self.log?("recording without audio: \(reason)")
-        self.hasAudio = false
-        self.audioFormatDescription = nil
-        self.pendingAudioBuffers.removeAll()
-        self.audioReachedStopTarget = true
-        self.tryStartWriting()
     }
 
     func beginSingleCameraSwitch(generation: Int, from: Camera.Position, to: Camera.Position) {
@@ -545,10 +531,6 @@ final class VideoRecorder {
                 self.addAudioInputIfPossible(formatDescription: formatDescription)
             }
         }
-        // The audio input was not accepted: the recording failed, or goes on without audio.
-        guard self.hasAudio, !self.isTerminal else {
-            return
-        }
 
         self.pendingAudioBuffers.append(PendingAudioSample(
             sampleBuffer: sampleBuffer,
@@ -750,14 +732,8 @@ final class VideoRecorder {
             return
         }
 
-        let route = CameraAudioRoute.current
-        let reason = "no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(route.description)"
-        if route.hasWiredAudio {
-            self.continueWithoutAudio(reason)
-        } else {
-            self.log?(reason)
-            self.fail(.audioInitializationError)
-        }
+        self.log?("no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
+        self.fail(.audioInitializationError)
     }
 
     private func tryStartWriting() {

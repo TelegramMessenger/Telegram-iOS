@@ -60,9 +60,6 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let singleCameraSwitchGeneration = Atomic<Int>(value: 0)
     private let recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
     private let captureInitializationStatus = Atomic<CaptureInitializationStatus>(value: .pending)
-    /// The session was configured without its microphone, which could not be added with a USB or wired headset audio device (#288).
-    /// Decided when the session is configured: later segments on the same screen stay without audio, even after unplugging.
-    private let isAudioSkipped = Atomic<Bool>(value: false)
 
     private var mainVideoOutput: CameraVideoOutput?
     private var additionalVideoOutput: CameraVideoOutput?
@@ -380,7 +377,7 @@ final class CameraNeo: NSObject, CameraProtocol {
                         mediaQueue: self.mediaQueue,
                         processor: processor,
                         url: outputUrl,
-                        hasAudio: self.configuration.audio && !self.isAudioSkipped.with({ $0 }),
+                        hasAudio: self.configuration.audio,
                         initialPosition: self.positionValue.with { $0 },
                         mode: self.roundVideoMode,
                         usesMultiCam: self.useMultiCam,
@@ -617,22 +614,12 @@ final class CameraNeo: NSObject, CameraProtocol {
         } else {
             videoConfigured = self.configureSingleCameraVideo(position: self.positionValue.with { $0 }, addOutput: true)
         }
-        var audioConfigured = !self.configuration.audio || self.configureAudio()
-        var isAudioSkipped = false
+        let audioConfigured = !self.configuration.audio || self.configureAudio()
         if !audioConfigured {
-            // A USB or wired headset microphone that cannot be added no longer stops the camera: the recording goes on without audio
-            // (#288). The built-in and Bluetooth routes fail as before.
-            let route = CameraAudioRoute.current
-            if route.hasWiredAudio {
-                self.log?("audio input not configured, recording without audio: \(route.description)")
-                audioConfigured = true
-                isAudioSkipped = true
-            } else {
-                self.log?("audio input not configured: \(route.description)")
-            }
+            // The camera fails as before; the route says which audio device was in it (#288).
+            self.log?("audio input not configured: \(CameraAudioRoute.current.description)")
         }
         self.session.commitConfiguration()
-        let _ = self.isAudioSkipped.modify { _ in isAudioSkipped }
         self.configureVideoStabilization()
         if videoConfigured && self.useMultiCam {
             videoConfigured = self.configureSupportedMultiCamCosts()
@@ -791,6 +778,7 @@ final class CameraNeo: NSObject, CameraProtocol {
         return true
     }
 
+    // The log lines name no device: its name can carry the owner's (the route's port types are logged instead, #288).
     private func configureAudio() -> Bool {
         guard let audioDevice = AVCaptureDevice.default(for: .audio) else {
             self.log?("audio input: no audio capture device")
@@ -800,7 +788,9 @@ final class CameraNeo: NSObject, CameraProtocol {
         do {
             input = try AVCaptureDeviceInput(device: audioDevice)
         } catch {
-            self.log?("audio input: \(audioDevice.localizedName) not opened: \(error)")
+            // The domain and code only: an AVFoundation error's user info can describe the device.
+            let nsError = error as NSError
+            self.log?("audio input: not opened (\(nsError.domain) \(nsError.code))")
             return false
         }
         let output = AVCaptureAudioDataOutput()
@@ -808,24 +798,25 @@ final class CameraNeo: NSObject, CameraProtocol {
 
         if self.useMultiCam, #available(iOS 13.0, *), let multiCamSession = self.session as? AVCaptureMultiCamSession {
             guard multiCamSession.canAddInput(input), multiCamSession.canAddOutput(output) else {
-                self.log?("audio input: \(audioDevice.localizedName) not added (canAddInput \(multiCamSession.canAddInput(input)), canAddOutput \(multiCamSession.canAddOutput(output)))")
+                self.log?("audio input: not added (canAddInput \(multiCamSession.canAddInput(input)), canAddOutput \(multiCamSession.canAddOutput(output)))")
                 return false
             }
             multiCamSession.addInputWithNoConnections(input)
             multiCamSession.addOutputWithNoConnections(output)
             let audioPorts = input.ports.filter { $0.mediaType == .audio }
-            let connection = audioPorts.isEmpty ? nil : AVCaptureConnection(inputPorts: audioPorts, output: output)
-            guard let connection, multiCamSession.canAddConnection(connection) else {
-                // Nothing of the audio stays in the session, which may go on without it.
-                self.log?("audio input: \(audioDevice.localizedName) not connected (\(audioPorts.count) audio ports)")
-                multiCamSession.removeOutput(output)
-                multiCamSession.removeInput(input)
+            guard !audioPorts.isEmpty else {
+                self.log?("audio input: no audio ports")
+                return false
+            }
+            let connection = AVCaptureConnection(inputPorts: audioPorts, output: output)
+            guard multiCamSession.canAddConnection(connection) else {
+                self.log?("audio input: not connected (\(audioPorts.count) audio ports)")
                 return false
             }
             multiCamSession.addConnection(connection)
         } else {
             guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
-                self.log?("audio input: \(audioDevice.localizedName) not added (canAddInput \(self.session.canAddInput(input)), canAddOutput \(self.session.canAddOutput(output)))")
+                self.log?("audio input: not added (canAddInput \(self.session.canAddInput(input)), canAddOutput \(self.session.canAddOutput(output)))")
                 return false
             }
             self.session.addInput(input)

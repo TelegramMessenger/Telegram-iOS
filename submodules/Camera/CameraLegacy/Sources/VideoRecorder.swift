@@ -68,8 +68,10 @@ private final class VideoRecorderImpl {
     
     private var hasAllVideoBuffers = false
     private var hasAllAudioBuffers = false
-    /// No settings were accepted for the microphone's format: not tried again for every sample (#288).
-    private var isAudioInputRejected = false
+    /// The microphone format no settings were accepted for, last time. Every sample still tries again, as it always
+    /// has (a reacquired audio session can bring another microphone format, or a usable one), but the format and
+    /// each rejected attempt are logged only for a format not just rejected, not for every sample (#288).
+    private var lastRejectedAudioFormat: CMFormatDescription?
     
     init?(configuration: VideoRecorder.Configuration, ciContext: CIContext, orientation: AVCaptureVideoOrientation, fileUrl: URL) {
         self.configuration = configuration
@@ -267,12 +269,10 @@ private final class VideoRecorderImpl {
             }
             
             var failed = false
-            if self.audioInput == nil && self.isAudioInputRejected {
-                return
-            }
             if self.audioInput == nil {
                 Logger.shared.log("VideoRecorder", "Try adding audio input")
-                
+                let logsAttempts = self.lastRejectedAudioFormat.map { !CMFormatDescriptionEqual($0, otherFormatDescription: formatDescription) } ?? true
+
                 var audioChannelLayoutSize: Int = 0
                 let currentChannelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &audioChannelLayoutSize)
                 let currentChannelLayoutData: Data
@@ -286,7 +286,9 @@ private final class VideoRecorderImpl {
                 // `CameraAudioWriterFormat`.
                 let candidates: [CameraAudioWriterFormat?]
                 if let currentAudioStreamBasicDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription) {
-                    Logger.shared.log("VideoRecorder", "Microphone format: \(Int(currentAudioStreamBasicDescription.pointee.mSampleRate)) Hz, \(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame) ch, \(currentAudioStreamBasicDescription.pointee.mBitsPerChannel) bit, layout tag \(currentChannelLayout.map { String($0.pointee.mChannelLayoutTag) } ?? "none")")
+                    if logsAttempts {
+                        Logger.shared.log("VideoRecorder", "Microphone format: \(Int(currentAudioStreamBasicDescription.pointee.mSampleRate)) Hz, \(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame) ch, \(currentAudioStreamBasicDescription.pointee.mBitsPerChannel) bit, layout tag \(currentChannelLayout.map { String($0.pointee.mChannelLayoutTag) } ?? "none")")
+                    }
                     candidates = CameraAudioWriterFormat(inputSampleRate: currentAudioStreamBasicDescription.pointee.mSampleRate, inputChannelCount: Int(currentAudioStreamBasicDescription.pointee.mChannelsPerFrame)).candidates
                 } else {
                     candidates = [nil, CameraAudioWriterFormat.fallback]
@@ -319,15 +321,15 @@ private final class VideoRecorderImpl {
                             
                             Logger.shared.log("VideoRecorder", "Successfully added audio input: \(formatName)")
                             break
-                        } else {
+                        } else if logsAttempts {
                             Logger.shared.log("VideoRecorder", "Audio input not addable: \(formatName)")
                         }
-                    } else {
+                    } else if logsAttempts {
                         Logger.shared.log("VideoRecorder", "Audio settings not applicable: \(formatName)")
                     }
                 }
                 if self.audioInput == nil {
-                    self.isAudioInputRejected = true
+                    self.lastRejectedAudioFormat = formatDescription
                     failed = true
                 }
             }
