@@ -4140,6 +4140,17 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 if location.x > self.view.frame.width - 44.0 && location.y > self.view.frame.height - 180.0 {
                     return false
                 }
+                // This recognizer sits on the whole screen and moves the selected entity; a drag that starts on
+                // the scrubber is the scrubber's (its handles, the playhead, a track), not the entity's.
+                if let hitTestResult = self.view.hitTest(location, with: nil) {
+                    var currentView: UIView? = hitTestResult
+                    while let view = currentView {
+                        if view is MediaScrubberComponent.View {
+                            return false
+                        }
+                        currentView = view.superview
+                    }
+                }
                 if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode {
                     if let hitTestResult = self.view.hitTest(location, with: nil), hitTestResult.isDescendant(of: reactionNode.view) {
                         return false
