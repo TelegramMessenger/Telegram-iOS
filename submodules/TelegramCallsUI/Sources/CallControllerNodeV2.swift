@@ -84,8 +84,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
-    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on.
-    private var loggedVideoAudioOutputDecision: CallVideoAudioOutputDecision?
+    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on, and
+    /// the output it was made for.
+    private var loggedVideoAudioOutputDecision: (decision: CallVideoAudioOutputDecision, output: AudioSessionOutput)?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -739,8 +740,8 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         if callScreenState.localVideo != nil || callScreenState.remoteVideo != nil {
             let availableAudioOutputs = self.availableAudioOutputs ?? []
             let decision = CallVideoAudioOutputDecision(hasVideo: true, currentOutput: currentAudioOutput, availableOutputs: availableAudioOutputs)
-            if self.loggedVideoAudioOutputDecision != decision {
-                self.loggedVideoAudioOutputDecision = decision
+            if self.loggedVideoAudioOutputDecision?.decision != decision || self.loggedVideoAudioOutputDecision?.output != currentAudioOutput {
+                self.loggedVideoAudioOutputDecision = (decision, currentAudioOutput)
                 Logger.shared.log("CallControllerNodeV2", "video audio output: \(decision); current \(currentAudioOutput.callLogDescription), available [\(availableAudioOutputs.map(\.callLogDescription).joined(separator: ", "))]")
             }
             if let output = decision.output {

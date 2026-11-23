@@ -75,6 +75,13 @@ final class CallVideoAudioOutputTests: XCTestCase {
         XCTAssertNil(decision.output)
     }
 
+    /// USB-C headphones or a DAC without a microphone, the built-in microphone in use.
+    func testUSBHeadphonesWithoutMicrophoneStay() {
+        let decision = self.decide(outputs: [self.earPodsUSBOutput], inputs: [self.iPhoneMic], available: [self.iPhoneMic])
+        XCTAssertEqual(decision, .externalRoute)
+        XCTAssertNil(decision.output)
+    }
+
     /// The menu of the report: on the speaker with EarPods connected, "EarPods Microphone" is chosen. It must stay
     /// chosen, whichever way the route then reports it.
     func testChoosingEarPodsFromTheSpeakerStays() {
