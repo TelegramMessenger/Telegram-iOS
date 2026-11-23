@@ -92,29 +92,54 @@ final class ChatMessageBubblelessLiftTests: XCTestCase {
         XCTAssertEqual(chatMessageBubblelessMenuInfoRows(hasAuthor: false, editedRowShowsSentTime: true), [])
     }
 
-    // Groups and channels keep master's "Edited" row (11pt vertical); private chats and the new info rows use the compact
-    // one.
+    // Groups and channels keep master's "Edited" row (11pt vertical, 54pt right inset); private chats and the new info rows
+    // use the compact one.
     func testTheEditedRowKeepsMastersMetrics() {
         XCTAssertFalse(chatReadReportRowUsesCompactMetrics(isCloudUserChat: false, isBubblelessInfoRow: false))
         XCTAssertTrue(chatReadReportRowUsesCompactMetrics(isCloudUserChat: true, isBubblelessInfoRow: false))
         XCTAssertTrue(chatReadReportRowUsesCompactMetrics(isCloudUserChat: false, isBubblelessInfoRow: true))
     }
 
-    // A row about the message itself (sent, edited, author) shows no readers' avatars, so its text runs from where it
-    // starts (60pt) to the compact rows' 8pt trailing inset whatever the chat: "sent 14/11/26 at 11:03 AM" was cut to
-    // 144pt in a group's 240pt menu (#268), and "edited 14/11/26 at 11:03 AM" (166pt) still fits a private chat's row.
-    // The inset is deliberate: a private chat's row used to measure 190pt, running text to the row's edge (180pt from
-    // where it starts) and under the menu's rounded corner, the row being the menu's first.
-    func testAnInfoRowsTextTakesTheRowsWidth() {
-        for compact in [false, true] {
-            XCTAssertEqual(chatReadReportRowTextWidth(rowWidth: 240.0, iconWidth: 20.0, compactMetrics: compact, isInfoRow: true), 172.0)
-        }
-        XCTAssertEqual(chatReadReportRowTextWidth(rowWidth: 220.0, iconWidth: 24.0, compactMetrics: false, isInfoRow: true), 152.0)
+    // The menu's sent, edited or author row (#268): its text starts 60pt into the 240pt standard row and master lays it
+    // out in 144pt in groups and channels (room kept for readers' avatars) and 190pt in private chats. A phone's menu may
+    // be as wide as 378pt (402pt less 12pt margins).
+    private func assertInfoRow(masterTextWidth: CGFloat, text: CGFloat, maximumWidth: CGFloat = 378.0, rowWidth: CGFloat, textWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        let widths = chatReadReportInfoRowWidths(standardWidth: 240.0, maximumWidth: maximumWidth, textOriginX: 60.0, masterTextWidth: masterTextWidth, naturalTextWidth: text)
+        XCTAssertEqual(widths.rowWidth, rowWidth, "row width", file: file, line: line)
+        XCTAssertEqual(widths.textWidth, textWidth, "text width", file: file, line: line)
     }
 
-    // The read and reaction rows keep the room for the avatars (54pt) or the read badge (8pt) at their end.
-    func testTheReadRowKeepsRoomForItsAvatars() {
-        XCTAssertEqual(chatReadReportRowTextWidth(rowWidth: 240.0, iconWidth: 24.0, compactMetrics: false, isInfoRow: false), 140.0)
-        XCTAssertEqual(chatReadReportRowTextWidth(rowWidth: 240.0, iconWidth: 24.0, compactMetrics: true, isInfoRow: false), 186.0)
+    // Text master shows whole keeps master's row and text width exactly, in either chat.
+    func testAnInfoRowMasterShowsWholeKeepsMastersLayout() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 140.0, rowWidth: 240.0, textWidth: 144.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 144.0, rowWidth: 240.0, textWidth: 144.0)
+        // "отправлено 09.11.26 в 16:53" (about 176pt) in a private chat: it ends at 236pt, inside the row.
+        self.assertInfoRow(masterTextWidth: 190.0, text: 176.0, rowWidth: 240.0, textWidth: 190.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 180.0, rowWidth: 240.0, textWidth: 190.0)
+    }
+
+    // "sent 14/11/26 at 11:03 AM" in a group was cut at 144pt with room to spare: it takes the room up to the row's 8pt
+    // trailing inset, and the menu stays 240pt wide.
+    func testAnInfoRowTakesTheRoomInItsRowFirst() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 150.0, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 150.4, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 140.0, text: 172.0, rowWidth: 240.0, textWidth: 172.0)
+    }
+
+    // Longer text widens the menu just enough to show it whole: the reported Russian date in a group, and a private chat's
+    // date that master ran past the row's edge.
+    func testALongerInfoRowWidensTheMenu() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, rowWidth: 244.0, textWidth: 176.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 185.0, rowWidth: 253.0, textWidth: 185.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 300.0, rowWidth: 368.0, textWidth: 300.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 310.0, rowWidth: 378.0, textWidth: 310.0)
+    }
+
+    // Text even the widest menu on screen cannot show whole (a very long author's name) keeps master's row and its
+    // ellipsis, as does every row where the menu has no room to grow.
+    func testAnInfoRowTooLongForTheScreenKeepsMastersLayout() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 240.0, textWidth: 144.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 240.0, textWidth: 190.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, maximumWidth: 240.0, rowWidth: 240.0, textWidth: 144.0)
     }
 }

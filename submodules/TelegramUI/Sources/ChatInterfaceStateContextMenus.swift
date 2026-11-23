@@ -3458,9 +3458,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.textNode.isUserInteractionEnabled = false
         self.textNode.displaysAsynchronously = false
         self.textNode.attributedText = NSAttributedString(string: " ", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
-        // A row about the message itself wraps to a second line where the menu is too narrow for its date (Russian,
-        // German), rather than cutting the time off; a long author's name takes the second line too.
-        self.textNode.maximumNumberOfLines = item.info != nil ? 2 : 1
+        self.textNode.maximumNumberOfLines = 1
         self.textNode.alpha = 0.0
 
         self.shimmerNode = ShimmerEffectNode()
@@ -3615,7 +3613,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         })
     }
 
-    private var validLayout: (calculatedWidth: CGFloat, size: CGSize)?
+    private var validLayout: (calculatedWidth: CGFloat, maximumWidth: CGFloat?, size: CGSize)?
 
     private func timestampText(_ timestamp: Int32, today: @escaping (String) -> String, yesterday: @escaping (String) -> String, date: @escaping (String) -> String) -> String {
         return humanReadableStringForTimestamp(strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat, timestamp: timestamp, alwaysShowTime: true, allowYesterday: true, format: HumanReadableStringFormat(
@@ -3668,20 +3666,38 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.buttonNode.isUserInteractionEnabled = self.item.action != nil && (!stats.peers.isEmpty || stats.reactionCount != 0)
         }
 
-        guard let (calculatedWidth, size) = self.validLayout else {
+        guard let (calculatedWidth, maximumWidth, size) = self.validLayout else {
             return
         }
 
         self.currentStats = stats
 
-        let (_, apply) = self.updateLayout(constrainedWidth: calculatedWidth, constrainedHeight: size.height)
+        let (_, apply) = self.layoutRow(constrainedWidth: calculatedWidth, maximumWidth: maximumWidth, constrainedHeight: size.height)
         apply(size, transition)
     }
 
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
+        return self.layoutRow(constrainedWidth: constrainedWidth, maximumWidth: nil, constrainedHeight: constrainedHeight)
+    }
+
+    func updateLayout(constrainedWidth: CGFloat, maximumWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
+        return self.layoutRow(constrainedWidth: constrainedWidth, maximumWidth: maximumWidth, constrainedHeight: constrainedHeight)
+    }
+
+    /// `maximumWidth`: how wide the menu may grow to show a row about the message itself whole (issue #268), or nil where
+    /// it may not grow.
+    private func layoutRow(constrainedWidth: CGFloat, maximumWidth: CGFloat?, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
         let sideInset: CGFloat = 18.0
-        let compactMetrics = chatReadReportRowUsesCompactMetrics(isCloudUserChat: self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser, isBubblelessInfoRow: self.item.usesInfoRowMetrics)
-        let verticalInset: CGFloat = compactMetrics ? 7.0 : 11.0
+        let verticalInset: CGFloat
+        let rightTextInset: CGFloat
+        
+        if chatReadReportRowUsesCompactMetrics(isCloudUserChat: self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser, isBubblelessInfoRow: self.item.usesInfoRowMetrics) {
+            verticalInset = 7.0
+            rightTextInset = 8.0
+        } else {
+            verticalInset = 11.0
+            rightTextInset = sideInset + 36.0
+        }
 
         let iconSize: CGSize = self.iconNode.image?.size ?? CGSize(width: 10.0, height: 10.0)
 
@@ -3778,10 +3794,20 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.textNode.attributedText = NSAttributedString(string: " ", font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
 
-        let textWidth = chatReadReportRowTextWidth(rowWidth: calculatedWidth, iconWidth: iconSize.width, compactMetrics: compactMetrics, isInfoRow: self.item.info != nil)
+        let textOriginX: CGFloat = sideInset + 42.0
+        // A row about the message itself (sent, edited, author) that this width cuts off widens the menu, as far as the
+        // menu fits on screen, to show its text whole; every other row, and text this width shows whole, keeps it.
+        var rowWidth = calculatedWidth
+        var textWidth = calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0
+        if self.item.info != nil, let maximumWidth {
+            let naturalTextWidth = self.textNode.updateLayout(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
+            let widths = chatReadReportInfoRowWidths(standardWidth: calculatedWidth, maximumWidth: maximumWidth, textOriginX: textOriginX, masterTextWidth: textWidth, naturalTextWidth: naturalTextWidth)
+            rowWidth = widths.rowWidth
+            textWidth = widths.textWidth
+        }
         let textSize = self.textNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
 
-        let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
         
         var badgeTextSize: CGSize?
         if showReadBadge {
@@ -3807,7 +3833,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             
             badgeText.attributedText = NSAttributedString(string: self.presentationData.strings.Chat_ContextMenuReadDate_ReadAvailableBadge, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0), textColor: self.presentationData.theme.contextMenu.primaryColor)
             
-            badgeTextSize = badgeText.updateLayout(CGSize(width: textWidth - textSize.width - 12.0, height: 100.0))
+            badgeTextSize = badgeText.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0 - textSize.width - 12.0, height: 100.0))
         } else {
             if let badgeBackground = self.badgeBackground {
                 badgeBackground.removeFromSuperview()
@@ -3820,13 +3846,13 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         }
 
         let combinedTextHeight = textSize.height
-        return (CGSize(width: calculatedWidth, height: verticalInset * 2.0 + combinedTextHeight), { size, transition in
-            self.validLayout = (calculatedWidth: calculatedWidth, size: size)
+        return (CGSize(width: rowWidth, height: verticalInset * 2.0 + combinedTextHeight), { size, transition in
+            self.validLayout = (calculatedWidth: calculatedWidth, maximumWidth: maximumWidth, size: size)
             
             let positionTransition: ContainedViewLayoutTransition = animatePositions ? transition : .immediate
             
             let verticalOrigin = floor((size.height - combinedTextHeight) / 2.0)
-            let textFrame = CGRect(origin: CGPoint(x: sideInset + 42.0, y: verticalOrigin), size: textSize)
+            let textFrame = CGRect(origin: CGPoint(x: textOriginX, y: verticalOrigin), size: textSize)
             
             positionTransition.updateFrameAdditive(node: self.textNode, frame: textFrame)
             transition.updateAlpha(node: self.textNode, alpha: self.currentStats == nil ? 0.0 : 1.0)

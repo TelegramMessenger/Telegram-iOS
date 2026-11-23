@@ -211,16 +211,22 @@ public func chatReadReportRowUsesCompactMetrics(isCloudUserChat: Bool, isBubblel
     return isCloudUserChat || isBubblelessInfoRow
 }
 
-/// The width the menu's read-report row lays its text out in (the row has an 18pt side inset and its text starts at
-/// 60pt). The read and reaction rows keep room at their end for the readers' avatars or the read badge; a row about the
-/// message itself (sent, edited, author) shows neither, so its text runs to the compact rows' 8pt trailing inset.
-public func chatReadReportRowTextWidth(rowWidth: CGFloat, iconWidth: CGFloat, compactMetrics: Bool, isInfoRow: Bool) -> CGFloat {
-    let sideInset: CGFloat = 18.0
-    let compactRightTextInset: CGFloat = 8.0
-    if isInfoRow {
-        let textOriginX: CGFloat = sideInset + 42.0
-        return rowWidth - textOriginX - compactRightTextInset
+/// How wide the menu's row about the message itself (sent, edited, author) is, and the width its one line of text is laid
+/// out in. Master lays the text out in `masterTextWidth`, which keeps room at the end for readers' avatars this row never
+/// shows, and draws it from `textOriginX`. Text master shows whole (no ellipsis, not running past the row's edge) keeps
+/// master's row exactly. Otherwise the row asks for the width that shows the text whole, with the compact rows' 8pt
+/// trailing inset (in the standard width if it fits there), and a wider row widens the whole menu (issue #268). If even
+/// the widest menu that fits on screen (`maximumWidth`) is too narrow for it, the row keeps master's layout, ellipsis
+/// included.
+public func chatReadReportInfoRowWidths(standardWidth: CGFloat, maximumWidth: CGFloat, textOriginX: CGFloat, masterTextWidth: CGFloat, naturalTextWidth: CGFloat) -> (rowWidth: CGFloat, textWidth: CGFloat) {
+    let trailingInset: CGFloat = 8.0
+    let textWidth = ceil(naturalTextWidth)
+    if textWidth <= masterTextWidth && textOriginX + textWidth <= standardWidth {
+        return (standardWidth, masterTextWidth)
     }
-    let rightTextInset: CGFloat = compactMetrics ? compactRightTextInset : sideInset + 36.0
-    return rowWidth - sideInset - rightTextInset - iconWidth - 4.0
+    let rowWidth = max(standardWidth, textOriginX + textWidth + trailingInset)
+    if rowWidth > maximumWidth {
+        return (standardWidth, masterTextWidth)
+    }
+    return (rowWidth, rowWidth - textOriginX - trailingInset)
 }

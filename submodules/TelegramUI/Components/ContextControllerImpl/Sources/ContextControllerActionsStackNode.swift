@@ -734,6 +734,9 @@ private final class ContextControllerActionsListCustomItemNode: ASDisplayNode, C
     
     private var presentationData: PresentationData?
     private(set) var itemNode: ContextMenuCustomNode?
+    /// How wide the menu may grow for this item (`ContextMenuCustomNode.updateLayout(constrainedWidth:maximumWidth:constrainedHeight:)`),
+    /// set by the list before each layout, or nil where it may not grow.
+    var maximumWidth: CGFloat?
     
     init(
         getController: @escaping () -> ContextControllerProtocol?,
@@ -775,7 +778,12 @@ private final class ContextControllerActionsListCustomItemNode: ASDisplayNode, C
             self.addSubnode(itemNode)
         }
         
-        let itemLayoutAndApply = itemNode.updateLayout(constrainedWidth: constrainedSize.width, constrainedHeight: constrainedSize.height)
+        let itemLayoutAndApply: (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void)
+        if let maximumWidth = self.maximumWidth {
+            itemLayoutAndApply = itemNode.updateLayout(constrainedWidth: constrainedSize.width, maximumWidth: maximumWidth, constrainedHeight: constrainedSize.height)
+        } else {
+            itemLayoutAndApply = itemNode.updateLayout(constrainedWidth: constrainedSize.width, constrainedHeight: constrainedSize.height)
+        }
         
         return (minSize: itemLayoutAndApply.0, apply: { size, transition in
             transition.updateFrame(node: itemNode, frame: CGRect(origin: CGPoint(), size: size), beginWithCurrentState: true)
@@ -829,6 +837,11 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
         
         private var params: Params?
         private var invalidatedItemNodes: Bool = false
+        
+        /// How wide the list may grow past its standard width for a custom item that cannot show its content whole in it
+        /// (`ContextControllerActionsStackNodeImpl.maximumListWidth`), or nil to keep it within the standard width. Kept
+        /// here rather than in `params`, so a relayout of the list alone (a tip resolving) keeps it.
+        var maximumWidth: CGFloat?
         
         var wantsFullWidth: Bool {
             return false
@@ -1005,6 +1018,11 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
             for i in 0 ..< self.itemNodes.count {
                 let item = self.itemNodes[i]
                 
+                // Only a custom item can ask for more than the standard width, and only as much as the menu fits on
+                // screen: the message menu's row about the message itself does, to show its date or author whole.
+                if let customItemNode = item.node as? ContextControllerActionsListCustomItemNode {
+                    customItemNode.maximumWidth = self.maximumWidth.map { max(standardMaxWidth, $0) }
+                }
                 let itemNodeLayout = item.node.update(
                     presentationData: presentationData,
                     constrainedSize: CGSize(width: standardMaxWidth, height: constrainedSize.height)
@@ -1822,6 +1840,10 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
     /// The tallest the menu may be, or nil for no limit. An item taller than this (a tip below it taking its share)
     /// scrolls inside it, in the menu's glass, rather than running past it.
     public var maxHeight: CGFloat?
+    /// The widest a list may grow, past its standard 240pt, for a custom item that cannot show its content whole in that
+    /// width (`ContextMenuCustomNode.updateLayout(constrainedWidth:maximumWidth:constrainedHeight:)`): as wide as the menu
+    /// fits on screen. Nil keeps every list within its standard width.
+    public var maximumListWidth: CGFloat?
     
     public var topReactionItems: ContextControllerReactionItems? {
         return self.itemContainers.last?.reactionItems
@@ -2115,6 +2137,9 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
                 standardMinWidth = self.minimumListWidth ?? 220.0
                 standardMaxWidth = 240.0
                 additionalBottomInset = 0.0
+                if let listNode = itemContainer.node as? ContextControllerActionsListStackItem.Node {
+                    listNode.maximumWidth = self.maximumListWidth
+                }
             }
             
             let itemSize = itemContainer.update(
