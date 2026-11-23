@@ -361,7 +361,10 @@ which is on screen yet, or not loaded yet; at the end once any of it is on scree
 one that fits, and for a live draft (a streamed reply still coming in). A day's first message is measured without its
 date header's space (`chatHistoryMessageFrame`), for the fit too, as the scroll to an anchored post is. And
 `chatSubjectOffersQuickReplies`: a chat's scheduled messages offer no quick replies (a quick reply is sent at once, never
-scheduled), the chat itself does (#259).
+scheduled), the chat itself does (#259). And `chatReplyThreadSendDefaults`, what a message sent in a reply thread
+falls back to without a thread or reply of its own: a forum topic or comment thread replies to its root message, while
+a Saved Messages or channel Direct Messages (monoforum) sub-chat, keyed by a peer id, names its thread and replies to
+nothing; media sent in a Direct Messages sub-chat without a reply had no thread and failed (#264).
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background
