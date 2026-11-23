@@ -8,6 +8,10 @@ with `Make.py test --target <label>` (root `CLAUDE.md`, "Running tests").
 `//submodules/Postbox:PostboxTests` covers `SqliteValueBox` and individual Postbox tables directly against an in-memory
 value box, using `@testable import Postbox`; add new Postbox regression tests under `submodules/Postbox/Tests/`.
 
+`//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests` pins the list section header's width split (#281): the
+action (chat search's scope switch, "Show More", "Clear") keeps its full width at the trailing edge and the title is
+cut with an ellipsis 8 pt before it; without an action the title keeps its old width.
+
 `//submodules/TelegramCallsUI:TelegramCallsUITests` drives `SharedCallAudioContext` through a fake
 `ManagedAudioSession` (implementable from outside through `ManagedAudioSessionControl`'s public closure initializer).
 Creating the context builds a real tgcalls audio device, which is fine in the simulator test process. It also pins
