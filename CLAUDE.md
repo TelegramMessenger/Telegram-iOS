@@ -96,6 +96,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
 `//submodules/AttachmentUI:AttachmentUITests`,
+`//submodules/WebUI:WebUITests`,
 `//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
 `//submodules/ShareItems:ShareItemsTests`,

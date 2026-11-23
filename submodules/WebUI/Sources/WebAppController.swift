@@ -4202,9 +4202,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
     fileprivate func updateNavigationBarTheme(transition: ContainedViewLayoutTransition) {
         let navigationBarPresentationData: NavigationBarPresentationData
         if let backgroundColor = self.controllerNode.headerColor, let textColor = self.controllerNode.headerPrimaryTextColor {
+            let buttonsGlass = webAppHeaderButtonsGlass(headerColor: backgroundColor)
             navigationBarPresentationData = NavigationBarPresentationData(
                 theme: NavigationBarTheme(
-                    overallDarkAppearance: false,
+                    overallDarkAppearance: buttonsGlass.isDark,
                     buttonColor: textColor,
                     disabledButtonColor: textColor,
                     primaryTextColor: textColor,
@@ -4213,7 +4214,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     edgeEffectColor: backgroundColor,
                     accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
                     accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
-                    accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor
+                    accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor,
+                    glassTintColor: buttonsGlass.tintColor
                 ),
                 strings: NavigationBarStrings(back: "", close: "", more: "")
             )

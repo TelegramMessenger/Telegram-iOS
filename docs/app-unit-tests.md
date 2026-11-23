@@ -333,6 +333,11 @@ above a caption panel view), hit-tests from its root and asks `doesViewTreeDisab
 of the hit view, as `Window1` does. It cannot build a real `AttachmentPanel` (that needs an `AccountContext`), so the
 call in `loadTextNodeIfNeeded` is checked on the simulator, not by the test.
 
+`//submodules/WebUI:WebUITests` covers the glass of a Mini App header's back and "…" buttons over a header colour the
+app sets (`webAppHeaderButtonsGlass`, #301): the header's own colour a step lighter on a dark header and a step darker
+on a light one, dark exactly when the header's title is white, with glyphs of the title's colour. `WebAppController`
+itself needs an `AccountContext`, so passing it to the bar (`updateNavigationBarTheme`) is checked on the simulator.
+
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
 `ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The
 panel is made, closed, as soon as a chat with a side list appears, and lays the list out past the chat's right edge; in
