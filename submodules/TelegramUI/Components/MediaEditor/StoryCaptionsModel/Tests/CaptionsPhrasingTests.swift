@@ -1,20 +1,6 @@
 import XCTest
 @testable import StoryCaptionsModel
 
-private struct FakeMeasurer: CaptionsTextMeasurer {
-    func width(of text: String, face: CaptionsFace, fontSize: CGFloat) -> CGFloat {
-        return CGFloat(text.count) * fontSize * 0.5
-    }
-
-    func lineHeight(face: CaptionsFace, fontSize: CGFloat) -> CGFloat {
-        return fontSize * 1.2
-    }
-}
-
-private func words(_ items: [(String, Double, Double)]) -> [CaptionWord] {
-    return items.map { CaptionWord(text: $0.0, start: $0.1, end: $0.2) }
-}
-
 final class CaptionsPhrasingTests: XCTestCase {
     func testPunctuationEndsPhrase() {
         let w = words([("Раз,", 0, 0.4), ("два.", 0.5, 0.9), ("Три", 1.0, 1.3)])
