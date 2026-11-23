@@ -242,9 +242,6 @@ public final class NewsFeedPostComponent: Component {
         private var lensRevealTime: Double?
         private var highlightTimer: SwiftSignalKit.Timer?
         private var isHighlighted = false
-        /// The row's tap is running its action. UIKit delivers `touchesEnded`, where the tap's highlight flashes, only
-        /// after the action, so a Show more pass the tap runs finds no highlight yet although one is about to show.
-        private var isRunningTap = false
         /// In a window and the app in the foreground: only then does the time need checking.
         private let hierarchyTrackingLayer = HierarchyTrackingLayer()
 
@@ -700,10 +697,6 @@ public final class NewsFeedPostComponent: Component {
                 self.closeSwipe(animated: true)
                 return
             }
-            self.isRunningTap = true
-            defer {
-                self.isRunningTap = false
-            }
             self.open()
         }
 
@@ -830,6 +823,12 @@ public final class NewsFeedPostComponent: Component {
             }
         }
 
+        /// Whether a press highlights the row: a compact row only. An expanded post is read in place, as a feed of
+        /// posts, and its row does not light up under the finger.
+        private var highlightsOnPress: Bool {
+            return self.component?.displayMode != .expanded
+        }
+
         /// As our lists highlight (`ListView`: shown 0.08 s after touch-down unless a scroll starts first;
         /// `ItemListDisclosureItem`: faded out over 0.4 s).
         private func setHighlighted(_ highlighted: Bool, animated: Bool) {
@@ -857,6 +856,9 @@ public final class NewsFeedPostComponent: Component {
             if self.revealView.isRevealOptionsActive {
                 return
             }
+            if !self.highlightsOnPress {
+                return
+            }
             if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) {
                 return
             }
@@ -876,8 +878,8 @@ public final class NewsFeedPostComponent: Component {
             }
             self.highlightTimer?.invalidate()
             self.highlightTimer = nil
-            // Nor a tap's flash, and a highlight from before the morph goes.
-            if self.isMorphInFlight {
+            // Nor a tap's flash, and a highlight from before the morph (or the switch to expanded) goes.
+            if self.isMorphInFlight || !self.highlightsOnPress {
                 self.setHighlighted(false, animated: true)
                 return
             }
@@ -1166,9 +1168,9 @@ public final class NewsFeedPostComponent: Component {
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
             // Show more's reveal crossfades the cut's last lines on the list's colour, which is what lies under the row
-            // except on a fresh row's tint and under the row's highlight: shown, still fading, or about to flash for
-            // the tap on the text that shows the rest (`isRunningTap`).
-            let revealBacking = component.fresh == nil && !self.isRunningTap && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
+            // except on a fresh row's tint and under the highlight view: the swipe's surface, or a compact row's
+            // highlight still fading after a switch to expanded (an expanded row is not highlighted).
+            let revealBacking = component.fresh == nil && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
             let layout = contentView.update(component: component, content: content, width: width, timeSize: timeSize, synchronousLoad: component.loading.isSynchronous, revealBacking: revealBacking, transition: transition)
             contentFrameTransition.setFrame(view: contentView, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: layout.height)))
 

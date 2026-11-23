@@ -94,6 +94,17 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   36 pt `maximumWidthFill` inset of an ordinary chat never applies, and the item takes only 3 (no share button)
   + 9 edge insets + 6 content inset + 22 text insets. Assuming the ordinary 73 let text run past the column by
   up to 33 pt. If those constants change in the bubble, the column shifts.
+- **A post's buttons (its inline keyboard) stay in the bubble, under it, on the column, on glass.** The bubble draws
+  them below its content's frame (`contentFrame()`), so a slot's bottom is `ChatMessageItemView.contentBottom()`:
+  sized by the content's frame, a row let them hang over the next post. With `hidesBubbleBackground` the bubble lays
+  them out as a chat without bubbles does, as glass capsules (in bubble mode a button's plate is drawn from the chat's
+  wallpaper node, which the feed item does not have, so only its title showed), and as wide as the text column, where
+  link previews also sit. Their titles and type icons take the text's colour, as without bubbles: the feed item's
+  theme is the app's with that one change (`makeChatMessageFeedItemTheme`, kept per app theme so the item's theme stays
+  one object; the theme's white, made for a wallpaper's plates, vanished on a light capsule). A tap on one is the
+  button's (`ownsGesture`); its long press opens the row's menu (the
+  feed's button menu does nothing). A cut post split around Show more keeps them on its preview part only. A sticker or
+  a round video with buttons is not covered: those item nodes lay out their buttons themselves.
 - **Photos and videos never reach the bubble; round videos do.** `newsExpandedPostParts` strips photos and videos
   (not `isInstantVideo`) into the horizontal gallery (`newsExpandedGalleryLayout`: one item keeps its aspect,
   several share the 270 pt height; a video shows its thumbnail with "▶ 0:12", as the compact row does, and opens
@@ -134,8 +145,8 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   bubble container stays put. The gallery, the separator and the rows below ride the same spring; Show more rides
   with them under a clip whose top is the reveal edge, so the revealed text covers it and never crosses it. Only the
   cut's last three lines crossfade (the …, a word it pushed down), on the row's colour, so the glyphs both drawings
-  share stay exact (not on a fresh row's tint, nor under the row's highlight, which a tap on the text flashes only
-  after its action has run the pass: an opaque band would hide them), and the text is drawn synchronously for that
+  share stay exact (not on a fresh row's tint, nor over the swipe's surface: an opaque band would hide them), and the
+  text is drawn synchronously for that
   pass: the chat's text draws a frame after its layout. A bubble with anything under the text (media, an inline
   keyboard, a fact check) or above it, a link preview, a width change or the reverse (no UI) still crossfades in
   place (`fadeOutSnapshot`: what was there fades out as a snapshot over the new content). Crossfading every Show
@@ -144,7 +155,9 @@ and search results through `NewsFeedItemEnvironment.displayMode`.
   `prepareHeightChange`). Without that, a pass that only reconfigures rows carries nothing out of CoreList's window,
   and they would vanish in the first frame. Only the list on screen animates, the others take the change at once;
   in search that is the search's own list.
-- **Taps.** The row's tap and highlight leave the gallery, Show more and whatever the bubble owns
+- **An expanded row does not highlight on a press** (`highlightsOnPress`, by the row's own mode, so a row expanded
+  by its swipe too): it is read in place, as a post in a feed. A compact row highlights as the chat list's rows do.
+- **Taps.** The row's tap leaves the gallery, Show more and whatever the bubble owns
   (`NewsExpandedPostContentView.ownsGesture`, asking the item's `ChatMessageItemView.ownsGesture`: a link, a
   mention, the bubble's media), and take the rest, the bubble's plain text included, as the space beside it; the
   row's `open()` then shows a cut post's rest first and opens a whole one in its chat. A cut post's entities are the
