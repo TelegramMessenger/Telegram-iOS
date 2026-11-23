@@ -2833,6 +2833,10 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
         )
         
         if self.hasCaptions {
+            // A fifth tile at two per row makes a third row, and only when there is no weather tile: the block's
+            // height would then change when the weather signal resolves, which the keyboard does not re-lay out
+            // (the reaction button ended up over the first section's header). Three per row keeps two rows either way.
+            maxHorizontalItems = 3
             items.append(
                 AnyComponentWithIdentity(
                     id: "captions",
