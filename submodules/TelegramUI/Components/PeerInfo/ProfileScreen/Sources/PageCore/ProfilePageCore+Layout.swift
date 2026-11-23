@@ -154,6 +154,14 @@ extension ProfilePageCore {
         let titleRoomWidth = page.titleRoomInsets.map { max(0.0, bandWidth - $0.left - $0.right) } ?? profileTitleRoomWidth(bandWidth: bandWidth, rowButtonCount: titleRowButtonCount)
         let titleMaxWidth = min(ProfileCollapseMetrics.titleMaxWidthLimit, titleRoomWidth)
         transition.setFrame(view: self.headerView, frame: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: layout.contentBottom)))
+        // The layout places the header's children at rest, at scroll 0, where the header carries no scroll; the pass
+        // that follows carries it again (`applyHeaderCarry`).
+        if self.headerView.bounds.minY != 0.0 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.headerView.bounds.origin.y = 0.0
+            CATransaction.commit()
+        }
         // A Saved sub-chat's header shows the saved peer (today's `savedMessagesPeer ?? peer`, slice 7a).
         self.headerView.update(context: context, peer: page.headerPeer, snapshot: snapshot, nameLines: nameLines, layout: layout, bandMinX: bandMinX, bandWidth: bandWidth, titleMaxWidth: titleMaxWidth, colors: colors, pills: pills, theme: theme, strings: strings, transition: transition)
         self.applyAvatarUpload()

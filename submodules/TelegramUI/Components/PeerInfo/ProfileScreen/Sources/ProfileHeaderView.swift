@@ -915,7 +915,10 @@ final class ProfileHeaderView: UIView {
     /// `scroll`. Writes only centres, transforms, alphas and the three lent containers' bounds; the caller disables
     /// implicit animations.
     /// `titles`: the name's, the status's and their followers' pose, at `profileTitleScroll` (the photo's shift included).
-    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, photoShift: CGFloat = 0.0, hidesAvatarForPhoto: Bool? = nil, panePinnedFraction: CGFloat? = nil, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
+    /// `childScroll`: what this view's direct children add to their screen poses to ride the page. 0 while this view
+    /// carries the scroll itself (its bounds origin, `ProfilePageCore.applyHeaderCarry`), so they record screen poses
+    /// that hold still past the fold; `scroll` otherwise.
+    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, childScroll: CGFloat, photoShift: CGFloat = 0.0, hidesAvatarForPhoto: Bool? = nil, panePinnedFraction: CGFloat? = nil, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
         // The state's own values while a bake records this pass at a vertex (plan 3); the stored ones otherwise.
         let hidesAvatarForPhoto = hidesAvatarForPhoto ?? self.hidesAvatarForPhoto
         let panePinnedFraction = panePinnedFraction ?? self.panePinnedFraction
@@ -931,7 +934,7 @@ final class ProfileHeaderView: UIView {
         let avatarScale = restRadius > 0.0 ? radius / restRadius : 1.0
         let avatarTransform = CGAffineTransform(scaleX: avatarScale, y: avatarScale)
         writer.bounds(self.avatarContainer, CGRect(origin: CGPoint(), size: CGSize(width: radius * 2.0, height: radius * 2.0)))
-        writer.center(self.avatarContainer, CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + scroll))
+        writer.center(self.avatarContainer, CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + childScroll))
         writer.hidden(self.avatarContainer, radius < 0.01 || hidesAvatarForPhoto || self.hidesAvatarForStories)
         writer.event {
             // The long press only where the tap would be taken: unscrolled, the round avatar shown.
@@ -967,12 +970,13 @@ final class ProfileHeaderView: UIView {
         writer.alpha(self.softCopyView, softCopyAlpha)
         // The island suction (ProfileScreen/CLAUDE.md, "The suck-in into the island"): layers whose frame, paths and
         // opacities are written at every step, so a baked flight carries them with the avatar. Its area is one fixed,
-        // pixel-aligned frame per layout that rides the scroll; the paths are in its coordinates.
+        // pixel-aligned frame per layout that rides the scroll (`childScroll`, or the header's carry); the paths are in
+        // its coordinates.
         if let island = self.restGeometry?.island {
             let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
             let suctionAlpha = collapse.suctionAlpha * self.suctionVisibility
             writer.hidden(self.suctionView, suctionAlpha <= 0.0 || self.isTopic || self.hidesTitleForSearch)
-            writer.frame(self.suctionView, area.offsetBy(dx: 0.0, dy: scroll))
+            writer.frame(self.suctionView, area.offsetBy(dx: 0.0, dy: childScroll))
             writer.alpha(self.suctionView, suctionAlpha)
             let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
             let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
@@ -1006,7 +1010,7 @@ final class ProfileHeaderView: UIView {
         let nameSize = CGSize(width: nameRest.width * nameScale, height: nameRest.height * nameScale)
         writer.bounds(self.nameContainer, CGRect(origin: CGPoint(), size: nameSize))
         // The expanded photo moves the titles down with the content (`ProfilePhotoPose.contentShift`).
-        writer.center(self.nameContainer, CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + scroll))
+        writer.center(self.nameContainer, CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + childScroll))
         writer.alpha(self.nameContainer, searchAlpha)
         writer.center(self.nameContent, CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.nameContent, CGAffineTransform(scaleX: nameScale, y: nameScale))
@@ -1020,7 +1024,7 @@ final class ProfileHeaderView: UIView {
                 continue
             }
             let center = profileFollowerCenter(rest: markRest, anchorRest: nameRestCenter, anchor: titles.nameCenter, scale: nameScale)
-            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(view, CGPoint(x: center.x, y: center.y + childScroll))
             writer.transform(view, CGAffineTransform(scaleX: nameScale, y: nameScale))
             writer.alpha(view, titles.nameBlockAlpha * searchAlpha)
         }
@@ -1034,7 +1038,7 @@ final class ProfileHeaderView: UIView {
         writer.bounds(self.statusContainer, CGRect(origin: CGPoint(), size: statusSize))
         // A topic's text sits 6 pt left of its centred pill, at rest (today's `:1843`, review I2).
         let topicShift: CGFloat = self.statusPill != nil ? -6.0 * max(0.0, 1.0 - titles.titleFraction) : 0.0
-        writer.center(self.statusContainer, CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + scroll))
+        writer.center(self.statusContainer, CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + childScroll))
         writer.alpha(self.statusContainer, searchAlpha)
         writer.center(self.statusLabel, CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0))
         writer.transform(self.statusLabel, CGAffineTransform(scaleX: statusScale, y: statusScale))
@@ -1067,7 +1071,7 @@ final class ProfileHeaderView: UIView {
         }
         if let levelView = self.level.view, let levelRest = rest.levelCenter {
             let center = profileFollowerCenter(rest: levelRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            writer.center(levelView, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(levelView, CGPoint(x: center.x, y: center.y + childScroll))
             let levelScale = rest.levelBaseScale * statusScale * ProfileCurve.mix(0.5, 1.0, titles.levelFraction)
             writer.transform(levelView, CGAffineTransform(scaleX: levelScale, y: levelScale))
             writer.alpha(levelView, titles.levelFraction * searchAlpha)
@@ -1080,7 +1084,7 @@ final class ProfileHeaderView: UIView {
                 continue
             }
             let center = profileFollowerCenter(rest: pillRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(view, CGPoint(x: center.x, y: center.y + childScroll))
             writer.transform(view, CGAffineTransform(scaleX: statusScale, y: statusScale))
             writer.alpha(view, titles.pillsAlpha * searchAlpha)
             writer.event {

@@ -70,6 +70,9 @@ public final class ChatListV2ListView: UIView {
         self.addSubview(self.topFillMirror)
         self.addSubview(self.coreList)
         self.coreList.addContentMotionMirror(self.topFillMirror)
+        #if DEBUG
+        ChatListV2ScrollTraceProbe.register(self)
+        #endif
 
         self.coreList.onVisibleWindowChanged = { [weak self] in
             guard let self else {
@@ -80,6 +83,9 @@ public final class ChatListV2ListView: UIView {
             } else {
                 self.onOffsetChanged?(self.offset, .immediate)
             }
+            #if DEBUG
+            ChatListV2ScrollTraceProbe.noteLoadedRange(self)
+            #endif
             // The first row loaded or unloaded by a scroll.
             self.updateTopFill(copiesSlide: false)
             self.scheduleLoadedRangeReport()

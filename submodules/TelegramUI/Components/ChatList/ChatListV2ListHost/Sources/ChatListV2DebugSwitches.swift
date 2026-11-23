@@ -19,11 +19,15 @@ public enum ChatListV2DebugSwitches {
     /// server, for checking the tabs and the pager on an account without folders. Their menus' server actions do
     /// nothing useful.
     public static let fakeFolders: Bool = ProcessInfo.processInfo.environment["TG_CHATLIST_FAKE_FOLDERS"] == "1"
+    /// `TG_CHATLIST_SCROLL_TRACE=1`: flights, long main-thread turns, window loads and a synthetic flick
+    /// (`ChatListV2ScrollTraceProbe`).
+    public static let scrollTrace: Bool = ProcessInfo.processInfo.environment["TG_CHATLIST_SCROLL_TRACE"] == "1"
     #else
     public static let stallMilliseconds: Double? = nil
     public static let logsBakes: Bool = false
     public static let disablesBake: Bool = false
     public static let bakeProbe: Bool = false
     public static let fakeFolders: Bool = false
+    public static let scrollTrace: Bool = false
     #endif
 }

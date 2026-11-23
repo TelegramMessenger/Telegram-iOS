@@ -62,7 +62,10 @@ extension ProfilePageCore {
         var titleInput = input
         titleInput.scroll = profileTitleScroll(scroll: input.scroll, photoShift: pose.contentShift)
         let titles = pose.contentShift == 0.0 ? collapse : profileCollapse(titleInput)
-        self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, photoShift: pose.contentShift, hidesAvatarForPhoto: pose.isShown, panePinnedFraction: self.host?.pageCorePinnedFraction(offset: pageScroll) ?? self.headerView.panePinnedFraction, writer: writer)
+        let carries = self.headerCarriesScroll
+        self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, childScroll: carries ? 0.0 : input.scroll, photoShift: pose.contentShift, hidesAvatarForPhoto: pose.isShown, panePinnedFraction: self.host?.pageCorePinnedFraction(offset: pageScroll) ?? self.headerView.panePinnedFraction, writer: writer)
+        // Written at every vertex (a key recorded at some only is dropped, and the header would fly with the content).
+        self.applyHeaderCarry(carries ? -input.scroll : 0.0, writer: writer)
         self.photoView.apply(pose, expand: expand, scroll: input.scroll, writer: writer)
         self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, isSearching: isSearching, writer: writer)
         self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
@@ -230,6 +233,26 @@ extension ProfilePageCore {
         }
     }
 
+    /// The header carries the page's scroll for its children: its bounds origin is `minY` (−scroll), its frame stays the
+    /// layout's, so hit testing and conversions are unchanged. Its children then hold screen poses, constant past the
+    /// fold, and a recording keeps their keyframes only where the header changes (the header's own `bounds` key varies
+    /// at every vertex instead of each child's position).
+    func applyHeaderCarry(_ minY: CGFloat, writer: ProfileMotionWriter) {
+        if writer.isApplying {
+            if self.headerView.bounds.minY != minY {
+                self.headerView.bounds.origin.y = minY
+            }
+        } else {
+            writer.boundsOriginY(self.headerView, minY)
+        }
+    }
+
+    /// A view's top in the page's content, a header child's included (the header's bounds origin carries the scroll).
+    func contentShiftMinY(_ view: UIView) -> CGFloat {
+        let minY = view.frame.minY
+        return view.superview === self.headerView ? minY - self.headerView.bounds.minY : minY
+    }
+
     /// The views the music island's 40 pt moves: the host's (`pageCoreContentShiftViews`: for the profile, the page content's, not the pocket, which follows the scroll), the
     /// tabs' list inside its host (the host itself stays at the origin: recorded too, it would count the scroll's
     /// change twice, 8b fix-wave 3 review N1), and the header's pills under the status.
@@ -241,7 +264,7 @@ extension ProfilePageCore {
 
     /// The places before a data update that brings or takes the music island (P §2.2), and the page's scroll.
     func beginContentShift() {
-        self.contentShiftSnapshot = (self.contentShiftViews.map { ($0, $0.superview, $0.frame.minY) }, self.pageScroller.offset)
+        self.contentShiftSnapshot = (self.contentShiftViews.map { ($0, $0.superview, self.contentShiftMinY($0)) }, self.pageScroller.offset)
     }
 
     /// After the update laid out at once: what was there and moved on screen slides from its old place with today's
@@ -255,7 +278,7 @@ extension ProfilePageCore {
         let offsetChange = self.pageScroller.offset - snapshot.offset
         let transition: ContainedViewLayoutTransition = .animated(duration: 0.3, curve: .spring)
         for (view, superview, minY) in snapshot.views where view.superview === superview && superview != nil && !view.isHidden {
-            let delta = minY - view.frame.minY + offsetChange
+            let delta = minY - self.contentShiftMinY(view) + offsetChange
             if abs(delta) > 0.5 {
                 transition.animatePositionAdditive(layer: view.layer, offset: CGPoint(x: 0.0, y: delta))
             }

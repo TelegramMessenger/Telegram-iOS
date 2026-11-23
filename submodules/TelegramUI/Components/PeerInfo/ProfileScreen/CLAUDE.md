@@ -130,8 +130,8 @@ in a logic test trap at exit).
 ## The header baked on the page's motion
 
 The header's per-frame pass,
-`applyHeaderMotion(state:writer:)`, computes everything that follows the page (the header's views and their `+ scroll`
-counter-terms, the photo, the dimming, the pocket, the content shift, the orbit containers' placement, the cards'
+`applyHeaderMotion(state:writer:)`, computes everything that follows the page (the header's views, their counter-term
+to the scroll, the photo, the dimming, the pocket, the content shift, the orbit containers' placement, the cards'
 colours) from a `ProfileMotionState` (offset, `expand`) and writes it through a `ProfileMotionWriter`:
 - `.apply` writes the views at once (a drag, a layout, a step of `TG_PROFILE_STEPPED`);
 - `.record` stores layer values at one vertex of a bake (`MotionRecording`) and writes nothing;
@@ -146,6 +146,29 @@ flight's timeline (`onFlightChanged`), combined with the photo's `expand` spring
 rest is baked alone with the offset held (re-baked if the page is set elsewhere, ended when it lands); a drag ends any
 bake. The header stays in the content host: baked counter-terms cancel the content's flight exactly (same vertices,
 same begin time, both linear), and drags that start on the avatar, name or photo reach the engine's pan only there.
+
+**The header carries the scroll for its children** (2026-11-22, `applyHeaderCarry`): `ProfileHeaderView`'s bounds origin
+is `−scroll` (0 in edit mode), and each direct child (the avatar's container, the suction view, the name and status
+containers, the marks, the badge, the level, the status pill) records its screen pose without the scroll
+(`applyCollapse(childScroll: 0)`). Past the fold those poses hold still, so a recording keeps their keyframes only where
+they change; the header's `bounds` key changes at every vertex instead. The header's frame stays the layout's, so hit
+testing, `convert` (the loan, the expansion renderer, context-menu sources) and the edit switch's dissolve are unchanged.
+- **Invariants no compiler checks.** A direct child of the header written by the pass never adds the scroll; the header's
+  `bounds` key is written at every vertex, right after `applyCollapse` (dropped at some, the header would fly with the
+  content). The layout places the children at rest, so `layOutHeader` resets the origin to 0 before `headerView.update`
+  and the pass that follows carries it again. Anything that reads a header child's `frame` as a place in the page
+  subtracts the header's origin (`contentShiftMinY`, the music island's content shift); read through `convert` instead
+  where possible.
+- **Checked** (an A/B harness in the build, since removed): the pass with the carry off and on over about a thousand
+  states each (offsets −160 to 3,000, the photo's expansion, with and without an island) in Settings v2, Saved Messages
+  and @monk gave the same rect for every header layer on screen (0 pt apart) and the same recorded values key by key.
+  Without an island the hidden suction view's frame differs (the pass leaves it alone then): nothing shows.
+- **Cost, in keyframes** (Settings v2 and @monk, the same recording counted both ways): a fling past the fold 30–41%
+  fewer, the head of a launch from 114 pt 19–25% fewer; a settle inside the header's range 20–31% more and a pull's
+  return 15–27% more (the titles ride the page there, so with the carry they and the header both change); a fling back
+  to the top about the same (+4%). **In time no difference showed** on the iPhone 18 Pro simulator at load 20: the head's
+  ms and the tails' pass, install and commit (three Time Profiler runs per mode, six flights each) overlapped within the
+  runs' ±15%. Unmeasured on a device. `TG_PROFILE_HEADER_CARRY=0` (DEBUG) puts the scroll back on each child, for an A/B.
 
 Plan 3's final review (fix pass, 2026-11-16):
 - **A catch keeps the brake** (`ProfileHeaderBake.settle(at:)`): the engine reports the flight's end right after
@@ -176,6 +199,9 @@ Plan 3's final review (fix pass, 2026-11-16):
   Creating a `CGColor` costs about 0.3 µs with any constructor, mostly Core Graphics' colour-space check. Above the
   screen and below the edge every stop asks for the same colour, so CGColor creation fell from half the cards' time to
   about a sixth.
+  Each recorded key keeps keyframes only where its value changes (`MotionRecording.install`: a run of equal values
+  keeps its two ends, on key times of its own). Cards hold their colours outside the band and the header settles past
+  its fold, so the commit that encodes a recording fell from 69 to 25 ms over six Settings v2 flings.
 - The photo's mask path has the same elements at radius 0 (`ProfilePhotoMaskPathTests`): its `path` keyframes
   interpolate through the open spring's overshoot.
 

@@ -73,7 +73,12 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
 - `UIKitScrollEngine`: the default engine, the only list component that knows `UIScrollView`. Private
   10,000,000-pt virtual canvas; programmatic offset writes must not re-enter the user-scroll callback.
 - `PhysicsScrollEngine`: `.stepped` (main-thread display-link physics) or `.keyframe` (render-server
-  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A
+  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A mode
+  applies from the next release, with one exception: switched to `.keyframe` while a free deceleration runs `.stepped`,
+  that deceleration becomes a keyframe flight on the same path, baked on the last stepped frame's target time (from
+  inside a stepped frame's scroll callback, after that frame's step); a stepped programmatic motion keeps its driver
+  (`SteppedToKeyframeHandOffTests`). Chat list v2 steps only while its stories pull is on; a fling left stepped past the
+  pull froze at every long main-thread turn. A
   finger on moving content grabs it by **two mechanisms on two clocks**: the STOP is `noteTouchDown`
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no

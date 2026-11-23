@@ -33,6 +33,11 @@ final class ProfilePageCore {
     var restColors: (name: UIColor, status: UIColor, glassTint: UIColor?)?
     #if DEBUG
     var debugStallTick = 0
+    /// DEBUG: `TG_PROFILE_HEADER_CARRY=0` puts the scroll back on each header child (the comparison's control).
+    static let debugHeaderCarriesScroll = ProcessInfo.processInfo.environment["TG_PROFILE_HEADER_CARRY"] != "0"
+    var headerCarriesScroll = ProfilePageCore.debugHeaderCarriesScroll
+    #else
+    let headerCarriesScroll = true
     #endif
     var isUpdating = false
 

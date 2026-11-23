@@ -150,7 +150,8 @@ final class ChatListV2PageView: UIView {
             return
         }
         let viewport = CGRect(x: 0.0, y: layout.insets.top, width: layout.size.width, height: max(0.0, layout.size.height - layout.insets.top - layout.insets.bottom))
-        let visible = self.loadedRows().filter { $0.frame.height > 0.0 && $0.frame.intersects(viewport) }
+        let rows = self.loadedRows()
+        let visible = rows.filter { $0.frame.height > 0.0 && $0.frame.intersects(viewport) }
         guard let first = visible.first?.index, let last = visible.last?.index else {
             return
         }
@@ -166,9 +167,6 @@ final class ChatListV2PageView: UIView {
         for row in visible {
             switch row.entry {
             case let .PeerEntry(peerEntry):
-                if let threadInfo = peerEntry.threadInfo, threadInfo.isHidden {
-                    isHiddenItemVisible = true
-                }
                 if let peer = peerEntry.peer.chatMainPeer, !peerEntry.isContact, case let .user(user) = peer {
                     refreshStoryPeerIds.append(user.id)
                 }
@@ -177,6 +175,19 @@ final class ChatListV2PageView: UIView {
                     counterThreadId = threadId
                 }
                 messageCounterThreads.append((peerEntry.peer.peerId, counterThreadId))
+            default:
+                break
+            }
+        }
+        // A hidden row counts from the row just above the first visible one, collapsed too, as the old list counted it: it
+        // has no height until the page's data catches up with its reveal, and a pass in between undid the reveal
+        // (`chatListV2CountsHiddenRow`).
+        for row in rows where chatListV2CountsHiddenRow(index: row.index, firstVisible: first, lastVisible: last) {
+            switch row.entry {
+            case let .PeerEntry(peerEntry):
+                if let threadInfo = peerEntry.threadInfo, threadInfo.isHidden {
+                    isHiddenItemVisible = true
+                }
             case .GroupReferenceEntry:
                 isHiddenItemVisible = true
             default:
@@ -282,6 +293,14 @@ final class ChatListV2PageView: UIView {
             return
         }
         let listInsets = UIEdgeInsets(top: layout.insets.top, left: 0.0, bottom: layout.insets.bottom, right: 0.0)
+        #if DEBUG
+        let debugStart = CACurrentMediaTime()
+        defer {
+            if ChatListV2DebugSwitches.scrollTrace {
+                NSLog("CL-WINDOW apply count=%ld hasLater=%d hasEarlier=%d flight=%d ms=%.1f at %.4f", update.items.count, update.hasLater ? 1 : 0, update.hasEarlier ? 1 : 0, self.listView.coreList.isScrollFlightActive ? 1 : 0, (CACurrentMediaTime() - debugStart) * 1000.0, CACurrentMediaTime())
+            }
+        }
+        #endif
         // Before the pass, which lays the fill out against the first row.
         self.listView.topFillColor = update.topFillColor
         if let pendingTopScroll = self.pendingTopScroll, !update.hasLater {
@@ -667,6 +686,11 @@ final class ChatListV2PageView: UIView {
             guard let self, !self.data.isRequestPending else {
                 return
             }
+            #if DEBUG
+            if ChatListV2DebugSwitches.scrollTrace {
+                NSLog("CL-WINDOW request %@ count=%ld loaded=%@ planned=%@ at %.4f", "\(request)", current.items.count, "\(loadedRange)", plannedRestIndex.map { "\($0)" } ?? "nil", CACurrentMediaTime())
+            }
+            #endif
             self.data.request(request)
         }
     }
