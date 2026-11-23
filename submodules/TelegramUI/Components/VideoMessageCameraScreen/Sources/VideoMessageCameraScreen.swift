@@ -754,9 +754,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     showFlash = true
                 }
                 
-                // Beside the chat list (a regular-width screen) the buttons keep to the chat's pane.
+                // On iPhone Duo's unfolded landscape, beside the chat list, the buttons keep to the chat's pane.
                 let leadingControlsWidth = sideInset + flipButton.size.width + (showFlash ? 11.0 + 40.0 : 0.0)
-                let leadingInset = videoMessageCameraLeadingControlInset(isRegularWidth: environment.metrics.isTablet, chatPaneMinX: component.chatPaneMinX, minY: availableSize.height - 8.0 - flipButton.size.height, maxY: availableSize.height - 8.0, containerWidth: availableSize.width, containerHeight: component.layoutHeight, safeInsets: component.safeInsets, reservedCorners: environment.reservedCorners, previewFrame: component.previewFrame, controlsWidth: leadingControlsWidth)
+                let leadingInset = videoMessageCameraLeadingControlInset(deviceMetrics: environment.deviceMetrics, isRegularWidth: environment.metrics.isTablet, chatPaneMinX: component.chatPaneMinX, minY: availableSize.height - 8.0 - flipButton.size.height, maxY: availableSize.height - 8.0, containerWidth: availableSize.width, containerHeight: component.layoutHeight, safeInsets: component.safeInsets, reservedCorners: environment.reservedCorners, previewFrame: component.previewFrame, controlsWidth: leadingControlsWidth)
                 let flipFrame = videoMessageCameraLeadingControlFrames(containerHeight: availableSize.height, leadingInset: leadingInset, sideInset: sideInset, flipSize: flipButton.size, flashSize: flipButton.size).flip
                 
                 context.add(flipButtonBackground
@@ -1787,9 +1787,9 @@ public class VideoMessageCameraScreen: ViewController {
             self.previewSnapshotView?.center = previewBounds.center
             self.loadingView.update(size: previewBounds.size, transition: .immediate)
             
-            // Where the chat sits: beside the chat list on a regular-width screen.
+            // Where the chat sits: beside the chat list on iPhone Duo's unfolded landscape (nil elsewhere, unused there).
             var chatPaneMinX: CGFloat?
-            if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded {
+            if videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: layout.deviceMetrics, isRegularWidth: layout.metrics.isTablet), let chatNode = controller.chatNode, chatNode.isNodeLoaded {
                 chatPaneMinX = videoMessageCameraChatPaneMinX(chatView: chatNode.view, screenView: self.view)
             }
             

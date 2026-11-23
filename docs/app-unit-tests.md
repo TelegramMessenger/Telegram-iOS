@@ -242,8 +242,10 @@ at the link. CoreText reports offset 0 for all of them, which put an emoji over 
 
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` covers the round video
 message camera's placement helpers (`VideoMessageCameraLayout.swift`): on iPhone Duo the preview kept above the chat's
-input panel and the trailing buttons clear of the status corner, and on every phone the touches that reach the panel
-above a bot keyboard, which the window does not report as input.
+input panel (also when its layout reports no corner blocks) and the trailing buttons clear of the status corner, on its
+unfolded landscape the flip and flash buttons in the chat's pane beside the chat list, while an iPad keeps them at the
+window's edge (c/68104, #276), and on every phone the touches that reach the panel above a bot keyboard, which the
+window does not report as input.
 
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` covers `avatarGalleryUserEntries`, the one builder both
 user-gallery paths use. Slot 0 is the peer record's current photo, but `photos.getUserPhotos` keeps its order when an

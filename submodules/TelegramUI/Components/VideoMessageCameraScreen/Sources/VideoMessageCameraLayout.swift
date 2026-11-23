@@ -50,16 +50,30 @@ func videoMessageCameraPhonePreviewFrame(size: CGSize, safeInsets: UIEdgeInsets,
     return previewFrame
 }
 
-/// The left edge the flip and flash buttons keep to, each then `sideInset` in from it. On a regular-width screen the
-/// chat can sit in a pane beside the chat list (iPhone Duo unfolded, iPad): at the window's left edge the buttons were
-/// in the list's pane, out of sight (c/68104). There they keep to the chat's pane (`chatPaneMinX`, in the screen's
-/// coordinates), and clear of a side strip whose corner block reaches their rows `minY..maxY`. The round preview there
-/// sits by the window rather than the pane, and above a keyboard the buttons' rows can cross it (landscape-right puts
-/// it at the window's left): the buttons, `controlsWidth` wide from the edge, then start after `previewFrame` where they
-/// still fit in `containerWidth`, else stay at the pane's edge over it. A compact screen keeps the window's edge, as
-/// before.
-func videoMessageCameraLeadingControlInset(isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerWidth: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
+/// Whether the flip and flash buttons keep to the chat's pane (`videoMessageCameraLeadingControlInset`) rather than the
+/// window's left edge: on iPhone Duo's regular-width layout (the unfolded screen in landscape), where the chat sits in a
+/// pane beside the chat list and the buttons at the window's edge were in the list's pane, out of sight (c/68104). Every
+/// other layout keeps the window's edge, as before: a compact one, the Duo's included, and an iPad's, whose split layout
+/// has the same shape but was never checked with this rule (#276 is about the Duo).
+func videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: DeviceMetrics, isRegularWidth: Bool) -> Bool {
     if !isRegularWidth {
+        return false
+    }
+    if case .iPhoneDuo = deviceMetrics {
+        return true
+    }
+    return false
+}
+
+/// The left edge the flip and flash buttons keep to, each then `sideInset` in from it. Where they keep to the chat's
+/// pane (`videoMessageCameraLeadingButtonsKeepToChatPane`: iPhone Duo unfolded, in landscape) that is the pane's left
+/// edge (`chatPaneMinX`, in the screen's coordinates), clear of a side strip whose corner block reaches their rows
+/// `minY..maxY`. The round preview there sits by the window rather than the pane, and above a keyboard the buttons'
+/// rows can cross it (landscape-right puts it at the window's left): the buttons, `controlsWidth` wide from the edge,
+/// then start after `previewFrame` where they still fit in `containerWidth`, else stay at the pane's edge over it.
+/// Every other layout keeps the window's edge, as before.
+func videoMessageCameraLeadingControlInset(deviceMetrics: DeviceMetrics, isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerWidth: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
+    if !videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: deviceMetrics, isRegularWidth: isRegularWidth) {
         return 0.0
     }
     let stripInset = bandSideInsets(forBandFrom: minY, to: maxY, containerHeight: containerHeight, safeInsets: safeInsets, reservedCorners: reservedCorners).left
