@@ -666,6 +666,18 @@ final class MediaEditorScreenComponent: Component {
             }
         }
         
+        /// The text-editing Done button's frame in window coordinates; it is laid out on every update, also while hidden.
+        /// The captions' correction screen puts its own Done here, so the two share one top-row rule.
+        var textDoneButtonFrameInWindow: CGRect? {
+            guard self.textDoneButtonContainer.superview === self else {
+                return nil
+            }
+            // Center and bounds, not `frame`: the container may carry a fade transform.
+            let center = self.convert(self.textDoneButtonContainer.center, to: nil)
+            let size = self.textDoneButtonContainer.bounds.size
+            return CGRect(x: center.x - size.width / 2.0, y: center.y - size.height / 2.0, width: size.width, height: size.height)
+        }
+        
         func getInputText() -> NSAttributedString {
             guard let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View else {
                 return NSAttributedString()
@@ -5739,7 +5751,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.mediaEditor?.maybePauseVideo()
             self.isEditingCaptions = true
             self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
-            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, completion: { [weak self, weak entity] words in
+            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, doneButtonFrame: { [weak self] in
+                return self?.componentHostView?.textDoneButtonFrameInWindow
+            }, completion: { [weak self, weak entity] words in
                 guard let self else {
                     return
                 }

@@ -209,19 +209,7 @@ final class CaptionsEditScreen: ViewController {
 
             self.dimView.frame = CGRect(origin: .zero, size: size)
 
-            // The story editor's top row (`MediaEditorScreenComponent`, `topRowY` and the text-editing Done button),
-            // from the same layout values its `ViewControllerComponentContainer.Environment` takes, so the button sits
-            // where the editor's own does.
-            let statusBarHeight = layout.navigationBarStatusBarHeight ?? 0.0
-            let safeTop = layout.intrinsicInsets.top + layout.safeInsets.top
-            let trailingButtonsInset = layout.navigationBarTrailingButtonsInset
             let headerHeight: CGFloat = 44.0
-            let headerY: CGFloat
-            if trailingButtonsInset > 0.0 {
-                headerY = statusBarHeight + 31.0 - headerHeight / 2.0
-            } else {
-                headerY = max(statusBarHeight + 10.0, safeTop + 20.0)
-            }
 
             let doneSize = self.doneButton.update(
                 transition: .immediate,
@@ -241,7 +229,17 @@ final class CaptionsEditScreen: ViewController {
                 environment: {},
                 containerSize: CGSize(width: headerHeight, height: headerHeight)
             )
-            let doneFrame = CGRect(x: size.width - layout.safeInsets.right - trailingButtonsInset - doneSize.width - 16.0, y: headerY, width: doneSize.width, height: doneSize.height)
+            // Exactly where the story editor's text-editing Done button is (`MediaEditorScreenComponent.View
+            // .textDoneButtonFrameInWindow`): one top-row rule for both. The fallback, for an editor without its
+            // component view, only keeps the button on screen.
+            let doneFrame: CGRect
+            if let windowFrame = self.controller?.doneButtonFrame() {
+                let frame = self.view.window != nil ? self.view.convert(windowFrame, from: nil) : windowFrame
+                doneFrame = CGRect(origin: frame.origin, size: doneSize)
+            } else {
+                let top = max(layout.statusBarHeight ?? 0.0, layout.intrinsicInsets.top + layout.safeInsets.top) + 10.0
+                doneFrame = CGRect(x: size.width - layout.safeInsets.right - doneSize.width - 16.0, y: top, width: doneSize.width, height: doneSize.height)
+            }
             if let doneView = self.doneButton.view {
                 if doneView.superview == nil {
                     doneView.accessibilityLabel = self.presentationData.strings.Common_Done
@@ -282,6 +280,8 @@ final class CaptionsEditScreen: ViewController {
 
     fileprivate let context: AccountContext
     private let initialWords: [CaptionWord]
+    /// The story editor's text-editing Done button frame in window coordinates.
+    fileprivate let doneButtonFrame: () -> CGRect?
     private let completion: ([CaptionWord]) -> Void
     private var didComplete = false
 
@@ -289,9 +289,10 @@ final class CaptionsEditScreen: ViewController {
         return self.displayNode as! Node
     }
 
-    init(context: AccountContext, words: [CaptionWord], completion: @escaping ([CaptionWord]) -> Void) {
+    init(context: AccountContext, words: [CaptionWord], doneButtonFrame: @escaping () -> CGRect?, completion: @escaping ([CaptionWord]) -> Void) {
         self.context = context
         self.initialWords = words
+        self.doneButtonFrame = doneButtonFrame
         self.completion = completion
 
         super.init(navigationBarPresentationData: nil)
