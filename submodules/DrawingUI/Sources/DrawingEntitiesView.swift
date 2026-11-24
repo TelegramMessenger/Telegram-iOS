@@ -429,7 +429,7 @@ public final class DrawingEntitiesView: UIView, TGPhotoDrawingEntitiesView {
                 captions.rotation = rotation
                 captions.referenceDrawingSize = self.size
                 captions.width = floor(self.size.width * 0.8)
-                captions.payload.fontSize = 0.06
+                captions.payload.fontSize = 0.03
                 captions.scale = zoomScale
             }
         }
