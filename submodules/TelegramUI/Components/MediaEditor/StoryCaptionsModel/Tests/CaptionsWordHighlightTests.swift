@@ -42,7 +42,7 @@ final class CaptionsWordHighlightTests: XCTestCase {
 
     func testHighlightIsWordContainingTime() {
         let l = highlightLayout()
-        let state = l.state(at: 0.7, trimRange: nil)
+        let state = l.state(at: 0.9, trimRange: nil)
         let b = state.runs.first(where: { $0.text == "b" })!
         XCTAssertEqual(state.highlight?.rect, b.frame)
         XCTAssertEqual(state.highlight?.alpha, 1.0)
@@ -79,7 +79,7 @@ final class CaptionsWordHighlightTests: XCTestCase {
     func testRightToLeftHighlightIsThatWordsRun() {
         let items: [(String, Double, Double)] = [("سلام", 0, 0.5), ("دنیا", 0.5, 1.0), ("خوش", 1.0, 1.5)]
         let l = CaptionsLayout(words: words(items), style: highlightStyle(fontSize: 24), width: 400, measurer: CoreTextCaptionsMeasurer())
-        let state = l.state(at: 0.7, trimRange: nil)
+        let state = l.state(at: 0.9, trimRange: nil)
         XCTAssertEqual(state.runs[1].text, "دنیا")
         XCTAssertEqual(state.highlight?.rect, state.runs[1].frame)
         // The second spoken word is left of the first one on a right-to-left line.
@@ -98,8 +98,8 @@ final class CaptionsWordHighlightTests: XCTestCase {
 
     func testStateEqualWithinOneWord() {
         let l = highlightLayout()
-        // Once the plate has arrived (0.15 s after the word's start) nothing changes until the next word.
-        XCTAssertEqual(l.state(at: 0.7, trimRange: nil), l.state(at: 0.9, trimRange: nil))
+        // Once the plate has settled (0.32 s after the word's start) nothing changes until the next word.
+        XCTAssertEqual(l.state(at: 0.85, trimRange: nil), l.state(at: 0.95, trimRange: nil))
         XCTAssertNotEqual(l.state(at: 0.45, trimRange: nil), l.state(at: 0.55, trimRange: nil))
     }
 
@@ -118,65 +118,143 @@ final class CaptionsWordHighlightTests: XCTestCase {
         let settled = l.state(at: 0.9, trimRange: nil)
         let a = self.frame(settled, "aaaa"), b = self.frame(settled, "bb")
         XCTAssertEqual(l.state(at: 0.5, trimRange: nil).highlight?.rect, a)
-        XCTAssertEqual(l.state(at: 0.65, trimRange: nil).highlight?.rect, b)
-        XCTAssertEqual(l.state(at: 0.8, trimRange: nil).highlight?.rect, b)
+        XCTAssertEqual(l.state(at: 0.82, trimRange: nil).highlight?.rect, b)
+        XCTAssertEqual(l.state(at: 0.95, trimRange: nil).highlight?.rect, b)
+        // Ease-out: the centre is more than half way after a third of the slide, and between the two words.
         let mid = l.state(at: 0.55, trimRange: nil).highlight!.rect
-        XCTAssertGreaterThan(mid.minX, a.minX)
-        XCTAssertLessThan(mid.minX, b.minX)
-        XCTAssertLessThan(mid.width, a.width)
-        XCTAssertGreaterThan(mid.width, b.width)
-        // Ease-out: more than half way after a third of the transition.
-        XCTAssertGreaterThan(mid.minX - a.minX, (b.minX - a.minX) * 0.5)
+        XCTAssertGreaterThan(mid.midX - a.midX, (b.midX - a.midX) * 0.5)
+        XCTAssertLessThan(mid.midX, b.midX)
+    }
+
+    func testCentreFollowsPositionInterpolation() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
+        let settled = l.state(at: 0.9, trimRange: nil)
+        let a = self.frame(settled, "aaaa"), b = self.frame(settled, "bb")
+        for tau in stride(from: 0.0, through: 0.4, by: 0.01) {
+            let rect = l.state(at: 0.5 + tau, trimRange: nil).highlight!.rect
+            let p = captionsPlateProgress(elapsed: tau)
+            XCTAssertEqual(rect.midX, a.midX + (b.midX - a.midX) * p, accuracy: 1e-6, "tau \(tau)")
+            XCTAssertEqual(rect.midY, a.midY, accuracy: 1e-6, "tau \(tau)")
+        }
+    }
+
+    func testPlateShrinksInFlight() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
+        let a = self.frame(l.state(at: 0.9, trimRange: nil), "aaaa"), b = self.frame(l.state(at: 0.9, trimRange: nil), "bb")
+        let rect = l.state(at: 0.5 + captionsPlateShrinkDuration, trimRange: nil).highlight!.rect
+        let p = captionsPlateProgress(elapsed: captionsPlateShrinkDuration)
+        let interpolatedWidth = a.width + (b.width - a.width) * p
+        XCTAssertEqual(rect.height, a.height * captionsPlateInFlightScale, accuracy: a.height * 0.01)
+        XCTAssertEqual(rect.width, interpolatedWidth * captionsPlateInFlightScale, accuracy: interpolatedWidth * 0.01)
+        XCTAssertLessThan(rect.height, a.height)
+    }
+
+    func testPlateOvershootsOnArrival() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
+        let b = self.frame(l.state(at: 0.9, trimRange: nil), "bb")
+        let rect = l.state(at: 0.5 + captionsPlateOvershootTime, trimRange: nil).highlight!.rect
+        XCTAssertGreaterThan(rect.height, b.height)
+        XCTAssertLessThanOrEqual(rect.height, b.height * 1.06 + 1e-6)
+        XCTAssertGreaterThan(rect.width, b.width)
+        XCTAssertLessThanOrEqual(rect.width, b.width * 1.06 + 1e-6)
+        // Settled from 0.32 s on, exactly the word's frame.
+        XCTAssertEqual(l.state(at: 0.5 + captionsPlateSettleTime, trimRange: nil).highlight?.rect, b)
     }
 
     func testFirstWordOfPhraseDoesNotSlide() {
         let l = self.lineLayout([("aaaa", 0, 0.5), ("bb.", 0.5, 1.0), ("cc", 3.0, 3.5), ("dddd", 3.5, 4.0)])
-        let first = l.state(at: 0.05, trimRange: nil)
-        XCTAssertEqual(first.highlight?.rect, self.frame(first, "aaaa"))
+        // Scale 1 throughout: no flight, no bounce.
+        for t in stride(from: 0.0, to: 0.5, by: 0.01) {
+            let state = l.state(at: t, trimRange: nil)
+            XCTAssertEqual(state.highlight?.rect, self.frame(state, "aaaa"), "t \(t)")
+        }
         // The next phrase's first word: no slide in from the previous phrase.
-        let next = l.state(at: 3.02, trimRange: nil)
-        XCTAssertEqual(next.highlight?.rect, self.frame(next, "cc"))
+        for t in stride(from: 3.0, to: 3.5, by: 0.01) {
+            let state = l.state(at: t, trimRange: nil)
+            XCTAssertEqual(state.highlight?.rect, self.frame(state, "cc"), "t \(t)")
+        }
     }
 
     func testStateChangesInsideTransitionOnly() {
         let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
         XCTAssertNotEqual(l.state(at: 0.52, trimRange: nil), l.state(at: 0.58, trimRange: nil))
-        XCTAssertEqual(l.state(at: 0.66, trimRange: nil), l.state(at: 0.95, trimRange: nil))
+        XCTAssertNotEqual(l.state(at: 0.7, trimRange: nil), l.state(at: 0.78, trimRange: nil))
+        XCTAssertEqual(l.state(at: 0.83, trimRange: nil), l.state(at: 0.95, trimRange: nil))
     }
 
     func testShortWordGivesContinuousPath() {
-        // "b" lasts 0.05 s: the plate is still on its way to it when "cccccc" starts, and goes on from there.
+        // "b" lasts 0.05 s: the plate is still in flight, shrunk, when "cccccc" starts, and goes on from there as it was.
         let l = self.lineLayout([("aaaa", 0, 0.5), ("b", 0.5, 0.55), ("cccccc", 0.55, 1.5)])
         let settled = l.state(at: 1.2, trimRange: nil)
         let a = self.frame(settled, "aaaa"), b = self.frame(settled, "b"), c = self.frame(settled, "cccccc")
-        XCTAssertLessThan(l.state(at: 0.55, trimRange: nil).highlight!.rect.minX, b.minX)
+        XCTAssertLessThan(l.state(at: 0.55, trimRange: nil).highlight!.rect.midX, b.midX)
+        // One 1/120 s step at the ease-out's peak speed (3 / 0.15 s) covers 1/6 of a distance, plus one 1/16 step of
+        // quantization; the scale adds a few percent of the size.
+        let positionBound = (c.midX - a.midX) / 4.0
+        let widths = [a.width, b.width, c.width]
+        let sizeBound = (widths.max()! - widths.min()!) / 4.0 + widths.max()! * 0.05
         var previous: CGRect?
         var t = 0.4
-        while t < 1.0 {
+        while t < 1.2 {
             let rect = l.state(at: t, trimRange: nil).highlight!.rect
             if let previous {
-                XCTAssertGreaterThanOrEqual(rect.minX, previous.minX, "t \(t)")
-                XCTAssertGreaterThanOrEqual(rect.maxX, previous.maxX, "t \(t)")
-                // No jump: one 1/60 s step covers at most a third of a word-to-word distance at peak speed.
-                XCTAssertLessThanOrEqual(rect.minX - previous.minX, (c.minX - a.minX) / 3.0 + 1e-6, "t \(t)")
+                XCTAssertLessThanOrEqual(abs(rect.midX - previous.midX), positionBound, "t \(t)")
+                XCTAssertLessThanOrEqual(abs(rect.width - previous.width), sizeBound, "t \(t)")
+                XCTAssertLessThanOrEqual(abs(rect.height - previous.height), a.height * 0.1, "t \(t)")
             }
             previous = rect
-            t += 1.0 / 60.0
+            t += 1.0 / 120.0
         }
         XCTAssertEqual(previous, c)
     }
 
-    func testPlateTravelsBetweenLines() {
-        // Narrow: each word on its own line; the plate moves down and resizes.
-        let l = highlightLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)], width: 50)
-        let settled = l.state(at: 0.9, trimRange: nil)
-        let a = self.frame(settled, "aaaa"), b = self.frame(settled, "bb")
-        XCTAssertGreaterThan(b.minY, a.minY)
-        let mid = l.state(at: 0.55, trimRange: nil).highlight!.rect
-        XCTAssertGreaterThan(mid.minY, a.minY)
-        XCTAssertLessThan(mid.minY, b.minY)
-        XCTAssertLessThan(mid.width, a.width)
-        XCTAssertGreaterThan(mid.width, b.width)
+    func testOvershootStaysInsideCanvas() {
+        // Right-aligned, a long second word ends at the box's right edge; at the overshoot's peak the plate must stay
+        // inside the canvas margin.
+        let fontSize: CGFloat = 40
+        let style = CaptionsStyle(animation: .wordHighlight, alignment: .right, background: .regular, fontName: nil, fontSize: fontSize, color: white)
+        let layout = CaptionsLayout(words: words([("a", 0, 0.5), ("Extraordinarily", 0.5, 2.0)]), style: style, width: 600, measurer: CoreTextCaptionsMeasurer())
+        let state = layout.state(at: 0.5 + captionsPlateOvershootTime, trimRange: nil)
+        let word = state.runs.first(where: { $0.text == "Extraordinarily" })!.frame
+        XCTAssertEqual(word.maxX, layout.boxSize.width, accuracy: 1e-6)
+        XCTAssertGreaterThan(state.highlight!.rect.width, word.width)
+        let image = CaptionsCanvas.image(state, style: style, boxSize: layout.boxSize, scale: 1.0)!
+        let (width, alpha) = alphaPlane(image)
+        let margin = CaptionsCanvas.margin(style: style)
+        let y = Int(word.midY + margin)
+        // The plate's ink right of the box, and nothing in the canvas' last column.
+        XCTAssertGreaterThan(alpha[y * width + Int(margin + word.maxX + fontSize * 0.1)], 30)
+        XCTAssertEqual(alpha[y * width + width - 1], 0)
+    }
+
+    func testOneLinePerPhraseInWordHighlight() {
+        let text = "Stories with captions are easier to follow when the sound is off and the words appear one by one as they are spoken in the video"
+        let items: [(String, Double, Double)] = text.split(separator: " ").enumerated().map { (String($0.element), Double($0.offset) * 0.3, Double($0.offset) * 0.3 + 0.25) }
+        for fontSize: CGFloat in [16, 24, 40, 60] {
+            func phrasesLineCounts(_ animation: CaptionsAnimation) -> (phrases: [CaptionsPhrase], lines: [Int]) {
+                let style = CaptionsStyle(animation: animation, alignment: .center, background: .regular, fontName: nil, fontSize: fontSize, color: white)
+                let layout = CaptionsLayout(words: words(items), style: style, width: 300, measurer: CoreTextCaptionsMeasurer())
+                let lines = layout.phrases.map { phrase in
+                    Set(layout.state(at: phrase.start + 0.01, trimRange: nil).runs.map { $0.frame.minY }).count
+                }
+                return (layout.phrases, lines)
+            }
+            let highlight = phrasesLineCounts(.wordHighlight)
+            XCTAssertEqual(highlight.lines.max(), 1, "font \(fontSize)")
+            let phrases = phrasesLineCounts(.phrases)
+            XCTAssertLessThanOrEqual(phrases.lines.max() ?? 0, 3, "font \(fontSize)")
+            XCTAssertGreaterThan(phrases.lines.max() ?? 0, 1, "font \(fontSize)")
+            XCTAssertNotEqual(highlight.phrases, phrases.phrases, "font \(fontSize)")
+        }
+    }
+
+    func testOversizedWordStillShrinksToOneLine() {
+        let style = CaptionsStyle(animation: .wordHighlight, alignment: .center, background: .regular, fontName: nil, fontSize: 20, color: white)
+        let layout = CaptionsLayout(words: words([("abcdefghijklmnop", 0, 1), ("x", 1, 2)]), style: style, width: 100, measurer: FakeMeasurer())
+        XCTAssertEqual(layout.phrases.count, 2)
+        let run = layout.state(at: 0.5, trimRange: nil).runs[0]
+        XCTAssertLessThan(run.fontSize, 20)
+        XCTAssertLessThanOrEqual(run.frame.width, 100 + 1e-6)
     }
 
     func testTrimmedWordIsNotAStartingPoint() {
@@ -217,7 +295,7 @@ final class CaptionsWordHighlightTests: XCTestCase {
         let style = highlightStyle(fontSize: fontSize)
         let items: [(String, Double, Double)] = [("Hello", 0, 0.5), ("brave", 0.5, 1.0), ("world", 1.0, 1.5)]
         let layout = CaptionsLayout(words: words(items), style: style, width: 400, measurer: CoreTextCaptionsMeasurer())
-        let state = layout.state(at: 0.7, trimRange: nil)
+        let state = layout.state(at: 0.9, trimRange: nil)
         XCTAssertEqual(state.runs.count, 3)
         let image = CaptionsCanvas.image(state, style: style, boxSize: layout.boxSize, scale: 2.0)!
         let (width, alpha) = alphaPlane(image)

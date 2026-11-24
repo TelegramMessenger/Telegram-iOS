@@ -108,9 +108,13 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   (`CaptionsFrameState.highlight`: the last word of the phrase whose start has passed, so the plate stays on it through
   a gap and the linger; never a word hidden by the trim, never in `placeholderState`). The plate slides: from each
   word's start it moves over 0.15 s (cubic ease-out, quantized to 1/16) from where it was then, computed the same way
-  one word back, so a word shorter than the slide is passed through without a stop, to the word's run frame, origin
-  and size interpolated (across lines too). It is still a pure function of time; a phrase's first visible word has no
-  slide. `CaptionsRenderer` draws it under
+  one word back, scale included, so a word shorter than the slide is passed through without a stop, to the word's run
+  frame, origin and size interpolated. Meanwhile it is scaled around its centre: down to 0.82 by 0.06 s, up to 1.06 by
+  0.20 s, back to 1 by 0.32 s (`captionsPlateScale`, constants beside it; the overshoot grows each side by at most
+  0.2 × font size, so the canvas margin holds it). It is still a pure function of time; a phrase's first visible word
+  has no slide and no scale. **In this animation a phrase is one line**: the phrase rule's line cap is 1 instead of 3
+  (`CaptionsLayout`), so the canvas, the export and the phrase editor all get one-line phrases; a single word wider than
+  the box still shrinks to fit. `CaptionsRenderer` draws it under
   the text and above the pills: the run frame outset by 0.18 × font size sideways and 0.06 × vertically, radius
   0.22 × its height, the text's effective colour at 0.3 × the run's alpha. The plate is part of the frame state, so it
   is in the export by construction and an unchanged word reuses the cached image.
