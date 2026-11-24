@@ -946,6 +946,16 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
         }
     }
 
+    deinit {
+        // The timer's target holds the renderer weakly, so a timer left running would fire with nothing to do forever
+        // (#241). Invalidated on the main run loop it was added to; a renderer can be released elsewhere.
+        if let displayTimer = self.displayTimer {
+            Queue.mainQueue().async {
+                displayTimer.invalidate()
+            }
+        }
+    }
+
     public func add(target: MultiAnimationRenderTarget, cache: AnimationCache, itemId: String, unique: Bool, size: CGSize, fetch: @escaping (AnimationCacheFetchOptions) -> Disposable) -> Disposable {
         let groupContext: GroupContext
         if let current = self.groupContext {
