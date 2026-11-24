@@ -6,7 +6,6 @@ import TelegramCore
 import AccountContext
 import PresentationDataUtils
 import TelegramStringFormatting
-import BalanceNeededScreen
 import GiftSetupScreen
 
 public func buyStarGiftImpl(
@@ -225,19 +224,8 @@ public func buyStarGiftImpl(
             guard let controller = getController() else {
                 return
             }
-            let needed = finalPrice.amount - tonState.balance
-            var fragmentUrl = "https://fragment.com/ads/topup"
-            if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                fragmentUrl = value
-            }
-            controller.push(BalanceNeededScreen(
-                context: context,
-                amount: needed,
-                buttonAction: {
-                    context.sharedContext.applicationBindings.openUrl(fragmentUrl)
-                }
-            ))
-            
+            presentGiftInsufficientGramsAlert(context: context, required: finalPrice.amount.value, controller: controller)
+
             beforeCompletion()
         } else {
             proceed()

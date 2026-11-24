@@ -410,6 +410,12 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
     }
 }
 
+/// Not enough Grams to buy a gift for `required` nanotons: the on-chain purchase's alert, which offers the wallet.
+/// Also shown by the TON purchase paths that do not go on-chain, so that none of them offers a Fragment top-up.
+public func presentGiftInsufficientGramsAlert(context: AccountContext, required: Int64, controller: ViewController) {
+    presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: required)), controller: controller)
+}
+
 public func presentGiftOnchainSaleError(context: AccountContext, error: GiftOnchainSaleFlowError, controller: ViewController) {
     guard let alert = giftOnchainSaleErrorAlert(context: context, error: error) else {
         return

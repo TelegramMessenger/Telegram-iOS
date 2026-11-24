@@ -35,7 +35,6 @@ import EdgeEffect
 import TextFormat
 import TelegramStringFormatting
 import GiftViewScreen
-import BalanceNeededScreen
 
 private let giftListTag = GenericComponentViewTag()
 private let addIconsTag = GenericComponentViewTag()
@@ -696,18 +695,7 @@ final class UserAppearanceScreenComponent: Component {
                     guard let controller else {
                         return
                     }
-                    let needed = resellAmount.amount - tonState.balance
-                    var fragmentUrl = "https://fragment.com/ads/topup"
-                    if let data = component.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                        fragmentUrl = value
-                    }
-                    controller.push(BalanceNeededScreen(
-                        context: component.context,
-                        amount: needed,
-                        buttonAction: {
-                            component.context.sharedContext.applicationBindings.openUrl(fragmentUrl)
-                        }
-                    ))
+                    presentGiftInsufficientGramsAlert(context: component.context, required: resellAmount.amount.value, controller: controller)
                 } else {
                     proceed()
                 }
