@@ -98,8 +98,92 @@ final class CaptionsWordHighlightTests: XCTestCase {
 
     func testStateEqualWithinOneWord() {
         let l = highlightLayout()
-        XCTAssertEqual(l.state(at: 0.6, trimRange: nil), l.state(at: 0.9, trimRange: nil))
+        // Once the plate has arrived (0.15 s after the word's start) nothing changes until the next word.
+        XCTAssertEqual(l.state(at: 0.7, trimRange: nil), l.state(at: 0.9, trimRange: nil))
         XCTAssertNotEqual(l.state(at: 0.45, trimRange: nil), l.state(at: 0.55, trimRange: nil))
+    }
+
+    // MARK: - The plate slides between words
+
+    private func lineLayout(_ items: [(String, Double, Double)]) -> CaptionsLayout {
+        return highlightLayout(items, width: 300)
+    }
+
+    private func frame(_ state: CaptionsFrameState, _ text: String) -> CGRect {
+        return state.runs.first(where: { $0.text == text })!.frame
+    }
+
+    func testPlateStartsOnPreviousWordAndSettlesOnCurrent() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0), ("cccccc", 1.0, 1.5)])
+        let settled = l.state(at: 0.9, trimRange: nil)
+        let a = self.frame(settled, "aaaa"), b = self.frame(settled, "bb")
+        XCTAssertEqual(l.state(at: 0.5, trimRange: nil).highlight?.rect, a)
+        XCTAssertEqual(l.state(at: 0.65, trimRange: nil).highlight?.rect, b)
+        XCTAssertEqual(l.state(at: 0.8, trimRange: nil).highlight?.rect, b)
+        let mid = l.state(at: 0.55, trimRange: nil).highlight!.rect
+        XCTAssertGreaterThan(mid.minX, a.minX)
+        XCTAssertLessThan(mid.minX, b.minX)
+        XCTAssertLessThan(mid.width, a.width)
+        XCTAssertGreaterThan(mid.width, b.width)
+        // Ease-out: more than half way after a third of the transition.
+        XCTAssertGreaterThan(mid.minX - a.minX, (b.minX - a.minX) * 0.5)
+    }
+
+    func testFirstWordOfPhraseDoesNotSlide() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb.", 0.5, 1.0), ("cc", 3.0, 3.5), ("dddd", 3.5, 4.0)])
+        let first = l.state(at: 0.05, trimRange: nil)
+        XCTAssertEqual(first.highlight?.rect, self.frame(first, "aaaa"))
+        // The next phrase's first word: no slide in from the previous phrase.
+        let next = l.state(at: 3.02, trimRange: nil)
+        XCTAssertEqual(next.highlight?.rect, self.frame(next, "cc"))
+    }
+
+    func testStateChangesInsideTransitionOnly() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
+        XCTAssertNotEqual(l.state(at: 0.52, trimRange: nil), l.state(at: 0.58, trimRange: nil))
+        XCTAssertEqual(l.state(at: 0.66, trimRange: nil), l.state(at: 0.95, trimRange: nil))
+    }
+
+    func testShortWordGivesContinuousPath() {
+        // "b" lasts 0.05 s: the plate is still on its way to it when "cccccc" starts, and goes on from there.
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("b", 0.5, 0.55), ("cccccc", 0.55, 1.5)])
+        let settled = l.state(at: 1.2, trimRange: nil)
+        let a = self.frame(settled, "aaaa"), b = self.frame(settled, "b"), c = self.frame(settled, "cccccc")
+        XCTAssertLessThan(l.state(at: 0.55, trimRange: nil).highlight!.rect.minX, b.minX)
+        var previous: CGRect?
+        var t = 0.4
+        while t < 1.0 {
+            let rect = l.state(at: t, trimRange: nil).highlight!.rect
+            if let previous {
+                XCTAssertGreaterThanOrEqual(rect.minX, previous.minX, "t \(t)")
+                XCTAssertGreaterThanOrEqual(rect.maxX, previous.maxX, "t \(t)")
+                // No jump: one 1/60 s step covers at most a third of a word-to-word distance at peak speed.
+                XCTAssertLessThanOrEqual(rect.minX - previous.minX, (c.minX - a.minX) / 3.0 + 1e-6, "t \(t)")
+            }
+            previous = rect
+            t += 1.0 / 60.0
+        }
+        XCTAssertEqual(previous, c)
+    }
+
+    func testPlateTravelsBetweenLines() {
+        // Narrow: each word on its own line; the plate moves down and resizes.
+        let l = highlightLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)], width: 50)
+        let settled = l.state(at: 0.9, trimRange: nil)
+        let a = self.frame(settled, "aaaa"), b = self.frame(settled, "bb")
+        XCTAssertGreaterThan(b.minY, a.minY)
+        let mid = l.state(at: 0.55, trimRange: nil).highlight!.rect
+        XCTAssertGreaterThan(mid.minY, a.minY)
+        XCTAssertLessThan(mid.minY, b.minY)
+        XCTAssertLessThan(mid.width, a.width)
+        XCTAssertGreaterThan(mid.width, b.width)
+    }
+
+    func testTrimmedWordIsNotAStartingPoint() {
+        let l = self.lineLayout([("aaaa", 0, 0.5), ("bb", 0.5, 1.0)])
+        // "aaaa" is outside the trim: "bb" is the first visible word and does not slide.
+        let state = l.state(at: 0.52, trimRange: 0.6 ..< 10)
+        XCTAssertEqual(state.highlight?.rect, self.frame(state, "bb"))
     }
 
     func testOffsetMovesPlate() {

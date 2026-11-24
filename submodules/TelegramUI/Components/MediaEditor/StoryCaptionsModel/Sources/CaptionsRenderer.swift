@@ -238,8 +238,12 @@ public enum CaptionsRenderer {
         }
 
         if let highlight = state.highlight, highlight.alpha > 0.0 {
-            // Under the text, above the pills; no shadow. The run's font size sets the padding.
-            let fontSize = state.runs.first(where: { $0.frame == highlight.rect })?.fontSize ?? style.fontSize
+            // Under the text, above the pills; no shadow. The nearest run's font size sets the padding (the plate is
+            // on a run, or sliding between two).
+            func distance(_ run: CaptionsFrameState.Run) -> CGFloat {
+                return abs(run.frame.midX - highlight.rect.midX) + abs(run.frame.midY - highlight.rect.midY)
+            }
+            let fontSize = state.runs.min(by: { distance($0) < distance($1) })?.fontSize ?? style.fontSize
             let plate = CaptionsRenderer.highlightPlateRect(highlight.rect, fontSize: fontSize)
             let radius = min(plate.height * 0.22, plate.width / 2.0)
             context.setFillColor(captionsCGColor(textColor, alpha: 0.3 * highlight.alpha))

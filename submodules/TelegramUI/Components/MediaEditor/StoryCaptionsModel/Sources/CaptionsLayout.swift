@@ -25,6 +25,41 @@ func captionsIsRightToLeft(_ text: String) -> Bool {
 /// The typewriter's block cursor, as a fraction of the font size.
 private let captionsCursorWidthFactor: CGFloat = 0.55
 
+/// How long the word-highlight plate takes to move to a new word.
+private let captionsPlateSlideDuration: Double = 0.15
+
+/// The plate's progress towards a word `elapsed` seconds after it started: cubic ease-out, quantized to 1/16 so
+/// frames without a visible change compare equal and the settled value is exactly 1.
+private func captionsPlateProgress(elapsed: Double) -> CGFloat {
+    let linear = min(1.0, max(0.0, elapsed / captionsPlateSlideDuration))
+    let eased = 1.0 - pow(1.0 - linear, 3.0)
+    return (CGFloat(eased) * 16.0).rounded() / 16.0
+}
+
+/// Where the word-highlight plate is at `time`, for the visible words of one phrase (in order; `index` the last one
+/// already spoken): from where it was when word `index` started (the same rule one word back, so a chain of short
+/// words is a continuous path) towards that word's frame. The phrase's first visible word has no "from".
+private func captionsPlateRect(words: [(start: Double, frame: CGRect)], index: Int, time: Double) -> CGRect {
+    let target = words[index].frame
+    if index == 0 {
+        return target
+    }
+    let progress = captionsPlateProgress(elapsed: time - words[index].start)
+    if progress >= 1.0 {
+        return target
+    }
+    let from = captionsPlateRect(words: words, index: index - 1, time: words[index].start)
+    if progress <= 0.0 {
+        return from
+    }
+    return CGRect(
+        x: from.minX + (target.minX - from.minX) * progress,
+        y: from.minY + (target.minY - from.minY) * progress,
+        width: from.width + (target.width - from.width) * progress,
+        height: from.height + (target.height - from.height) * progress
+    )
+}
+
 private func captionsAlpha(elapsed: Double) -> CGFloat {
     let value = min(1.0, max(0.0, elapsed / captionsFadeDuration))
     return (CGFloat(value) * 16.0).rounded() / 16.0
@@ -302,6 +337,9 @@ public final class CaptionsLayout {
         var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat, alpha: CGFloat)] = [:]
         var cursor: CGRect?
         var highlight: CaptionsFrameState.Highlight?
+        // The word-highlight animation's visible words so far, and the last one already spoken with its alpha.
+        var plateWords: [(start: Double, frame: CGRect)] = []
+        var plateTarget: (index: Int, alpha: CGFloat)?
 
         for placement in group.placements {
             let word = self.words[placement.word]
@@ -327,10 +365,11 @@ public final class CaptionsLayout {
             case .wordHighlight:
                 if !placeholder {
                     alpha = captionsAlpha(elapsed: time - self.phrases[placement.phrase].start)
-                    // Placements run in word order: the last visible word already spoken keeps the plate, through a
-                    // gap and the phrase's linger.
+                    // Placements run in word order: the last visible word already spoken is the plate's target,
+                    // through a gap and the phrase's linger.
+                    plateWords.append((word.start, frame))
                     if word.start <= time {
-                        highlight = CaptionsFrameState.Highlight(rect: frame, alpha: alpha * scale)
+                        plateTarget = (plateWords.count - 1, alpha * scale)
                     }
                 }
             case .highlight:
@@ -368,6 +407,10 @@ public final class CaptionsLayout {
                 lineExtents[placement.line] = (frame.minX, frame.maxX, alpha * scale)
             }
             runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
+        }
+
+        if let plateTarget {
+            highlight = CaptionsFrameState.Highlight(rect: captionsPlateRect(words: plateWords, index: plateTarget.index, time: time), alpha: plateTarget.alpha)
         }
 
         var backgroundRects: [CGRect] = []

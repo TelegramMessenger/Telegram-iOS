@@ -106,7 +106,11 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
 - **Animations**: `words`, `typewriter`, `phrases`, `highlight` and `wordHighlight` (raw value 4, appended last). The
   last shows the whole phrase like `phrases`, with a rounded plate behind the word being spoken
   (`CaptionsFrameState.highlight`: the last word of the phrase whose start has passed, so the plate stays on it through
-  a gap and the linger; never a word hidden by the trim, never in `placeholderState`). `CaptionsRenderer` draws it under
+  a gap and the linger; never a word hidden by the trim, never in `placeholderState`). The plate slides: from each
+  word's start it moves over 0.15 s (cubic ease-out, quantized to 1/16) from where it was then, computed the same way
+  one word back, so a word shorter than the slide is passed through without a stop, to the word's run frame, origin
+  and size interpolated (across lines too). It is still a pure function of time; a phrase's first visible word has no
+  slide. `CaptionsRenderer` draws it under
   the text and above the pills: the run frame outset by 0.18 × font size sideways and 0.06 × vertically, radius
   0.22 × its height, the text's effective colour at 0.3 × the run's alpha. The plate is part of the frame state, so it
   is in the export by construction and an unchanged word reuses the cached image.
