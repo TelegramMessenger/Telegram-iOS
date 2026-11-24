@@ -47,20 +47,34 @@ public struct CaptionsFrameState: Equatable {
         }
     }
 
+    /// The word-highlight animation's plate: the spoken word's run frame (the renderer adds its padding and radius)
+    /// and that run's alpha.
+    public struct Highlight: Equatable {
+        public let rect: CGRect
+        public let alpha: CGFloat
+
+        public init(rect: CGRect, alpha: CGFloat) {
+            self.rect = rect
+            self.alpha = alpha
+        }
+    }
+
     public var runs: [Run]
     public var cursor: CGRect?
     public var backgroundRects: [CGRect]
     /// Parallel to `backgroundRects`: the max alpha of that line's visible runs.
     public var backgroundAlphas: [CGFloat]
+    public var highlight: Highlight?
     public var isEmpty: Bool {
         return self.runs.isEmpty
     }
 
-    public init(runs: [Run] = [], cursor: CGRect? = nil, backgroundRects: [CGRect] = [], backgroundAlphas: [CGFloat]? = nil) {
+    public init(runs: [Run] = [], cursor: CGRect? = nil, backgroundRects: [CGRect] = [], backgroundAlphas: [CGFloat]? = nil, highlight: Highlight? = nil) {
         self.runs = runs
         self.cursor = cursor
         self.backgroundRects = backgroundRects
         self.backgroundAlphas = backgroundAlphas ?? backgroundRects.map { _ in 1.0 }
+        self.highlight = highlight
     }
 }
 
@@ -102,7 +116,7 @@ public final class CaptionsLayout {
             face = .heavy
         case .typewriter:
             face = .monospaced
-        case .phrases, .highlight:
+        case .phrases, .highlight, .wordHighlight:
             if let fontName = style.fontName {
                 face = .named(fontName)
             } else {
@@ -287,6 +301,7 @@ public final class CaptionsLayout {
         var runs: [CaptionsFrameState.Run] = []
         var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat, alpha: CGFloat)] = [:]
         var cursor: CGRect?
+        var highlight: CaptionsFrameState.Highlight?
 
         for placement in group.placements {
             let word = self.words[placement.word]
@@ -308,6 +323,15 @@ public final class CaptionsLayout {
             case .phrases:
                 if !placeholder {
                     alpha = captionsAlpha(elapsed: time - self.phrases[placement.phrase].start)
+                }
+            case .wordHighlight:
+                if !placeholder {
+                    alpha = captionsAlpha(elapsed: time - self.phrases[placement.phrase].start)
+                    // Placements run in word order: the last visible word already spoken keeps the plate, through a
+                    // gap and the phrase's linger.
+                    if word.start <= time {
+                        highlight = CaptionsFrameState.Highlight(rect: frame, alpha: alpha)
+                    }
                 }
             case .highlight:
                 alpha = placement.phrase == primary ? 1.0 : 0.45
@@ -356,6 +380,6 @@ public final class CaptionsLayout {
                 }
             }
         }
-        return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects, backgroundAlphas: backgroundAlphas)
+        return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects, backgroundAlphas: backgroundAlphas, highlight: highlight)
     }
 }

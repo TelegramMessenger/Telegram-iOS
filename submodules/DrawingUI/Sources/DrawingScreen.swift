@@ -4183,7 +4183,7 @@ public final class DrawingToolsInteraction {
         switch payload.animation {
         case .words, .typewriter:
             showsFont = false
-        case .phrases, .highlight:
+        case .phrases, .highlight, .wordHighlight:
             showsFont = true
         }
         
@@ -4287,7 +4287,7 @@ private let captionsFontTag = GenericComponentViewTag()
 /// The animation button's icons, drawn like the panel's other buttons: `TextSettingsComponent` shows every icon through
 /// `Image` filling a 30×30 pt slot, so each symbol is drawn centred into a 30×30 canvas (a bare symbol image would be
 /// stretched to 30×30) and scaled to fit 20×18 pt: about the alignment icon's height (18 pt) and a little above the
-/// style icon's "A" (≈15 pt of ink in its 30 pt image), the same box for all four symbols.
+/// style icon's "A" (≈15 pt of ink in its 30 pt image), the same box for all five symbols.
 private let captionsAnimationIconCanvas = CGSize(width: 30.0, height: 30.0)
 private let captionsAnimationIconBox = CGSize(width: 20.0, height: 18.0)
 
@@ -4305,6 +4305,8 @@ private let captionsAnimationIcons: [CaptionsAnimation: UIImage] = {
             names = ["captions.bubble", "text.bubble"]
         case .highlight:
             names = ["highlighter", "pencil.tip"]
+        case .wordHighlight:
+            names = ["text.word.spacing", "character.textbox", "textformat"]
         }
         for name in names {
             if let symbol = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal), symbol.size.width > 0.0, symbol.size.height > 0.0 {

@@ -18,6 +18,8 @@ public enum CaptionsAnimation: Int32, Codable, CaseIterable {
     case typewriter
     case phrases
     case highlight
+    /// The whole phrase, as `phrases`, with a plate behind the word being spoken.
+    case wordHighlight
 }
 
 public enum CaptionsAlignment: Int32, Codable {

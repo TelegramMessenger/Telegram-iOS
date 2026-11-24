@@ -7,14 +7,15 @@ import CoreGraphics
 public enum CaptionsCanvas {
     public static func margin(style: CaptionsStyle) -> CGFloat {
         // Pills pad a line by 0.3 of its height (1.2 × font size), and the words animation scales a line up to 2.5×.
-        // The typewriter's block cursor (0.55 × font size) sits past a line's end.
+        // The typewriter's block cursor (0.55 × font size) sits past a line's end. The word-highlight plate
+        // (`CaptionsRenderer.highlightPlateRect`) reaches 0.18 × font size past a word, inside the pills' padding.
         let factor: CGFloat
         switch style.animation {
         case .words:
             factor = 1.0
         case .typewriter:
             factor = 0.6
-        case .phrases, .highlight:
+        case .phrases, .highlight, .wordHighlight:
             factor = 0.45
         }
         return ceil(style.fontSize * factor)
@@ -64,7 +65,8 @@ public extension CaptionsFrameState {
             runs: self.runs.map { CaptionsFrameState.Run(text: $0.text, frame: $0.frame.offsetBy(dx: dx, dy: dy), face: $0.face, fontSize: $0.fontSize, alpha: $0.alpha) },
             cursor: self.cursor?.offsetBy(dx: dx, dy: dy),
             backgroundRects: self.backgroundRects.map { $0.offsetBy(dx: dx, dy: dy) },
-            backgroundAlphas: self.backgroundAlphas
+            backgroundAlphas: self.backgroundAlphas,
+            highlight: self.highlight.flatMap { CaptionsFrameState.Highlight(rect: $0.rect.offsetBy(dx: dx, dy: dy), alpha: $0.alpha) }
         )
     }
 }

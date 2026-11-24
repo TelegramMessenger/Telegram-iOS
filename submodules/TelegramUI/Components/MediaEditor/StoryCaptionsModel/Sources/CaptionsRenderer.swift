@@ -165,6 +165,12 @@ func captionsBackgroundPaths(lineRects: [CGRect]) -> [CGPath] {
 }
 
 public enum CaptionsRenderer {
+    /// The word-highlight plate around a word's run frame: 0.18 × font size of padding at the sides, 0.06 × at top
+    /// and bottom. Drawn with a corner radius of 0.22 × its height, in the text's colour at 0.3 × the plate's alpha.
+    public static func highlightPlateRect(_ rect: CGRect, fontSize: CGFloat) -> CGRect {
+        return rect.insetBy(dx: -fontSize * 0.18, dy: -fontSize * 0.06)
+    }
+
     /// Internal: relies on a bitmap context whose base space is bottom-left (the shadow offset is not CTM-relative), which `image` guarantees.
     /// Top-left origin; `scale` = pixels per layout point.
     static func draw(_ state: CaptionsFrameState, style: CaptionsStyle, in context: CGContext, size: CGSize, scale: CGFloat) {
@@ -229,6 +235,16 @@ public enum CaptionsRenderer {
                 context.endTransparencyLayer()
                 context.restoreGState()
             }
+        }
+
+        if let highlight = state.highlight, highlight.alpha > 0.0 {
+            // Under the text, above the pills; no shadow. The run's font size sets the padding.
+            let fontSize = state.runs.first(where: { $0.frame == highlight.rect })?.fontSize ?? style.fontSize
+            let plate = CaptionsRenderer.highlightPlateRect(highlight.rect, fontSize: fontSize)
+            let radius = min(plate.height * 0.22, plate.width / 2.0)
+            context.setFillColor(captionsCGColor(textColor, alpha: 0.3 * highlight.alpha))
+            context.addPath(CGPath(roundedRect: plate, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
         }
 
         for run in state.runs {
