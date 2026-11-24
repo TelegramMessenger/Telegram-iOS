@@ -523,3 +523,18 @@ public final class CaptionsLayout {
         return CaptionsFrameState(runs: runs, cursor: cursor, backgroundRects: backgroundRects, backgroundAlphas: backgroundAlphas, highlight: highlight)
     }
 }
+
+/// What a captions object shows while its transcription runs (`DrawingCaptionsEntity.isPending`): `text` on one line
+/// in the system bold face at the style's font size, with the style's pill when it has one, and a box exactly that
+/// line's size. It is drawn with `CaptionsCanvas` like every other state, so margins and backgrounds match the
+/// captions that replace it. Not `CaptionsLayout.placeholderState`, which is the dimmed nearest phrase of real words.
+public func captionsPendingPlaceholderState(text: String, style: CaptionsStyle, measurer: CaptionsTextMeasurer) -> (state: CaptionsFrameState, boxSize: CGSize) {
+    let face: CaptionsFace = .system(bold: true)
+    let frame = CGRect(x: 0.0, y: 0.0, width: measurer.width(of: text, face: face, fontSize: style.fontSize), height: measurer.lineHeight(face: face, fontSize: style.fontSize))
+    let hasPill = style.background == .filled || style.background == .semi
+    let state = CaptionsFrameState(
+        runs: [CaptionsFrameState.Run(text: text, frame: frame, face: face, fontSize: style.fontSize, alpha: 1.0)],
+        backgroundRects: hasPill ? [frame] : []
+    )
+    return (state, frame.size)
+}

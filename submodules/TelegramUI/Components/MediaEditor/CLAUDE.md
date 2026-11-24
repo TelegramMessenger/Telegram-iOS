@@ -101,6 +101,22 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   trim's start moved back so the window fits the video (`storyCaptionsWindowStart`); the window start is added to every
   word time (an audio track that starts late is padded with silence up to its first sample). Words that all lie
   outside the current trim give the "no speech" message instead of an object.
+- **No progress overlay: a pending object** (`addCaptions`, MediaEditorScreen). The Captions tile inserts a
+  `DrawingCaptionsEntity` at once, selected, with `isPending` set (a runtime flag, not in `CaptionsPayload`, never
+  encoded), and starts the transcription; download and transcription progress show nothing else. While pending the
+  canvas view draws "..." in the system bold face at the entity's size, colour and background at every time
+  (`captionsPendingPlaceholderState`, through `CaptionsCanvas` like every state; the view's bounds are that box). It
+  can be moved, scaled, rotated, restyled and deleted; the second tap and the menu's Edit do nothing
+  (`presentCaptionsEdit` refuses it too). Words inside the trim fill the same object (`captionsTranscriptionFinished`:
+  payload words and language, `isPending = false`, `updateContent()`), keeping its place, size, style and selection;
+  no speech, an unsupported language, a failure or words only outside the trim remove it through the menu's Delete
+  gate (`removeEntityIfAllowed`) with the toast. A result is matched to the object by uuid and ignored once the object
+  is gone. **A pending object is never persisted or exported**: `CodableDrawingEntity.init?(entity:)` returns nil for
+  it (drafts, `updateMediaEditorEntities` before posting, the drawing tool's result all encode through it) and
+  `composerEntitiesForDrawingEntity` returns no entity. The job stops when the object is deleted in the editor
+  (`externalEntityRemoved`), when the drawing tool closes without it (inside the tool an undo can bring it back), and
+  when the editor animates out or deinits; the tile stays hidden while any captions object, pending included, is on the
+  canvas (`canAddCaptions`).
 - **Right-to-left lines** (by the line's first strong character, `captionsIsRightToLeft`) mirror the word offsets
   in `CaptionsLayout`, and the typewriter types them from the word's right edge with the cursor on the left.
 - **Animations**: `words`, `typewriter`, `phrases`, `highlight` and `wordHighlight` (raw value 4, appended last). The
@@ -141,7 +157,8 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   (`CaptionsCanvas.maxPixelCount`), in the editor and in the export alike.
 - **DEBUG fixture**: the simulator's test account gets no speech models, so the Captions tile never appears. Launch with
   `SIMCTL_CHILD_TG_CAPTIONS_FIXTURE=1 xcrun simctl launch <udid> ph.telegra.Telegraph`: it shows the tile and delivers
-  fixed Russian words about 1 s after the tap through the normal path (`captionsFixtureEnabled`, MediaEditorScreen).
+  fixed Russian words about 1 s after the tap through the normal path (`captionsFixtureEnabled`, MediaEditorScreen), so
+  the pending "..." object shows for that second.
 - **Out of scope in v1**: captions on covers, on a posted story being edited, on collages, on photos, music tracks or the
   dual-camera video's audio; setting word times by hand (they come only from recognition and the re-timing rule),
   splitting or merging phrases other than through the words' punctuation and timing; captions when several

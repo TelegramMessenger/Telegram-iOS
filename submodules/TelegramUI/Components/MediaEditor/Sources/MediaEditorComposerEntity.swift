@@ -159,6 +159,10 @@ func composerEntitiesForDrawingEntity(postbox: Postbox, textScale: CGFloat, enti
             return [MediaEditorComposerStickerEntity(postbox: postbox, content: content, position: entity.position, scale: scale, rotation: entity.rotation, baseSize: entity.baseSize, mirrored: entity.mirrored, colorSpace: colorSpace, tintColor: tintColor, isStatic: entity.isExplicitlyStatic)]
         }
     } else if let entity = entity as? DrawingCaptionsEntity {
+        if entity.isPending {
+            // Transcription still running: nothing to draw into the video.
+            return []
+        }
         return [MediaEditorComposerCaptionsEntity(entity: entity, trimRange: trimRange, textScale: textScale, colorSpace: colorSpace)]
     } else if let renderImage = entity.renderImage, let image = composerEntityImage(renderImage, colorSpace: colorSpace) {
         if let entity = entity as? DrawingBubbleEntity {

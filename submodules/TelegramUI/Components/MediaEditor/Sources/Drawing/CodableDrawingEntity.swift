@@ -46,6 +46,11 @@ public enum CodableDrawingEntity: Equatable {
         } else if let entity = entity as? DrawingWeatherEntity {
             self = .weather(entity)
         } else if let entity = entity as? DrawingCaptionsEntity {
+            // A pending object (transcription still running) is never persisted: drafts, results and the export all
+            // encode entities through here.
+            if entity.isPending {
+                return nil
+            }
             self = .captions(entity)
         } else {
             return nil

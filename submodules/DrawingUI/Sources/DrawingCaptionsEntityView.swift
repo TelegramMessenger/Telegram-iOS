@@ -57,6 +57,10 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     private var layoutKey: LayoutKey?
     private var layout: CaptionsLayout?
 
+    /// While the entity is pending (`DrawingCaptionsEntity.isPending`): "..." in the current style, and the style it
+    /// was built for.
+    private var pendingPlaceholder: (style: CaptionsStyle, state: CaptionsFrameState, boxSize: CGSize)?
+
     private enum Drawn: Equatable {
         case empty
         case state(CaptionsFrameState, pixelScale: CGFloat, color: CaptionsColor)
@@ -107,6 +111,18 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         self.update(animated: false)
     }
 
+    private func currentPendingPlaceholder() -> (state: CaptionsFrameState, boxSize: CGSize) {
+        let style = self.captionsEntity.captionsStyle
+        if let pendingPlaceholder = self.pendingPlaceholder, pendingPlaceholder.style == style {
+            return (pendingPlaceholder.state, pendingPlaceholder.boxSize)
+        }
+        let result = captionsPendingPlaceholderState(text: "...", style: style, measurer: CoreTextCaptionsMeasurer())
+        self.pendingPlaceholder = (style, result.state, result.boxSize)
+        // A style change can change the drawing without changing the state (the stroke).
+        self.drawn = nil
+        return result
+    }
+
     private func currentLayout() -> CaptionsLayout {
         let entity = self.captionsEntity
         let key = LayoutKey(words: entity.payload.words, style: entity.captionsStyle, width: entity.width)
@@ -122,8 +138,8 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
 
     public override func update(animated: Bool = false) {
         let entity = self.captionsEntity
-        let layout = self.currentLayout()
-        let canvasSize = CaptionsCanvas.size(boxSize: layout.boxSize, style: entity.captionsStyle)
+        let boxSize = entity.isPending ? self.currentPendingPlaceholder().boxSize : self.currentLayout().boxSize
+        let canvasSize = CaptionsCanvas.size(boxSize: boxSize, style: entity.captionsStyle)
 
         self.bounds = CGRect(origin: .zero, size: canvasSize)
         self.center = entity.position
@@ -163,7 +179,10 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     }
 
     override func selectedTapAction() -> Bool {
-        self.requestEdit?()
+        // No phrase editor while the transcription runs: there are no words yet.
+        if !self.captionsEntity.isPending {
+            self.requestEdit?()
+        }
         return true
     }
 
@@ -233,19 +252,29 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
     /// `isPlaying` overrides the editor's playback state (`pause()` knows it has stopped).
     private func redraw(force: Bool, time: Double? = nil, isPlaying: Bool? = nil) {
         let entity = self.captionsEntity
-        let layout = self.currentLayout()
         var time = time ?? self.currentPlaybackTime?() ?? self.lastTime
         if !time.isFinite {
             time = self.lastTime
         }
         self.lastTime = time
 
-        var state = layout.state(at: time, trimRange: self.videoTrimRange?())
-        // The dimmed nearest phrase only while paused: during playback an empty state stays transparent and the
-        // phrase fades in at its own time, instead of showing dimmed and then snapping to full opacity.
-        let isPlaying = isPlaying ?? (self.isPlaybackActive?() ?? false)
-        if state.isEmpty && self.isSelected && !isPlaying {
-            state = layout.placeholderState(near: time)
+        var state: CaptionsFrameState
+        let boxSize: CGSize
+        if entity.isPending {
+            // "..." at every time, playing or paused, selected or not.
+            let placeholder = self.currentPendingPlaceholder()
+            state = placeholder.state
+            boxSize = placeholder.boxSize
+        } else {
+            let layout = self.currentLayout()
+            boxSize = layout.boxSize
+            state = layout.state(at: time, trimRange: self.videoTrimRange?())
+            // The dimmed nearest phrase only while paused: during playback an empty state stays transparent and the
+            // phrase fades in at its own time, instead of showing dimmed and then snapping to full opacity.
+            let isPlaying = isPlaying ?? (self.isPlaybackActive?() ?? false)
+            if state.isEmpty && self.isSelected && !isPlaying {
+                state = layout.placeholderState(near: time)
+            }
         }
 
         let drawn: Drawn
@@ -263,7 +292,7 @@ public final class DrawingCaptionsEntityView: DrawingEntityView {
         case .empty:
             self.layer.contents = transparentContents
         case let .state(state, pixelScale, _):
-            let image = CaptionsCanvas.image(state, style: entity.captionsStyle, boxSize: layout.boxSize, scale: pixelScale)
+            let image = CaptionsCanvas.image(state, style: entity.captionsStyle, boxSize: boxSize, scale: pixelScale)
             self.layer.contents = image ?? transparentContents
         }
     }

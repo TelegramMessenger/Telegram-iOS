@@ -25,6 +25,10 @@ public final class DrawingCaptionsEntity: DrawingEntity, Codable {
     }
 
     public var payload: CaptionsPayload
+    /// The transcription that fills this object is still running: the canvas shows "..." and the object is neither
+    /// encoded (`CodableDrawingEntity`, so no draft or posted story has it) nor exported. A runtime state only, never
+    /// part of the payload or the encoding.
+    public var isPending: Bool = false
     public var color: DrawingColor
     public var lineWidth: CGFloat = 0.0
 
@@ -100,6 +104,7 @@ public final class DrawingCaptionsEntity: DrawingEntity, Codable {
             newEntity.uuid = self.uuid
         }
         newEntity.payload = self.payload
+        newEntity.isPending = self.isPending
         newEntity.color = self.color
         newEntity.referenceDrawingSize = self.referenceDrawingSize
         newEntity.position = self.position
@@ -117,6 +122,9 @@ public final class DrawingCaptionsEntity: DrawingEntity, Codable {
             return false
         }
         if self.payload != other.payload {
+            return false
+        }
+        if self.isPending != other.isPending {
             return false
         }
         if self.color != other.color {

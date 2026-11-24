@@ -3507,11 +3507,14 @@ public final class DrawingToolsInteraction {
                     }
                 }))
             } else if let entityView = entityView as? DrawingCaptionsEntityView {
-                actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Paint_Edit, accessibilityLabel: presentationData.strings.Paint_Edit), action: { [weak self, weak entityView] in
-                    if let self, let entityView, let entity = entityView.entity as? DrawingCaptionsEntity {
-                        self.editCaptions?(entity)
-                    }
-                }))
+                // No Edit while the transcription runs (`isPending`): there are no words to edit yet.
+                if !entityView.captionsEntity.isPending {
+                    actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Paint_Edit, accessibilityLabel: presentationData.strings.Paint_Edit), action: { [weak self, weak entityView] in
+                        if let self, let entityView, let entity = entityView.entity as? DrawingCaptionsEntity {
+                            self.editCaptions?(entity)
+                        }
+                    }))
+                }
             } else if let entityView = entityView as? DrawingTextEntityView {
                 actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Paint_Edit, accessibilityLabel: presentationData.strings.Paint_Edit), action: { [weak self, weak entityView] in
                     if let self, let entityView {

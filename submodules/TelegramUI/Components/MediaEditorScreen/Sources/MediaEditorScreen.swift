@@ -2910,8 +2910,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var gradientColorsDisposable: Disposable?
         private var sourceLoadStateDisposable: Disposable?
         private weak var sourceLoadingTooltip: SaveProgressScreen?
-        private weak var captionsProgressScreen: SaveProgressScreen?
         private var captionsDisposable: Disposable?
+        /// The pending captions object (`DrawingCaptionsEntity.isPending`) the running transcription fills.
+        private var captionsPendingEntityId: UUID?
         
         fileprivate var cropScrollView: CropScrollView?
         private var cropScrollViewFrame: CGRect = .zero
@@ -3332,6 +3333,11 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 if let self, let stickerEntity = entity as? DrawingStickerEntity, case let .dualVideoReference(isAdditional) = stickerEntity.content, isAdditional {
                     self.mediaEditor?.setAdditionalVideo(nil, positionChanges: [])
                 }
+                // The pending captions object deleted (menu, bin): its transcription stops. Inside the drawing tool an
+                // undo can bring it back, so the tool's closing decides there (`cancelCaptionsTranscriptionIfEntityGone`).
+                if let self, entity.uuid == self.captionsPendingEntityId, self.drawingScreen == nil {
+                    self.cancelCaptionsTranscription()
+                }
             }
             self.entitiesView.canInteract = { [weak self] in
                 if let self, let controller = self.controller {
@@ -3360,7 +3366,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         
         deinit {
             self.captionsDisposable?.dispose()
-            self.captionsProgressScreen?.dismiss()
             self.subjectDisposable?.dispose()
             self.gradientColorsDisposable?.dispose()
             self.sourceLoadStateDisposable?.dispose()
@@ -5648,26 +5653,19 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             return true
         }
         
+        /// Inserts a pending captions object at once (it shows "..."), selected, and starts the transcription that
+        /// fills it; no speech, an unsupported language or a failure removes it with a message instead.
         func addCaptions() {
-            guard let controller = self.controller, let mediaEditor = self.mediaEditor, let asset = mediaEditor.mainVideoAsset else {
+            guard let mediaEditor = self.mediaEditor, let asset = mediaEditor.mainVideoAsset, let interaction = self.interaction else {
                 return
             }
             self.cancelCaptionsTranscription()
-            mediaEditor.maybePauseVideo()
             
-            let strings = self.presentationData.strings
-            let progressScreen = SaveProgressScreen(context: self.context, content: .progress(strings.Story_Editor_Captions_Transcribing, 0.0))
-            progressScreen.cancelled = { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.captionsDisposable?.dispose()
-                self.captionsDisposable = nil
-                self.captionsProgressScreen = nil
-                self.mediaEditor?.maybeUnpauseVideo()
-            }
-            controller.present(progressScreen, in: .window(.root))
-            self.captionsProgressScreen = progressScreen
+            let entity = DrawingCaptionsEntity(words: [], language: "")
+            entity.isPending = true
+            interaction.insertEntity(entity, scale: nil, position: CGPoint(x: storyDimensions.width / 2.0, y: floor(storyDimensions.height * 0.72)))
+            let entityId = entity.uuid
+            self.captionsPendingEntityId = entityId
             
             var transcription = storyCaptionsTranscribe(context: self.context, asset: asset, trimStart: mediaEditor.values.videoTrimRange?.lowerBound)
             #if DEBUG
@@ -5681,15 +5679,13 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     return
                 }
                 switch status {
-                case .transcribing:
-                    self.captionsProgressScreen?.content = .progress(strings.Story_Editor_Captions_Transcribing, 0.0)
-                case let .downloading(progress):
-                    self.captionsProgressScreen?.content = .progress(strings.Story_Editor_Captions_Downloading, progress)
+                case .transcribing, .downloading:
+                    // The placeholder is the indication.
+                    break
                 case let .done(result):
                     self.captionsDisposable = nil
-                    self.captionsProgressScreen?.dismiss()
-                    self.captionsProgressScreen = nil
-                    self.captionsTranscriptionFinished(result)
+                    self.captionsPendingEntityId = nil
+                    self.captionsTranscriptionFinished(result, entityId: entityId)
                 }
             })
         }
@@ -5721,43 +5717,59 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private func cancelCaptionsTranscription() {
             self.captionsDisposable?.dispose()
             self.captionsDisposable = nil
-            if let captionsProgressScreen = self.captionsProgressScreen {
-                self.captionsProgressScreen = nil
-                captionsProgressScreen.cancelled = {}
-                captionsProgressScreen.dismiss()
+            self.captionsPendingEntityId = nil
+        }
+        
+        /// Stops the transcription when its pending object is no longer on the canvas (after the drawing tool closes,
+        /// where a removal could still be undone).
+        private func cancelCaptionsTranscriptionIfEntityGone() {
+            if let entityId = self.captionsPendingEntityId, self.entitiesView.getView(for: entityId) == nil {
+                self.cancelCaptionsTranscription()
             }
         }
         
-        private func captionsTranscriptionFinished(_ result: StoryCaptionsResult) {
+        /// Fills the pending object `entityId` with the words, keeping its place, size, style and selection, or removes
+        /// it with a message. A result for an object no longer on the canvas is ignored.
+        private func captionsTranscriptionFinished(_ result: StoryCaptionsResult, entityId: UUID) {
+            guard let entityView = self.entitiesView.getView(for: entityId) as? DrawingCaptionsEntityView, let entity = entityView.entity as? DrawingCaptionsEntity, entity.isPending else {
+                return
+            }
             let strings = self.presentationData.strings
+            let message: String
             switch result {
             case let .captions(language, words):
                 // Words only outside the current trim would make an object with nothing to show.
                 if let trimRange = self.mediaEditor?.values.videoTrimRange, !words.contains(where: { $0.end > trimRange.lowerBound && $0.start < trimRange.upperBound }) {
-                    self.presentCaptionsToast(strings.Story_Editor_Captions_NoSpeech)
-                    break
+                    message = strings.Story_Editor_Captions_NoSpeech
+                } else {
+                    entity.payload.words = words
+                    entity.payload.language = language
+                    entity.isPending = false
+                    entityView.updateContent()
+                    
+                    self.hasAnyChanges = true
+                    self.controller?.isSavingAvailable = true
+                    // The style panel and the tile follow the object.
+                    self.requestLayout(forceUpdate: true, transition: .immediate)
+                    return
                 }
-                let entity = DrawingCaptionsEntity(words: words, language: language)
-                self.interaction?.insertEntity(entity, scale: nil, position: CGPoint(x: storyDimensions.width / 2.0, y: floor(storyDimensions.height * 0.72)))
-                
-                self.hasAnyChanges = true
-                self.controller?.isSavingAvailable = true
-                self.controller?.requestLayout(transition: .immediate)
             case .noSpeech:
-                self.presentCaptionsToast(strings.Story_Editor_Captions_NoSpeech)
+                message = strings.Story_Editor_Captions_NoSpeech
             case .unsupported:
-                self.presentCaptionsToast(strings.Story_Editor_Captions_UnsupportedLanguage)
+                message = strings.Story_Editor_Captions_UnsupportedLanguage
             case .failed:
-                self.presentCaptionsToast(strings.Login_UnknownError)
+                message = strings.Login_UnknownError
             }
-            self.mediaEditor?.maybeUnpauseVideo()
+            self.interaction?.removeEntityIfAllowed(entity)
+            self.presentCaptionsToast(message)
         }
         
         /// The phrase editor over the paused editor, starting on the phrase at the playback time; moving between phrases
         /// seeks the paused video. The edited words replace the captions' words, and no words left removes the captions
         /// (the tile comes back).
         private func presentCaptionsEdit(_ entity: DrawingCaptionsEntity) {
-            guard let controller = self.controller else {
+            // No phrase editor while the transcription runs: there are no words yet.
+            guard let controller = self.controller, !entity.isPending else {
                 return
             }
             self.mediaEditor?.maybePauseVideo()
@@ -6415,6 +6427,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                                         
                                         self.previousDrawingData = nil
                                         self.previousDrawingEntities = nil
+                                        self.cancelCaptionsTranscriptionIfEntityGone()
                                         
                                         self.cropScrollView?.isUserInteractionEnabled = true
                                     }
@@ -6439,6 +6452,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
 
                                         self.interaction?.activate()
                                         self.entitiesView.selectEntity(nil)
+                                        self.cancelCaptionsTranscriptionIfEntityGone()
                                         
                                         self.cropScrollView?.isUserInteractionEnabled = true
                                     }
