@@ -16,9 +16,10 @@ func transcriptionLog(_ text: @autoclosure () -> String) {
 /// Voice and video messages transcribed on the device with tinyasr
 /// (`docs/superpowers/specs/2026-11-11-tinyasr-message-transcription-design.md`). The queue, the language route and
 /// the transcription are `ChatInputDictationEngine`'s (`MessageTranscriptionScheduler`, `MessageTranscriber`); this
-/// fetches the message's file, converts a voice message's Opus, decodes, stores the text on the message
-/// (`storeLocallyTranscribedAudio`, kept on this device) and hands what tinyasr doesn't write to the server path.
-/// App-wide and main-queue: a job outlives the node that asked for it.
+/// fetches the message's file, converts a voice message's Opus, decodes, and stores the text on the message
+/// (`storeLocallyTranscribedAudio`, kept on this device). A message the device doesn't write is not sent to the server
+/// (the user, 2026-11-24: with on-device transcription on, the server is never used): the reason is stored on it
+/// (`failure`) and its bubble says it. App-wide and main-queue: a job outlives the node that asked for it.
 public final class LocalMessageTranscription {
     public typealias Outcome = MessageTranscriptionScheduler<EngineMessage.Id>.Outcome
 
@@ -65,6 +66,18 @@ public final class LocalMessageTranscription {
 
     /// The message's local derived data key for the transcription's word times.
     static let wordTimingsKey = "tinyasr.wordTimings"
+    /// The message's local derived data key for why the device didn't transcribe it.
+    static let failureKey = "tinyasr.failure"
+
+    /// Why the device didn't transcribe the message, when it didn't; its bubble says it in place of the text.
+    public static func failure(_ message: EngineMessage) -> LocalTranscriptionFailure? {
+        for attribute in message.attributes {
+            if let attribute = attribute as? DerivedDataMessageAttribute {
+                return attribute.data[LocalMessageTranscription.failureKey]?.get(LocalTranscriptionFailure.self)
+            }
+        }
+        return nil
+    }
 
     /// The word times of the message's on-device transcription; nil for a server one, or none.
     public static func wordTimings(_ message: EngineMessage) -> TranscriptionWordTimings? {
@@ -80,14 +93,10 @@ public final class LocalMessageTranscription {
         let context: AccountContext
         let message: EngineMessage
         let file: TelegramMediaFile
-        /// The bubble's trial check for the server's transcription (main queue): false when it may not be used now
-        /// (it shows the cooldown note or the Premium offer itself).
-        let serverAllowed: () -> Bool
     }
 
     private var scheduler: MessageTranscriptionScheduler<EngineMessage.Id>?
     private var jobs: [EngineMessage.Id: Job] = [:]
-    private var serverDisposables: [EngineMessage.Id: Disposable] = [:]
     private var dictationDisposable: Disposable?
     private var memoryWarningObserver: NSObjectProtocol?
     private let decodeQueue = Queue(name: "org.telegram.transcription.decode")
@@ -104,13 +113,17 @@ public final class LocalMessageTranscription {
                 return
             }
             if isFinal {
-                // The words' times, for highlighting while it plays (none on partial text).
+                // The words' times, for highlighting while it plays (none on partial text); an earlier failure goes.
                 let timings = words.isEmpty ? nil : EngineCodableEntry(TranscriptionWordTimings(words: words))
                 let _ = job.context.engine.messages.storeLocallyDerivedData(messageId: id, key: LocalMessageTranscription.wordTimingsKey, value: timings).startStandalone()
+                let _ = job.context.engine.messages.storeLocallyDerivedData(messageId: id, key: LocalMessageTranscription.failureKey, value: nil).startStandalone()
             }
             let _ = job.context.engine.messages.storeLocallyTranscribedAudio(messageId: id, text: text, isFinal: isFinal, error: nil).startStandalone()
-        }, server: { [weak self] id in
-            return self?.transcribeOnServer(id) ?? false
+        }, failed: { [weak self] id, reason in
+            guard let job = self?.jobs[id] else {
+                return
+            }
+            LocalMessageTranscription.storeFailure(LocalTranscriptionFailure(reason: reason), context: job.context, messageId: id)
         })
         // A dictation comes first: it cancels a running message job, which starts over when it ends.
         self.dictationDisposable = (ChatInputDictationModels.dictationActivity.get()
@@ -124,10 +137,9 @@ public final class LocalMessageTranscription {
     }
 
     /// Starts or joins the on-device transcription of `message`, a voice or video message. The text is stored on the
-    /// message as it is written. Disposing of the signal doesn't stop the job. `serverAllowed`: the bubble's trial check,
-    /// run before a message the device can't write goes to the server (without Premium the Transcribe button no longer
-    /// runs it up front); refused, nothing is sent and the outcome is `.cancelled`.
-    public func transcribe(context: AccountContext, message: EngineMessage, serverAllowed: @escaping () -> Bool) -> Signal<Outcome, NoError> {
+    /// message as it is written; a message the device doesn't write ends `.failed`, its reason stored on it, and is not
+    /// sent to the server. Disposing of the signal doesn't stop the job.
+    public func transcribe(context: AccountContext, message: EngineMessage) -> Signal<Outcome, NoError> {
         return Signal { [weak self] subscriber in
             guard let self, let scheduler = self.scheduler else {
                 subscriber.putNext(.cancelled)
@@ -135,20 +147,14 @@ public final class LocalMessageTranscription {
                 return EmptyDisposable
             }
             guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
-                guard serverAllowed() else {
-                    transcriptionLog("\(message.id.id): no file, and the server's transcription isn't available now")
-                    subscriber.putNext(.cancelled)
-                    subscriber.putCompletion()
-                    return EmptyDisposable
-                }
-                transcriptionLog("\(message.id.id): no file, to the server")
-                let _ = context.engine.messages.transcribeAudio(messageId: message.id).startStandalone()
-                subscriber.putNext(.server)
+                transcriptionLog("\(message.id.id): no file: not transcribed (the server isn't used)")
+                LocalMessageTranscription.storeFailure(.failed, context: context, messageId: message.id)
+                subscriber.putNext(.failed)
                 subscriber.putCompletion()
                 return EmptyDisposable
             }
             transcriptionLog("\(message.id.id): \(file.isInstantVideo ? "video" : "voice") message, \(LocalMessageTranscription.duration(file).map { String(format: "%.0f s", $0) } ?? "duration unknown"), on the device")
-            self.jobs[message.id] = Job(context: context, message: message, file: file, serverAllowed: serverAllowed)
+            self.jobs[message.id] = Job(context: context, message: message, file: file)
             ChatInputDictationModels.holdModels()
             scheduler.request(message.id, outcome: { [weak self] outcome in
                 self?.ended(message.id)
@@ -169,24 +175,12 @@ public final class LocalMessageTranscription {
         }
     }
 
-    /// Whether the message went to the server: not when the trial check refused it.
-    private func transcribeOnServer(_ id: EngineMessage.Id) -> Bool {
-        guard let job = self.jobs[id] else {
-            return false
-        }
-        guard job.serverAllowed() else {
-            transcriptionLog("\(id.id): the server's transcription isn't available now (the trial check): not sent")
-            return false
-        }
-        transcriptionLog("\(id.id): to the server")
-        self.serverDisposables[id]?.dispose()
-        self.serverDisposables[id] = (job.context.engine.messages.transcribeAudio(messageId: id)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            self?.serverDisposables.removeValue(forKey: id)?.dispose()
-        }, completed: { [weak self] in
-            self?.serverDisposables.removeValue(forKey: id)?.dispose()
-        })
-        return true
+    /// Keeps why the device didn't transcribe the message, then ends its transcription with the error its bubble shows
+    /// (`failure` says which): too long, or anything else.
+    private static func storeFailure(_ failure: LocalTranscriptionFailure, context: AccountContext, messageId: EngineMessage.Id) {
+        transcriptionLog("\(messageId.id): not transcribed on the device (\(failure)); the server isn't used")
+        let _ = context.engine.messages.storeLocallyDerivedData(messageId: messageId, key: LocalMessageTranscription.failureKey, value: EngineCodableEntry(failure)).startStandalone()
+        let _ = context.engine.messages.storeLocallyTranscribedAudio(messageId: messageId, text: "", isFinal: true, error: failure == .tooLong ? .tooLong : .generic).startStandalone()
     }
 
     /// Fetches, converts and decodes the message's audio, then transcribes it; returns the cancel.
@@ -196,7 +190,7 @@ public final class LocalMessageTranscription {
             return {}
         }
         if let duration = LocalMessageTranscription.duration(job.file), duration > LocalMessageTranscriptionGate.maximumDuration {
-            transcriptionLog("\(id.id): \(Int(duration)) s, longer than \(Int(LocalMessageTranscriptionGate.maximumDuration)) s → server")
+            transcriptionLog("\(id.id): \(Int(duration)) s, longer than \(Int(LocalMessageTranscriptionGate.maximumDuration)) s: too long")
             completion(.server(.tooLong))
             return {}
         }
@@ -261,7 +255,7 @@ public final class LocalMessageTranscription {
         // Where a pack writes one language several ways (tinyasr 3's Uzbek: Latin, Cyrillic, Mixed), the enabled
         // keyboards decide, else Latin (the user, 2026-11-21); a message has no keyboard up.
         var configuration = MessageTranscriber.Configuration()
-        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage })
+        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, chosen: ChatInputDictationModels.speechSettings.variants)
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in
@@ -307,7 +301,7 @@ public final class LocalMessageTranscription {
         let file = job.file
         let fetch = job.context.engine.resources.fetch(reference: FileMediaReference.message(message: MessageReference(job.message._asMessage()), media: file).resourceReference(file.resource), userLocation: .peer(id.peerId), userContentType: MediaResourceUserContentType(file: file))
         run.disposables.append(fetch.startStrict(error: { _ in
-            transcriptionLog("\(id.id): the download failed → server")
+            transcriptionLog("\(id.id): the download failed")
             finish(.server(.failed))
         }))
 
@@ -352,7 +346,7 @@ public final class LocalMessageTranscription {
                 return
             }
             guard let samples, !samples.isEmpty else {
-                transcriptionLog("\(id.id): no audio (download, conversion or decoding) → server")
+                transcriptionLog("\(id.id): no audio (download, conversion or decoding)")
                 finish(.server(.failed))
                 return
             }

@@ -51,6 +51,22 @@ final class SpeechModelCatalogTests: XCTestCase {
         XCTAssertEqual(SpeechModelCatalogTests.serverRecords[2].line, "en,ru,uk")
     }
 
+    /// The server lists version 2's Uzbek record ("uz") beside version 3's ("uz-cyrl", "uz-latin-russian", "uz-latn";
+    /// seen 2026-11-24, version 2 first): one line, so one pack, the newest. Before, `pack(for: "uz")` took version 2,
+    /// whose file version 3's download then replaces (fetched again at the next dictation), and Speech to Text's
+    /// variant menu saw no variants.
+    func testALineIsItsNewestRecord() {
+        let older = SpeechModelRecord(documentId: 2, languages: ["uz"], version: 2, size: 32_201_827, fileName: "uz.tzf.gz")
+        let newer = SpeechModelRecord(documentId: 3, languages: ["uz-cyrl", "uz-latin-russian", "uz-latn"], version: 3, size: 34_192_850, fileName: "uz.tzf.gz")
+        let english = SpeechModelCatalogTests.serverRecords[2]
+        for records in [[english, older, newer], [english, newer, older]] {
+            let catalog = SpeechModelCatalog(records: records)
+            XCTAssertEqual(catalog.packs, [english, newer])
+            XCTAssertEqual(catalog.pack(for: "uz")?.documentId, 3)
+            XCTAssertEqual(catalog.packLanguages, ["en", "ru", "uk", "uz"])
+        }
+    }
+
     func testALanguagesPackIsTheRecordListingIt() {
         let catalog = SpeechModelCatalog(records: SpeechModelCatalogTests.serverRecords)
         XCTAssertEqual(catalog.pack(for: "en")?.fileName, "en-ru-uk.tzf.gz")

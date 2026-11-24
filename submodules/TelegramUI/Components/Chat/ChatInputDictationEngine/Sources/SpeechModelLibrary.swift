@@ -52,6 +52,13 @@ public final class SpeechModelRequest {
         self.liveness.end()
         self.library?.release(self.id)
     }
+
+    /// The person paused the download (Speech to Text): it stops unless another live request waits for it (a
+    /// dictation), even when an earlier request was released to let it finish. No more callbacks, from this call on.
+    public func pause() {
+        self.liveness.end()
+        self.library?.pause(self.id)
+    }
 }
 
 /// The speech models on this device: downloads what a dictation or a transcription needs (through the app's fetcher),
@@ -191,14 +198,17 @@ public final class SpeechModelLibrary {
         return self.allowsUpdatesValue?() ?? true
     }
 
-    /// Starts, when allowed, the download of every listed record whose line an older file serves.
+    /// Starts, when allowed, the download of every listed record whose line an older file serves: of a pack's line only
+    /// its newest record (`SpeechModelCatalog.packs`). The server lists Uzbek's version 2 beside its version 3; taking
+    /// version 2 as an "update" of version 3's file replaced it, and the next update fetched version 3 again.
     public func downloadUpdates() {
         self.queue.async {
             self.loadManifestIfNeeded()
             guard self.isManifestLoaded, self.updatesAllowed else {
                 return
             }
-            for record in self.records where self.ownFile(record) == nil && self.servingFile(record) != nil {
+            let newestPacks = Set(SpeechModelCatalog(records: self.records).packs.map(\.documentId))
+            for record in self.records where (record.pack == nil || newestPacks.contains(record.documentId)) && self.ownFile(record) == nil && self.servingFile(record) != nil {
                 self.startDownload(record, keep: true)
             }
         }
@@ -261,7 +271,7 @@ public final class SpeechModelLibrary {
         }
     }
 
-    public func ensure(_ records: [SpeechModelRecord], progress: @escaping (Double) -> Void, completion: @escaping (Bool) -> Void) -> SpeechModelRequest {
+    public func ensure(_ records: [SpeechModelRecord], updatingOlder: Bool = false, progress: @escaping (Double) -> Void, completion: @escaping (Bool) -> Void) -> SpeechModelRequest {
         return self.queue.sync {
             self.loadManifestIfNeeded()
             self.nextId += 1
@@ -271,7 +281,9 @@ public final class SpeechModelLibrary {
                 if self.ownFile(record) != nil {
                     continue
                 }
-                if let older = self.servingFile(record) {
+                // `updatingOlder` (a language checked in Speech to Text, an explicit action): the newest file is
+                // downloaded now, on any network, and waited for, rather than the older one serving.
+                if !updatingOlder, let older = self.servingFile(record) {
                     if self.updatesAllowed {
                         self.log?("models: \(record.fileName) served by the older \(older.lastPathComponent) while it downloads")
                         self.startDownload(record, keep: true)
@@ -351,10 +363,19 @@ public final class SpeechModelLibrary {
         }
     }
 
-    /// Delete All Models: every downloaded file goes, and the bad-copy counts, so each is tried again.
+    /// Delete All Models: every download stops (kept ones and updates too, so none puts its model back afterwards) and
+    /// the requests waiting for one fail; every downloaded file goes, and the bad-copy counts, so each is tried again.
     public func deleteAll() {
         self.queue.sync {
             self.loadManifestIfNeeded()
+            for download in Array(self.downloads.values) {
+                self.log?("models: \(download.record.fileName) stopped (Delete All Models)")
+                download.cancelFetch?()
+                self.endDownload(download)
+            }
+            for id in Array(self.requests.keys) {
+                self.finish(id, success: false)
+            }
             for record in self.manifest.downloaded {
                 self.removeFile(record)
             }
@@ -377,6 +398,22 @@ public final class SpeechModelLibrary {
                 download.waiting.remove(id)
                 if download.waiting.isEmpty && !download.keep {
                     self.log?("models: \(download.record.fileName) cancelled")
+                    download.cancelFetch?()
+                    self.endDownload(download)
+                }
+            }
+        }
+    }
+
+    fileprivate func pause(_ id: Int) {
+        self.queue.async {
+            guard self.requests.removeValue(forKey: id) != nil else {
+                return
+            }
+            for download in Array(self.downloads.values) where download.waiting.contains(id) {
+                download.waiting.remove(id)
+                if download.waiting.isEmpty {
+                    self.log?("models: \(download.record.fileName) paused")
                     download.cancelFetch?()
                     self.endDownload(download)
                 }

@@ -13,6 +13,8 @@ import ItemListPeerActionItem
 import StorageUsageScreen
 import PresentationDataUtils
 import FaceScanScreen
+import ChatInputDictation
+import SpeechToTextSettingsScreen
 
 public enum AutomaticSaveIncomingPeerType {
     case privateChats
@@ -33,6 +35,7 @@ private final class DataAndStorageControllerArguments {
     let toggleRaiseToListen: (Bool) -> Void
     let toggleDownloadInBackground: (Bool) -> Void
     let openIntents: () -> Void
+    let openSpeechToText: () -> Void
     let toggleSensitiveContent: (Bool) -> Void
 
     init(
@@ -48,6 +51,7 @@ private final class DataAndStorageControllerArguments {
         toggleRaiseToListen: @escaping (Bool) -> Void,
         toggleDownloadInBackground: @escaping (Bool) -> Void,
         openIntents: @escaping () -> Void,
+        openSpeechToText: @escaping () -> Void,
         toggleSensitiveContent: @escaping (Bool) -> Void
     ) {
         self.openStorageUsage = openStorageUsage
@@ -62,6 +66,7 @@ private final class DataAndStorageControllerArguments {
         self.toggleRaiseToListen = toggleRaiseToListen
         self.toggleDownloadInBackground = toggleDownloadInBackground
         self.openIntents = openIntents
+        self.openSpeechToText = openSpeechToText
         self.toggleSensitiveContent = toggleSensitiveContent
     }
 }
@@ -115,6 +120,8 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
     case useLessVoiceDataInfo(PresentationTheme, String)
     case otherHeader(PresentationTheme, String)
     case shareSheet(PresentationTheme, String)
+    /// Speech to Text (the user, 2026-11-24: moved here from Language), with a NEW badge.
+    case speechToText(String, String)
     case saveEditedPhotos(PresentationTheme, String, Bool)
     case pauseMusicOnRecording(PresentationTheme, String, Bool)
     case raiseToListen(PresentationTheme, String, Bool)
@@ -138,7 +145,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return DataAndStorageSection.backgroundDownload.rawValue
             case .useLessVoiceData, .useLessVoiceDataInfo:
                 return DataAndStorageSection.voiceCalls.rawValue
-            case .otherHeader, .shareSheet, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
+            case .otherHeader, .shareSheet, .speechToText, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
                 return DataAndStorageSection.other.rawValue
             case .sensitiveContent, .sensitiveContentInfo:
                 return DataAndStorageSection.sensitiveContent.rawValue
@@ -178,6 +185,8 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
             case .otherHeader:
                 return 29
             case .shareSheet:
+                return 30
+            case .speechToText:
                 return 31
             case .saveEditedPhotos:
                 return 32
@@ -274,6 +283,12 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 }
             case let .shareSheet(lhsTheme, lhsText):
                 if case let .shareSheet(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .speechToText(lhsText, lhsBadge):
+                if case let .speechToText(rhsText, rhsBadge) = rhs, lhsText == rhsText, lhsBadge == rhsBadge {
                     return true
                 } else {
                     return false
@@ -404,6 +419,10 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
             case let .shareSheet(_, text):
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openIntents()
+                })
+            case let .speechToText(text, badge):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, titleBadge: badge, label: "", sectionId: self.section, style: .blocks, action: {
+                    arguments.openSpeechToText()
                 })
             case let .saveEditedPhotos(_, text, value):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
@@ -640,6 +659,10 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
     entries.append(.otherHeader(presentationData.theme, presentationData.strings.ChatSettings_Other))
     if #available(iOSApplicationExtension 13.2, iOS 13.2, *) {
         entries.append(.shareSheet(presentationData.theme, presentationData.strings.ChatSettings_IntentsSettings))
+    }
+    // Only where on-device speech is offered (the server's model list, a device that runs tinyasr, no killswitch).
+    if ChatInputDictationModels.isOfferedOnDevice(context: context) {
+        entries.append(.speechToText(presentationData.strings.SpeechToText_Title, presentationData.strings.Settings_New))
     }
     entries.append(.saveEditedPhotos(presentationData.theme, presentationData.strings.Settings_SaveEditedPhotos, data.generatedMediaStoreSettings.storeEditedPhotos))
     entries.append(.pauseMusicOnRecording(presentationData.theme, presentationData.strings.Settings_PauseMusicOnRecording, data.mediaInputSettings.pauseMusicOnRecording))
@@ -890,6 +913,8 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
     }, openIntents: {
         let controller = intentsSettingsController(context: context)
         pushControllerImpl?(controller)
+    }, openSpeechToText: {
+        pushControllerImpl?(SpeechToTextSettingsScreen(context: context))
     }, toggleSensitiveContent: { value in
         let update = { [contentSettingsConfiguration] in
             let _ = (contentSettingsConfiguration.get()

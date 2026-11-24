@@ -152,3 +152,33 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   engines' source never reports a screencast). CLI check: `tgcalls_cli --mode p2p --version V --duration 10
   --video --video-screencast` must show frames both ways for every version. An inline-conference private call sends
   the screen as the conference's camera video (`PresentationCallImpl.requestScreencast`).
+
+## Group call captions (the UI only)
+
+Ported on 2026-11-24 from the research branch `worktree-group-call-captions` (231c843cec): its caption UI, none of its
+recognisers (Apple, Soniox, Nemotron, Whisper, T-one) or its WebRTC audio tap. Captions on tinyasr would follow the
+speech guide's §7.3 (`docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`).
+
+- **What shows:** `VideoChatCaptionsComponent`, a glass block above the call's buttons and below the in-call
+  messages, which float above it: one stream of caption text (no speaker names), the settled text at full strength
+  and the volatile tail dimmed, at most 3 lines (older ones leave through the top under a fade), a paragraph per line;
+  or one status line (downloading, a failed download, choose a language, unavailable). The More menu adds "Captions"
+  (on/off) and "Captions language" (a pushed list with a check mark; "(download)" on what isn't installed).
+- **What decides it:** `GroupCallCaptionsController` (`TelegramCallsUITests`, `Tests/GroupCallCaptionsControllerTests.swift`):
+  runs a session only while captions are on, the call screen is visible, the app is active, the call is available and
+  the language installed; downloads a picked language first and keeps the previous one when that fails. Everything
+  about the recogniser comes through its `Environment` (sessions, languages, downloads, availability, persistence).
+- **What drives it today:** nothing real, and there is no switch for it. A debug build launched with
+  `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` gives each group call screen a controller on
+  `GroupCallCaptionsController.scripted`:
+  - sentences are typed in a word at a time (English, Russian);
+  - English is installed;
+  - Russian "downloads" for 2 s;
+  - German's download fails.
+
+  On the simulator: `SIMCTL_CHILD_TG_GROUP_CALL_CAPTIONS_SCRIPTED=1 xcrun simctl launch <udid> ph.telegra.Telegraph`.
+  On a phone: `xcrun devicectl device process launch --device <udid> -e '{"TG_GROUP_CALL_CAPTIONS_SCRIPTED":"1"}'
+  ph.telegra.Telegraph`. Without it, or in a release build, no group call screen has captions.
+
+  A real recogniser replaces that environment. The on/off and the language are stored (`groupCallCaptionsEnabled`,
+  `groupCallCaptionsLocale`). Seeing it needs a group call.

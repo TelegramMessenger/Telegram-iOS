@@ -219,6 +219,11 @@ Any visual change, and always an animated one, is verified by recording the simu
 a green build: [`AGENTS.md`](AGENTS.md), "Visual features and animations" (`simctl io recordVideo`, then
 `tools/animation_sheet.py` for labelled frame sheets, per-frame numbers and per-element tracks in points).
 
+**Never animate a text view's size.** A text that changes inside an animated update gets its new bounds at once, and
+only its position animates, about an anchor point at the edge it is aligned to. `VStack` and `HStack` animate their
+children's bounds, so such a text must not sit in one. The technique and where ComponentFlow does it for you:
+[`AGENTS.md`](AGENTS.md), "Animated text: anchor it, never animate its size".
+
 ### CI builds and external downloads
 
 GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host; how they run,
@@ -324,7 +329,8 @@ subsystem from elsewhere.
   must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
   runtime (`dlsym`).
 - **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
-  `submodules/TelegramCallsUI/CLAUDE.md`.
+  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions**, the UI only so far (scripted text in a debug
+  build launched with `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
@@ -343,7 +349,7 @@ subsystem from elsewhere.
   `submodules/TelegramUIPreferences/CLAUDE.md`.
 - **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
   `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`: tinyasr for the languages the server's packs list,
-  tinylid's verdicts and routes, Settings ▸ Language ▸ Speech Recognition; the models download from
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Speech to Text; the models download from
   `messages.getTranscriptionModels` on use):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.

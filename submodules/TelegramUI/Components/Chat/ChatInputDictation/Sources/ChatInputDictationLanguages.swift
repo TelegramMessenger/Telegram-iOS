@@ -95,12 +95,18 @@ public struct ChatInputDictationLanguages: Equatable {
     /// tinyasr 3's Uzbek pack writes "uz-Latn", "uz-Cyrl" or "uz-Latin-Russian" for tinylid's "uz". By keyboard, else
     /// Latin (the user, 2026-11-21): the current keyboard if it is Uzbek, else the first enabled Uzbek one, Cyrillic when
     /// that keyboard is (a "Cyrl" script subtag), else Latin. `currentKeyboard`: the focused field's (nil for messages).
-    public static func preferredPackCodes(currentKeyboard: String?, keyboards: [String]) -> [String: String] {
+    /// `chosen`, the variants picked in Speech to Text (`SpeechRecognitionSettings.variants`), wins over that rule.
+    public static func preferredPackCodes(currentKeyboard: String?, keyboards: [String], chosen: [String: String]) -> [String: String] {
         let uzbek = ([currentKeyboard].compactMap { $0 } + keyboards).first(where: { DictationLanguageLabel.label(forIdentifier: $0) == "uz" })
         let isCyrillic = uzbek.map { identifier in
             identifier.split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst().contains(where: { $0.lowercased() == "cyrl" })
         } ?? false
-        return ["uz": isCyrillic ? "uz-Cyrl" : "uz-Latn"]
+        var result = ["uz": isCyrillic ? "uz-Cyrl" : "uz-Latn"]
+        // A variant picked in Speech to Text wins (the user, 2026-11-24).
+        for (language, code) in chosen {
+            result[language] = code
+        }
+        return result
     }
 
     /// Whether a keyboard's `primaryLanguage` (or a preferred language) names a language: a two- or three-letter

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Why a message goes to the server rather than being transcribed on the device.
+/// Why the device doesn't transcribe a message. It isn't sent to the server either (the user, 2026-11-24): the app keeps
+/// the reason on the message for its bubble (`LocalTranscriptionFailure`).
 public enum MessageServerReason: Equatable {
     /// tinyasr wrote nothing.
     case noSpeech
@@ -18,7 +19,8 @@ public enum MessageServerReason: Equatable {
 /// energy (`SpeechTrim`), tinylid on the first 30 s of that, then the route (sure at 0.60 → `routeFor`, unsure →
 /// `routeAmong`, no verdict → the default route; never the dictation's `other` mapping, and no sibling rule), then
 /// tinyasr's whole-file mode in the route's languages, the text reported as it grows. Only a language no pack writes,
-/// or a step that fails, goes to the server. With "Force SpeechAnalyzer" (`analyzer`), a sure language whose Apple
+/// or a step that fails, ends `.server(reason)`: not written here (and never sent to the server by the app). With
+/// "Force SpeechAnalyzer" (`analyzer`), a sure language whose Apple
 /// model is installed is Apple's first (`decide`). Runs on a queue of its own; the models come from the dictation's store.
 public final class MessageTranscriber {
     public struct Configuration {

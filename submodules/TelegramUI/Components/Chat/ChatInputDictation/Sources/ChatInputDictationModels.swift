@@ -154,7 +154,7 @@ public enum ChatInputDictationModels {
         return SpeechAnalyzerGate.isForced(debugFlag: context.sharedContext.immediateExperimentalUISettings.forceSpeechAnalyzer, appConfigValue: context.getAppConfigValue(SpeechAnalyzerGate.appConfigKey), killswitchValue: context.getAppConfigValue(ChatInputDictationModels.killswitchKey), hasAnalyzer: hasAnalyzer)
     }
 
-    /// The speech settings (Settings ▸ Language ▸ Speech Recognition), kept current by `bind`. Any queue (bubbles
+    /// The speech settings (Settings ▸ Data and Storage ▸ Speech to Text), kept current by `bind`. Any queue (bubbles
     /// read it while laying out).
     public static var speechSettings: SpeechRecognitionSettings {
         return ChatInputDictationModels.speechSettingsValue.with { $0 }

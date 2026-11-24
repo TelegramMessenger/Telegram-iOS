@@ -323,7 +323,12 @@ final class VideoChatScreenComponent: Component {
         let messagesList = ComponentView<Empty>()
         var messagesState: GroupCallMessagesContext.State?
         var messagesStateDisposable: Disposable?
-        
+
+        var captionsController: GroupCallCaptionsController?
+        var captionsCallId: ObjectIdentifier?
+        var isApplicationActive: Bool = true
+        let captionsView = ComponentView<Empty>()
+
         var enableVideoSharpening: Bool = false
         
         var reconnectedAsEventsDisposable: Disposable?
@@ -1440,6 +1445,37 @@ final class VideoChatScreenComponent: Component {
             })
         }
         
+        /// One captions controller per group call object: rebuilt when the call changes (a 1:1 call escalating to a
+        /// conference), dropped when the screen shows no group call. Debug builds launched with
+        /// `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` only: the one driver so far is scripted text
+        /// (`GroupCallCaptionsController.scripted`).
+        private func updateCaptionsController(call: VideoChatCall) {
+            #if DEBUG
+            var groupCall: PresentationGroupCallImpl?
+            if GroupCallCaptionsController.isScriptedRequestedAtLaunch, case let .group(value) = call, let value = value as? PresentationGroupCallImpl {
+                groupCall = value
+            }
+            let callId = groupCall.flatMap { ObjectIdentifier($0) }
+            if self.captionsCallId == callId {
+                return
+            }
+            self.captionsCallId = callId
+            self.captionsController = nil
+            if let groupCall {
+                self.captionsController = GroupCallCaptionsController.scripted(sharedContext: groupCall.accountContext.sharedContext, stateUpdated: { [weak self] in
+                    guard let self, !self.isUpdating else {
+                        return
+                    }
+                    self.state?.updated(transition: .spring(duration: 0.4))
+                })
+                self.captionsController?.setIsAppActive(self.isApplicationActive)
+                if let environment = self.environment {
+                    self.captionsController?.setIsScreenVisible(environment.isVisible)
+                }
+            }
+            #endif
+        }
+
         private func sendInput(randomId: Int64? = nil) {
             guard let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View else {
                 return
@@ -1544,6 +1580,7 @@ final class VideoChatScreenComponent: Component {
             }
                         
             self.currentCall = call
+            self.updateCaptionsController(call: call)
             if self.appliedCurrentCall != call {
                 self.appliedCurrentCall = call
                 
@@ -1808,6 +1845,8 @@ final class VideoChatScreenComponent: Component {
                         if case let .group(groupCall) = currentCall {
                             groupCall.setSuspendVideoChannelRequests(suspendVideoChannelRequests)
                         }
+                        self.isApplicationActive = applicationIsActive
+                        self.captionsController?.setIsAppActive(applicationIsActive)
                     })
                     
                     self.audioOutputStateDisposable?.dispose()
@@ -2171,7 +2210,8 @@ final class VideoChatScreenComponent: Component {
             }
             
             self.isPresentedValue.set(environment.isVisible)
-            
+            self.captionsController?.setIsScreenVisible(environment.isVisible)
+
             self.component = component
             self.environment = environment
             self.state = state
@@ -4022,7 +4062,56 @@ final class VideoChatScreenComponent: Component {
             }
 
             let normalMessagesBottomInset: CGFloat = buttonsOnTheSide ? 16.0 : availableSize.height - microphoneButtonFrame.minY + 16.0
-            let messagesBottomInset: CGFloat = max(inputPanelBottomInset + inputPanelSize.height - 3.0, normalMessagesBottomInset) + reactionsInset
+            var messagesBottomInset: CGFloat = max(inputPanelBottomInset + inputPanelSize.height - 3.0, normalMessagesBottomInset) + reactionsInset
+
+            let captionsState = self.captionsController?.displayState ?? .hidden
+            let captionsAlphaTransition: ComponentTransition = .easeInOut(duration: 0.2)
+            if captionsState != .hidden {
+                // The screen's own side insets (the safe area, at least 16), as the participants and buttons keep.
+                let captionsWidth: CGFloat = isTwoColumnLayout ? mainColumnWidth : min(440.0, availableSize.width - leftInset - rightInset)
+                let captionsSize = self.captionsView.update(
+                    transition: transition,
+                    component: AnyComponent(VideoChatCaptionsComponent(state: captionsState, theme: environment.theme)),
+                    environment: {},
+                    containerSize: CGSize(width: captionsWidth, height: availableSize.height)
+                )
+                let captionsOriginX: CGFloat
+                if isTwoColumnLayout {
+                    if buttonsOnTheSide {
+                        captionsOriginX = availableSize.width - landscapeControlsWidth - mainColumnWidth
+                    } else {
+                        captionsOriginX = availableSize.width - mainColumnWidth - rightInset
+                    }
+                } else {
+                    captionsOriginX = leftInset + floorToScreenPixels((availableSize.width - leftInset - rightInset - captionsSize.width) / 2.0)
+                }
+                var captionsBottomInset = messagesBottomInset
+                if let expandedParticipantsVideoState = self.expandedParticipantsVideoState, expandedParticipantsVideoState.isUIHidden {
+                    captionsBottomInset = max(14.0, environment.safeInsets.bottom)
+                }
+                let captionsFrame = CGRect(origin: CGPoint(x: captionsOriginX, y: availableSize.height - captionsBottomInset - captionsSize.height), size: captionsSize)
+                if let captionsComponentView = self.captionsView.view {
+                    if captionsComponentView.superview == nil {
+                        captionsComponentView.alpha = 0.0
+                        if let messagesListView = self.messagesList.view, messagesListView.superview != nil {
+                            self.containerView.insertSubview(captionsComponentView, belowSubview: messagesListView)
+                        } else {
+                            self.containerView.addSubview(captionsComponentView)
+                        }
+                        captionsComponentView.frame = captionsFrame
+                    } else if captionsComponentView.alpha == 0.0 {
+                        captionsComponentView.frame = captionsFrame
+                    } else {
+                        transition.setFrame(view: captionsComponentView, frame: captionsFrame)
+                    }
+                    captionsAlphaTransition.setAlpha(view: captionsComponentView, alpha: 1.0)
+                }
+                // In-call messages float above the captions, wherever the captions sit.
+                messagesBottomInset = max(messagesBottomInset, captionsBottomInset + captionsSize.height + 8.0)
+            } else if let captionsComponentView = self.captionsView.view, captionsComponentView.superview != nil {
+                captionsAlphaTransition.setAlpha(view: captionsComponentView, alpha: 0.0)
+            }
+
             let messagesListSize = self.messagesList.update(
                 transition: transition,
                 component: AnyComponent(MessageListComponent(
