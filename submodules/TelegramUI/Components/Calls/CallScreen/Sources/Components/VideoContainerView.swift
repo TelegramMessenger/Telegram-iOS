@@ -565,7 +565,7 @@ final class VideoContainerView: HighlightTrackingButton {
     }
 
     /// A pinch can zoom the video only while it fills the container: not minimized, not animating to or from the
-    /// avatar, not taken by the picture-in-picture or a group call.
+    /// avatar, not taken by a group call (`takeIncomingVideoLayer`).
     var isZoomable: Bool {
         guard let params = self.params, self.videoMetrics != nil, self.fullScreenVideoSize != nil, !self.videoContainerLayerTaken else {
             return false
@@ -581,12 +581,20 @@ final class VideoContainerView: HighlightTrackingButton {
         }
         self.pinch = PrivateCallVideoPinch(location: location, numberOfTouches: numberOfTouches)
         self.pinchVideoLayer = self.videoLayer
+        // A spring back from the previous pinch would otherwise keep running over this one's transforms.
+        self.videoContainerLayer.contentsLayer.removeAnimation(forKey: "sublayerTransform")
+        self.blurredContainerLayer.removeAnimation(forKey: "sublayerTransform")
         return true
     }
 
     /// Returns false once the pinch has ended here (the video swapped or the layout changed): the caller cancels it.
     func updateZoom(scale: CGFloat, location: CGPoint, numberOfTouches: Int) -> Bool {
         guard var pinch = self.pinch, let params = self.params, let fullScreenVideoSize = self.fullScreenVideoSize else {
+            return false
+        }
+        // Taken by a group call without an update of its own.
+        if !self.isZoomable {
+            self.resetZoom()
             return false
         }
         pinch.update(location: location, numberOfTouches: numberOfTouches)
@@ -611,7 +619,8 @@ final class VideoContainerView: HighlightTrackingButton {
         self.applyZoomTransform(CATransform3DIdentity, transition: .spring(duration: 0.4))
     }
 
-    private func resetZoom() {
+    /// Ends a pinch at once, without the spring back.
+    func resetZoom() {
         self.pinch = nil
         self.pinchVideoLayer = nil
         self.applyZoomTransform(CATransform3DIdentity, transition: .immediate)

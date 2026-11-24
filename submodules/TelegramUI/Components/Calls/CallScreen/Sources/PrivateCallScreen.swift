@@ -514,6 +514,23 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
     }
     
+    /// Whether a pinch on this screen zooms its full-screen video (`CallControllerNodeV2` then leaves a two-finger pan
+    /// to it rather than minimizing the call).
+    public var isVideoZoomable: Bool {
+        return !self.isEmojiKeyExpanded && self.videoContainerViews.contains(where: { $0.isZoomable })
+    }
+    
+    /// A pinch starts only on the full-screen video (on the half-folded screen, the half above the fold).
+    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer is UIPinchGestureRecognizer {
+            guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }) else {
+                return false
+            }
+            return videoContainerView.bounds.contains(gestureRecognizer.location(in: videoContainerView))
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+    
     /// Pinch-to-zoom on the full-screen video, as on a group call's expanded video. Touches on a control (a button, the
     /// minimized video) are not the pinch's, so it never starts there.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -544,6 +561,13 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             fallthrough
         case .changed:
             guard let videoContainerView = self.zoomingVideoContainerView else {
+                return
+            }
+            // A video that went away while it fades out.
+            if !self.videoContainerViews.contains(where: { $0 === videoContainerView }) {
+                videoContainerView.resetZoom()
+                self.zoomingVideoContainerView = nil
+                cancel()
                 return
             }
             if !videoContainerView.updateZoom(scale: recognizer.scale, location: recognizer.location(in: videoContainerView), numberOfTouches: recognizer.numberOfTouches) {
