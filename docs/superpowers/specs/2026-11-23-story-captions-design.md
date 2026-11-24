@@ -249,3 +249,28 @@ restores the list. Done closes the screen and writes the words back.
 - Split long videos: same entity on every segment; silent 300 s cap.
 - Audio read with `AVAssetReader` from the asset rather than through `MessageAudioDecoder`.
 - Model download without a prompt on any network (as voice messages do).
+
+## Addendum 2026-11-24: word-highlight animation and phrase editing (approved by Ilya)
+
+Reference: a recording of the Android implementation (not in the repo).
+
+**Fifth animation, `wordHighlight`.** The whole phrase is visible (it appears like `phrases`); the word being spoken
+has a rounded, semi-transparent plate behind it that jumps from word to word. Between words and during the phrase's
+linger the plate stays on the last spoken word. The user's font, colour, background style, alignment and size apply.
+Same layout and renderer as the others, so preview and export match.
+
+**Editing by phrase replaces the word-per-line screen.** A second tap on the selected captions opens an editor of the
+current phrase: the phrase is a free-text field in a dashed frame; a small line above shows the previous phrase and a
+small line below the next one, and tapping either moves there (the video seeks to that phrase and stays paused).
+Clear (left) empties the current phrase; Done is the editor's blue checkmark button. The captions style panel sits
+above the keyboard and the size slider at the left, when that can be hosted cleanly.
+
+**Re-timing after a free-text edit.** The edited text is split on whitespace. Words that are unchanged and in place
+keep their times. Each changed run takes the time span of the words it replaced and divides it among its new words
+in proportion to their lengths; a pure insertion borrows from the neighbouring word's span. A phrase edited to empty
+loses its words; no words left removes the entity. Phrases are still computed from the words, never stored, so an
+edit that adds sentence punctuation can re-split a phrase.
+
+Approaches considered: keep the word-per-line screen and add phrase editing beside it (two editors for one job);
+store phrases explicitly so edits never re-split (changes the persisted payload and the layout's contract). Chosen:
+replace the screen, keep phrases computed.
