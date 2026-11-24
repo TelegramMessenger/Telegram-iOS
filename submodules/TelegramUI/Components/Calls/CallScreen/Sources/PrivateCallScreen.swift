@@ -624,6 +624,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         
         if let videoSource = activeVideoSources.first, let videoContainerView = self.videoContainerViews.first(where: { $0.key == videoSource.0 }) {
+            // The group call takes the layer as it is: not zoomed.
+            videoContainerView.resetZoom()
             videoContainerView.videoContainerLayerTaken = true
             return ((videoContainerView.videoContainerLayer, videoContainerView.currentVideoOutput), videoSource.1)
         }

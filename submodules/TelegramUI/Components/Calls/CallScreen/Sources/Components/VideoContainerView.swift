@@ -772,6 +772,14 @@ final class VideoContainerView: HighlightTrackingButton {
             if let previousParams, previousParams.size != params.size || previousParams.interfaceOrientation != params.interfaceOrientation || previousParams.deviceOrientation != params.deviceOrientation {
                 endsPinch = true
             }
+            // The video itself turned or changed its shape (not its resolution alone, which follows the bandwidth).
+            if let appliedVideoMetrics = self.appliedVideoMetrics, let videoMetrics = self.videoMetrics, !appliedVideoMetrics.resolution.width.isZero, !videoMetrics.resolution.width.isZero {
+                let previousAspect = appliedVideoMetrics.resolution.height / appliedVideoMetrics.resolution.width
+                let aspect = videoMetrics.resolution.height / videoMetrics.resolution.width
+                if abs(previousAspect - aspect) > 0.01 || appliedVideoMetrics.rotationAngle != videoMetrics.rotationAngle || appliedVideoMetrics.followsDeviceOrientation != videoMetrics.followsDeviceOrientation {
+                    endsPinch = true
+                }
+            }
             if endsPinch {
                 self.resetZoom()
             }
