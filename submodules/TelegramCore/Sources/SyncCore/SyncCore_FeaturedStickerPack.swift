@@ -45,8 +45,8 @@ public final class FeaturedStickerPackItem: Codable {
             self.info = StickerPackCollectionInfo.Accessor(StickerPackCollectionInfo(decoder: PostboxDecoder(buffer: MemoryBuffer(data: infoData.data))))
         }
 
-        self.topItems = (try container.decode([AdaptedPostboxDecoder.RawObjectData].self, forKey: "t")).map { itemData in
-            return StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: itemData.data)))
+        self.topItems = (try container.decode([AdaptedPostboxDecoder.RawObjectData].self, forKey: "t")).compactMap { itemData in
+            return StickerPackItem(decoder: PostboxDecoder(buffer: MemoryBuffer(data: itemData.data)), dropsMalformedFile: true)
         }
 
         self.unread = try container.decode(Int32.self, forKey: "u") != 0
