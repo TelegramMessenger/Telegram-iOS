@@ -865,7 +865,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
-        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable {
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
             return false
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)

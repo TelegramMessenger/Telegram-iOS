@@ -235,6 +235,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private var areControlsHidden: Bool = false
     private var cameraOffNoticeState = PrivateCallCameraOffNoticeState()
     private var swapLocalAndRemoteVideo: Bool = false
+    private var pinchRecognizer: UIPinchGestureRecognizer?
     private weak var zoomingVideoContainerView: VideoContainerView?
     public private(set) var isPictureInPictureRequested: Bool = false
     private var isPictureInPictureActive: Bool = false
@@ -349,6 +350,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         
         let pinchRecognizer = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
         pinchRecognizer.delegate = self
+        self.pinchRecognizer = pinchRecognizer
         self.addGestureRecognizer(pinchRecognizer)
         
         self.backButtonView.pressAction = { [weak self] in
@@ -514,19 +516,19 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
     }
     
-    /// Whether a pinch on this screen zooms its full-screen video (`CallControllerNodeV2` then leaves a two-finger pan
-    /// to it rather than minimizing the call).
-    public var isVideoZoomable: Bool {
-        return !self.isEmojiKeyExpanded && self.videoContainerViews.contains(where: { $0.isZoomable })
+    /// Whether a pinch at `point` (in this view) zooms the full-screen video: only on that video, on the half-folded
+    /// screen the half above the fold. `CallControllerNodeV2` then leaves a two-finger pan there to the pinch rather
+    /// than minimizing the call.
+    public func isVideoZoomable(at point: CGPoint) -> Bool {
+        guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }) else {
+            return false
+        }
+        return videoContainerView.bounds.contains(self.convert(point, to: videoContainerView))
     }
     
-    /// A pinch starts only on the full-screen video (on the half-folded screen, the half above the fold).
     override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer is UIPinchGestureRecognizer {
-            guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }) else {
-                return false
-            }
-            return videoContainerView.bounds.contains(gestureRecognizer.location(in: videoContainerView))
+        if gestureRecognizer === self.pinchRecognizer {
+            return self.isVideoZoomable(at: gestureRecognizer.location(in: self))
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -534,7 +536,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     /// Pinch-to-zoom on the full-screen video, as on a group call's expanded video. Touches on a control (a button, the
     /// minimized video) are not the pinch's, so it never starts there.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer is UIPinchGestureRecognizer {
+        if gestureRecognizer === self.pinchRecognizer {
             var view = touch.view
             while let current = view, current !== self {
                 if current is UIControl {
