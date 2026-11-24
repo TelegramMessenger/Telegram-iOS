@@ -85,14 +85,18 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// The swipe between the lists in progress, as a signed fraction of the width: negative towards Added.
     private var pagerFraction: CGFloat = 0.0
     private var isPagerDragging = false
+    /// A released swipe's spring still slides the pages (`pagerSettleDuration` from the release).
+    private var isPagerSettling = false
+    private let pagerSettleGeneration = NewsGeneration()
+    /// The release's spring (Peer Info's).
+    private static let pagerSettleDuration: Double = 0.35
     /// From the pager's `.began` (before its fraction moves) until it rests again (`newsPagerIsSwiping`).
     private var isPagerSwiping: Bool {
         return newsPagerIsSwiping(isDragging: self.isPagerDragging, fraction: self.pagerFraction)
     }
     private var validLayout: (layout: ContainerViewLayout, navigationBarHeight: CGFloat)?
     private var listInsets = UIEdgeInsets()
-    /// For you's "Post hidden" flow, for the screen's lifetime (spec §2). Added has none: its rows swipe only for
-    /// Expand / Collapse.
+    /// For you's "Post hidden" flow, for the screen's lifetime (spec §2). Added has none: its rows do not swipe.
     private let forYouFeedback = NewsPostFeedbackController(tab: .forYou)
     /// Likes and dislikes, sent one at a time in the order they were cast.
     private var voteQueue = NewsPostVoteQueue()
@@ -112,13 +116,13 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return self.readyValue.get()
     }
 
-    /// Compact rows or expanded posts: the "…" menu's choice, kept across launches (`NewsFeedSettings`).
+    /// Compact rows or expanded posts: the header's switch (and the "…" menu's choice), kept across launches
+    /// (`NewsFeedSettings`).
     private(set) var displayMode: NewsFeedDisplayMode = .compact
-    private var hasReceivedDisplayMode = false
-    /// Posts whose row a swipe switched to the other mode (Expand on the left of a compact row, Collapse of an
-    /// expanded one), per tab (0 For you, 1 Added: a post in both expands in one); a change of the feed's mode
-    /// forgets them.
-    private var rowModeOverrides: [Int: Set<AnyHashable>] = [:]
+    /// The stored choice's reads and this screen's saves of it not yet completed (`setDisplayMode`).
+    private var displayModeReports = NewsDisplayModeReports()
+    /// The spoiler photos and videos revealed here, for the screen's lifetime: every list's rows read it.
+    private let spoilerReveals = NewsSpoilerReveals()
     /// Pinching the feed switches the modes (`NewsFeedPinch`): the lists' container scales about its centre.
     private var pinchRecognizer: UIPinchGestureRecognizer?
     private var pinchState = NewsFeedPinchState()
@@ -126,7 +130,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// pinch's, not the user's: once the pinch is over and the list rests, a search still within its fold opens again
     /// (`openSearchFoldedByPinch`).
     private weak var searchFoldedByPinch: NewsFeedListView?
-    /// A tap of haptics with every switch between the modes, of the feed or of one row.
+    /// A tap of haptics with every switch between the feed's modes.
     private let modeHaptic = HapticFeedback()
     /// Posts whose Show more was tapped: their whole text rather than its first lines.
     private var expandedTextPosts = Set<AnyHashable>()
@@ -151,13 +155,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     var requestActivateSearch: (() -> Void)?
     var requestDeactivateSearch: (() -> Void)?
-    var openMoreMenu: ((UIView) -> Void)?
     /// A post row's context menu, lifting the row's content out of the list.
     var openPostMenu: ((ContextExtractedContentContainingView, ContextGesture, NewsPostMenu) -> Void)?
 
-    /// VoiceOver: the header (More, For you / Added, Search) first, then the feed and the search results. The header
-    /// view spans the whole screen from the top as the lists do, so the frame sort would keep subview order and read
-    /// the feed first.
+    /// VoiceOver: the header (the Compact / Expanded switch, For you / Added, Search) first, then the feed and the
+    /// search results. The header view spans the whole screen from the top as the lists do, so the frame sort would
+    /// keep subview order and read the feed first.
     override var accessibilityElements: [Any]? {
         get {
             guard var elements = super.accessibilityElements else {
@@ -204,8 +207,15 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.headerView.activateSearch = { [weak self] in
             self?.requestActivateSearch?()
         }
-        self.headerView.openMoreMenu = { [weak self] sourceView in
-            self?.openMoreMenu?(sourceView)
+        self.headerView.toggleDisplayMode = { [weak self] in
+            self?.toggleDisplayMode()
+        }
+        // VoiceOver's actions on the switch: the tab bar item's menu, with no menu to close first.
+        self.headerView.reloadFeed = { [weak self] in
+            self?.reloadFeed()
+        }
+        self.headerView.markAllAsRead = { [weak self] in
+            self?.markAllAsRead()
         }
         self.headerView.selectSegment = { [weak self] index in
             self?.selectSegment(index)
@@ -360,9 +370,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             guard let self else {
                 return
             }
-            // The stored choice is applied as it is read; a later change (the menu, another screen) morphs the rows.
-            self.applyDisplayMode(displayMode, animated: self.hasReceivedDisplayMode)
-            self.hasReceivedDisplayMode = true
+            // The stored choice is applied as it is read; a later change (another account's News) morphs the rows. A
+            // value reported while this screen's own save is still out is an older choice of its own, not a change.
+            switch self.displayModeReports.reported() {
+            case .ignore:
+                break
+            case let .apply(animated):
+                self.applyDisplayMode(displayMode, animated: animated)
+            }
         })
         self.accountPeerDisposable = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
         |> deliverOnMainQueue).start(next: { [weak self] peer in
@@ -382,7 +397,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.accountPeerDisposable?.dispose()
     }
 
-    // MARK: Display mode (the "…" menu's Compact / Expanded)
+    // MARK: Display mode (the header's switch, the "…" menu's Compact / Expanded, the pinch)
 
     /// The rows morph between the two layouts on the spring a scroll to top runs, so the height changes and the moving
     /// avatars ride one motion.
@@ -390,9 +405,28 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     func setDisplayMode(_ displayMode: NewsFeedDisplayMode) {
         self.applyDisplayMode(displayMode, animated: true)
-        let _ = updateNewsFeedSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { settings in
+        self.displayModeReports.saveStarted()
+        let _ = (updateNewsFeedSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { settings in
             return settings.withUpdatedDisplayMode(displayMode)
-        }).start()
+        })
+        |> deliverOnMainQueue).start(completed: { [weak self] in
+            self?.displayModeReports.saveEnded()
+        })
+    }
+
+    /// Whether the header's switch and the pinch may change the mode now: not while the pages move (a tab's shutter, a
+    /// swipe, its release's settle), where the morph would play on the page on screen only and the page beside it would
+    /// switch at once. The menu's choice and the stored choice always apply.
+    private var displayModeSwitchIsAvailable: Bool {
+        return newsDisplayModeSwitchIsAvailable(isSearchActive: self.isSearchActive, isTabSwitching: self.tappedSegment != nil, isPagerDragging: self.isPagerDragging, pagerFraction: self.pagerFraction, isPagerSettling: self.isPagerSettling)
+    }
+
+    /// The header's switch: the other mode, morphing the rows at once (no menu to wait for).
+    private func toggleDisplayMode() {
+        guard self.displayModeSwitchIsAvailable else {
+            return
+        }
+        self.setDisplayMode(self.displayMode == .compact ? .expanded : .compact)
     }
 
     private func applyDisplayMode(_ displayMode: NewsFeedDisplayMode, animated: Bool) {
@@ -400,7 +434,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return
         }
         self.displayMode = displayMode
-        self.rowModeOverrides.removeAll()
+        // The switch's arrows follow every change; only a change made now plays their animation, and not under Reduce
+        // Motion, the app's or the system's.
+        self.headerView.setDisplayMode(displayMode, animated: newsDisplayModeArrowsAnimate(isAnimated: animated, appReducesMotion: self.presentationData.reduceMotion, systemReducesMotion: UIAccessibility.isReduceMotionEnabled))
         guard animated else {
             self.closeSwipedRows(animated: false)
             self.updateLists(transition: .immediate)
@@ -414,7 +450,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         defer {
             CATransaction.commit()
         }
-        self.closeSwipedRowsForMorph(to: displayMode)
+        self.closeSwipedRowsForMorph()
         // Read before any pass. A list resting at its top stays there: its first row keeps its place and the rows below
         // grow or shrink downward (`.preserveVisibleContent`, whose witness is that row). Anywhere else the row through
         // the visible area's centre keeps its midpoint while every row changes height (`.preserveCentredContent`), and
@@ -658,24 +694,26 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             if activeList.hasHorizontalScrollingRow(at: activeList.convert(point, from: self.listsContainerNode.view)) {
                 return []
             }
+            // Centre directions only, on both pages: no page swipe starts in the screen's 16 pt edge strips, where a
+            // touch fails the pager. An edge direction (`.left`'s `.leftEdge`, `.right`'s `.rightEdge`) would take
+            // every touch starting in its strip whichever way it moves, so a scroll begun there would page instead.
             if self.selectedSegment == 0 {
-                // The chat list's rule with folders (spec §4): a swipe from a post row's right edge reveals its actions,
-                // one from the middle pages to Added.
+                // The chat list's rule with folders (spec §4): a swipe from a post row's right edge reveals Not
+                // Interested, one from the middle pages to Added. The pager never pages right here, so a swipe from a
+                // row's left edge is the row's (Interesting).
                 let list = self.forYouList
                 let pointInList = list.convert(point, from: self.listsContainerNode.view)
                 if newsPagerDefersToRowReveal(touchX: pointInList.x, width: list.bounds.width, rightInset: list.insets.right, isOnRevealableRow: list.hasSwipeableRow(at: pointInList)) {
                     return []
                 }
-                return .left
+                return .leftCenter
             }
-            // Added mirrors it: a swipe from a post row's left edge reveals Expand, one from the middle pages back.
-            let list = self.addedList
-            let pointInList = list.convert(point, from: self.listsContainerNode.view)
-            if newsPagerDefersToRowLeftReveal(touchX: pointInList.x, width: list.bounds.width, leftInset: list.insets.left, rightInset: list.insets.right, isOnRevealableRow: list.hasLeftSwipeableRow(at: pointInList)) {
-                return []
-            }
-            return .right
+            // Added's rows do not swipe: a rightward swipe pages back to For you.
+            return .rightCenter
         })
+        // Content with horizontal drags of its own (a message widget's slider, a playing round video, an Instant View
+        // table) keeps them, as it did beside the edge directions the pager no longer has.
+        panRecognizer.centerDirectionsYieldToHorizontalGestures = true
         panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
         panRecognizer.delaysTouchesBegan = false
         panRecognizer.cancelsTouchesInView = true
@@ -690,7 +728,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === self.pinchRecognizer {
-            return !self.isSearchActive && self.tappedSegment == nil && !self.isPagerDragging && self.pagerFraction == 0.0
+            return self.displayModeSwitchIsAvailable
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -818,9 +856,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             self.isPagerDragging = false
             self.pagerFraction = 0.0
+            self.beginPagerSettle()
             self.updateFloatingDisplayTop()
             // Peer Info's release spring.
-            let transition: ContainedViewLayoutTransition = .animated(duration: 0.35, curve: .spring)
+            let transition: ContainedViewLayoutTransition = .animated(duration: NewsScreenNode.pagerSettleDuration, curve: .spring)
             if target != self.selectedSegment {
                 self.setSelectedSegment(target, transition: transition)
             } else {
@@ -970,6 +1009,21 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.updateReadMetricsState()
     }
 
+    /// A released swipe's spring slides the pages for `pagerSettleDuration` (stretched by Slow Animations); the header's
+    /// switch and the pinch wait for it. Timed, not taken from the pages' frame completions: a layout during the settle
+    /// completes those at once, and an unrelated animation would hold a transaction's completion. A later swipe's
+    /// settle supersedes this one.
+    private func beginPagerSettle() {
+        let token = self.pagerSettleGeneration.begin()
+        self.isPagerSettling = true
+        Queue.mainQueue().after(NewsScreenNode.pagerSettleDuration * UIView.animationDurationFactor(), { [weak self] in
+            guard let self, self.pagerSettleGeneration.isCurrent(token) else {
+                return
+            }
+            self.isPagerSettling = false
+        })
+    }
+
     /// The two lists side by side, the selected one on screen, moved by a swipe in progress. The other one is
     /// hidden once nothing shows it.
     private func layoutPages(transition: ContainedViewLayoutTransition) {
@@ -1103,17 +1157,17 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
 
     private func itemEnvironment(list: NewsFeedListView) -> NewsFeedItemEnvironment {
-        // For you's rows swipe both ways and have the "Post hidden" flow; Added's swipe for Expand only; search
-        // results do neither.
+        // For you's rows swipe both ways (Interesting from the left, Not Interested from the right) and have the "Post
+        // hidden" flow; Added's rows and search results do neither.
         let segment: Int? = list === self.forYouList ? 0 : (list === self.addedList ? 1 : nil)
         let analytics = self.analytics(of: list)
         let feedbackController: NewsPostFeedbackController? = segment == 0 ? self.forYouFeedback : nil
         var postSwipe: ((EnginePeer, EngineMessage.Id, AnyHashable) -> NewsPostSwipe)?
         var feedback: NewsFeedItemFeedback?
-        if let segment {
-            postSwipe = { [weak self, weak list, weak feedbackController] peer, messageId, post in
-                return NewsPostSwipe(hasFeedbackActions: segment == 0, action: { action in
-                    self?.postSwipeAction(action, peer: peer, messageId: messageId, post: post, segment: segment, feedback: feedbackController)
+        if segment == 0 {
+            postSwipe = { [weak self, weak list, weak feedbackController] _, messageId, post in
+                return NewsPostSwipe(action: { action in
+                    self?.postSwipeAction(action, messageId: messageId, post: post, feedback: feedbackController)
                 }, opened: { row in
                     list?.closeSwipedRows(except: row, animated: true)
                 }, separatorAlphaChanged: { _ in
@@ -1153,54 +1207,20 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         return NewsFeedItemEnvironment(context: self.context, presentationData: self.presentationData, skeletonRowLayout: self.skeletonRowLayout(), rowLoading: list.rowLoading, openPost: { [weak self] peer, messageId in
             self?.openPostFromList(peer: peer, messageId: messageId, analytics: analytics)
-        }, postSwipe: postSwipe, feedback: feedback, postContextMenu: postContextMenu, displayMode: self.displayMode, rowModeOverrides: segment.flatMap { self.rowModeOverrides[$0] } ?? [], expandedContent: { [weak self] message, identity in
+        }, postSwipe: postSwipe, feedback: feedback, postContextMenu: postContextMenu, displayMode: self.displayMode, expandedContent: { [weak self] message, identity in
             return self?.expandedContent(message: message, identity: identity, analytics: analytics)
-        })
+        }, spoilerReveals: self.spoilerReveals)
     }
 
-    /// A post row's swipe action (spec §3). Interesting likes the post; Not Interested starts the tab's "Post hidden"
-    /// flow, which dislikes it. Expand and Collapse (the left side) switch that one row's mode, morphing it as the
-    /// feed's switch does.
-    private func postSwipeAction(_ action: NewsPostSwipeAction, peer: EnginePeer, messageId: EngineMessage.Id, post: AnyHashable, segment: Int, feedback: NewsPostFeedbackController?) {
+    /// A For you post row's swipe action (spec §3): Interesting (the left side) likes the post; Not Interested (the
+    /// right side) starts the tab's "Post hidden" flow, which dislikes it.
+    private func postSwipeAction(_ action: NewsPostSwipeAction, messageId: EngineMessage.Id, post: AnyHashable, feedback: NewsPostFeedbackController?) {
         switch action {
         case .notInterested:
             feedback?.notInterested(post: post, messageId: messageId)
         case .interesting:
             self.castVote(.like, messageId: messageId)
-        case .expand, .collapse:
-            let list = segment == 0 ? self.forYouList : self.addedList
-            if action == .expand {
-                self.feedEvents.report(self.feedAction(.expand, messageId: messageId, analytics: self.analytics(of: list)))
-            }
-            var overrides = self.rowModeOverrides[segment] ?? []
-            if overrides.contains(post) {
-                overrides.remove(post)
-            } else {
-                overrides.insert(post)
-            }
-            self.rowModeOverrides[segment] = overrides
-            self.modeHaptic.impact(.medium)
-            // The rows the swiped one pushes away stay loaded and the rows it pulls in are laid out first, so every row
-            // it moves slides.
-            list.prepareHeightChange(screens: 1.5, preloadsRows: action == .collapse, duration: NewsScreenNode.displayModeTransition.duration)
-            let anchorMode = self.rowModeAnchor(post: post, in: list)
-            // Only the swiped list's rows change height, so the other list keeps its own anchor.
-            self.updateForYouList(transition: NewsScreenNode.displayModeTransition, anchorMode: segment == 0 ? anchorMode : .automatic)
-            self.updateAddedList(transition: NewsScreenNode.displayModeTransition, anchorMode: segment == 1 ? anchorMode : .preserveVisibleContent)
         }
-    }
-
-    /// How one row's Expand / Collapse keeps its list in place: the swiped row keeps its top, so it grows or shrinks
-    /// downward where it was swiped, and one partly under the header lands on the list's top inset, in view
-    /// (`.preserveItem`). That inset is the resting header's edge, the search's height below the header's while the
-    /// search is folded: a row whose top shows between the two edges would drop onto the lower one, so it keeps its top
-    /// as the row crossing the inset edge instead (`.preserveVisibleContent`'s witness).
-    private func rowModeAnchor(post: AnyHashable, in list: NewsFeedListView) -> CoreListAnchorMode {
-        let headerBottom = list.insets.top - self.headerView.blockOffset
-        if let index = list.items.firstIndex(where: { $0.identity == post }), let row = list.visibleRowFrames(settled: true).first(where: { $0.index == index }), row.frame.minY >= headerBottom - 0.5, row.frame.minY < list.insets.top {
-            return .preserveVisibleContent
-        }
-        return .preserveItem(post)
     }
 
     private func castVote(_ vote: NewsPostVote, messageId: EngineMessage.Id) {
@@ -1366,10 +1386,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.addedList.closeSwipedRows(animated: animated)
     }
 
-    /// Closes an open swipe in either feed for a switch to `displayMode`: at once on a row the switch morphs.
-    private func closeSwipedRowsForMorph(to displayMode: NewsFeedDisplayMode) {
-        self.forYouList.closeSwipedRowsForMorph(to: displayMode)
-        self.addedList.closeSwipedRowsForMorph(to: displayMode)
+    /// Closes an open swipe in either feed for a switch of the feed's mode: at once, the switch morphing the row.
+    private func closeSwipedRowsForMorph() {
+        self.forYouList.closeSwipedRowsForMorph()
+        self.addedList.closeSwipedRowsForMorph()
     }
 
     private func updateLists(transition: CoreListTransition) {
@@ -1868,7 +1888,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
     private func updateHeader(layout: ContainerViewLayout, transition: ComponentTransition) -> NewsHeaderGeometry {
         transition.setFrame(view: self.headerView, frame: CGRect(origin: CGPoint(), size: layout.size))
-        // iPhone Duo: the "…" button goes into the side strip above the vertical tab bar, as Chats' buttons do.
+        // iPhone Duo: the Compact / Expanded switch goes into the side strip above the vertical tab bar, as Chats'
+        // buttons do.
         var sideColumn: SideColumnRegion?
         if let controller = self.controller {
             let reservedBelow = (controller.parent as? TabBarController)?.verticalTabBarFrame(for: layout)

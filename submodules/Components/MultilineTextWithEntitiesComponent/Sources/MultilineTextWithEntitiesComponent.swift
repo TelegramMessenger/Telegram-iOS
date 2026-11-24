@@ -42,6 +42,10 @@ public final class MultilineTextWithEntitiesComponent: Component {
     public let highlightColor: UIColor?
     public let highlightInset: UIEdgeInsets
     public let handleSpoilers: Bool
+    /// Lays out the spoilers' dust, which a tap reveals with `handleSpoilers` (the News feed's rows). Off, the text's
+    /// layout (`updateLayoutFullInfo`) makes no dust, and a concealed spoiler is a gap: so it has been for every client
+    /// since 2025-10-21, and turning it on elsewhere needs that screen's dust colour and taps checked.
+    public let spoilerDust: Bool
     public let manualVisibilityControl: Bool
     public let resetAnimationsOnVisibilityChange: Bool
     public let enableLooping: Bool
@@ -79,6 +83,7 @@ public final class MultilineTextWithEntitiesComponent: Component {
         highlightColor: UIColor? = nil,
         highlightInset: UIEdgeInsets = .zero,
         handleSpoilers: Bool = false,
+        spoilerDust: Bool = false,
         manualVisibilityControl: Bool = false,
         resetAnimationsOnVisibilityChange: Bool = false,
         enableLooping: Bool = true,
@@ -109,6 +114,7 @@ public final class MultilineTextWithEntitiesComponent: Component {
         self.highlightInset = highlightInset
         self.highlightAction = highlightAction
         self.handleSpoilers = handleSpoilers
+        self.spoilerDust = spoilerDust
         self.manualVisibilityControl = manualVisibilityControl
         self.resetAnimationsOnVisibilityChange = resetAnimationsOnVisibilityChange
         self.enableLooping = enableLooping
@@ -148,6 +154,9 @@ public final class MultilineTextWithEntitiesComponent: Component {
             return false
         }
         if lhs.handleSpoilers != rhs.handleSpoilers {
+            return false
+        }
+        if lhs.spoilerDust != rhs.spoilerDust {
             return false
         }
         if lhs.manualVisibilityControl != rhs.manualVisibilityControl {
@@ -335,7 +344,10 @@ public final class MultilineTextWithEntitiesComponent: Component {
                 constrainedSize.width = maxWidth
             }
             
-            let layoutInfo = self.textNode.updateLayoutFullInfo(constrainedSize)
+            // With `spoilerDust` the spoilers get their dust, which a tap reveals (`dustNode`, linked below to the revealed
+            // text with `handleSpoilers`); the full-info layout makes none by itself. A dust already made is laid out
+            // too, so it goes once the text has no spoiler left.
+            let layoutInfo = self.textNode.updateLayoutFullInfo(constrainedSize, layoutsSpoilerEffect: component.spoilerDust || self.textNode.dustNode != nil)
             self.textNode.frame = CGRect(origin: .zero, size: layoutInfo.size)
 
             if let tintColors {
@@ -420,6 +432,9 @@ public final class MultilineTextWithEntitiesComponent: Component {
                 if spoilerTextNode.view.superview == nil {
                     self.addSubview(spoilerTextNode.view)
                 }
+                // The dust reveals this node's text. A layout makes the dust when the text first has a spoiler (a wider
+                // layout, a new text), after this node was made: linked only then, a later dust's reveal blanked the text.
+                self.textNode.dustNode?.textNode = spoilerTextNode
             } else if let spoilerTextNode = self.spoilerTextNode {
                 self.spoilerTextNode = nil
                 spoilerTextNode.view.removeFromSuperview()

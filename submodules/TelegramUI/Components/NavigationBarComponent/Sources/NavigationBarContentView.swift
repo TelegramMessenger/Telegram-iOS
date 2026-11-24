@@ -241,6 +241,12 @@ final class NavigationBarContentView: UIView {
             if let accessibilityLabel = button.overflow?.title ?? button.accessibilityLabel ?? navigationButtonTextLabel(button.content) ?? self.currentStrings.flatMap({ navigationButtonIconLabel(button.content, strings: $0) }) {
                 buttonComponentView.accessibilityLabel = accessibilityLabel
             }
+            buttonComponentView.accessibilityCustomActions = button.accessibilityActions.isEmpty ? nil : button.accessibilityActions.map { action in
+                return UIAccessibilityCustomAction(name: action.name, actionHandler: { _ in
+                    action.perform()
+                    return true
+                })
+            }
             if case let .node(nodeValue) = button.content, button.accessibilityValue == nil {
                 // A custom node button (a toggle drawn by the screen) carries its own state.
                 buttonComponentView.accessibilityValue = nodeValue.accessibilityValue

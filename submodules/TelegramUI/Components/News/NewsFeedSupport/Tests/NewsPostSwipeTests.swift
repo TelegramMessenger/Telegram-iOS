@@ -5,18 +5,32 @@ import CoreGraphics
 final class NewsPostSwipeTests: XCTestCase {
     // MARK: options
 
-    // The reveal control draws the right side's last option at the row's edge and performs it on a full swipe:
-    // that is Not Interested (the mockup's `feedSwipeActions`, first button = edge = full swipe).
-    func testNotInterestedIsTheEdgeOptionAndTheFullSwipeTarget() {
-        XCTAssertEqual(newsPostSwipeActions, [.interesting, .notInterested])
+    // A swipe from the left reveals Interesting, one from the right Not Interested: one option a side, so each side's
+    // full swipe performs it (the control's primary is the left side's first option and the right side's last).
+    func testInterestingIsOnTheLeftAndNotInterestedOnTheRight() {
+        XCTAssertEqual(newsPostLeftSwipeActions, [.interesting])
+        XCTAssertEqual(newsPostRightSwipeActions, [.notInterested])
     }
 
-    // An option's key is the action's raw value; the row maps the key back.
+    // An option's key is the action's raw value; the row maps the key back, whichever side the option is on.
     func testActionsRoundTripThroughTheOptionKey() {
-        for action in newsPostSwipeActions {
+        let actions = newsPostLeftSwipeActions + newsPostRightSwipeActions
+        for action in actions {
             XCTAssertEqual(NewsPostSwipeAction(rawValue: action.rawValue), action)
         }
-        XCTAssertEqual(Set(newsPostSwipeActions.map(\.rawValue)).count, newsPostSwipeActions.count)
+        XCTAssertEqual(Set(actions.map(\.rawValue)).count, actions.count)
+    }
+
+    // A swipe is the row's from either edge zone; from the middle it is the pager's (or nothing).
+    func testARowRevealsOnlyFromItsEdgeZones() {
+        // A 402 pt row: zones of 67 pt at each side.
+        XCTAssertTrue(newsRowRevealAllowed(touchX: 10.0, width: 402.0))
+        XCTAssertTrue(newsRowRevealAllowed(touchX: 67.0, width: 402.0))
+        XCTAssertFalse(newsRowRevealAllowed(touchX: 68.0, width: 402.0))
+        XCTAssertFalse(newsRowRevealAllowed(touchX: 201.0, width: 402.0))
+        XCTAssertFalse(newsRowRevealAllowed(touchX: 334.0, width: 402.0))
+        XCTAssertTrue(newsRowRevealAllowed(touchX: 335.0, width: 402.0))
+        XCTAssertTrue(newsRowRevealAllowed(touchX: 400.0, width: 402.0))
     }
 
     // MARK: pager
