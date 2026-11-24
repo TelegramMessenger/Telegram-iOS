@@ -415,14 +415,15 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
     }
 
-    /// For the host's `animateRemoved`: a row the list removes while its options are open, because the option that a fill
-    /// expands took it out of the list (Read in a folder of unread chats), leaves sideways as a fill does instead of
-    /// closing first. So does one already closing after that option, unless it is destructive: the action's completion can
-    /// close the row before the list's removal arrives (the chat list clears its open row as the read completes), and the
-    /// two come in either order. A destructive option's own handler closes the row (Delete, Ungroup), so its removal
-    /// fades as before rather than sweeping the row out in the option's colour. False, doing nothing, otherwise: for a row that is not open, one removed after another option (Mute
-    /// in a folder without muted chats: the fill would show Archive or Delete) or for no option of its own, and with
-    /// Reduce Motion, where a fill would turn the row into the option at once. The host's own removal (a fade) suits those.
+    /// For the host's `animateRemoved`: a row the list removes while its options are open, because the option that a
+    /// fill expands took it out of the list (Read in a folder of unread chats), leaves sideways as a fill does instead
+    /// of closing first. So does one already closing after that option, unless it is destructive: the action's
+    /// completion can close the row before the list's removal arrives (the chat list clears its open row as the read
+    /// completes), and the two come in either order. A destructive option's own handler closes the row (Delete,
+    /// Ungroup), so its removal fades as before rather than sweeping the row out in the option's colour. False, doing
+    /// nothing, otherwise: for a row that is not open, one removed after another option (Mute in a folder without muted
+    /// chats: the fill would show Archive or Delete) or for no option of its own, and with Reduce Motion, where a fill
+    /// would turn the row into the option at once. The host's own removal (a fade) suits those.
     public func animateRevealOptionsOutForRemoval() -> Bool {
         guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.activeRevealNode != nil else {
             return false
