@@ -119,7 +119,13 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   of the words it replaced in proportion to grapheme counts, a pure insertion shares the span of the matched word before
   it (at the start: after it), and unmatched old words are removed. Phrases stay computed from the words, never stored,
   so the layout is rebuilt after every commit and an edit that adds sentence punctuation re-splits its phrase. No words
-  left removes the object. The style panel and size slider are not hosted inside the phrase editor.
+  left removes the object. Only phrases with a word inside the trim are listed (words outside it are never touched);
+  Next/previous are the phrases starting after/before the edited phrase's start after the commit, so a split-off
+  continuation is next and a merge does not land on itself. Closing the editor seeks back to the position it opened at
+  before playback resumes. The style panel and size slider are not hosted inside the phrase editor.
+- **Drafts from newer builds**: `CaptionsPayload` decodes `animation`, `alignment` and `background` from their raw
+  values with a fallback (`.phrases`, `.center`, `.regular`), so an unknown future case still opens; the encoding is
+  unchanged.
 - **Image size cap**: `CaptionsCanvas.image` lowers the pixel scale so one image stays within 8 MP
   (`CaptionsCanvas.maxPixelCount`), in the editor and in the export alike.
 - **DEBUG fixture**: the simulator's test account gets no speech models, so the Captions tile never appears. Launch with

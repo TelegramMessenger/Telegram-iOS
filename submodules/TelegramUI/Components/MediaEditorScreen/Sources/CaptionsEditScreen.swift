@@ -102,6 +102,8 @@ private final class CaptionsPhraseFieldView: UIView {
         self.layer.addSublayer(self.border)
 
         self.textView.backgroundColor = .clear
+        // Transparent contents, so a tap between or around the glyphs still reaches the text view.
+        self.textView.layer.contents = captionsEditTransparentContents
         self.textView.font = CaptionsPhraseFieldView.font
         self.textView.textColor = .white
         self.textView.tintColor = .white
@@ -152,6 +154,7 @@ final class CaptionsEditScreen: ViewController {
         private let presentationData: PresentationData
         private let captionsStyle: CaptionsStyle
         private let width: CGFloat
+        private let trimRange: Range<Double>?
 
         private var layout: CaptionsLayout
         private var phraseIndex: Int = 0
@@ -167,22 +170,25 @@ final class CaptionsEditScreen: ViewController {
 
         private var validLayout: ContainerViewLayout?
 
-        init(controller: CaptionsEditScreen, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, time: Double) {
+        init(controller: CaptionsEditScreen, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, trimRange: Range<Double>?, time: Double) {
             self.controller = controller
             self.presentationData = controller.context.sharedContext.currentPresentationData.with { $0 }
             self.captionsStyle = style
             self.width = width
+            self.trimRange = trimRange
             self.layout = CaptionsLayout(words: words, style: style, width: width, measurer: CoreTextCaptionsMeasurer())
 
             super.init()
 
-            // The phrase at the playback time, else the nearest one.
+            // The listed phrase at the playback time, else the nearest one.
             let phrases = self.layout.phrases
-            if let index = phrases.firstIndex(where: { $0.start <= time && time < $0.end }) {
+            let listed = self.listedPhrases
+            if let index = listed.first(where: { phrases[$0].start <= time && time < phrases[$0].end }) {
                 self.phraseIndex = index
             } else {
                 var best: (index: Int, distance: Double)?
-                for (index, phrase) in phrases.enumerated() {
+                for index in listed {
+                    let phrase = phrases[index]
                     let distance = time < phrase.start ? phrase.start - time : max(0.0, time - phrase.end)
                     if best == nil || distance < best!.distance {
                         best = (index, distance)
@@ -209,6 +215,8 @@ final class CaptionsEditScreen: ViewController {
             self.clearButton.setTitleColor(.white, for: .normal)
             self.clearButton.setTitleColor(UIColor(white: 1.0, alpha: 0.5), for: .highlighted)
             self.clearButton.addTarget(self, action: #selector(self.clearPressed), for: .touchUpInside)
+            // Transparent contents: a layer that renders nothing gets no real touches, only its glyphs would.
+            self.clearButton.layer.contents = captionsEditTransparentContents
             self.view.addSubview(self.clearButton)
 
             self.view.addSubview(self.contentView)
@@ -247,23 +255,49 @@ final class CaptionsEditScreen: ViewController {
             return self.layout.words[phrase.words].map { $0.text }.joined(separator: " ")
         }
 
-        /// The last phrase starting at or before `time`.
-        private func phraseIndex(atOrBefore time: Double) -> Int? {
-            return self.layout.phrases.lastIndex(where: { $0.start <= time + 1e-9 })
+        /// The phrases the editor lists and moves between: those with a word inside the trim (the layout hides the
+        /// others' words), or all of them when none is. Words outside the trim are never touched.
+        private var listedPhrases: [Int] {
+            let all = Array(self.layout.phrases.indices)
+            guard let trimRange = self.trimRange else {
+                return all
+            }
+            let inside = all.filter { index in
+                return self.layout.words[self.layout.phrases[index].words].contains(where: { word in
+                    return !(word.start >= trimRange.upperBound || word.end <= trimRange.lowerBound)
+                })
+            }
+            return inside.isEmpty ? all : inside
+        }
+
+        private func listedPhrase(before index: Int) -> Int? {
+            return self.listedPhrases.last(where: { $0 < index })
+        }
+
+        private func listedPhrase(after index: Int) -> Int? {
+            return self.listedPhrases.first(where: { $0 > index })
         }
 
         /// Applies the field's text to the current phrase's words and recomputes the phrases. Phrase indices from
-        /// before the call are stale afterwards; callers find their target by time.
-        private func commit() {
+        /// before the call are stale afterwards; callers find their target by time. Returns the anchor for that: the
+        /// edited phrase's start after the edit (its old start when it was emptied), nil when there was no phrase.
+        @discardableResult
+        private func commit() -> Double? {
             guard self.phraseIndex < self.layout.phrases.count else {
-                return
+                return nil
             }
             let phrase = self.layout.phrases[self.phraseIndex]
+            let oldCount = self.layout.words.count
             let updated = captionsReplacingWords(self.layout.words, in: phrase.words, with: self.field.textView.text ?? "")
             if updated != self.layout.words {
                 self.hasChanges = true
                 self.layout = CaptionsLayout(words: updated, style: self.captionsStyle, width: self.width, measurer: CoreTextCaptionsMeasurer())
             }
+            let editedCount = self.layout.words.count - (oldCount - phrase.words.count)
+            if editedCount > 0 && phrase.words.lowerBound < self.layout.words.count {
+                return self.layout.words[phrase.words.lowerBound].start
+            }
+            return phrase.start
         }
 
         /// Shows phrase `index`, its neighbours, and seeks the video there. `direction` -1 (moved up) or 1 (moved down)
@@ -275,21 +309,22 @@ final class CaptionsEditScreen: ViewController {
             }
             let index = max(0, min(phrases.count - 1, index))
 
-            var snapshot: UIView?
-            if direction != 0, self.contentView.window != nil {
-                snapshot = self.contentView.snapshotView(afterScreenUpdates: false)
+            var snapshot: (view: UIView, frame: CGRect)?
+            if direction != 0, self.contentView.window != nil, let view = self.contentView.snapshotView(afterScreenUpdates: false) {
+                // The frame it was taken at: the relayout below moves the content.
+                snapshot = (view, self.contentView.frame)
             }
 
             self.phraseIndex = index
             self.field.textView.text = self.phraseText(index)
-            if index > 0 {
-                self.previousLine.text = self.phraseText(index - 1)
+            if let previous = self.listedPhrase(before: index) {
+                self.previousLine.text = self.phraseText(previous)
                 self.previousLine.isHidden = false
             } else {
                 self.previousLine.isHidden = true
             }
-            if index < phrases.count - 1 {
-                self.nextLine.text = self.phraseText(index + 1)
+            if let next = self.listedPhrase(after: index) {
+                self.nextLine.text = self.phraseText(next)
                 self.nextLine.isHidden = false
             } else {
                 self.nextLine.isHidden = true
@@ -304,8 +339,8 @@ final class CaptionsEditScreen: ViewController {
                 self.containerLayoutUpdated(layout: validLayout, transition: .immediate)
             }
 
-            if let snapshot {
-                snapshot.frame = self.contentView.frame
+            if let (snapshot, snapshotFrame) = snapshot {
+                snapshot.frame = snapshotFrame
                 self.view.insertSubview(snapshot, aboveSubview: self.contentView)
                 let offset: CGFloat = CGFloat(direction) * 24.0
                 snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshot] _ in
@@ -317,18 +352,41 @@ final class CaptionsEditScreen: ViewController {
             }
         }
 
+        /// Commits and moves to the listed phrase that starts after (`delta` 1) or before (-1) the edited phrase's start,
+        /// so a phrase an edit split off is the next one and a merge does not come back to the same phrase.
         private func move(by delta: Int) {
-            let target = self.phraseIndex + delta
-            guard target >= 0 && target < self.layout.phrases.count else {
+            guard self.phraseIndex < self.layout.phrases.count else {
                 return
             }
-            let targetStart = self.layout.phrases[target].start
-            self.commit()
+            guard (delta < 0 ? self.listedPhrase(before: self.phraseIndex) : self.listedPhrase(after: self.phraseIndex)) != nil else {
+                return
+            }
+            guard let anchor = self.commit() else {
+                return
+            }
             if self.layout.phrases.isEmpty {
                 self.controller?.complete()
                 return
             }
-            self.showPhrase(at: self.phraseIndex(atOrBefore: targetStart) ?? 0, direction: delta)
+            let phrases = self.layout.phrases
+            let listed = self.listedPhrases
+            let target: Int?
+            if delta < 0 {
+                target = listed.last(where: { phrases[$0].start < anchor - 1e-9 })
+            } else {
+                target = listed.first(where: { phrases[$0].start > anchor + 1e-9 })
+            }
+            if let target {
+                self.showPhrase(at: target, direction: delta)
+            } else {
+                self.showPhrase(at: self.listedPhrase(atOrBefore: anchor), direction: 0)
+            }
+        }
+
+        /// The last listed phrase starting at or before `time`, else the first listed one.
+        private func listedPhrase(atOrBefore time: Double) -> Int {
+            let listed = self.listedPhrases
+            return listed.last(where: { self.layout.phrases[$0].start <= time + 1e-9 }) ?? listed.first ?? 0
         }
 
         @objc private func previousPressed() {
@@ -340,22 +398,28 @@ final class CaptionsEditScreen: ViewController {
         }
 
         private func returnPressed() {
-            if self.phraseIndex < self.layout.phrases.count - 1 {
+            guard self.phraseIndex < self.layout.phrases.count else {
+                return
+            }
+            if self.listedPhrase(after: self.phraseIndex) != nil {
                 self.move(by: 1)
                 return
             }
             // The last phrase: commit and stay (or, emptied, go to the one before).
-            let start = self.layout.phrases[self.phraseIndex].start
             let removed = (self.field.textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            self.commit()
+            guard let anchor = self.commit() else {
+                return
+            }
             if self.layout.phrases.isEmpty {
                 self.controller?.complete()
                 return
             }
             if removed {
-                self.showPhrase(at: self.layout.phrases.count - 1, direction: -1)
+                let phrases = self.layout.phrases
+                let listed = self.listedPhrases
+                self.showPhrase(at: listed.last(where: { phrases[$0].start < anchor - 1e-9 }) ?? listed.last ?? 0, direction: -1)
             } else {
-                self.showPhrase(at: self.phraseIndex(atOrBefore: start) ?? 0, direction: 0)
+                self.showPhrase(at: self.listedPhrase(atOrBefore: anchor), direction: 0)
             }
         }
 
@@ -424,7 +488,7 @@ final class CaptionsEditScreen: ViewController {
                     doneView.accessibilityLabel = self.presentationData.strings.Common_Done
                     self.view.addSubview(doneView)
                 }
-                doneView.frame = doneFrame
+                transition.updateFrame(view: doneView, frame: doneFrame)
             }
 
             // Clear: on Done's row and centre line, at the left, inset like the text-editing Cancel button (the safe
@@ -432,7 +496,7 @@ final class CaptionsEditScreen: ViewController {
             let clearSize = self.clearButton.sizeThatFits(CGSize(width: size.width / 3.0, height: headerHeight))
             let clearWidth = max(headerHeight, ceil(clearSize.width))
             let clearX = layout.safeInsets.left + (layout.reservedCorners.topLeft?.width ?? 0.0) + 16.0
-            self.clearButton.frame = CGRect(x: clearX, y: floor(doneFrame.midY - headerHeight / 2.0), width: clearWidth, height: headerHeight)
+            transition.updateFrame(view: self.clearButton, frame: CGRect(x: clearX, y: floor(doneFrame.midY - headerHeight / 2.0), width: clearWidth, height: headerHeight))
 
             // The three lines, centred between the top row and the keyboard.
             let top = doneFrame.maxY + 8.0
@@ -447,10 +511,11 @@ final class CaptionsEditScreen: ViewController {
             let stackHeight = lineHeight * 2.0 + spacing * 2.0 + fieldHeight
             let stackY = max(top, floor(top + (bottom - top - stackHeight) / 2.0))
 
-            self.contentView.frame = CGRect(x: sideInset, y: stackY, width: contentWidth, height: stackHeight)
-            self.previousLine.frame = CGRect(x: 0.0, y: 0.0, width: contentWidth, height: lineHeight)
-            self.field.frame = CGRect(x: 0.0, y: lineHeight + spacing, width: contentWidth, height: fieldHeight)
-            self.nextLine.frame = CGRect(x: 0.0, y: lineHeight + spacing * 2.0 + fieldHeight, width: contentWidth, height: lineHeight)
+            // Through `transition`, so the stack moves with the keyboard.
+            transition.updateFrame(view: self.contentView, frame: CGRect(x: sideInset, y: stackY, width: contentWidth, height: stackHeight))
+            transition.updateFrame(view: self.previousLine, frame: CGRect(x: 0.0, y: 0.0, width: contentWidth, height: lineHeight))
+            transition.updateFrame(view: self.field, frame: CGRect(x: 0.0, y: lineHeight + spacing, width: contentWidth, height: fieldHeight))
+            transition.updateFrame(view: self.nextLine, frame: CGRect(x: 0.0, y: lineHeight + spacing * 2.0 + fieldHeight, width: contentWidth, height: lineHeight))
         }
     }
 
@@ -458,6 +523,7 @@ final class CaptionsEditScreen: ViewController {
     private let initialWords: [CaptionWord]
     private let style: CaptionsStyle
     private let width: CGFloat
+    private let trimRange: Range<Double>?
     private let time: Double
     fileprivate let seek: (Double) -> Void
     /// The story editor's text-editing Done button frame in window coordinates.
@@ -470,12 +536,13 @@ final class CaptionsEditScreen: ViewController {
     }
 
     /// `words`, `style` and `width` as the captions object lays them out (`DrawingCaptionsEntityView`), so the phrases
-    /// here are the canvas' phrases; `time` picks the phrase to start on; `seek` moves the paused video (asset time).
-    init(context: AccountContext, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, time: Double, seek: @escaping (Double) -> Void, doneButtonFrame: @escaping () -> CGRect?, completion: @escaping ([CaptionWord]) -> Void) {
+    /// here are the canvas' phrases; only phrases with a word inside `trimRange` are listed; `time` picks the phrase to start on; `seek` moves the paused video (asset time).
+    init(context: AccountContext, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, trimRange: Range<Double>?, time: Double, seek: @escaping (Double) -> Void, doneButtonFrame: @escaping () -> CGRect?, completion: @escaping ([CaptionWord]) -> Void) {
         self.context = context
         self.initialWords = words
         self.style = style
         self.width = width
+        self.trimRange = trimRange
         self.time = time
         self.seek = seek
         self.doneButtonFrame = doneButtonFrame
@@ -492,7 +559,7 @@ final class CaptionsEditScreen: ViewController {
     }
 
     override func loadDisplayNode() {
-        self.displayNode = Node(controller: self, words: self.initialWords, style: self.style, width: self.width, time: self.time)
+        self.displayNode = Node(controller: self, words: self.initialWords, style: self.style, width: self.width, trimRange: self.trimRange, time: self.time)
 
         super.displayNodeDidLoad()
     }

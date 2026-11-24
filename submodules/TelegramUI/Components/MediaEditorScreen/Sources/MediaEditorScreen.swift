@@ -5763,11 +5763,10 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.mediaEditor?.maybePauseVideo()
             self.isEditingCaptions = true
             self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
-            var time: Double = 0.0
-            if let seconds = self.mediaEditor?.currentPosition.seconds, seconds.isFinite {
-                time = seconds
-            }
-            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, style: entity.captionsStyle, width: entity.width, time: time, seek: { [weak self] position in
+            let seconds = self.mediaEditor?.currentPosition.seconds
+            let initialPosition: Double? = seconds.flatMap { $0.isFinite ? $0 : nil }
+            let time = initialPosition ?? 0.0
+            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, style: entity.captionsStyle, width: entity.width, trimRange: self.mediaEditor?.values.videoTrimRange, time: time, seek: { [weak self] position in
                 guard let mediaEditor = self?.mediaEditor else {
                     return
                 }
@@ -5784,6 +5783,13 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
                 self.isEditingCaptions = false
                 self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
+                // Back to where the editor was before moving between phrases; playback resumes as it was.
+                if let initialPosition {
+                    self.mediaEditor?.seek(initialPosition, andPlay: false)
+                }
+                defer {
+                    self.mediaEditor?.maybeUnpauseVideo()
+                }
                 guard let entity else {
                     return
                 }
@@ -5800,7 +5806,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     self.controller?.isSavingAvailable = true
                     self.requestLayout(forceUpdate: true, transition: .immediate)
                 }
-                self.mediaEditor?.maybeUnpauseVideo()
             })
             controller.present(screen, in: .window(.root))
         }

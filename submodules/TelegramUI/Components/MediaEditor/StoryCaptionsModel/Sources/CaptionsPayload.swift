@@ -36,9 +36,10 @@ public struct CaptionsPayload: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.words = try container.decode([CaptionWord].self, forKey: .words)
         self.language = try container.decode(String.self, forKey: .language)
-        self.animation = try container.decode(CaptionsAnimation.self, forKey: .animation)
-        self.alignment = try container.decode(CaptionsAlignment.self, forKey: .alignment)
-        self.background = try container.decode(CaptionsBackground.self, forKey: .background)
+        // Raw values with a fallback: a draft saved by a newer build, with a case this build does not know, still opens.
+        self.animation = CaptionsAnimation(rawValue: try container.decode(Int32.self, forKey: .animation)) ?? .phrases
+        self.alignment = CaptionsAlignment(rawValue: try container.decode(Int32.self, forKey: .alignment)) ?? .center
+        self.background = CaptionsBackground(rawValue: try container.decode(Int32.self, forKey: .background)) ?? .regular
         self.fontName = try container.decodeIfPresent(String.self, forKey: .fontName)
         self.fontSize = try container.decode(CGFloat.self, forKey: .fontSize)
     }

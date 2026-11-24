@@ -110,6 +110,30 @@ final class CaptionsRetimingTests: XCTestCase {
         assertMonotonic(result)
     }
 
+    func testZeroLengthSpan() {
+        let source = words([("a", 1.0, 1.0), ("b", 1.0, 1.0), ("c", 2.0, 2.5)])
+        let result = captionsReplacingWords(source, in: 0 ..< 2, with: "x yy zzz")
+        XCTAssertEqual(result, words([("x", 1.0, 1.0), ("yy", 1.0, 1.0), ("zzz", 1.0, 1.0), ("c", 2.0, 2.5)]))
+    }
+
+    func testEmptyAndOutOfRangeRanges() {
+        XCTAssertEqual(captionsReplacingWords(self.source, in: 2 ..< 2, with: "new words"), self.source)
+        XCTAssertEqual(captionsReplacingWords(self.source, in: 7 ..< 9, with: "new"), self.source)
+        XCTAssertEqual(captionsReplacingWords([], in: 0 ..< 1, with: "new"), [])
+        // A range past the end is clamped to the words that exist.
+        let clamped = captionsReplacingWords(self.source, in: 3 ..< 10, with: "three")
+        XCTAssertEqual(clamped, Array(self.source[0 ..< 4]))
+    }
+
+    func testSingleWordPhrase() {
+        let source = words([("hello", 0.0, 1.0)])
+        XCTAssertEqual(captionsReplacingWords(source, in: 0 ..< 1, with: "hello"), source)
+        XCTAssertEqual(captionsReplacingWords(source, in: 0 ..< 1, with: "hi"), words([("hi", 0.0, 1.0)]))
+        let split = captionsReplacingWords(source, in: 0 ..< 1, with: "abc d")
+        XCTAssertEqual(split, words([("abc", 0.0, 0.75), ("d", 0.75, 1.0)]))
+        XCTAssertEqual(captionsReplacingWords(source, in: 0 ..< 1, with: ""), [])
+    }
+
     func testRepeatedWordsAlignInOrder() {
         let source = words([("la", 0.0, 0.5), ("la", 0.5, 1.0), ("land", 1.0, 1.5)])
         let result = captionsReplacingWords(source, in: 0 ..< 3, with: "la la la land")

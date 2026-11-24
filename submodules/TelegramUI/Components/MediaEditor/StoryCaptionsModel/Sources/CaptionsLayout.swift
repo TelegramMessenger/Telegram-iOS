@@ -330,7 +330,7 @@ public final class CaptionsLayout {
                     // Placements run in word order: the last visible word already spoken keeps the plate, through a
                     // gap and the phrase's linger.
                     if word.start <= time {
-                        highlight = CaptionsFrameState.Highlight(rect: frame, alpha: alpha)
+                        highlight = CaptionsFrameState.Highlight(rect: frame, alpha: alpha * scale)
                     }
                 }
             case .highlight:

@@ -10,7 +10,7 @@ final class CaptionsPayloadTests: XCTestCase {
     }
 
     func testPayloadRoundTrip() throws {
-        let animations: [CaptionsAnimation] = [.words, .typewriter, .phrases, .highlight]
+        let animations: [CaptionsAnimation] = CaptionsAnimation.allCases
         let alignments: [CaptionsAlignment] = [.left, .center, .right]
         let backgrounds: [CaptionsBackground] = [.regular, .filled, .semi, .stroke]
         let words = [
@@ -47,5 +47,25 @@ final class CaptionsPayloadTests: XCTestCase {
         XCTAssertEqual(payload.background, .regular)
         XCTAssertEqual(payload.words, [CaptionWord(text: "hi", start: 1, end: 1.5)])
         XCTAssertEqual(payload.fontSize, 0.5)
+    }
+
+    func testUnknownEnumValuesFallBack() throws {
+        // A draft saved by a newer build with cases this build does not know still opens.
+        let json = """
+        {"words":[{"text":"hi","start":1,"end":1.5}],"language":"en","animation":99,"alignment":7,"background":42,"fontSize":0.5}
+        """
+        let payload = try JSONDecoder().decode(CaptionsPayload.self, from: Data(json.utf8))
+        XCTAssertEqual(payload.animation, .phrases)
+        XCTAssertEqual(payload.alignment, .center)
+        XCTAssertEqual(payload.background, .regular)
+        XCTAssertEqual(payload.words, [CaptionWord(text: "hi", start: 1, end: 1.5)])
+    }
+
+    func testEncodingWritesRawValues() throws {
+        let payload = CaptionsPayload(words: [], language: "en", animation: .wordHighlight, alignment: .right, background: .stroke, fontName: nil, fontSize: 0.5)
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as! [String: Any]
+        XCTAssertEqual(object["animation"] as? Int, 4)
+        XCTAssertEqual(object["alignment"] as? Int, 2)
+        XCTAssertEqual(object["background"] as? Int, 3)
     }
 }

@@ -109,11 +109,23 @@ final class CaptionsWordHighlightTests: XCTestCase {
         XCTAssertEqual(moved.highlight?.alpha, state.highlight?.alpha)
     }
 
-    func testCanvasMarginContainsPlate() {
-        let style = highlightStyle(fontSize: 40)
+    func testPlateAtBoxEdgeIsNotClipped() {
+        // Left-aligned, the first word's frame starts at the box's left edge: its plate reaches 0.18 × font size into
+        // the canvas margin and must be drawn there, not clipped.
+        let fontSize: CGFloat = 40
+        let style = CaptionsStyle(animation: .wordHighlight, alignment: .left, background: .regular, fontName: nil, fontSize: fontSize, color: white)
+        let layout = CaptionsLayout(words: words([("Hello", 0, 1), ("there", 1, 2)]), style: style, width: 400, measurer: CoreTextCaptionsMeasurer())
+        let state = layout.state(at: 0.5, trimRange: nil)
+        XCTAssertEqual(state.highlight?.rect.minX, 0)
+        let image = CaptionsCanvas.image(state, style: style, boxSize: layout.boxSize, scale: 1.0)!
+        let (width, alpha) = alphaPlane(image)
         let margin = CaptionsCanvas.margin(style: style)
-        XCTAssertGreaterThanOrEqual(margin, 40 * 0.18)
-        XCTAssertGreaterThanOrEqual(margin, 40 * 0.06)
+        let rect = state.highlight!.rect
+        let y = Int(rect.midY + margin)
+        // Inside the plate's outset, left of the box: plate ink. At the canvas edge: nothing.
+        XCTAssertGreaterThan(alpha[y * width + Int(margin - fontSize * 0.1)], 50)
+        XCTAssertGreaterThan(alpha[y * width + Int(margin - fontSize * 0.16)], 30)
+        XCTAssertEqual(alpha[y * width + 0], 0)
     }
 
     func testRendererDrawsPlateBehindHighlightedWordOnly() {
