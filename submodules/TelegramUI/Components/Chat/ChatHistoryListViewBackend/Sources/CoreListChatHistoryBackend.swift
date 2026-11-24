@@ -99,8 +99,8 @@ private final class CoreListChatScrollMotion {
 // scope are safe stubs (no-ops / plain storage) and must never crash. Architecture, invariants, and
 // deferred items: docs/chat/corelist-chat-history-backend.md
 //
-// Made through `makeCoreListChatHistoryBackend(rotated:scrollTrace:)`, the one public entry point: the chat's
-// history and the widget harness both host it.
+// Made through `makeCoreListChatHistoryBackend(rotated:scrollTrace:scrollHoldLog:)`, the one public entry point: the
+// chat's history and the widget harness both host it.
 final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend, ListViewItemNodeAccessibilityFocusHost {
     // Matches ListViewImpl's rotation math: the wrapper (ChatHistoryListNodeImpl) applies the chat's
     // π rotation to itself, and each chat item node (ChatMessageItemView.init(rotated:)) applies its
@@ -322,6 +322,37 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     var isHoldingScrollTarget: Bool {
         return self.coreList.isHoldingScrollTarget
     }
+
+    /// The hold in place, the room it keeps beyond the newest edge, the overscroll hold, the newest row's offset and the
+    /// insets, for the chat's log (#249).
+    var scrollHoldLogDescription: String {
+        let hold: String
+        if let yields = self.coreList.heldScrollTargetYieldsToNewestEdge {
+            hold = yields ? "held(yields)" : "held(strict)"
+        } else {
+            hold = "unheld"
+        }
+        // The newest row's settled distance from the input edge, negated as the chat reads it: below zero is empty space
+        // under the newest messages, whatever keeps it (the hold's slack, the overscroll hold, anything else).
+        let offset: String
+        switch self.visibleContentOffset(.settled) {
+        case let .known(value):
+            offset = "\(value)"
+        case .unknown:
+            offset = "unknown"
+        case .none:
+            offset = "none"
+        }
+        return "\(hold) holdSlack=\(self.coreList.holdSlackBeyondNewestEdge) overscrollHold=\(self.overscrollHoldDistance) offset=\(offset) insets=\(self.currentInsets.top),\(self.currentInsets.bottom) height=\(self.currentSize.height) entries=\(self.entries.count)"
+    }
+
+    // The last scroll that asked to hold its row, and the transaction in progress: what the gap line names (#249).
+    private var lastHoldingScrollDescription: String?
+    private var transactionInProgressDescription: String?
+    /// Where the gap line goes: the app's log, handed in by the chat (`makeCoreListChatHistoryBackend`'s
+    /// `scrollHoldLog`). Nil in a test process (the widget harness, this module's tests), which has no shared `Logger`
+    /// for `Logger.shared` to return: it asserts there. Construction-only, as `rotated` is.
+    var scrollHoldLog: ((String) -> Void)?
 
     func releaseScrollHold() {
         CoreListScrollTrace.log("RELEASE-SCROLL-HOLD \(self.traceLocation())")
@@ -904,6 +935,12 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self else { return }
             self.updateVisibleItemRange(force: false)
         }
+        // A strict hold (a restored position, a jump to a message) keeps its row where it landed even when that leaves
+        // empty space under the newest messages: #249's symptom, logged as it happens (`scrollHoldLog`).
+        self.coreList.holdDidOpenGapBeyondNewestEdge = { [weak self] gap in
+            guard let self, let scrollHoldLog = self.scrollHoldLog else { return }
+            scrollHoldLog("gap \(gap) under the newest row, kept by \(self.lastHoldingScrollDescription ?? "a hold"), after \(self.transactionInProgressDescription ?? "a pass outside a chat transaction") | \(self.scrollHoldLogDescription)")
+        }
         // Report interactive drag start to the history controller (parity with ListViewImpl's
         // beganInteractiveDragging). CoreVirtualListView doesn't surface the touch point and every
         // consumer ignores it, so pass .zero.
@@ -1036,6 +1073,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         defer {
             CoreListScrollTrace.log("TX-END \(self.traceLocation())")
             CoreListScrollTrace.flush()
+        }
+        self.transactionInProgressDescription = "delete=\(deleteIndices.count) insert=\(insertIndicesAndItems.count) update=\(updateIndicesAndItems.count)"
+            + (updateSizeAndInsets.map { " size=\($0.size.height) insets=\($0.insets.top),\($0.insets.bottom)" } ?? "")
+        defer {
+            self.transactionInProgressDescription = nil
         }
 
         // Scoped to the transaction, because that is the scope ListViewImpl gives it: nodes this pass
@@ -1195,6 +1237,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 hold = self.isLowestPinToEdgeIndex(index)
                     ? nil
                     : self.scrollHold(for: position, excludesAttachedHeaderSpace: excludesAttachedHeaderSpace, yieldsToNewestEdge: scrollToItem.hold == .yieldingToNewestEdge)
+            }
+            if hold != nil {
+                self.lastHoldingScrollDescription = "scroll to \(index) \(position) hold=\(scrollToItem.hold)"
             }
             scrollTo = CoreListScrollTarget(index: index, direction: direction, hold: hold) { [weak self] height, view in
                 guard let self else {
@@ -2516,7 +2561,9 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
 /// The chat history's CoreList backend. `rotated` is construction-only, so it is set here, before the upcast, and is
 /// not on the `ChatHistoryListViewBackend` contract. `scrollTrace` (Debug Settings ▸ "Chat: CoreList scroll trace")
 /// switches CoreList's trace on or off for the whole app as a chat's list is made; its lines go to the app's log too.
-public func makeCoreListChatHistoryBackend(rotated: Bool, scrollTrace: Bool = false) -> ChatHistoryListViewBackend {
+/// `scrollHoldLog` takes the line logged when a strict hold keeps a gap under the newest messages (#249): the chat passes
+/// the app's log, a test process nothing (it has no shared `Logger`).
+public func makeCoreListChatHistoryBackend(rotated: Bool, scrollTrace: Bool = false, scrollHoldLog: ((String) -> Void)? = nil) -> ChatHistoryListViewBackend {
     CoreListScrollTrace.isEnabled = scrollTrace
     if CoreListScrollTrace.sink == nil {
         CoreListScrollTrace.sink = { line in
@@ -2532,5 +2579,6 @@ public func makeCoreListChatHistoryBackend(rotated: Bool, scrollTrace: Bool = fa
     CoreListScrollTrace.log("CHAT-LIST created rotated=\(rotated)")
     let backend = CoreListChatHistoryBackend()
     backend.rotated = rotated
+    backend.scrollHoldLog = scrollHoldLog
     return backend
 }

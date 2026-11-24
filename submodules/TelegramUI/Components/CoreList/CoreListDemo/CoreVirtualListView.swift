@@ -159,9 +159,10 @@ public enum CoreListAnchorMode: Equatable {
 /// list follows that edge from then on, exactly as it does when no scroll ran, so a row arriving there
 /// pushes the content away from it and a row under the landing grows away from it. Held instead, the
 /// arrival would land under the top inset and the growth would sink the newest rows under it. Armed
-/// off that edge, it gives way on the first later pass whose held placement would rest on the edge or
-/// leave a gap under the newest row (the top inset dropping under it, rows under it leaving): that
-/// pass places the list on the newest edge and the hold ends.
+/// off that edge (a landing clamped against the oldest end included), it gives way on the first later
+/// pass whose held placement would rest on the edge or leave a gap under the newest row (the top inset
+/// dropping under it, rows under it leaving): that pass places the list on the newest edge and the hold
+/// ends.
 ///
 /// Released when a drag begins (`ScrollEngine.onWillBeginDragging`: under `PhysicsScrollEngine` the
 /// pan's `.began` — after its movement hysteresis, or at once for a finger landing on moving content —
@@ -626,6 +627,21 @@ public final class CoreVirtualListView: UIView {
     private var holdSlack: (min: CGFloat, max: CGFloat) = (0, 0)
 
     public var isHoldingScrollTarget: Bool { heldRow != nil }
+
+    /// Whether the hold in place yields to the newest edge (`CoreListScrollHold.yieldsToNewestEdge`); nil while nothing
+    /// is held. For the host's log.
+    public var heldScrollTargetYieldsToNewestEdge: Bool? { heldRow?.hold.yieldsToNewestEdge }
+
+    /// Scroll room a hold keeps beyond the newest edge (`holdSlack.min`): how far the newest row may rest above the
+    /// top inset edge, with nothing under it. Zero unless a held placement left a gap there (or a released one still
+    /// does). For the host's log.
+    public var holdSlackBeyondNewestEdge: CGFloat { holdSlack.min }
+
+    /// Called at the end of a held pass whose placement leaves more room beyond the newest edge than the pass before
+    /// (rows under the held row leaving, the top inset dropping under it), with that room: the gap under the newest
+    /// row the hold keeps. A hold that yields to the newest edge gives way instead and never reports one. For the
+    /// host's log (#249).
+    public var holdDidOpenGapBeyondNewestEdge: ((CGFloat) -> Void)?
 
     /// Makes `view` move exactly as the content does: every model write of the content host's `bounds.origin.y` and
     /// every animation of it (a `.keyframe` flight and its brake on the render server, a pass's viewport track) is
@@ -1689,6 +1705,9 @@ public final class CoreVirtualListView: UIView {
                 heldRow = nil
             }
         }
+        // A held placement that left more room beyond the newest edge than the last pass: reported once the pass is
+        // done (`holdDidOpenGapBeyondNewestEdge`).
+        var openedGapBeyondNewestEdge: CGFloat?
         let resolvedAnchor: ResolvedAnchor?
         if effectiveItems.isEmpty {
             resolvedAnchor = nil
@@ -1850,7 +1869,11 @@ public final class CoreVirtualListView: UIView {
             } else if resolvedAnchor.isHeld {
                 // Before `render()` and the settle clamp below: both read `loadedEdgeRange`, which must
                 // already carry the room this placement needs.
+                let previousSlackBeyondNewestEdge = holdSlack.min
                 holdSlack = heldWindowSlack(newWindow)
+                if holdSlack.min > previousSlackBeyondNewestEdge + 0.5 {
+                    openedGapBeyondNewestEdge = holdSlack.min
+                }
             }
         } else {
             newWindow = Window()
@@ -2193,7 +2216,10 @@ public final class CoreVirtualListView: UIView {
             } else if newWindow.endIndex == effectiveItems.count - 1,
                       let maximum = naturalMaximum,
                       abs(newSettledOffset - maximum) <= 1e-6 {
-                hold = CoreListScrollHold(edge: .bottomInset) { height, _ in height }
+                // Off the newest edge, so a yielding hold arms here too, and keeps its yield: rows under it
+                // leaving or the top inset dropping under it would otherwise hold the gap they open under
+                // the newest row (the chat's unread line in a short history, #249).
+                hold = CoreListScrollHold(edge: .bottomInset, yieldsToNewestEdge: requestedHold.yieldsToNewestEdge) { height, _ in height }
             } else {
                 hold = requestedHold
             }
@@ -2214,6 +2240,9 @@ public final class CoreVirtualListView: UIView {
             }
         }
         retireHoldSlack()
+        if let openedGapBeyondNewestEdge {
+            holdDidOpenGapBeyondNewestEdge?(openedGapBeyondNewestEdge)
+        }
         if absorbsEdgeChangeIntoOverscroll {
             // Holding the engine offset is only half of holding the CONTENT. A drag in progress maps
             // finger travel to content through the rubber band, and this pass just moved an edge, so
