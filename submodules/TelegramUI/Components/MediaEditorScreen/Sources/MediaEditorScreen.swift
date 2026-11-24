@@ -5775,6 +5775,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.mediaEditor?.maybePauseVideo()
             self.isEditingCaptions = true
             self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
+            // The captions object is hidden while its phrases are edited, as a text object is while it is typed in.
+            self.setCaptionsEntityHidden(true, uuid: entity.uuid)
             let seconds = self.mediaEditor?.currentPosition.seconds
             let initialPosition: Double? = seconds.flatMap { $0.isFinite ? $0 : nil }
             let time = initialPosition ?? 0.0
@@ -5795,6 +5797,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
                 self.isEditingCaptions = false
                 self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
+                if let entity {
+                    self.setCaptionsEntityHidden(false, uuid: entity.uuid)
+                }
                 // Back to where the editor was before moving between phrases; playback resumes as it was.
                 if let initialPosition {
                     self.mediaEditor?.seek(initialPosition, andPlay: false)
@@ -5820,6 +5825,18 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
             })
             controller.present(screen, in: .window(.root))
+        }
+        
+        private func setCaptionsEntityHidden(_ hidden: Bool, uuid: UUID) {
+            guard let entityView = self.entitiesView.getView(for: uuid) else {
+                return
+            }
+            let alpha: CGFloat = hidden ? 0.0 : 1.0
+            let transition: ContainedViewLayoutTransition = .animated(duration: 0.2, curve: .easeInOut)
+            transition.updateAlpha(layer: entityView.layer, alpha: alpha)
+            if let selectionView = entityView.selectionView {
+                transition.updateAlpha(layer: selectionView.layer, alpha: alpha)
+            }
         }
         
         private func presentCaptionsToast(_ text: String) {

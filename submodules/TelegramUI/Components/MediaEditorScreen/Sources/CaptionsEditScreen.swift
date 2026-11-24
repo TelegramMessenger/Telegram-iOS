@@ -81,25 +81,17 @@ private final class CaptionsNeighbourLineView: UIControl {
     }
 }
 
-/// The current phrase as free text inside a dashed rounded frame (the captions object's selection border).
+/// The current phrase as free text.
 private final class CaptionsPhraseFieldView: UIView {
     let textView = UITextView()
-    private let border = SimpleShapeLayer()
 
     static let font = UIFont.boldSystemFont(ofSize: 24.0)
     private static let insets = UIEdgeInsets(top: 8.0, left: 14.0, bottom: 8.0, right: 14.0)
-    private static let cornerRadius: CGFloat = 12.0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
 
         self.layer.contents = captionsEditTransparentContents
-
-        self.border.lineCap = .round
-        self.border.fillColor = UIColor.clear.cgColor
-        self.border.strokeColor = UIColor(rgb: 0xffffff, alpha: 0.75).cgColor
-        self.border.lineWidth = 2.0
-        self.layer.addSublayer(self.border)
 
         self.textView.backgroundColor = .clear
         // Transparent contents, so a tap between or around the glyphs still reaches the text view.
@@ -129,23 +121,13 @@ private final class CaptionsPhraseFieldView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
 
-        let bounds = self.bounds
-        self.textView.frame = bounds.inset(by: CaptionsPhraseFieldView.insets)
-
-        let rect = bounds.insetBy(dx: 1.0, dy: 1.0)
-        let radius = min(CaptionsPhraseFieldView.cornerRadius, rect.height / 2.0)
-        // The selection border's dashes: 12 per perimeter, a quarter of each dash period drawn.
-        let perimeter = 2.0 * (rect.width + rect.height - radius * (4.0 - .pi))
-        let dashLength = perimeter / 12.0
-        self.border.lineDashPattern = [dashLength * 0.25, dashLength * 0.25] as [NSNumber]
-        self.border.frame = bounds
-        self.border.path = UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
+        self.textView.frame = self.bounds.inset(by: CaptionsPhraseFieldView.insets)
     }
 }
 
 /// The captions' phrase editor over the dimmed, paused editor: the current phrase (as the canvas splits them) is a
 /// free-text field; the previous and next phrases are small lines above and below it, and tapping one commits the text
-/// and moves there (the video seeks to it). Return commits and moves to the next phrase, Clear empties the field, Done
+/// and moves there (the video seeks to it). Return commits and moves to the next phrase, Done
 /// (the story editor's text-editing Done, at the same place) commits and hands the words back. A commit re-times the
 /// phrase's words (`captionsReplacingWords`) and recomputes the phrases, which an edit can re-split.
 final class CaptionsEditScreen: ViewController {
@@ -161,7 +143,6 @@ final class CaptionsEditScreen: ViewController {
         private(set) var hasChanges = false
 
         private let dimView = UIView()
-        private let clearButton = UIButton(type: .system)
         private let doneButton = ComponentView<Empty>()
         private let contentView = UIView()
         private let previousLine = CaptionsNeighbourLineView(isUp: true)
@@ -209,15 +190,6 @@ final class CaptionsEditScreen: ViewController {
 
             self.dimView.backgroundColor = UIColor(white: 0.0, alpha: 0.6)
             self.view.addSubview(self.dimView)
-
-            self.clearButton.setTitle(self.presentationData.strings.Story_Editor_Captions_Clear, for: .normal)
-            self.clearButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0)
-            self.clearButton.setTitleColor(.white, for: .normal)
-            self.clearButton.setTitleColor(UIColor(white: 1.0, alpha: 0.5), for: .highlighted)
-            self.clearButton.addTarget(self, action: #selector(self.clearPressed), for: .touchUpInside)
-            // Transparent contents: a layer that renders nothing gets no real touches, only its glyphs would.
-            self.clearButton.layer.contents = captionsEditTransparentContents
-            self.view.addSubview(self.clearButton)
 
             self.view.addSubview(self.contentView)
             self.contentView.addSubview(self.previousLine)
@@ -423,11 +395,6 @@ final class CaptionsEditScreen: ViewController {
             }
         }
 
-        @objc private func clearPressed() {
-            self.field.textView.text = ""
-            self.textViewDidChange(self.field.textView)
-        }
-
         private func donePressed() {
             self.commit()
             self.controller?.complete()
@@ -490,13 +457,6 @@ final class CaptionsEditScreen: ViewController {
                 }
                 transition.updateFrame(view: doneView, frame: doneFrame)
             }
-
-            // Clear: on Done's row and centre line, at the left, inset like the text-editing Cancel button (the safe
-            // inset and a reserved top-left corner, plus 16).
-            let clearSize = self.clearButton.sizeThatFits(CGSize(width: size.width / 3.0, height: headerHeight))
-            let clearWidth = max(headerHeight, ceil(clearSize.width))
-            let clearX = layout.safeInsets.left + (layout.reservedCorners.topLeft?.width ?? 0.0) + 16.0
-            transition.updateFrame(view: self.clearButton, frame: CGRect(x: clearX, y: floor(doneFrame.midY - headerHeight / 2.0), width: clearWidth, height: headerHeight))
 
             // The three lines, centred between the top row and the keyboard.
             let top = doneFrame.maxY + 8.0
