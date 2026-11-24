@@ -44,7 +44,7 @@ public extension ChatInputDictationModels {
         // Where a pack writes one language several ways (tinyasr 3's Uzbek: Latin, Cyrillic, Mixed), the enabled
         // keyboards decide, else Latin (the user, 2026-11-21); a message has no keyboard up.
         var configuration = MessageTranscriber.Configuration()
-        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage })
+        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, chosen: ChatInputDictationModels.speechSettings.variants)
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in

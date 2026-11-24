@@ -1707,15 +1707,20 @@ public class TrimView: UIView {
     }
     
     private var panStartLocation: CGPoint?
+    private var panStartRange: (start: Double, end: Double)?
     
     @objc private func handleZoneHandlePan(_ gestureRecognizer: UILongPressGestureRecognizer) {
+        self.handleZoneDrag(state: gestureRecognizer.state, location: gestureRecognizer.location(in: self))
+    }
+    
+    func handleZoneDrag(state: UIGestureRecognizer.State, location: CGPoint) {
         guard let params = self.params else {
             return
         }
         
-        let location = gestureRecognizer.location(in: self)
-        if case .began = gestureRecognizer.state {
+        if case .began = state {
             self.panStartLocation = location
+            self.panStartRange = (params.startPosition, params.endPosition)
         }
         
         let translation = CGPoint(
@@ -1724,25 +1729,30 @@ public class TrimView: UIView {
         )
         
         let start = handleWidth / 2.0
-        let end = self.frame.width - handleWidth / 2.0
+        let end = params.scrubberSize.width - handleWidth / 2.0
         let length = end - start
         
         let delta = translation.x / length
         
-        let duration = params.endPosition - params.startPosition
-        let startValue = max(0.0, min(params.duration - duration, params.startPosition + delta * params.duration))
+        // The translation is measured from where the finger went down, so it applies to the range at that moment:
+        // every intermediate range comes back through update() while dragging, and adding the whole translation to
+        // it again on each move made the selection outrun the finger.
+        let panStartRange = self.panStartRange ?? (params.startPosition, params.endPosition)
+        let duration = panStartRange.end - panStartRange.start
+        let startValue = max(0.0, min(params.duration - duration, panStartRange.start + delta * params.duration))
         let endValue = startValue + duration
         
         var transition: ComponentTransition = .immediate
-        switch gestureRecognizer.state {
+        switch state {
         case .began, .changed:
             self.isPanningTrimHandle = true
             self.trimUpdated(startValue, endValue, false, false)
-            if case .began = gestureRecognizer.state {
+            if case .began = state {
                 transition = .easeInOut(duration: 0.25)
             }
         case .ended, .cancelled:
             self.panStartLocation = nil
+            self.panStartRange = nil
             self.isPanningTrimHandle = false
             self.trimUpdated(startValue, endValue, false, true)
             transition = .easeInOut(duration: 0.25)

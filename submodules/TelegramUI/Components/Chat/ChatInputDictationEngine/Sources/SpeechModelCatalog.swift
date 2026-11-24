@@ -88,11 +88,22 @@ public struct SpeechModelCatalog: Equatable {
         return self.usable.first(where: { $0.isVoiceActivity })
     }
 
-    /// The packs this build can use: every language known.
+    /// The packs this build can use: every language known, one record a line, its newest version, in the server's
+    /// order. The server lists version 2's Uzbek record ("uz") beside version 3's ("uz-cyrl", "uz-latin-russian",
+    /// "uz-latn"; seen 2026-11-24), which is one line (`SpeechModelRecord.line`). An older file of the line still serves
+    /// until the newest is in (`SpeechModelLibrary.localURL(for:)`).
     public var packs: [SpeechModelRecord] {
-        return self.usable.filter { record in
+        let known = self.usable.filter { record in
             record.pack != nil && record.labels.allSatisfy { self.knownPackLanguages.contains($0) }
         }
+        var newest: [String: SpeechModelRecord] = [:]
+        for record in known {
+            if let current = newest[record.line], current.version >= record.version {
+                continue
+            }
+            newest[record.line] = record
+        }
+        return known.filter { newest[$0.line]?.documentId == $0.documentId }
     }
 
     /// The languages tinyasr writes with these packs.

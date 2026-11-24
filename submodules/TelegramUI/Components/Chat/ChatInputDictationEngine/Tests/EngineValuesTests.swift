@@ -45,6 +45,16 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(TinyASRLanguageCodes.label(of: "ru"), "ru")
     }
 
+    /// The server's version-3 record lists the Uzbek pack's codes in lower case ("uz-cyrl", "uz-latin-russian",
+    /// "uz-latn"; seen 2026-11-24), the pack itself names them "uz-Cyrl", …: a variant picked in Speech to Text from the
+    /// record's codes still gets the pack's own code, in the pack's own spelling.
+    func testAPreferredCodeMatchesThePacksWhateverItsCase() {
+        let uzbek = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-cyrl"]), "uz-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "uz-latin-russian"]), "uz-Latin-Russian")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: uzbek, preferred: ["uz": "UZ-LATN"]), "uz-Latn")
+    }
+
     func testBuilderAppendsCommitsAndReplacesPartials() {
         var builder = TinyASRTranscriptBuilder()
         XCTAssertEqual(self.text(builder.apply([.partial(open: [w("Hello")], tail: [])])), DictationTranscript(finalized: "", volatile: "Hello"))

@@ -192,6 +192,10 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
   (≥23 H1, 20–22 H2, 18–19 H3), all-mono paragraph → code, best-effort lists (`\ilvl` / `\listtext`); unknown control
   words and destinations are skipped and it never crashes. Non-goals: colours, nested tables, Word list tables, images,
   codepages beyond cp1252.
+  - **Every cell of every row gets a column** (the canvas lays cells out by column; a row with more cells than columns
+    crashed it, #295): a later row's extra `\cellx` or cell adds one. A nested table (`\itap2`, Cocoa writes its
+    `\trowd\cellx` inside the outer row) is flattened into its cell's text, its row definition ignored
+    (`RTFImportTests.test_table_*`).
   - A backslash before a literal CR/LF (how Cocoa apps write a break) is `\par`; raw CR/LF is ignored; `\line` is soft.
     Consecutive `\par`s emit empty paragraphs, the end-of-document flush does not (`RTFImportCorpusTests`).
   - `paragraphSpacing` (#70): a gap of ≥ 8pt of `\sa`/`\sb` between two top-level paragraphs, not two list items,

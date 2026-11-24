@@ -209,10 +209,25 @@ final class ChatListV2PageData {
         // Each view with the request it answers (and so the folder definition it was read with).
         let views = self.locationRequest.get()
         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, Request), NoError> in
-            return chatListViewForLocation(chatListLocation: location, location: request.location, account: account, shouldLoadCanMessagePeer: false, unreadOnly: request.unreadOnly, navigationCount: ChatListV2Window.navigationCount)
+            var navigationCount = ChatListV2Window.navigationCount
+            #if DEBUG
+            // `TG_CHATLIST_WINDOW_COUNT`: smaller moved windows, so one flight crosses several of their ends (scroll trace probe).
+            if let count = ProcessInfo.processInfo.environment["TG_CHATLIST_WINDOW_COUNT"].flatMap(Int.init) {
+                navigationCount = count
+            }
+            #endif
+            let view = chatListViewForLocation(chatListLocation: location, location: request.location, account: account, shouldLoadCanMessagePeer: false, unreadOnly: request.unreadOnly, navigationCount: navigationCount)
             |> map { update -> (ChatListNodeViewUpdate, Request) in
                 return (update, request)
             }
+            #if DEBUG
+            // `TG_CHATLIST_WINDOW_DELAY_MS`: a moved window arrives that much later, as a slow device's would (scroll
+            // trace probe).
+            if let delayMs = ProcessInfo.processInfo.environment["TG_CHATLIST_WINDOW_DELAY_MS"].flatMap(Double.init), case .navigation = request.location {
+                return view |> delay(delayMs / 1000.0, queue: Queue.mainQueue())
+            }
+            #endif
+            return view
         }
         let hideArchivedFolderByDefault = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
         |> map { view -> Bool in

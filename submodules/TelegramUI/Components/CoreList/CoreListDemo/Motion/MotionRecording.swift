@@ -55,23 +55,29 @@ public final class MotionRecording {
     /// the timeline's vertices and begin time, under `MotionFollowerSet.key(for:)`, replacing an earlier one; every key's
     /// model parked at its final value with actions disabled. A key that does not change only parks its model (and
     /// drops an earlier animation of its key); a key not recorded at every vertex is skipped.
+    ///
+    /// Each key keeps keyframes only where its value changes: a run of equal values keeps its two ends, on key times of
+    /// its own, since the keyframes between them would play that value anyway (linear and discrete alike). A header
+    /// settles past its fold and a card holds its colours outside the gradient's band, so most of a fling's keyframes
+    /// were repeats, each boxed and then encoded at the commit (record only where the header changes, 2026-11-21).
     public func install() {
         let duration = timeline.duration
-        let keyTimes = duration > 0 ? timeline.vertices.map { NSNumber(value: $0.t / duration) } : []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for key in order {
             guard let track = tracks[key], let layer = track.layer else { continue }
-            let values = track.values.compactMap { $0 }
-            guard values.count == track.values.count, let last = values.last else { continue }
+            let values = track.values
+            guard let lastValue = values.last, let last = lastValue, values.allSatisfy({ $0 != nil }) else { continue }
             let animationKey = MotionFollowerSet.key(for: track.keyPath)
             // Compared before boxing: most keys of a pass hold still over a motion, and boxing every vertex's value cost
-            // as much as the pass that recorded them (plan 3's review I2).
-            if duration > 0, !Self.allEqual(values) {
+            // as much as the pass that recorded them (plan 3's review I2). Only the two ends kept, and equal, is a key
+            // that does not change.
+            let kept = Self.changeVertices(values)
+            if duration > 0, kept.count > 2 || !(values[0]!.sameValue(as: last)) {
                 let animation = CAKeyframeAnimation(keyPath: track.keyPath)
                 animation.calculationMode = track.keyPath == "hidden" ? .discrete : .linear
-                animation.values = values.map(\.objectValue)
-                animation.keyTimes = keyTimes
+                animation.values = kept.map { values[$0]!.objectValue }
+                animation.keyTimes = kept.map { NSNumber(value: timeline.vertices[$0].t / duration) }
                 animation.duration = duration
                 animation.beginTime = timeline.beginTime
                 animation.preferHighRefreshRate()
@@ -108,8 +114,23 @@ public final class MotionRecording {
         return cut
     }
 
-    private static func allEqual(_ values: [MotionValue]) -> Bool {
-        guard let first = values.first else { return true }
-        return values.dropFirst().allSatisfy { $0.sameValue(as: first) }
+    /// The vertices where a key's value changes: the first, the last, and the ends of every run of equal values. Each
+    /// neighbouring pair is compared once. Every value is present (`install` checks).
+    static func changeVertices(_ values: [MotionValue?]) -> [Int] {
+        let count = values.count
+        guard count > 2 else {
+            return Array(values.indices)
+        }
+        var kept: [Int] = [0]
+        var sameAsPrevious = values[1]!.sameValue(as: values[0]!)
+        for index in 1 ..< count - 1 {
+            let sameAsNext = values[index + 1]!.sameValue(as: values[index]!)
+            if !sameAsPrevious || !sameAsNext {
+                kept.append(index)
+            }
+            sameAsPrevious = sameAsNext
+        }
+        kept.append(count - 1)
+        return kept
     }
 }

@@ -225,7 +225,7 @@ private func stickerSearchContextInitialData(account: Account, query: String, em
             
             for searchQuery in searchQueries {
                 for item in transaction.searchItemCollection(namespace: Namespaces.ItemCollection.CloudStickerPacks, query: searchQuery) {
-                    if let item = item as? StickerPackItem {
+                    if let item = item as? StickerPackItem, !item.hasMalformedFilePlaceholder {
                         if !currentItems.contains(item.file.fileId) {
                             currentItems.insert(item.file.fileId)
                             
@@ -815,7 +815,7 @@ func _internal_searchStickers(account: Account, query: String?, emoticon: [Strin
             
             for searchQuery in searchQueries {
                 for item in transaction.searchItemCollection(namespace: Namespaces.ItemCollection.CloudStickerPacks, query: searchQuery) {
-                    if let item = item as? StickerPackItem {
+                    if let item = item as? StickerPackItem, !item.hasMalformedFilePlaceholder {
                         if !currentItems.contains(item.file.fileId) {
                             currentItems.insert(item.file.fileId)
                             
@@ -1287,7 +1287,7 @@ func _internal_searchStickers(account: Account, category: EmojiSearchCategories.
             } else {
                 for searchQuery in searchQueries {
                     for item in transaction.searchItemCollection(namespace: Namespaces.ItemCollection.CloudStickerPacks, query: searchQuery) {
-                        if let item = item as? StickerPackItem {
+                        if let item = item as? StickerPackItem, !item.hasMalformedFilePlaceholder {
                             if !currentItems.contains(item.file.fileId) {
                                 currentItems.insert(item.file.fileId)
                                 

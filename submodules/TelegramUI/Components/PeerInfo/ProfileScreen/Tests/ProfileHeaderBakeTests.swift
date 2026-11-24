@@ -258,4 +258,132 @@ final class ProfileHeaderBakeTests: XCTestCase {
         scheduler.run()
         XCTAssertNil(self.positions(stub.view))
     }
+
+    // MARK: - A key keeps keyframes only where its value changes (record only where the header changes, 2026-11-21)
+
+    private func animation(_ view: UIView, _ keyPath: String) -> CAKeyframeAnimation? {
+        view.layer.animation(forKey: MotionFollowerSet.key(for: keyPath)) as? CAKeyframeAnimation
+    }
+
+    /// The value a keyframe animation plays at `t` seconds after its begin (linear or discrete, as Core Animation does).
+    private func played(_ animation: CAKeyframeAnimation, at t: Double, _ value: (Any) -> CGFloat) -> CGFloat {
+        let keyTimes = (animation.keyTimes ?? []).map { $0.doubleValue * animation.duration }
+        let values = (animation.values ?? []).map(value)
+        guard let next = keyTimes.firstIndex(where: { $0 > t + 1e-12 }) else { return values.last ?? 0.0 }
+        if next == 0 { return values[0] }
+        let a = next - 1
+        if animation.calculationMode == .discrete { return values[a] }
+        let f = CGFloat((t - keyTimes[a]) / (keyTimes[next] - keyTimes[a]))
+        return values[a] + (values[next] - values[a]) * f
+    }
+
+    func testARunOfEqualValuesKeepsOnlyItsEnds() {
+        // The header settles past its fold: its pose holds while the page goes on.
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let bake = ProfileHeaderBake(pass: { state, writer in
+            writer.center(view, CGPoint(x: 0, y: min(state.offset, 30)))
+        })
+        bake.bake(self.timeline([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]))
+        guard let anim = self.animation(view, "position") else { return XCTFail("installed") }
+        XCTAssertEqual((anim.values as? [NSValue])?.map { $0.cgPointValue.y }, [0, 10, 20, 30, 30])
+        let keyTimes = (anim.keyTimes ?? []).map(\.doubleValue)
+        XCTAssertEqual(keyTimes.count, 5)
+        for (keyTime, expected) in zip(keyTimes, [0.0, 0.1, 0.2, 0.3, 1.0]) {
+            XCTAssertEqual(keyTime, expected, accuracy: 1e-9)
+        }
+        XCTAssertEqual(anim.duration, 1.0, accuracy: 1e-12)
+        XCTAssertEqual(view.layer.position.y, 30, "parked at the end")
+    }
+
+    func testACompressedKeyPlaysTheSameValueAtEveryVertex() {
+        // A key held at its start, changing, then held again: every vertex plays what was recorded there.
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let recorded: (CGFloat) -> CGFloat = { offset in max(20, min(offset, 60)) }
+        let bake = ProfileHeaderBake(pass: { state, writer in
+            writer.center(view, CGPoint(x: 0, y: recorded(state.offset)))
+            writer.hidden(view, state.offset >= 50)
+        })
+        let offsets: [CGFloat] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+        bake.bake(self.timeline(offsets))
+        guard let position = self.animation(view, "position"), let hidden = self.animation(view, "hidden") else { return XCTFail("installed") }
+        XCTAssertLessThan(position.values?.count ?? 0, offsets.count)
+        XCTAssertEqual(hidden.values?.count, 4, "the start, the last false, the first true, the end")
+        for (index, offset) in offsets.enumerated() {
+            let t = Double(index) * 0.1
+            XCTAssertEqual(self.played(position, at: t, { ($0 as! NSValue).cgPointValue.y }), recorded(offset), accuracy: 1e-9, "position at vertex \(index)")
+            XCTAssertEqual(self.played(hidden, at: t, { CGFloat(($0 as! NSNumber).doubleValue) }), offset >= 50 ? 1 : 0, "hidden at vertex \(index)")
+        }
+    }
+
+    // MARK: - The header carries the scroll for its children (2026-11-22)
+
+    /// The header's shape: a child's screen pose rides the page up to a lock at 30, then holds (a title docked in the bar).
+    /// Without the carry the child adds the scroll (`S + offset`, its place in the content); with it the parent's bounds
+    /// origin is `-offset` and the child records `S` alone.
+    private final class CarryStub {
+        let parent = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let child = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let lock: CGFloat = 30
+        let rest: CGFloat = 100
+
+        init() {
+            self.parent.addSubview(self.child)
+        }
+
+        func screenY(_ offset: CGFloat) -> CGFloat {
+            self.rest - min(max(offset, 0), self.lock)
+        }
+
+        func pass(_ state: ProfileMotionState, _ writer: ProfileMotionWriter) {
+            writer.center(self.child, CGPoint(x: 5, y: self.screenY(state.offset)))
+            writer.boundsOriginY(self.parent, -state.offset)
+        }
+    }
+
+    func testACarriedChildPlaysItsOldPlaceInTheContentAtEveryVertex() {
+        let stub = CarryStub()
+        let bake = ProfileHeaderBake(pass: stub.pass)
+        let offsets: [CGFloat] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+        bake.bake(self.timeline(offsets))
+        guard let child = self.animation(stub.child, "position"), let parent = self.animation(stub.parent, "bounds") else {
+            return XCTFail("installed")
+        }
+        XCTAssertEqual(child.values?.count, 5, "the ramp to the lock and the end: the docked run compresses")
+        XCTAssertEqual(parent.values?.count, offsets.count, "the carry changes at every vertex")
+        for (index, offset) in offsets.enumerated() {
+            let t = Double(index) * 0.1
+            let childY = self.played(child, at: t, { ($0 as! NSValue).cgPointValue.y })
+            let originY = self.played(parent, at: t, { ($0 as! NSValue).cgRectValue.minY })
+            XCTAssertEqual(childY - originY, stub.screenY(offset) + offset, accuracy: 1e-9, "the child's place in the content at vertex \(index)")
+        }
+        XCTAssertEqual(stub.parent.bounds, CGRect(x: 0, y: -100, width: 300, height: 400), "the parent's model parked at the end, its size kept")
+    }
+
+    func testAChildDockedThroughoutInstallsNoAnimation() {
+        let stub = CarryStub()
+        let bake = ProfileHeaderBake(pass: stub.pass)
+        bake.bake(self.timeline([200, 260, 320, 380]))
+        XCTAssertNil(self.animation(stub.child, "position"), "past the lock the child holds its screen pose")
+        XCTAssertEqual(stub.child.layer.position, CGPoint(x: 5, y: 70))
+        XCTAssertEqual(self.animation(stub.parent, "bounds")?.values?.count, 4)
+    }
+
+    func testABrakeKeepsTheCarryOnTheSharedPrefix() {
+        let stub = CarryStub()
+        let bake = ProfileHeaderBake(pass: stub.pass)
+        let full = self.timeline([0, 10, 20, 30, 40])
+        bake.bake(full)
+        bake.brake(to: full.truncated(at: 10.25))
+        guard let parent = self.animation(stub.parent, "bounds"), let child = self.animation(stub.child, "position") else {
+            return XCTFail("installed")
+        }
+        let origins = (parent.values as? [NSValue])?.map { $0.cgRectValue.minY } ?? []
+        XCTAssertEqual(origins.count, 4)
+        for (origin, expected) in zip(origins, [0.0, -10.0, -20.0, -25.0] as [CGFloat]) {
+            XCTAssertEqual(origin, expected, accuracy: 1e-9)
+        }
+        let childY = self.played(child, at: 0.25, { ($0 as! NSValue).cgPointValue.y })
+        XCTAssertEqual(childY, stub.screenY(25), accuracy: 1e-9)
+        XCTAssertEqual(stub.parent.bounds.minY, -25, accuracy: 1e-9)
+    }
 }

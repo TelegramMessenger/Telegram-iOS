@@ -53,7 +53,32 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// plays it as a render-server `CAKeyframeAnimation` on the host's `bounds.origin.y`, driving the
     /// shared `KeyframeFlight` so the list can re-base its coordinate mid-flight (rebake-and-splice).
     public enum DecelerationMode { case stepped, keyframe }
-    public var decelerationMode: DecelerationMode = .stepped
+    /// Applies from the next release, with one exception: switched to `.keyframe` while a free deceleration runs
+    /// `.stepped`, that deceleration becomes a keyframe flight on the path it was on (`handOffSteppedDeceleration`), so
+    /// a host that steps only while it must (chat list v2, while the stories pull is on) does not leave the rest of a
+    /// fling to the main thread. From inside a stepped frame (the host's scroll callback) it waits for that frame's step
+    /// to finish. A stepped programmatic motion keeps its driver.
+    public var decelerationMode: DecelerationMode = .stepped {
+        didSet {
+            guard oldValue == .stepped, decelerationMode == .keyframe, isSteppingFreeDeceleration else {
+                return
+            }
+            if isInSteppedFrame {
+                handsOffAfterSteppedFrame = true
+            } else {
+                handOffSteppedDeceleration()
+            }
+        }
+    }
+    /// A free deceleration is running on the stepping link (not a programmatic motion, not a flight).
+    private var isSteppingFreeDeceleration: Bool {
+        return steppedStateTime != nil && displayLink != nil && programmaticMotion == nil && flight == nil && core.isDecelerating
+    }
+    /// The layer-local time the core's stepped state describes: the release's, then each frame's target time. Nil when no
+    /// stepped deceleration runs.
+    private var steppedStateTime: CFTimeInterval?
+    private var isInSteppedFrame = false
+    private var handsOffAfterSteppedFrame = false
 
     // Keyframe-flight state (nil/zero unless a `.keyframe` deceleration is in flight). `flightGeneration`
     // is the ENGINE-owned cross-flight staleness guard (launch/re-emit/catch); `KeyframeFlight.generation`
@@ -1403,6 +1428,26 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         }
     }
 
+    #if DEBUG
+    /// DEBUG (a host's scroll trace): a flick released at `velocity` (points per second, finger-signed: negative moves
+    /// the content toward a larger offset), through the touch-down, the pan's own entry points and the lift, as a
+    /// finger's would arrive, but without a touch reaching any row. Repeated, it builds the fast-scroll streak as
+    /// repeated flicks do.
+    public func debugFlick(velocity: CGFloat, distance: CGFloat = 24.0) {
+        noteTouchDown(at: CACurrentMediaTime())
+        let direction: CGFloat = velocity < 0.0 ? -1.0 : 1.0
+        applyPanUpdate(state: .began, translation: CGPoint(x: 0.0, y: direction * 12.0), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        // In steps, as a finger's moves arrive, so a host reading each drag frame (a pull's thresholds) sees them.
+        var travelled: CGFloat = 12.0
+        while travelled < distance {
+            travelled = Swift.min(distance, travelled + 24.0)
+            applyPanUpdate(state: .changed, translation: CGPoint(x: 0.0, y: direction * travelled), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        }
+        applyPanUpdate(state: .ended, translation: CGPoint(x: 0.0, y: direction * travelled), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        handleTouchUp()
+    }
+    #endif
+
     /// Route a release that should decelerate/spring to the active mode's driver.
     private func startDeceleration() {
         switch decelerationMode {
@@ -1439,9 +1484,27 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     // MARK: - Stepped driver (default)
 
     @objc private func step(_ link: CADisplayLink) {
-        let dtMs = CGFloat((link.targetTimestamp - link.timestamp) * 1000)
+        stepFrame(dtMs: CGFloat((link.targetTimestamp - link.timestamp) * 1000), targetTime: host.layer.convertTime(link.targetTimestamp, from: nil))
+    }
+
+    /// The core's velocity, pts/ms (tests).
+    var debugDecelerationVelocity: CGFloat { core.decelerationVelocity }
+
+    /// One `.stepped` frame of a free deceleration, presented at layer-local `targetTime` (the display link's; tests
+    /// call it directly).
+    func stepFrame(dtMs: CGFloat, targetTime: CFTimeInterval) {
+        isInSteppedFrame = true
         let done = core.step(dtMs: dtMs)
+        isInSteppedFrame = false
+        steppedStateTime = targetTime
         noteOpening("stepped(written)", position: core.offset - cumulativeFlightShift)
+        if handsOffAfterSteppedFrame {
+            handsOffAfterSteppedFrame = false
+            if !done, isSteppingFreeDeceleration {
+                handOffSteppedDeceleration()
+                return
+            }
+        }
         if done {
             FlightTrace.shared.log("SETTLED offset=\(core.offset) "
                 + "totalTravel=\(core.offset - flightLaunchOffset)")
@@ -1462,6 +1525,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
             + "projectedTravel=\(core.projectedTarget() - core.offset) "
             + "edges=\(String(describing: core.edges)) vScale=\(core.decelerationVelocityScale)")
         stopDisplayLink()
+        steppedStateTime = localNow()
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         // This link is what moves the content, so it holds the rate the keyframe flight pins. With no range
         // it ran at ~61Hz on a 120Hz device, so a fling dropped to half the drag's rate at the release.
@@ -1865,6 +1929,25 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         displayLink?.invalidate()
         displayLink = nil
         programmaticMotion = nil
+        steppedStateTime = nil
+        handsOffAfterSteppedFrame = false
+    }
+
+    /// A stepped free deceleration becomes a keyframe flight on the path it was on: baked from the core's state, which
+    /// describes `steppedStateTime` (the last frame's target time), on that time, so the render server takes over the
+    /// frame after the main thread's last one with no step in position or speed.
+    private func handOffSteppedDeceleration() {
+        guard let time = steppedStateTime else {
+            return
+        }
+        stopDisplayLink()
+        FlightTrace.shared.log("HAND-OFF stepped -> keyframe offset=\(core.offset) v=\(core.decelerationVelocity)")
+        let f = KeyframeFlight(core: core, startTime: time)
+        guard f.trajectory.samples.count >= 2, f.trajectory.duration > 0 else {
+            settleWithoutFlight(at: f.trajectory.finalOffset)
+            return
+        }
+        installFlight(f, now: time)
     }
 
     /// Stop the display link so an engine that is being discarded (e.g. the demo swapping engines)

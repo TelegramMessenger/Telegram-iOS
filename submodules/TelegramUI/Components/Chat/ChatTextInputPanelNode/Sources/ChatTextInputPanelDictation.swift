@@ -40,13 +40,13 @@ import TelegramUIPreferences
 /// (`ChatTextInputPanelDictationLive.swift`): its Edit and Enhance take the text into the field as a finished dictation.
 ///
 /// Dictation (the live card, the dictation and Enhance after it) is on by default (the user, 2026-11-20; off by default
-/// from 2026-11-18); Debug Settings ▸ "Chat: voice dictation" turns it off (`isEnabled`), and so does the server's
+/// from 2026-11-18); Speech to Text ▸ "Live Text While Recording" turns it off (`isEnabled`), and so does the server's
 /// `ios_killswitch_disable_dictation`. The send-time rewrite is the AI Editor's and is not behind either.
 final class ChatTextInputPanelDictation {
-    /// Whether a voice recording can turn into dictation at all: Debug Settings ▸ "Chat: voice dictation" (on unless
-    /// turned off there).
-    static func isEnabled(settings: ExperimentalUISettings) -> Bool {
-        return settings.chatDictation
+    /// Whether a voice recording can turn into dictation at all: Settings ▸ Data and Storage ▸ Speech to Text ▸ "Live
+    /// Text While Recording" (on unless turned off there).
+    static func isEnabled(speechSettings: SpeechRecognitionSettings) -> Bool {
+        return speechSettings.liveText
     }
 
     enum Phase {
@@ -600,11 +600,11 @@ final class ChatTextInputPanelDictation {
 
     /// Whether a recording here may turn into dictation.
     func canDictate(interfaceState: ChatPresentationInterfaceState) -> Bool {
-        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode, let context = panel.context else {
+        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode, panel.context != nil else {
             return false
         }
-        // Off unless the debug flag is on: no target, and the language model is not got ready either.
-        guard ChatTextInputPanelDictation.isEnabled(settings: context.sharedContext.immediateExperimentalUISettings) else {
+        // Off when Live Text While Recording is: no target, and the language model is not got ready either.
+        guard ChatTextInputPanelDictation.isEnabled(speechSettings: ChatInputDictationModels.speechSettings) else {
             return false
         }
         // The remote killswitch: dictation off entirely (Apple's recognizers are no fallback: they only stand in while

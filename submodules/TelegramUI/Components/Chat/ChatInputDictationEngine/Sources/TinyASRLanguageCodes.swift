@@ -13,8 +13,10 @@ public enum TinyASRLanguageCodes {
             return label
         }
         let codes = packLanguages.filter { TinyASRLanguageCodes.label(of: $0) == label }
-        if let wanted = preferred[label], codes.contains(wanted) {
-            return wanted
+        // Whatever its case: the server's records list the Uzbek codes in lower case ("uz-cyrl"), the pack names them
+        // "uz-Cyrl", and a variant picked in Speech to Text comes from the record. The pack's own spelling is returned.
+        if let wanted = preferred[label], let code = codes.first(where: { $0.caseInsensitiveCompare(wanted) == .orderedSame }) {
+            return code
         }
         if let latin = codes.first(where: { TinyASRLanguageCodes.script(of: $0) == "Latn" }) {
             return latin

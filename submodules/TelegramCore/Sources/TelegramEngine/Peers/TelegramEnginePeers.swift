@@ -514,6 +514,12 @@ public extension TelegramEngine {
             return _internal_updateChannelMemberBannedRights(account: self.account, peerId: peerId, memberId: memberId, rights: rights)
         }
 
+        /// A member removed from a supergroup's members list: `updateChannelMemberBannedRights`, except that a member
+        /// with no access hash is still named and a refusal fails instead of being retried.
+        public func removeChannelMember(peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), RemovePeerMemberError> {
+            return _internal_removeChannelMember(account: self.account, peerId: peerId, memberId: memberId, rights: rights)
+        }
+
         public func updateDefaultChannelMemberBannedRights(peerId: PeerId, rights: TelegramChatBannedRights) -> Signal<Never, NoError> {
             return _internal_updateDefaultChannelMemberBannedRights(account: self.account, peerId: peerId, rights: rights)
         }
@@ -601,7 +607,7 @@ public extension TelegramEngine {
             return _internal_joinChannel(account: self.account, peerId: peerId, hash: hash, forNews: forNews)
         }
 
-        public func removePeerMember(peerId: PeerId, memberId: PeerId) -> Signal<Void, NoError> {
+        public func removePeerMember(peerId: PeerId, memberId: PeerId) -> Signal<Void, RemovePeerMemberError> {
             return _internal_removePeerMember(account: self.account, peerId: peerId, memberId: memberId)
         }
 

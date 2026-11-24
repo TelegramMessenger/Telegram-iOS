@@ -8,6 +8,10 @@ with `Make.py test --target <label>` (root `CLAUDE.md`, "Running tests").
 `//submodules/Postbox:PostboxTests` covers `SqliteValueBox` and individual Postbox tables directly against an in-memory
 value box, using `@testable import Postbox`; add new Postbox regression tests under `submodules/Postbox/Tests/`.
 
+`//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests` pins the list section header's width split (#281): the
+action (chat search's scope switch, "Show More", "Clear") keeps its full width at the trailing edge and the title is
+cut with an ellipsis 8 pt before it; without an action the title keeps its old width.
+
 `//submodules/TelegramCallsUI:TelegramCallsUITests` drives `SharedCallAudioContext` through a fake
 `ManagedAudioSession` (implementable from outside through `ManagedAudioSessionControl`'s public closure initializer).
 Creating the context builds a real tgcalls audio device, which is fine in the simulator test process. It also pins
@@ -25,7 +29,9 @@ helpers rather than in it. It also pins how a call classifies the audio route in
 (`audioSessionOutputs(route:hasLoudspeaker:)` and the Headphones selection `audioSessionWiredHeadsetInput(route:)`,
 over `AudioSessionRoute` snapshots, since `AVAudioSessionPortDescription` cannot be constructed): a wired headset's
 microphone is part of "Headphones", except while a Bluetooth device is the output or the built-in microphone is in use
-over wired headphones, where it stays an item of its own.
+over wired headphones, where it stays an item of its own. And it pins the output state the app log reports on every
+route change (`audioSessionOutputStateDescription`: category, mode, options, outputs, hardware volume) and the route
+change reasons it names.
 
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` covers the legacy
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
@@ -242,8 +248,10 @@ at the link. CoreText reports offset 0 for all of them, which put an emoji over 
 
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` covers the round video
 message camera's placement helpers (`VideoMessageCameraLayout.swift`): on iPhone Duo the preview kept above the chat's
-input panel and the trailing buttons clear of the status corner, and on every phone the touches that reach the panel
-above a bot keyboard, which the window does not report as input.
+input panel (also when its layout reports no corner blocks) and the trailing buttons clear of the status corner, on its
+unfolded landscape the flip and flash buttons in the chat's pane beside the chat list, while an iPad keeps them at the
+window's edge (c/68104, #276), and on every phone the touches that reach the panel above a bot keyboard, which the
+window does not report as input.
 
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` covers `avatarGalleryUserEntries`, the one builder both
 user-gallery paths use. Slot 0 is the peer record's current photo, but `photos.getUserPhotos` keeps its order when an
@@ -275,9 +283,15 @@ No test covers that networked path.
 `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` covers when the ••• menu of
 a channel's or group's story offers "Live Settings" (`storyContextMenuOffersLiveSettings`): only for a live stream, and
 only to an admin who can post stories. A photo or video story has no stream call to configure, so the item did nothing.
-It also covers which touches the story viewer takes in iPhone Duo's side strip beside its band
-(`storyViewerSideStripTakesTouch`, #258): every one in the strip, so none reaches the chat list behind it, and none
-inside the band or without one.
+It also covers the side area beside the story (`storyViewerSideAreaContains`): left or right of the iPad card (and
+iPhone Duo's unfolded one) or of the folded Duo's band, from the story's right edge on. There the backdrop or the strip
+takes the touch: its taps go to the previous or next story and its vertical swipe drives the story's dismiss pan
+(#269); on the story and above or below it the story's own views take it. One finger drives that pan at a time
+(`storyViewerDismissPanIsDrivenElsewhere`): a pan on the story or beside it does not start while the other one drives,
+and the recognizer that drives is never refused, so a second finger on the story gets the answer it always had (a
+refusal failed the pan mid-drag and could leave the story paused) and a phone without the backdrop or the strip keeps
+its behaviour. In the folded Duo's strip (`storyViewerSideStripTakesTouch`, #258) the viewer takes every touch, so none
+reaches the chat list behind it, and none inside the band or without one.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
@@ -315,12 +329,24 @@ also pins that an `@id` link takes only a positive user id: a negative one that 
 `storyFooterCountSegment`, the one segment every counter of the story footer (views, reactions, reposts) is drawn with:
 `countString`'s compact form, "151.1K" and "1.2M", never the full integer.
 
+`//submodules/TelegramUI/Components/MediaScrubberComponent:MediaScrubberComponentTests` drives the media editor
+trimmer's `TrimView` (a real view with `defaultDarkColorPresentationTheme`) through a drag of the trimmed selection,
+feeding every intermediate range back through `update` as the editors do: the selection moves with the finger, 1:1 in
+the strip's points, measured from the range it had when the finger went down, and stays clamped to the video's ends.
+
 `//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
 forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's
 left content inset (the tokens' width), so the editor rests at `-(inset + 8)` and the tokens are laid out 8 pt left of
 their container to start at the clipping edge there; every offset the field sets itself is that rest or steps towards
 it, since at `-inset` the first token is cut by 8 pt and UIKit leaves it so while the field holds text. A field without
 tokens keeps its zero offset.
+
+`//submodules/AttachmentUI:AttachmentUITests` covers the attach sheet's caption panel opting out of the window's
+interactive keyboard drag (`attachmentPanelConfigureCaptionPanelView`): a selection-handle drag that starts on the
+caption must not drag the keyboard and the panel with it (#287). The test applies it to a modelled sheet (a grid view
+above a caption panel view), hit-tests from its root and asks `doesViewTreeDisableInteractiveTransitionGestureRecognizer`
+of the hit view, as `Window1` does. It cannot build a real `AttachmentPanel` (that needs an `AccountContext`), so the
+call in `loadTextNodeIfNeeded` is checked on the simulator, not by the test.
 
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
 `ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The
@@ -361,7 +387,10 @@ which is on screen yet, or not loaded yet; at the end once any of it is on scree
 one that fits, and for a live draft (a streamed reply still coming in). A day's first message is measured without its
 date header's space (`chatHistoryMessageFrame`), for the fit too, as the scroll to an anchored post is. And
 `chatSubjectOffersQuickReplies`: a chat's scheduled messages offer no quick replies (a quick reply is sent at once, never
-scheduled), the chat itself does (#259).
+scheduled), the chat itself does (#259). And `chatReplyThreadSendDefaults`, what a message sent in a reply thread
+falls back to without a thread or reply of its own: a forum topic or comment thread replies to its root message, while
+a Saved Messages or channel Direct Messages (monoforum) sub-chat, keyed by a peer id, names its thread and replies to
+nothing; media sent in a Direct Messages sub-chat without a reply had no thread and failed (#264).
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background
@@ -372,10 +401,22 @@ opening picker's content: it opens on its own a frame or two after the glass bar
 bar's animation only for a bar that starts before that. Content that waited for a bar delayed by a busy main queue left
 an empty bar for up to 2 s (#207, the Saved Messages tag picker under the "Forwarded to Saved Messages" toast).
 
+`//submodules/TelegramUI/Components/ContextControllerImpl:ContextControllerImplTests` covers `PortalTransitionStaging`,
+which hands a message's content between the chat and its context menu: the open stages it from the chat and settles it
+into the menu, the dismiss stages it from there and settles it back. Staging moves only the content's view, so content
+staged straight from the chat (a dismiss tapped before the open had settled) still has the chat's node as its parent,
+and `addSubnode` would leave its view in the staging's wrapper, which is then removed: the message vanished from the
+chat and its area stopped taking touches until the item was recycled (#290).
+
 `//submodules/ContactsPeerItem:ContactsPeerItemTests` covers `ContactItemHighlighting`, the Contacts list's highlight of
 the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no
 chat and progress 0; a progress without a chat must count as no selection in progress, or every row on screen takes
 `1 - 0` as its highlight and stays gray, and a pressed row shows none.
+
+`//submodules/ContactListUI:ContactListUITests` covers `contactsNavigationButtons`, the Contacts screen's navigation bar
+buttons: no sort button while the list shows no contact (the "Invite Friends" and permission rows are not contacts), and
+the button kept until the list has its first contents. `ContactListNode` publishes `hasContacts` before the list's
+transaction, whose completion can set `ready` and start a push that holds the bar as it is.
 
 `//submodules/PeerInfoUI:PeerInfoUITests` covers `channelVisibilityUsernameReleasedBySave`, which decides whether
 saving Channel/Group Type asks first: only a save that clears the chat's editable username (switching to Private, or
@@ -399,6 +440,11 @@ ones.
 `ItemListDisclosureItem` row leaves its trailing value after the title: the legacy reserve by default, or the
 `minimumLabelSpacing` a row names (Data and Storage's usage rows use 6pt, so «Использование трафика» and a compact
 size share a 390pt line; on 375pt and narrower the value truncates). Titles are never shortened for the value.
+
+`//submodules/ItemListPeerActionItem:ItemListPeerActionItemTests` covers `itemListPeerActionTitleConstrainedWidth`,
+the room an `ItemListPeerActionItem` row gives its title: up to 12pt before the row's right inset, as
+`ItemListPeerItem`'s titles end, so a long title ("Create Group with [Name]" in a profile's Groups tab, #279) truncates
+inside the card instead of running past its edge.
 
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests` covers `DocumentPickerPresentation`, which tells when the
 system document picker of `legacyICloudFilePicker` ("Select from Files") is gone without a word to its delegate. The

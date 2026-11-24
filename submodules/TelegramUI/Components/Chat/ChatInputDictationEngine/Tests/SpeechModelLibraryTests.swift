@@ -621,4 +621,114 @@ final class SpeechModelLibraryTests: XCTestCase {
         withExtendedLifetime(request) {
         }
     }
+
+    // MARK: - The review of Speech to Text (2026-11-24)
+    // A long stall timeout throughout: the 2 s default cancels an unanswered fetch by itself, which passed a pause or a
+    // delete that cancelled nothing.
+
+    /// The server lists version 2's Uzbek record beside version 3's (one line). With version 3 in, updates take only
+    /// the line's newest: version 2 isn't downloaded as an "update" of it (which then deleted version 3's file, and the
+    /// next update fetched version 3 again, 33 MB a swap).
+    func testUpdatesTakeOnlyEachLinesNewestRecord() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let older = SpeechModelRecord(documentId: 5, languages: ["uz"], version: 2, size: 1000, fileName: "uz.tzf.gz")
+        let newer = SpeechModelRecord(documentId: 6, languages: ["uz-cyrl", "uz-latin-russian", "uz-latn"], version: 3, size: 1000, fileName: "uz.tzf.gz")
+        library.update(records: [older, newer])
+        let request = self.ensure(library, [newer])
+        fetcher.finish(6, content: Data("v3".utf8))
+        waitFor { library.isDownloaded(newer) }
+        library.downloadUpdates()
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertEqual(fetcher.callCount, 1)
+        XCTAssertTrue(library.isDownloaded(newer))
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// Checking a language in Speech to Text is an explicit action: on any network it downloads the line's newest file
+    /// even while an older one serves the line, and waits for it (updates alone wait for Wi-Fi).
+    func testAnExplicitEnsureDownloadsTheNewestOverAnOlderFile() throws {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        library.allowsUpdates = {
+            return false
+        }
+        let old = self.record(3, ["en", "ru", "uk"])
+        let first = self.ensure(library, [old])
+        fetcher.finish(3, content: Data("old".utf8))
+        waitFor { self.currentCompletions == [true] }
+        let new = self.record(4, ["en", "ru", "uk"])
+        library.update(records: [new])
+        let second = library.ensure([new], updatingOlder: true, progress: { _ in }, completion: { [weak self] success in
+            self?.lock.lock()
+            self?.completions.append(success)
+            self?.lock.unlock()
+        })
+        let call = fetcher.call(4)
+        XCTAssertFalse(call.cancelled)
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertEqual(self.currentCompletions, [true])
+        fetcher.finish(4, content: Data("new".utf8))
+        waitFor { self.currentCompletions == [true, true] }
+        XCTAssertTrue(library.isDownloaded(new))
+        withExtendedLifetime((first, second)) {
+        }
+    }
+
+    /// A pause stops the download even when an earlier request was released (a Speech to Text screen left while it ran,
+    /// so it was kept to finish for next time): before, it ran on, on the person's data plan, while the row said paused.
+    func testAPauseStopsADownloadAnEarlierReleaseKept() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let pack = self.record(3, ["en", "ru", "uk"])
+        let first = self.ensure(library, [pack])
+        let call = fetcher.call(3)
+        first.release()
+        let second = self.ensure(library, [pack])
+        second.pause()
+        waitFor { call.cancelled }
+        XCTAssertEqual(fetcher.callCount, 1)
+    }
+
+    /// A pause leaves a download another live request waits for (a dictation) running.
+    func testAPauseLeavesADownloadAnotherRequestWaitsFor() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let pack = self.record(3, ["en", "ru", "uk"])
+        let dictation = self.ensure(library, [pack])
+        let call = fetcher.call(3)
+        let screen = self.ensure(library, [pack])
+        screen.pause()
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertFalse(call.cancelled)
+        fetcher.finish(3, content: Data("pack".utf8))
+        waitFor { library.isDownloaded(pack) }
+        withExtendedLifetime(dictation) {
+        }
+    }
+
+    /// Delete All Models stops every download (kept ones too) and fails the requests waiting for them: before, a kept or
+    /// background download ran on and put its model back after the delete.
+    func testDeleteAllStopsEveryDownload() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let kept = self.record(3, ["en", "ru", "uk"])
+        let awaited = self.record(4, ["es", "it", "pt"])
+        let released = self.ensure(library, [kept])
+        let keptCall = fetcher.call(3)
+        released.release()
+        let waiting = self.ensure(library, [awaited])
+        let awaitedCall = fetcher.call(4)
+        library.deleteAll()
+        waitFor { keptCall.cancelled && awaitedCall.cancelled }
+        waitFor { self.currentCompletions == [false] }
+        // Late answers put nothing back.
+        keptCall.completion(nil)
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertFalse(library.isDownloaded(kept))
+        XCTAssertFalse(library.isDownloaded(awaited))
+        withExtendedLifetime(waiting) {
+        }
+    }
 }

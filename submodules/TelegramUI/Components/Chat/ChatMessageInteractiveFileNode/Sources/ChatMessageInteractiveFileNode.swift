@@ -38,6 +38,7 @@ import AudioWaveform
 import DeviceProximity
 import ShimmeringLinkNode
 import StaticGlassBackground
+import ChatInputDictation
 
 private struct FetchControls {
     let fetch: (Bool) -> Void
@@ -492,10 +493,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.requestUpdateLayout(true)
                 
                 if LocalMessageTranscription.isEnabled(context: context) {
-                    // On the device with tinyasr, or handed to the server path by it; the job outlives this node.
-                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message), serverAllowed: { [weak self] in
-                        return self?.serverTranscriptionAllowed() ?? false
-                    })
+                    // On the device with tinyasr, never the server (the user, 2026-11-24): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node.
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message))
                     |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
                         guard let strongSelf = self else {
                             return
@@ -503,14 +503,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         switch outcome {
-                        case .local:
+                        case .local, .failed:
                             break
-                        case .server:
-                            if let arguments = strongSelf.arguments, !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                                Queue.mainQueue().after(0.1, {
-                                    let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                                })
-                            }
                         case .cancelled:
                             strongSelf.audioTranscriptionState = .collapsed
                             strongSelf.requestUpdateLayout(true)
@@ -938,11 +932,30 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     case let .error(error):
                         let errorTextFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 15.0 / 17.0))
                         let errorText: String
-                        switch error {
-                        case .generic:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
-                        case .tooLong:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                        if let failure = LocalMessageTranscription.failure(EngineMessage(arguments.message)) {
+                            // Not transcribed on the device, and not sent to the server: why.
+                            let strings = arguments.presentationData.strings
+                            switch failure {
+                            case .noSpeech:
+                                errorText = strings.Message_AudioTranscription_ErrorEmpty
+                            case let .language(language):
+                                if language != "other", let name = Locale(identifier: strings.baseLanguageCode).localizedString(forLanguageCode: language) {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguage(name.prefix(1).uppercased() + name.dropFirst()).string
+                                } else {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguageUnknown
+                                }
+                            case .tooLong:
+                                errorText = strings.Message_AudioTranscription_ErrorTooLong
+                            case .failed:
+                                errorText = strings.Message_AudioTranscription_ErrorOnDevice
+                            }
+                        } else {
+                            switch error {
+                            case .generic:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
+                            case .tooLong:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                            }
                         }
                         textString = NSAttributedString(string: errorText, font: errorTextFont, textColor: messageTheme.secondaryTextColor)
                     }

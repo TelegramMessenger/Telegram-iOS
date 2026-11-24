@@ -428,6 +428,9 @@ public final class AccountViewTracker {
     public let pendingMessageReferences = PendingMessageReferences()
     /// widget-sandbox v0.2: the shared states of message widgets watched on screen (`messages.getWidgetPublicData`).
     let widgetPublicDataPolling: WidgetPublicDataPolling
+    /// Other people's live locations a chat's banner or map shows stale, fetched again while it shows them
+    /// (`_internal_topPeerActiveLiveLocationMessages`), so that a stop this client missed is applied.
+    let liveLocationRevalidations: LiveLocationRevalidations
     
     private let historyViewStateValidationContexts: HistoryViewStateValidationContexts
     private let messageCounterConfirmations: MessageCounterConfirmations
@@ -476,6 +479,7 @@ public final class AccountViewTracker {
         })
         self.messageCounterScreens = messageCounterScreens
         self.widgetPublicDataPolling = WidgetPublicDataPolling(queue: self.queue, postbox: account.postbox, network: account.network)
+        self.liveLocationRevalidations = LiveLocationRevalidations(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
         
         self.chatHistoryPreloadManager = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, networkState: account.networkState, preloadItemsSignal: self.chatListPreloadItems.get() |> distinctUntilChanged |> map { Array($0) }, stateManager: account.stateManager)
         

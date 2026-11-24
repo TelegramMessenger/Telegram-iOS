@@ -249,6 +249,12 @@ public final class ChatListHeaderComponent: Component {
         }
 
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            // As UIKit's own hit test: a header faded out takes no touches (an active search fades it, `ChatListNavigationBar`).
+            // Asked first below, the stories list checks only its own alpha, and with the strip expanded when the search
+            // began it lay under the search's X: a tap there opened stories instead of closing the search.
+            if self.alpha < 0.01 || self.isHidden || !self.isUserInteractionEnabled {
+                return nil
+            }
             if let storyPeerListView = self.storyPeerList?.view {
                 if let result = storyPeerListView.hitTest(self.convert(point, to: storyPeerListView), with: event) {
                     return result

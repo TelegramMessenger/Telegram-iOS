@@ -71,26 +71,23 @@ public final class AvailableMessageEffects: Equatable, Codable {
             self.isPremium = try container.decodeIfPresent(Bool.self, forKey: .isPremium) ?? false
             self.emoticon = try container.decode(String.self, forKey: .emoticon)
             
-            if let staticIconData = try container.decodeIfPresent(Data.self, forKey: .staticIconData) {
-                var byteBuffer = ByteBuffer(data: staticIconData)
-                self.staticIcon = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, staticIconData)
+            if let staticIcon = try container.decodeSerializedMediaFileIfPresent(forKey: .staticIconData, in: "AvailableMessageEffects.MessageEffect") {
+                self.staticIcon = staticIcon
             } else if let staticIconData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .staticIcon) {
                 self.staticIcon = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: staticIconData.data))))
             } else {
                 self.staticIcon = nil
             }
             
-            if let effectStickerData = try container.decodeIfPresent(Data.self, forKey: .effectStickerData) {
-                var byteBuffer = ByteBuffer(data: effectStickerData)
-                self.effectSticker = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, effectStickerData)
+            if let effectSticker = try container.decodeSerializedMediaFileIfPresent(forKey: .effectStickerData, in: "AvailableMessageEffects.MessageEffect") {
+                self.effectSticker = effectSticker
             } else {
                 let effectStickerData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .effectSticker)
                 self.effectSticker = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: effectStickerData.data))))
             }
             
-            if let effectAnimationData = try container.decodeIfPresent(Data.self, forKey: .effectAnimationData) {
-                var byteBuffer = ByteBuffer(data: effectAnimationData)
-                self.effectAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, effectAnimationData)
+            if let effectAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .effectAnimationData, in: "AvailableMessageEffects.MessageEffect") {
+                self.effectAnimation = effectAnimation
             } else if let effectAnimationData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .effectAnimation) {
                 self.effectAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: effectAnimationData.data))))
             } else {

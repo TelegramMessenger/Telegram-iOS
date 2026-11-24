@@ -9,8 +9,7 @@ everything here runs as a host test with the real models:
 numbers). `docs/superpowers/specs/2026-11-17-speech-guide-alignment-design.md` lists where this client follows it and
 the calls it makes; its "Reversed" table names every earlier decision (2026-11-10 to 2026-11-16 specs) the alignment
 overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `ChatInputDictationModels`), the bubbles'
-`ChatMessageLocalTranscription`, and Settings ▸ Language ▸ Speech Recognition (`SettingsUI`,
-`SpeechRecognitionSettingsController`).
+`ChatMessageLocalTranscription`, and Settings ▸ Data and Storage ▸ Speech to Text (`SpeechToTextSettingsScreen`, below).
 
 ## The models (from the server)
 
@@ -322,7 +321,7 @@ guide says.
   that language is logged ("its model didn't run after such an answer in this launch: not counted as installed") and
   marks nothing, and its install stays asked for, so later dictations and messages in it don't pay the failed make
   again. A pack language then goes to its pack; **one no pack writes (Polish, German, French) has no dictation until
-  the app restarts**, and a message in it goes to the server. **After a timeout it doesn't stick** (the review of fix
+  the app restarts**, and a message in it isn't transcribed (the bubble says so; never the server). **After a timeout it doesn't stick** (the review of fix
   pass 3, finding 1; the user, 2026-11-21: `.timedOut`, not made in 3 s or a pass 5 s without progress having written
   nothing), **nor when
   Apple's recognizer wasn't made for now** (the user, 2026-11-21: "Count as timeouts": the analyzer didn't start, no
@@ -419,10 +418,15 @@ guide says.
 
 The first 90 s cut to speech; tinylid on the first 30 s of it (waited for up to 30 s the first time); at least 0.5 s
 of speech for a verdict. Sure at 0.60 → `route(for:)`, unsure → `routeAmong`, no verdict → the default route (the
-starting route without siblings). tinyasr's whole-file mode in the route's languages, with the beam. A language no pack
-writes, a failed step or an empty text goes to the server, and messages over 5 minutes (`maximumDuration`). The
-settings' switch decides (on by default without Premium, off with it); with it on, Transcribe shows without Premium and
-spends no trial.
+starting route without siblings). tinyasr's whole-file mode in the route's languages, with the beam. The settings'
+switch (On-Device Voice Transcription) decides (on by default without Premium, off with it); with it on, Transcribe
+shows without Premium and spends no trial, and **the server is never used** (the user, 2026-11-24). A message the
+device doesn't write (a language no pack writes, `other` included; a failed step or a missing model; no speech; over 5
+minutes, `maximumDuration`) ends `.failed` (`MessageTranscriptionScheduler`): its reason is stored on the message
+(`LocalTranscriptionFailure`, derived data "tinyasr.failure", with the transcription's error) and the bubble says it
+("German can't be transcribed on this phone yet.", "No speech detected", "too long", "Couldn't transcribe this on your
+phone."). Transcribe again retries; a later success clears the reason. With the switch off, Transcribe is the server's,
+as before.
 
 **With "Force SpeechAnalyzer"** (iOS 26+; `MessageTranscriber.decide`, host-tested; `MessageTranscriber.Analyzer` is
 the app's, `ChatInputDictationSpeechAnalyzer.messageAnalyzer`): tinylid picks the language as above. What Apple serves
@@ -432,8 +436,8 @@ is sure of (0.60) whose Apple model is installed is transcribed by SpeechAnalyze
 it: the decoded 16 kHz samples fed to the same `AnalyzerRecognizer` the dictation uses, finished, its final text and
 word times (`DictationTranscript.timedWords`, for the playback highlight) the message's; given up on after 5 s without
 a result, and cancelled with the job. Apple writing nothing (not made, failed, empty, timed out) leaves the message to
-the usual way (`Route.usual`: its pack, or the server for a language no pack writes: a German message Apple writes
-nothing for goes to the server). One SpeechAnalyzer supports without the model installed asks iOS for it
+the usual way (`Route.usual`: its pack; for a language no pack writes, a failure the bubble shows: a German message
+Apple writes nothing for says German can't be transcribed on this phone). One SpeechAnalyzer supports without the model installed asks iOS for it
 (`requestInstall`, only with room, never releasing a reservation) and goes the usual way. Unsure (`routeAmong`), no verdict
 (the default route) and `other` on top go as without the flag and ask for nothing: Apple writes a message only in a
 language tinylid is sure of. Per message the log says which (`SpeechAnalyzer (forced): ru installed → SpeechAnalyzer`,
@@ -442,10 +446,40 @@ as without the flag.
 
 ## Rules
 
-- **On by default** (the user, 2026-11-20): the composer's dictation shows unless Debug Settings ▸ "Chat: voice
-  dictation" turns it off (`ExperimentalUISettings.chatDictation`, stored as `chatDictation_v2` so the "off" that the
-  off-by-default builds of 2026-11-18..19 stored isn't read; `ChatTextInputPanelDictation.isEnabled`,
-  `ChatInputDictationFlagTests`). Message transcription has no such flag: the speech settings' switch decides.
+- **On by default** (the user, 2026-11-20): the composer's dictation shows unless Speech to Text ▸ "Live Text While
+  Recording" turns it off (`SpeechRecognitionSettings.liveText`, the user, 2026-11-24; it replaced Debug Settings ▸
+  "Chat: voice dictation", `ExperimentalUISettings.chatDictation`, now gone; `ChatTextInputPanelDictation.isEnabled`,
+  `ChatInputDictationFlagTests`). The killswitch still wins. Message transcription has its own switch, On-Device Voice
+  Transcription.
+- **Speech to Text** (Settings ▸ Data and Storage ▸ Speech to Text, the user's design of 2026-11-24, moved from
+  Settings ▸ Language ▸ Speech Recognition; `submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen`, a
+  ComponentFlow form; its row carries a NEW badge and shows only where `isOfferedOnDevice`):
+  - Live Text While Recording; On-Device Voice Transcription, whose footer's Learn More opens `SpeechToTextInfoScreen`
+    (a sheet laid out as Cocoon's: on this phone, never sent anywhere, works offline).
+  - **Languages, one checkmark list** (`SpeechRecognitionSettings.tappingLanguage`, `choosingAutoDetect`,
+    `choosingVariant`; `SpeechRecognitionSettingsTests` in `ChatInputDictationTests`): Auto-Detect, or
+    the checked languages. Under Auto-Detect a language's tap chooses it alone; further taps check or uncheck; the
+    last unchecked goes back to Auto-Detect. A newly checked language downloads its model (on any network).
+  - **Each row shows its model** (`SpeechModelRowState`, `SpeechModelRowTap`, `SpeechModelRowStateTests`): ↓ size;
+    downloading ⏸ "10.6 MB / 31.9 MB" with a progress line along the row's bottom; paused ↓ with the bytes so far;
+    "Downloaded", also while an older file of the line serves it. A download or a pause shows only on the row tapped
+    (the user, 2026-11-24): the model's other languages (en-ru-uk's) show what their files say and turn "Downloaded"
+    when it is in. The variant menu's check is at the trailing edge (`additionalLeftIcon`: this menu draws `icon` at
+    the leading edge whatever `iconPosition` says). Checking a
+    language downloads the line's newest file now, on any network, over an older one (`ensure(updatingOlder:)`). A tap
+    on a running download pauses it (`SpeechModelRequest.pause`: the fetch stops unless a dictation or a message waits
+    for it, even one a screen left earlier kept running; it keeps its partial data), a tap on a paused checked one
+    resumes; a file that lands while paused shows "Downloaded". Downloads started here keep running when the screen
+    closes (`release`). Delete All Models stops every download, kept ones and updates included, and fails the requests
+    waiting for them (`SpeechModelLibrary.deleteAll`). Updates take only each line's newest record
+    (`downloadUpdates`; the review of 2026-11-24: Uzbek's version 2 and 3 replaced each other, 33 MB a swap).
+  - **Variants:** a language a pack writes in several codes (Uzbek: `uz-Latn`, `uz-Cyrl`, `uz-Latin-Russian`) opens a
+    menu on its tap: the plain entry (the keyboard rule), then the variants, script-only ones first (Latin, Cyrillic),
+    then the rest as "Mixed". The pick is stored (`SpeechRecognitionSettings.variants`) and wins over the keyboard rule
+    in dictation and messages (`ChatInputDictationLanguages.preferredPackCodes`'s `chosen`). Under Auto-Detect a pick
+    only stores the variant; with Auto-Detect off it also checks the language, and the variant already picked, picked
+    again on a checked language, unchecks it.
+  - Delete All Models, when anything is downloaded or downloading.
 - **Labels and a pack's codes** (tinyasr 3, 2026-11-21): routes, candidates and tinylid speak labels ("uz"); a pack
   names its own codes, and the Uzbek pack has only its scripts (`uz-Latn`, `uz-Latin-Russian`, `uz-Cyrl`).
   `TinyASRStream` / `TinyASRFile` take labels and start tinyasr in the pack's codes (`TinyASRLanguageCodes`), with the
@@ -454,6 +488,14 @@ as without the flag.
   message's enabled keyboards, `MessageTranscriber.Configuration.preferredCodes`). Codes read back as labels (language
   events, `currentLanguage`, a file's `language`), and a server record listing codes reads as its labels
   (`SpeechModelRecord.labels`). Details: `third-party/tinyasr/CLAUDE.md`.
+  - **A picked variant wins** (Speech to Text's menu, `SpeechRecognitionSettings.variants`) over the keyboard rule.
+  - **The server lists the codes in lower case** ("uz-cyrl", "uz-latin-russian", "uz-latn"; seen 2026-11-24) where the
+    pack names "uz-Cyrl": `TinyASRLanguageCodes.code` matches a preferred code whatever its case and returns the
+    pack's spelling (`EngineValuesTests.testAPreferredCodeMatchesThePacksWhateverItsCase`).
+  - **One record a line, the newest** (`SpeechModelCatalog.packs`): the server lists version 2's Uzbek record ("uz")
+    beside version 3's, version 2 first, and `pack(for: "uz")` took version 2 until 2026-11-24 (dictation downloaded
+    version 2 and Speech to Text saw no variants). An older downloaded file of the line still serves until the newest
+    is in (`SpeechModelCatalogTests.testALineIsItsNewestRecord`).
 - **A last word cut off mid-thought ends "..."** (tinyasr 3), in partials during a pause and in the final text when
   the recording stops before its last sentence seems finished; kept as is in dictation and messages (the user,
   2026-11-21: "Keep tinyasr's '...'").
@@ -750,6 +792,6 @@ In the frames, the English recognizer's gibberish for the Russian speech drops a
   round (the phone locked mid-run).
 - **No FLEURS numbers for the guide's rules on iOS** (the energy trim and the bars); Android's are the guide's.
 - **Deferred minors:** speech permission denied with mixed candidates; a switch target that fails before its first
-  update; the no-answer timer has no total cap; a no-speech message still goes to the server. From the review of
+  update; the no-answer timer has no total cap. From the review of
   "Force SpeechAnalyzer": with Auto-Detect off, the speech settings can't enable a language only Apple writes (the
   settings UI).

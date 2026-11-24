@@ -15,8 +15,9 @@ public final class MessageTranscriptionScheduler<Key: Hashable> {
     public enum Outcome: Equatable {
         /// tinyasr wrote it; the text is stored.
         case local
-        /// Handed to the server path.
-        case server
+        /// The device doesn't write it; its reason is stored on the message (`failed`). Never the server: with on-device
+        /// transcription on, a message is written here or not at all (the user, 2026-11-24).
+        case failed
         case cancelled
     }
 
@@ -26,7 +27,7 @@ public final class MessageTranscriptionScheduler<Key: Hashable> {
     private let queue: DispatchQueue
     private let work: Work
     private let store: (Key, String, [TinyASRWord], Bool) -> Void
-    private let server: (Key) -> Bool
+    private let failed: (Key, MessageServerReason) -> Void
 
     private var queued: [Key] = []
     private var listeners: [Key: [(Outcome) -> Void]] = [:]
@@ -41,13 +42,12 @@ public final class MessageTranscriptionScheduler<Key: Hashable> {
     }
 
     /// `store(key, text, words, isFinal)` keeps the text on the message, with its timed words when final (none for
-    /// partial text); `server(key)` hands the message to the server path, and answers false when that path refused it
-    /// (no trial left without Premium: the job then ends as cancelled).
-    public init(queue: DispatchQueue, work: @escaping Work, store: @escaping (Key, String, [TinyASRWord], Bool) -> Void, server: @escaping (Key) -> Bool) {
+    /// partial text); `failed(key, reason)` keeps why the device didn't write it, for the bubble to say.
+    public init(queue: DispatchQueue, work: @escaping Work, store: @escaping (Key, String, [TinyASRWord], Bool) -> Void, failed: @escaping (Key, MessageServerReason) -> Void) {
         self.queue = queue
         self.work = work
         self.store = store
-        self.server = server
+        self.failed = failed
     }
 
     /// Starts or joins the transcription of `key`; `outcome` once, when it ends.
@@ -117,12 +117,9 @@ public final class MessageTranscriptionScheduler<Key: Hashable> {
         case let .transcribed(_, text, words):
             self.store(key, text, words, true)
             self.notify(key, .local)
-        case .server:
-            if self.server(key) {
-                self.notify(key, .server)
-            } else {
-                self.notify(key, .cancelled)
-            }
+        case let .server(reason):
+            self.failed(key, reason)
+            self.notify(key, .failed)
         case .cancelled:
             self.notify(key, .cancelled)
         }

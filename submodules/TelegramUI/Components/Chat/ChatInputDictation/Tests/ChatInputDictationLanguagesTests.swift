@@ -135,11 +135,17 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
     /// only "uz". The user, 2026-11-21: "By keyboard, else Latin": the current keyboard if it is Uzbek, else the first
     /// enabled Uzbek one; Cyrillic when that keyboard is, else Latin.
     func testUzbekIsWrittenInTheKeyboardsScript() {
-        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Cyrl", keyboards: ["en-US", "uz-Cyrl"]), ["uz": "uz-Cyrl"])
-        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "en-US", keyboards: ["en-US", "ru-RU", "uz-Cyrl-UZ"]), ["uz": "uz-Cyrl"])
-        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Latn", keyboards: ["uz-Cyrl"]), ["uz": "uz-Latn"])
-        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: ["uz_UZ"]), ["uz": "uz-Latn"])
-        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "ru-RU", keyboards: ["en-US", "ru-RU"]), ["uz": "uz-Latn"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Cyrl", keyboards: ["en-US", "uz-Cyrl"], chosen: [:]), ["uz": "uz-Cyrl"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "en-US", keyboards: ["en-US", "ru-RU", "uz-Cyrl-UZ"], chosen: [:]), ["uz": "uz-Cyrl"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Latn", keyboards: ["uz-Cyrl"], chosen: [:]), ["uz": "uz-Latn"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: ["uz_UZ"], chosen: [:]), ["uz": "uz-Latn"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "ru-RU", keyboards: ["en-US", "ru-RU"], chosen: [:]), ["uz": "uz-Latn"])
+    }
+
+    /// A variant picked in Speech to Text (the user, 2026-11-24) wins over the keyboard rule, for any language.
+    func testAPickedVariantWinsOverTheKeyboard() {
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: "uz-Cyrl", keyboards: ["uz-Cyrl"], chosen: ["uz": "uz-Latin-Russian"]), ["uz": "uz-Latin-Russian"])
+        XCTAssertEqual(ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: [], chosen: ["uz": "uz-Cyrl", "xx": "xx-Yyyy"]), ["uz": "uz-Cyrl", "xx": "xx-Yyyy"])
     }
 
     /// Deferred minor 1 (the user, 2026-11-21: "Do the deferred minors"): a read of the installed languages that began

@@ -63,6 +63,20 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   (`chatListV2ShowsPinnedTopFill`, the old `keepTopItemOverscrollBackground`): `ChatListV2ListView.topFillColor`, a fill
   in a content motion mirror behind the list, so it follows the first row through flights; after a pass it copies the
   row's own slide. Anything drawn behind the rows that must follow them goes the same way, not from offset callbacks.
+- **The screen never updates inside its own update** (`requestUpdate`, every update request of the screen view): its host
+  traps on it (`ComponentHostView`: `precondition(!isUpdating)`), and a page's pass reaches the header model synchronously
+  (a list's offset report changes the page's state; SwiftSignalKit's main-queue delivery runs inline on main). Such a
+  request waits for the next main-queue turn, coalesced, an animated transition kept over an immediate one
+  (`ChatListV2DeferredUpdate`). The crash of 2026-11 (a user's log): a pull revealing the hidden archive in the frame a
+  row left the screen. Call `requestUpdate`, never `state.updated`, from the view.
+- **A hidden row (the archive hidden by default, a hidden General topic) counts as on screen from the row above the first
+  visible one, collapsed too** (`chatListV2CountsHiddenRow`, CLN:2939): it has no height until the page's data catches up
+  with its reveal, and a pass in between read it as gone and undid the reveal.
+- **The list decelerates `.stepped` only while the stories pull is on** (`applyStoriesPull`): the pull ending, under the
+  finger or mid-fling, switches back to `.keyframe`, and the engine hands a fling running stepped to a keyframe flight on
+  the same path (`PhysicsScrollEngine.decelerationMode`). Left stepped until the scroll ended, a fling that started in
+  the pull (or a release after a drag out of it) ran on the main thread, and every turn longer than a frame froze it: the
+  mid-fling hitch the user saw on iPhone Duo (2026-11-23; 35-47 ms turns there).
 - **The header's stories strip animates only when driven every frame** (`StoryPeerListComponent` drops the transition a
   pass gives it): while the stories pull is on the list decelerates `.stepped` and its snaps play as the engine's own
   animated scroll (`ChatListV2ListView.animateScroll`, reported every frame), as ListView's animated scroll did, never
@@ -94,3 +108,30 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   with News), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`
   (hosted rows' taps and lifts).
 - On a simulator, check v2 against the old screen side by side (Debug Settings flag, relaunch) from recorded frames.
+
+## Measuring scroll (DEBUG)
+
+`ChatListV2ScrollTraceProbe` (ChatListV2ListHost), launched with `SIMCTL_CHILD_TG_CHATLIST_SCROLL_TRACE=1` (a device:
+`devicectl device process launch --console … -e '{"TG_CHATLIST_SCROLL_TRACE":"1","OS_ACTIVITY_DT_MODE":"YES"}'`; NSLog
+reaches the console only with `OS_ACTIVITY_DT_MODE`):
+- **Logs** `CL-TURN` (main-thread turns over 12 ms, the commit included), `CL-WINDOW` (window requests and applies, with
+  their cost) and `CL-END` (a window's last row loaded: the end a flight bounces on until the next window lands).
+  `TG_CHATLIST_FLIGHT_TRACE=1` adds CoreList's flight trace as `CL-TRACE` (launches, `STEPPED`/`KEYFRAME`, `REBAKE`,
+  `HAND-OFF`, the rendered path against the planned one), without symbolicated callers.
+- **Flicks with no touch on a row** (the real account): `xcrun simctl spawn <udid> notifyutil -s <name> <pt/s> -p <name>`
+  with `org.telegram.chatlist.flick-older`/`-newer` (a flick through the engine's own pan entry points,
+  `PhysicsScrollEngine.debugFlick`), `drag-older`/`-newer` (a 200 pt drag, then the release), `burst-older`/`-newer`
+  (five flicks 0.25 s apart, so the fast-scroll streak builds); `org.telegram.chatlist.stories` opens the stories strip;
+  `org.telegram.chatlist.reenter` makes the header ask for an update from inside the screen's (the crash's re-entry:
+  `CL-REENTER`, then `CL-DEFER` when it is deferred).
+- **A slow device's windows**: `TG_CHATLIST_WINDOW_DELAY_MS` delays moved windows, `TG_CHATLIST_WINDOW_COUNT` shrinks
+  them. With windows 800 ms late a fling brakes into a window's end and loses its momentum when it re-plans (400 ms did
+  nothing); real loads take 25-50 ms on the simulator, the iPhone Air and the Duo (2026-11-23), so it was not the Duo's
+  hitch.
+- **Trap: Debug Settings ▸ "Chat: CoreList scroll trace"** turns CoreList's trace on app-wide once any chat has opened
+  (`makeCoreListChatHistoryBackend`). Its lines name their callers, which symbolicates a stack for every halt, and every
+  page update halts each page's list: 100-500 ms turns while scrolling chat list v2. Measure with it off.
+- **Open, measured 2026-11-23**: every header-model update (typing, the page's state, folder counts) re-renders the whole
+  screen and every page's list, 20-50 ms turns on the Duo; keyframe flights do not feel them, drags and stepped motion
+  do. A flight planned more than half a window past the loaded rows re-requests the same window on every update until
+  it slows (`chatListV2WindowRequest` centres the next window on the loaded end): up to 8 identical loads per fast fling.

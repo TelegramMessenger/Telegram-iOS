@@ -62,8 +62,8 @@ private func countingStoredMessageConfirmationFailures<T>(_ request: Signal<T, M
 /// Read inside `transaction`, as a history fill reads its own answer: each chat is merged with its stored copy
 /// (`mergeGroupOrChannel`), so a min copy (the source of a forward, say) updates only what it carries. Parsed on its
 /// own, a min channel has no admin rights, banned rights or restriction info, and writing it would clear the stored
-/// channel's.
-private func parseStoredMessageConfirmation(transaction: Transaction, _ result: Api.messages.Messages, requested: [MessageId], accountPeerId: PeerId, knownForumPeerIds: Set<PeerId>) -> StoredMessageConfirmation {
+/// channel's. A live location's refetch (`_internal_refreshLiveLocationMessages`) reads its answer here too.
+func parseStoredMessageConfirmation(transaction: Transaction, _ result: Api.messages.Messages, requested: [MessageId], accountPeerId: PeerId, knownForumPeerIds: Set<PeerId>) -> StoredMessageConfirmation {
     let apiMessages: [Api.Message]
     let apiChats: [Api.Chat]
     let apiUsers: [Api.User]
@@ -77,7 +77,7 @@ private func parseStoredMessageConfirmation(transaction: Transaction, _ result: 
         apiChats = messagesSliceData.chats
         apiUsers = messagesSliceData.users
     case let .channelMessages(channelMessagesData):
-        // Only `channels.getMessages` answers so, and it is not sent here; read as any other answer.
+        // Only `channels.getMessages` answers so: a live location's refetch in a channel. Read as any other answer.
         apiMessages = channelMessagesData.messages
         apiChats = channelMessagesData.chats
         apiUsers = channelMessagesData.users
@@ -264,7 +264,7 @@ func confirmStoredMessagesOnce(accountPeerId: PeerId, postbox: Postbox, source: 
 /// `messagesRemovedContext` (inside this transaction) and `deletedMessages` (once it has committed) of the account's
 /// state manager, found by `mediaBox` (`StoredMessageConfirmationDeletionReporters`). With no manager registered for
 /// `mediaBox`, only the storage changes. The account reset deletes its ghost tail with it, and
-/// `applyStoredMessageConfirmation` what a history fill's confirmation found missing.
+/// `applyStoredMessageConfirmation` what a history fill's confirmation or a live location's refetch found missing.
 ///
 /// Returns the ids it deleted: the private-chat and basic-group ones, then the channel ones, each in the order given.
 @discardableResult

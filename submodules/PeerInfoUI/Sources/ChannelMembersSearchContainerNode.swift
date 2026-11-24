@@ -14,6 +14,7 @@ import ItemListPeerItem
 import ContactsPeerItem
 import ChatListSearchItemHeader
 import ItemListUI
+import PresentationDataUtils
 
 enum ParticipantRevealActionType {
     case promote
@@ -518,6 +519,13 @@ public final class ChannelMembersSearchContainerNode: SearchDisplayControllerCon
                 state.revealedPeerId = nil
                 return state
             }
+            // A refused removal brings the row back and says so (issue #266).
+            let presentRemoveError: () -> Void = {
+                Queue.mainQueue().async {
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    context.sharedContext.presentGlobalController(textAlertController(context: context, updatedPresentationData: nil, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                }
+            }
             let signal = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: memberId))
             |> mapToSignal { peer -> Signal<EnginePeer, NoError> in
                 if let peer {
@@ -557,7 +565,11 @@ public final class ChannelMembersSearchContainerNode: SearchDisplayControllerCon
                             }
                         }
                         
-                        return context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max))
+                        return context.peerChannelMemberCategoriesContextsManager.removeMember(engine: context.engine, peerId: peerId, memberId: memberId)
+                        |> `catch` { _ -> Signal<Void, NoError> in
+                            presentRemoveError()
+                            return .complete()
+                        }
                         |> afterDisposed {
                             Queue.mainQueue().async {
                                 updateState { state in
@@ -585,6 +597,10 @@ public final class ChannelMembersSearchContainerNode: SearchDisplayControllerCon
                     }
                     
                     return context.engine.peers.removePeerMember(peerId: peerId, memberId: memberId)
+                    |> `catch` { _ -> Signal<Void, NoError> in
+                        presentRemoveError()
+                        return .complete()
+                    }
                     |> deliverOnMainQueue
                     |> afterDisposed {
                         updateState { state in

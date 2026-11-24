@@ -57,7 +57,7 @@ public final class ChatInputDictationSession {
     /// The pack codes this dictation asks tinyasr for where one language has several (tinyasr 3's Uzbek: by keyboard,
     /// else Latin; `ChatInputDictationLanguages.preferredPackCodes`).
     private var preferredPackCodes: [String: String] {
-        return ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards)
+        return ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, chosen: ChatInputDictationModels.speechSettings.variants)
     }
 
     /// "Force SpeechAnalyzer" as it was when the dictation was made (`ChatInputDictationModels.isSpeechAnalyzerForced`).

@@ -73,7 +73,12 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
 - `UIKitScrollEngine`: the default engine, the only list component that knows `UIScrollView`. Private
   10,000,000-pt virtual canvas; programmatic offset writes must not re-enter the user-scroll callback.
 - `PhysicsScrollEngine`: `.stepped` (main-thread display-link physics) or `.keyframe` (render-server
-  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A
+  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A mode
+  applies from the next release, with one exception: switched to `.keyframe` while a free deceleration runs `.stepped`,
+  that deceleration becomes a keyframe flight on the same path, baked on the last stepped frame's target time (from
+  inside a stepped frame's scroll callback, after that frame's step); a stepped programmatic motion keeps its driver
+  (`SteppedToKeyframeHandOffTests`). Chat list v2 steps only while its stories pull is on; a fling left stepped past the
+  pull froze at every long main-thread turn. A
   finger on moving content grabs it by **two mechanisms on two clocks**: the STOP is `noteTouchDown`
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no
@@ -337,16 +342,22 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   settled offset on the natural minimum) by minY from `topInset`, at the oldest by maxY from `bottomInset`; newest wins.
 - **`yieldsToNewestEdge` arms nothing on the newest edge** (the chat's unread line), so the list follows that
   edge and arrivals push content up; not arming is the whole mechanism (the landing scroll already released
-  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally, and gives way on the first later pass whose held
-  placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds that pass unheld,
-  so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it, rows under it
-  leaving. Held, the gap would become slack and the newest rows would stand above the input panel with nothing under
-  them.
+  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally (a landing clamped at the oldest edge too, whose
+  hold keeps the yield: `testAYieldingLandingClampedAtTheOldestEdgeKeepsItsYield`), and gives way on the first later
+  pass whose held placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds
+  that pass unheld, so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it,
+  rows under it leaving. Held, the gap would become slack and the newest rows would stand above the input panel with
+  nothing under them.
 - Released by: a drag beginning (`onWillBeginDragging`; physics: `.began` after hysteresis, or at once on
   moving content — a tap keeps it), any later `scrollTo`, the identity leaving, a full replace,
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
 - Arming one on a row other than the pinned row releases the pin latch, so the two never hold at once (the pin
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
+- Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
+  keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249): the gap line
+  through a sink only the app hands its backend (`scrollHoldLog`), so a test process never reaches `Logger.shared`, and
+  the open line from the app-only `ChatHistoryListNodeImpl`.
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into

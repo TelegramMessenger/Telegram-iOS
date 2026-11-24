@@ -1961,11 +1961,10 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 self.requestUpdateLayout(true)
                 
                 if LocalMessageTranscription.isEnabled(context: item.context) {
-                    // On the device with tinyasr, or handed to the server path by it; the job outlives this node (the
-                    // bubble's file node asking for the same message joins it).
-                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: item.context, message: EngineMessage(item.message), serverAllowed: { [weak self] in
-                        return self?.serverTranscriptionAllowed() ?? false
-                    })
+                    // On the device with tinyasr, never the server (the user, 2026-11-24): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node (the bubble's file node asking
+                    // for the same message joins it).
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: item.context, message: EngineMessage(item.message))
                     |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
                         guard let strongSelf = self else {
                             return
@@ -1973,14 +1972,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         switch outcome {
-                        case .local:
+                        case .local, .failed:
                             break
-                        case .server:
-                            if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                                Queue.mainQueue().after(0.1, {
-                                    let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                                })
-                            }
                         case .cancelled:
                             strongSelf.audioTranscriptionState = .collapsed
                             strongSelf.requestUpdateLayout(true)

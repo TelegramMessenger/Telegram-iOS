@@ -1996,11 +1996,18 @@ Each: the rule; why; where enforced; what pins it.
     is not retried. The
     read-state requests retry a transient error and end on a definite answer (`readStateRequestRetryingTransientErrors`,
     "Read state"), and so do the operation-log loops (`requestRetryingTransientErrors`, "Operation logs"; the pinned
-    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). Enforced:
+    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). A live location's
+    refetch (`_internal_refreshLiveLocationMessages`, invariant 14) retries a transient error with the read-state
+    backoff (`requestRetryingTransientErrorsEndingOnDefiniteAnswer`) for as long as a chat's banner or map shows the
+    live location (the owner, 2026-11-24: retry while the banner or the map is visible); a definite answer writes
+    nothing and ends it, and the message is asked again on the chat view's next emission at least 5 minutes later. Once
+    no banner or map shows it, the refetch is cancelled, and the next one to show it asks at once
+    (`LiveLocationRevalidations`). Enforced:
     `retryingDifferenceRequest`,
     `consecutiveResetDelay`, `staleRestartDelay`, the confirmation and fill retries. Pinned:
     `testDifferenceTooLongWithDialogsNotModifiedRetriesTheReset`,
-    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`.
+    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`,
+    `testAFailingRefetchIsAskedAgainWhileAChatShowsIt`, `testAFailingRefetchStopsOnceNoChatShowsIt`.
 13. **The notification extension never resets the account, never queues an operation, never touches `isUpdating`**
     (the share extension's standalone manager never gets `reset()`, so it queues nothing either). It shares the
     database on a short budget; its old `preconditionFailure()` crashed every non-channel push (Q3). Enforced:
@@ -2014,7 +2021,10 @@ Each: the rule; why; where enforced; what pins it.
     Postbox's record of recent deletions holds, and each stores, in place of a fetched message, the edit of it that
     Postbox recorded since the fetch's request went out (owner, 2026-10-25).** An error (FLOOD_WAIT included) must not
     look like a deletion; a concurrent write wins; an answer can predate a deletion or an edit that landed while it was
-    in flight. The reset
+    in flight. A live location's refetch (`_internal_refreshLiveLocationMessages`: another person's live location a
+    chat shows, not updated for 5 minutes, so that a stop or a deletion missed in a gap ends it) confirms its stored
+    messages as the history fill does, in private chats, basic groups and channels alike (a channel's refreshed posts
+    stamped with the answer's pts). The reset
     may delete above the top
     because it moves pts to the reply pts, which precedes its dialogs answer, so whatever is newer than the answer is
     delivered again; the chat-list fill moves no pts, so it may not, and the hole it leaves lets the history fill ask
@@ -2042,7 +2052,8 @@ Each: the rule; why; where enforced; what pins it.
     `testFillDeletesWhatTheServerNoLongerHasAndRefreshesWhatItStillHas`,
     `testCandidateWrittenDuringTheConfirmationIsLeftAloneUnderAHole`, `HistoryFillRecentDeletionTests`,
     `ChatListRecentDeletionTests`, `RecentEditTests`, `WidgetDataUpdateTests`,
-    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`.
+    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`,
+    `LiveLocationRevalidationTests`.
 15. **Each reset attempt that gets a chat list writes its state in one transaction after every answer; pts moves in it;
     qts, date, seq are kept.** A `dialogsNotModified` answer writes nothing (pts stays, so the next getDifference meets
     differenceTooLong again); answers too old to store (`FetchedAnswerAge`) write nothing, and the reset starts again. A
@@ -2299,6 +2310,14 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
 - **Fetched reply targets and referenced messages** (`resolveAssociatedMessages`): +1 Postbox transaction that passes
   them through the record of recent deletions and edits, timed from when the requests went out (M7b's D6, the owner's
   P1 ruling, both paths); answers older than the record keeps one are fetched again.
+- **A chat's banner or map shows another person's live location not updated for 5 minutes** (indefinite, or more than
+  15 minutes left; `liveLocationMessageIdsToRevalidate`): +1 Postbox transaction that reads the chat and the stored
+  versions, +1 `messages.getMessages` or `channels.getMessages` for the chat's stored ones, then +1 Postbox transaction
+  that applies the answer as a history fill's confirmation (invariant 14). One refetch serves every banner and map
+  showing the message, and it is asked again no sooner than 5 minutes after the last one ended
+  (`LiveLocationRevalidations`); one that no banner or map shows any more is cancelled, and the next to show the
+  message asks at once. A transient failure sends the request again, 0.2 s later than the time before and at most 5 s
+  apart, while a banner or map shows the message (invariant 12); a definite one is logged and ends the refetch.
 - **Remote read of a user or basic group** (`updateReadHistoryInbox` without `top_msg_id`, which goes to `readThread`):
   + a read-state validation (Postbox keys it by chat, so one per chat while it is pending), because the replay
   compares the update's pts with the stored pts before `applyStateAdvance` moves it (R3):

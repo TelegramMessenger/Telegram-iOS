@@ -71,7 +71,8 @@ is the single pin.
 Host `swift_test`s run the same way (`… bazel-9.2.0-darwin-arm64 test //submodules/MetalEngine:MetalPipelineCacheTests`; one test
 via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported): `MetalPipelineCacheTests` (runs
 on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests`,
-`//submodules/UrlWhitelist:UrlWhitelistTests`, `//third-party/widget-sandbox:WidgetSandboxIntlTests`,
+`//submodules/UrlWhitelist:UrlWhitelistTests`, `//submodules/MosaicLayout:MosaicLayoutTests` (the album mosaic engine),
+`//third-party/widget-sandbox:WidgetSandboxIntlTests`,
 `//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests` (tinyasr + tinylid with
 their real models: the dictation's language choice, coordinator and replayed clips),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
@@ -95,14 +96,19 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/GalleryUI:GalleryUITests`,
 `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
+`//submodules/AttachmentUI:AttachmentUITests`,
 `//submodules/UrlHandling:UrlHandlingTests`,
+`//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
 `//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
+`//submodules/ContactListUI:ContactListUITests`,
 `//submodules/PeerInfoUI:PeerInfoUITests`,
 `//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests`,
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests`,
+`//submodules/TelegramUI/Components/ContextControllerImpl:ContextControllerImplTests`,
 `//submodules/PasswordSetupUI:PasswordSetupUITests`,
 `//submodules/ItemListUI:ItemListUITests`,
+`//submodules/ItemListPeerActionItem:ItemListPeerActionItemTests`,
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests`,
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests`,
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests`,
@@ -126,6 +132,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests`,
 `//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests`,
 `//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests`,
+`//submodules/TelegramUI/Components/MediaScrubberComponent:MediaScrubberComponentTests`,
 `//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`,
 `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (a layer subtree recorded onto a flight: the chat list's and
 News's headers),
@@ -212,6 +219,11 @@ ph.telegra.Telegraph > log.txt` (debug builds only: `AppDelegate`, `installConso
 Any visual change, and always an animated one, is verified by recording the simulator and reading its frames, not by
 a green build: [`AGENTS.md`](AGENTS.md), "Visual features and animations" (`simctl io recordVideo`, then
 `tools/animation_sheet.py` for labelled frame sheets, per-frame numbers and per-element tracks in points).
+
+**Never animate a text view's size.** A text that changes inside an animated update gets its new bounds at once, and
+only its position animates, about an anchor point at the edge it is aligned to. `VStack` and `HStack` animate their
+children's bounds, so such a text must not sit in one. The technique and where ComponentFlow does it for you:
+[`AGENTS.md`](AGENTS.md), "Animated text: anchor it, never animate its size".
 
 ### CI builds and external downloads
 
@@ -318,7 +330,8 @@ subsystem from elsewhere.
   must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
   runtime (`dlsym`).
 - **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
-  `submodules/TelegramCallsUI/CLAUDE.md`.
+  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions**, the UI only so far (scripted text in a debug
+  build launched with `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
@@ -337,7 +350,7 @@ subsystem from elsewhere.
   `submodules/TelegramUIPreferences/CLAUDE.md`.
 - **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
   `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`: tinyasr for the languages the server's packs list,
-  tinylid's verdicts and routes, Settings ▸ Language ▸ Speech Recognition; the models download from
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Speech to Text; the models download from
   `messages.getTranscriptionModels` on use):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.
