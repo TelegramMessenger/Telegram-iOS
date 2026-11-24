@@ -582,8 +582,7 @@ final class VideoContainerView: HighlightTrackingButton {
         self.pinch = PrivateCallVideoPinch(location: location, numberOfTouches: numberOfTouches)
         self.pinchVideoLayer = self.videoLayer
         // A spring back from the previous pinch would otherwise keep running over this one's transforms.
-        self.videoContainerLayer.contentsLayer.removeAnimation(forKey: "sublayerTransform")
-        self.blurredContainerLayer.removeAnimation(forKey: "sublayerTransform")
+        self.removeZoomAnimations()
         return true
     }
     
@@ -619,11 +618,17 @@ final class VideoContainerView: HighlightTrackingButton {
         self.applyZoomTransform(CATransform3DIdentity, transition: .spring(duration: 0.4))
     }
     
-    /// Ends a pinch at once, without the spring back.
+    /// Ends a pinch at once, without the spring back (and stops one still running).
     func resetZoom() {
         self.pinch = nil
         self.pinchVideoLayer = nil
+        self.removeZoomAnimations()
         self.applyZoomTransform(CATransform3DIdentity, transition: .immediate)
+    }
+    
+    private func removeZoomAnimations() {
+        self.videoContainerLayer.contentsLayer.removeAnimation(forKey: "sublayerTransform")
+        self.blurredContainerLayer.removeAnimation(forKey: "sublayerTransform")
     }
     
     /// Zooms the video, and its blurred copy behind the controls, about the container's center.
@@ -773,10 +778,10 @@ final class VideoContainerView: HighlightTrackingButton {
                 endsPinch = true
             }
             // The video itself turned or changed its shape (not its resolution alone, which follows the bandwidth).
-            if let appliedVideoMetrics = self.appliedVideoMetrics, let videoMetrics = self.videoMetrics, !appliedVideoMetrics.resolution.width.isZero, !videoMetrics.resolution.width.isZero {
+            if let appliedVideoMetrics = self.appliedVideoMetrics, let videoMetrics = self.videoMetrics, appliedVideoMetrics.resolution.width > 0.0, appliedVideoMetrics.resolution.height > 0.0, videoMetrics.resolution.width > 0.0 {
                 let previousAspect = appliedVideoMetrics.resolution.height / appliedVideoMetrics.resolution.width
                 let aspect = videoMetrics.resolution.height / videoMetrics.resolution.width
-                if abs(previousAspect - aspect) > 0.01 || appliedVideoMetrics.rotationAngle != videoMetrics.rotationAngle || appliedVideoMetrics.followsDeviceOrientation != videoMetrics.followsDeviceOrientation {
+                if abs(aspect / previousAspect - 1.0) > 0.02 || appliedVideoMetrics.rotationAngle != videoMetrics.rotationAngle || appliedVideoMetrics.followsDeviceOrientation != videoMetrics.followsDeviceOrientation {
                     endsPinch = true
                 }
             }
