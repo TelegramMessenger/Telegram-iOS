@@ -137,6 +137,8 @@ final class ItemListRevealRemovalTests: XCTestCase {
         let location = CGPoint(x: 20.0, y: self.size.height / 2.0)
         node.handleRevealGesture(state: .began, direction: 1.0, translation: 0.0, velocity: 100.0, location: location)
         node.handleRevealGesture(state: .changed, direction: 1.0, translation: 80.0, velocity: 100.0, location: location)
+        // Armed: a release now would deliver Read.
+        node.handleRevealGesture(state: .changed, direction: 1.0, translation: 360.0, velocity: 3000.0, location: location)
         XCTAssertTrue(node.isRevealOptionsActive)
 
         node.revealHierarchyExited()
@@ -148,6 +150,27 @@ final class ItemListRevealRemovalTests: XCTestCase {
         XCTAssertEqual(node.selectedKeys, [])
         XCTAssertFalse(node.isRevealOptionsActive)
         XCTAssertEqual(node.revealOffset, 0.0)
+    }
+
+    // A destructive option's handler closes its row itself (Delete, Ungroup): a row closing after one is not swept out in
+    // its colour when the list removes it; it keeps closing while the host fades it.
+    func testRowClosingAfterADestructiveOptionDoesNotFill() {
+        let delete = ItemListRevealOption(key: 2, title: "Delete", icon: .none, color: .red, iconColor: .white, textColor: .white, isDestructive: true)
+        let node = RowNode(layerBacked: false, rotated: false, seeThrough: false)
+        let _ = node.view
+        node.revealHierarchyEntered()
+        node.setRevealOptions((left: [delete, self.pin], right: []), enableAnimations: false)
+        node.updateLayout(size: self.size, leftInset: 0.0, rightInset: 0.0)
+        node.updateRevealOffsetInternal(offset: 120.0, transition: .immediate)
+        node.advanceRevealAnimations(by: 0.0)
+        node.deliverRevealOption(delete, animated: true)
+        node.setRevealOptionsOpened(false, animated: true)
+        node.advanceRevealAnimations(by: 1.0 / 60.0)
+        XCTAssertTrue(node.isRevealOptionsActive)
+        XCTAssertGreaterThan(node.revealOffset, 1.0)
+
+        node.revealHierarchyExited()
+        XCTAssertFalse(node.animateRevealOptionsOutForRemoval())
     }
 
     // A row closing when the list removes it, after an option the fill does not show, keeps closing instead of snapping
