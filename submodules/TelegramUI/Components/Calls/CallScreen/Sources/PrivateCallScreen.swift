@@ -9,7 +9,7 @@ import SwiftSignalKit
 import UIKitRuntimeUtils
 import TelegramPresentationData
 
-public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictureControllerDelegate {
+public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate {
     public struct State: Equatable {
         public struct SignalInfo: Equatable {
             public var quality: Double
@@ -235,6 +235,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private var areControlsHidden: Bool = false
     private var cameraOffNoticeState = PrivateCallCameraOffNoticeState()
     private var swapLocalAndRemoteVideo: Bool = false
+    private weak var zoomingVideoContainerView: VideoContainerView?
     public private(set) var isPictureInPictureRequested: Bool = false
     private var isPictureInPictureActive: Bool = false
     
@@ -345,6 +346,10 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         
         self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        
+        let pinchRecognizer = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
+        pinchRecognizer.delegate = self
+        self.addGestureRecognizer(pinchRecognizer)
         
         self.backButtonView.pressAction = { [weak self] in
             guard let self else {
@@ -506,6 +511,50 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             if update {
                 self.update(transition: .spring(duration: 0.4))
             }
+        }
+    }
+    
+    /// Pinch-to-zoom on the full-screen video, as on a group call's expanded video. Touches on a control (a button, the
+    /// minimized video) are not the pinch's, so it never starts there.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer is UIPinchGestureRecognizer {
+            var view = touch.view
+            while let current = view, current !== self {
+                if current is UIControl {
+                    return false
+                }
+                view = current.superview
+            }
+        }
+        return true
+    }
+    
+    @objc private func pinchGesture(_ recognizer: UIPinchGestureRecognizer) {
+        let cancel: () -> Void = {
+            recognizer.isEnabled = false
+            recognizer.isEnabled = true
+        }
+        switch recognizer.state {
+        case .began:
+            guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }), videoContainerView.beginZoom(location: recognizer.location(in: videoContainerView), numberOfTouches: recognizer.numberOfTouches) else {
+                cancel()
+                return
+            }
+            self.zoomingVideoContainerView = videoContainerView
+            fallthrough
+        case .changed:
+            guard let videoContainerView = self.zoomingVideoContainerView else {
+                return
+            }
+            if !videoContainerView.updateZoom(scale: recognizer.scale, location: recognizer.location(in: videoContainerView), numberOfTouches: recognizer.numberOfTouches) {
+                self.zoomingVideoContainerView = nil
+                cancel()
+            }
+        case .ended, .cancelled, .failed:
+            self.zoomingVideoContainerView?.endZoom()
+            self.zoomingVideoContainerView = nil
+        default:
+            break
         }
     }
     

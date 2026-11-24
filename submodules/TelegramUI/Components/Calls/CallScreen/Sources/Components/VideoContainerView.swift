@@ -269,7 +269,14 @@ final class VideoContainerView: HighlightTrackingButton {
     private var dragPosition: CGPoint?
     private var dragVelocity: CGPoint = CGPoint()
     private var dragPositionAnimatorLink: SharedDisplayLinkDriver.Link?
-    
+
+    private var pinch: PrivateCallVideoPinch?
+    /// The video layer a pinch zooms; a source switch replaces it and ends the pinch.
+    private weak var pinchVideoLayer: PrivateCallVideoLayer?
+    /// The full-screen video's size on screen, centered in the container: what a zoom pans within.
+    private var fullScreenVideoSize: CGSize?
+    private var zoomHapticFeedback: HapticFeedback?
+
     private var videoOnUpdatedListener: Disposable?
     var video: VideoSource? {
         didSet {
@@ -556,7 +563,66 @@ final class VideoContainerView: HighlightTrackingButton {
         
         self.update(transition: .immediate)
     }
-    
+
+    /// A pinch can zoom the video only while it fills the container: not minimized, not animating to or from the
+    /// avatar, not taken by the picture-in-picture or a group call.
+    var isZoomable: Bool {
+        guard let params = self.params, self.videoMetrics != nil, self.fullScreenVideoSize != nil, !self.videoContainerLayerTaken else {
+            return false
+        }
+        return !params.isMinimized && !params.isAnimatedOut
+    }
+
+    /// - Parameters:
+    ///   - location: the pinch's location in this view.
+    func beginZoom(location: CGPoint, numberOfTouches: Int) -> Bool {
+        if !self.isZoomable {
+            return false
+        }
+        self.pinch = PrivateCallVideoPinch(location: location, numberOfTouches: numberOfTouches)
+        self.pinchVideoLayer = self.videoLayer
+        return true
+    }
+
+    /// Returns false once the pinch has ended here (the video swapped or the layout changed): the caller cancels it.
+    func updateZoom(scale: CGFloat, location: CGPoint, numberOfTouches: Int) -> Bool {
+        guard var pinch = self.pinch, let params = self.params, let fullScreenVideoSize = self.fullScreenVideoSize else {
+            return false
+        }
+        pinch.update(location: location, numberOfTouches: numberOfTouches)
+        self.pinch = pinch
+        let zoom = PrivateCallVideoZoom(gestureScale: scale, pinchLocation: pinch.pinchLocation, translation: pinch.translation, containerSize: params.size, contentSize: fullScreenVideoSize)
+        self.applyZoomTransform(zoom.transform, transition: .immediate)
+        return true
+    }
+
+    /// The fingers lifted: the video springs back, as a group call's does (`PinchController`).
+    func endZoom() {
+        guard self.pinch != nil else {
+            return
+        }
+        self.pinch = nil
+        self.pinchVideoLayer = nil
+
+        if self.zoomHapticFeedback == nil {
+            self.zoomHapticFeedback = HapticFeedback()
+        }
+        self.zoomHapticFeedback?.impact(.light)
+        self.applyZoomTransform(CATransform3DIdentity, transition: .spring(duration: 0.4))
+    }
+
+    private func resetZoom() {
+        self.pinch = nil
+        self.pinchVideoLayer = nil
+        self.applyZoomTransform(CATransform3DIdentity, transition: .immediate)
+    }
+
+    /// Zooms the video, and its blurred copy behind the controls, about the container's center.
+    private func applyZoomTransform(_ transform: CATransform3D, transition: ComponentTransition) {
+        transition.setSublayerTransform(layer: self.videoContainerLayer.contentsLayer, transform: transform)
+        transition.setSublayerTransform(layer: self.blurredContainerLayer, transform: transform)
+    }
+
     private func initiateVideoSourceSwitch(flipAnimationInfo: FlipAnimationInfo?) {
         guard let videoMetrics = self.videoMetrics else {
             return
@@ -682,6 +748,15 @@ final class VideoContainerView: HighlightTrackingButton {
     }
     
     private func update(previousParams: Params?, params: Params, transition: ComponentTransition) {
+        if self.pinch != nil {
+            var endsPinch = self.videoLayer !== self.pinchVideoLayer || !self.isZoomable
+            if let previousParams, previousParams.size != params.size || previousParams.interfaceOrientation != params.interfaceOrientation || previousParams.deviceOrientation != params.deviceOrientation {
+                endsPinch = true
+            }
+            if endsPinch {
+                self.resetZoom()
+            }
+        }
         if self.videoContainerLayerTaken {
             return
         }
@@ -841,6 +916,7 @@ final class VideoContainerView: HighlightTrackingButton {
                     videoSize = rotatedResolution.aspectFilled(params.size)
                 }
             }
+            self.fullScreenVideoSize = videoSize
             
             let videoResolution = rotatedResolution.aspectFittedOrSmaller(CGSize(width: 1280, height: 1280)).aspectFittedOrSmaller(CGSize(width: videoSize.width * 3.0, height: videoSize.height * 3.0))
             let rotatedVideoResolution = videoIsRotated ? CGSize(width: videoResolution.height, height: videoResolution.width) : videoResolution
