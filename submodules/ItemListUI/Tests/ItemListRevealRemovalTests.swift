@@ -10,9 +10,14 @@ import UIKit
 final class ItemListRevealRemovalTests: XCTestCase {
     private final class RowNode: ItemListRevealOptionsItemNode {
         var closedCount = 0
+        var selectedKeys: [Int32] = []
 
         override func revealOptionsInteractivelyClosed() {
             self.closedCount += 1
+        }
+
+        override func revealOptionSelected(_ option: ItemListRevealOption, animated: Bool) {
+            self.selectedKeys.append(option.key)
         }
     }
 
@@ -103,9 +108,52 @@ final class ItemListRevealRemovalTests: XCTestCase {
         XCTAssertEqual(node.revealOffset, 120.0, accuracy: 0.5)
     }
 
-    // A row closing when the list removes it keeps closing instead of snapping shut.
-    func testRowClosingWhenRemovedKeepsClosing() {
+    // The read's completion can close the row before the list's removal arrives (the two come in either order): a row
+    // closing after the option the fill shows still leaves sideways.
+    func testRowClosingAfterItsFillOptionStillLeavesSideways() {
         let node = self.openRow()
+        node.setRevealOptionsOpened(false, animated: true)
+        node.advanceRevealAnimations(by: 1.0 / 60.0)
+        XCTAssertGreaterThan(node.revealOffset, 1.0)
+
+        node.revealHierarchyExited()
+        XCTAssertTrue(node.animateRevealOptionsOutForRemoval())
+        node.revealHierarchyEntered()
+        self.turnMainQueue()
+        for _ in 0 ..< 120 {
+            node.advanceRevealAnimations(by: 1.0 / 60.0)
+        }
+        XCTAssertGreaterThan(node.revealOffset, self.size.width)
+    }
+
+    // A row being dragged when the list removes or moves it loses its gesture at once, as before: a release that would
+    // commit an option does nothing.
+    func testRowDraggedWhenRemovedLosesItsGesture() {
+        let node = RowNode(layerBacked: false, rotated: false, seeThrough: false)
+        let _ = node.view
+        node.revealHierarchyEntered()
+        node.setRevealOptions((left: [self.read, self.pin], right: []), enableAnimations: false)
+        node.updateLayout(size: self.size, leftInset: 0.0, rightInset: 0.0)
+        let location = CGPoint(x: 20.0, y: self.size.height / 2.0)
+        node.handleRevealGesture(state: .began, direction: 1.0, translation: 0.0, velocity: 100.0, location: location)
+        node.handleRevealGesture(state: .changed, direction: 1.0, translation: 80.0, velocity: 100.0, location: location)
+        XCTAssertTrue(node.isRevealOptionsActive)
+
+        node.revealHierarchyExited()
+        XCTAssertFalse(node.isRevealOptionsActive)
+        node.handleRevealGesture(state: .ended, direction: 1.0, translation: 360.0, velocity: 3000.0, location: location)
+        node.revealHierarchyEntered()
+        self.turnMainQueue()
+
+        XCTAssertEqual(node.selectedKeys, [])
+        XCTAssertFalse(node.isRevealOptionsActive)
+        XCTAssertEqual(node.revealOffset, 0.0)
+    }
+
+    // A row closing when the list removes it, after an option the fill does not show, keeps closing instead of snapping
+    // shut.
+    func testRowClosingWhenRemovedKeepsClosing() {
+        let node = self.openRow(delivered: self.pin)
         node.setRevealOptionsOpened(false, animated: true)
         node.advanceRevealAnimations(by: 1.0 / 60.0)
         let closingOffset = node.revealOffset

@@ -398,9 +398,10 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         // (`.Remove`, then `.InsertDisappearingPlaceholder`), which must not cut the row's fill short, nor snap an open or
         // closing row shut before it leaves (`animateRevealOptionsOutForRemoval`). The host still hears of the close
         // now: the row may be gone before its animation ends, and undoing its removal would bring it back open.
+        // A row being dragged loses its gesture at once, as before: a release after it left could act on a removed row.
         if self.motion.state == .filling {
             self.revealOptionsInteractivelyClosed()
-        } else if self.isRevealOptionsActive {
+        } else if self.isRevealOptionsActive && self.motion.state != .dragging {
             self.revealOptionsInteractivelyClosed()
             // Both happen within one turn of the main queue; a row still out after it closes.
             DispatchQueue.main.async { [weak self] in
@@ -416,11 +417,13 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
 
     /// For the host's `animateRemoved`: a row the list removes while its options are open, because the option that a fill
     /// expands took it out of the list (Read in a folder of unread chats), leaves sideways as a fill does instead of
-    /// closing first. False, doing nothing, otherwise: for a row that is not open, one removed after another option (Mute
+    /// closing first. So does one already closing after that option: the action's completion can close the row before
+    /// the list's removal arrives (the chat list clears its open row as the read completes), and the two come in either
+    /// order. False, doing nothing, otherwise: for a row that is not open, one removed after another option (Mute
     /// in a folder without muted chats: the fill would show Archive or Delete) or for no option of its own, and with
     /// Reduce Motion, where a fill would turn the row into the option at once. The host's own removal (a fade) suits those.
     public func animateRevealOptionsOutForRemoval() -> Bool {
-        guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.motion.wantsOpen, self.activeRevealNode != nil else {
+        guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.activeRevealNode != nil else {
             return false
         }
         guard let deliveredKey = self.deliveredRevealOptionKey, let primary = self.revealDirection > 0 ? self.activeOptions.first : self.activeOptions.last, self.revealOptionAnimationKey(primary.key) == self.revealOptionAnimationKey(deliveredKey) else {
