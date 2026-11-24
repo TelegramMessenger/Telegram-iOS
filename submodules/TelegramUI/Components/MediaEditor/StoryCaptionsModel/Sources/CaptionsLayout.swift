@@ -77,10 +77,36 @@ func captionsPlateProgress(elapsed: Double) -> CGFloat {
     return (CGFloat(eased) * 16.0).rounded() / 16.0
 }
 
+private func captionsIsPunctuationOrSymbol(_ character: Character) -> Bool {
+    guard let scalar = character.unicodeScalars.first else {
+        return false
+    }
+    switch scalar.properties.generalCategory {
+    case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation, .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol:
+        return true
+    default:
+        return false
+    }
+}
+
+/// The part of a word the word-highlight plate covers: its text without leading and trailing punctuation and symbols
+/// (Unicode P* and S*), with the stripped leading part. Inner ones stay ("по-русски", "don't"). Nil when nothing is
+/// stripped or the word is all punctuation: the plate then covers the whole word.
+func captionsWordCore(_ text: String) -> (leading: String, core: String)? {
+    guard let first = text.firstIndex(where: { !captionsIsPunctuationOrSymbol($0) }), let last = text.lastIndex(where: { !captionsIsPunctuationOrSymbol($0) }) else {
+        return nil
+    }
+    if first == text.startIndex && text.index(after: last) == text.endIndex {
+        return nil
+    }
+    return (String(text[text.startIndex ..< first]), String(text[first ... last]))
+}
+
 /// Where the word-highlight plate is at `time`, for the visible words of one phrase (in order; `index` the last one
 /// already spoken): from where it was when word `index` started (the same rule one word back, scale included, so a
 /// chain of short words is a continuous path) towards that word's frame, scaled around its centre by
-/// `captionsPlateScale`. The phrase's first visible word has no "from" and no scale.
+/// `captionsPlateScale`. The phrase's first visible word has no "from" and no scale. `frame` is the word's core
+/// (`captionsWordCore`), not its run frame.
 private func captionsPlateRect(words: [(start: Double, frame: CGRect, fontSize: CGFloat)], index: Int, time: Double) -> CGRect {
     let target = words[index].frame
     let elapsed = time - words[index].start
@@ -140,8 +166,8 @@ public struct CaptionsFrameState: Equatable {
         }
     }
 
-    /// The word-highlight animation's plate: the spoken word's run frame (the renderer adds its padding and radius)
-    /// and that run's alpha.
+    /// The word-highlight animation's plate: the spoken word's core, its run frame without leading and trailing
+    /// punctuation (the renderer adds its padding and radius), and that run's alpha.
     public struct Highlight: Equatable {
         public let rect: CGRect
         public let alpha: CGFloat
@@ -178,6 +204,8 @@ public final class CaptionsLayout {
         let line: Int
         let text: String
         let frame: CGRect
+        /// The word-highlight plate's target: `frame` without the word's leading and trailing punctuation.
+        let coreFrame: CGRect
         let fontSize: CGFloat
         let isRightToLeft: Bool
     }
@@ -229,7 +257,7 @@ public final class CaptionsLayout {
 
         // Per phrase: lines of (word index, x offset, width) at their own font size, relative to the line origin.
         struct LineLayout {
-            var items: [(word: Int, x: CGFloat, width: CGFloat)]
+            var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat)]
             var fontSize: CGFloat
             var width: CGFloat
             var height: CGFloat
@@ -257,12 +285,22 @@ public final class CaptionsLayout {
                 let lineWidth = measurer.width(of: joined, face: face, fontSize: size)
                 // A right-to-left line (by its first strong character) runs from the right edge: the offsets mirror.
                 let isRightToLeft = captionsIsRightToLeft(joined)
-                var items: [(word: Int, x: CGFloat, width: CGFloat)] = []
+                var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat)] = []
                 var prefix = ""
                 for wordIndex in lineWords {
                     let x = prefix.isEmpty ? 0.0 : measurer.width(of: prefix, face: face, fontSize: size)
                     let w = measurer.width(of: displayTexts[wordIndex], face: face, fontSize: size)
-                    items.append((wordIndex, isRightToLeft ? lineWidth - x - w : x, w))
+                    let wordX = isRightToLeft ? lineWidth - x - w : x
+                    // The plate's target, only measured where there is a plate. The leading part is drawn first:
+                    // left of the core on a left-to-right line, right of it on a right-to-left one.
+                    var coreX = wordX
+                    var coreWidth = w
+                    if style.animation == .wordHighlight, let core = captionsWordCore(displayTexts[wordIndex]) {
+                        let leadingWidth = core.leading.isEmpty ? 0.0 : measurer.width(of: core.leading, face: face, fontSize: size)
+                        coreWidth = measurer.width(of: core.core, face: face, fontSize: size)
+                        coreX = isRightToLeft ? wordX + w - leadingWidth - coreWidth : wordX + leadingWidth
+                    }
+                    items.append((wordIndex, wordX, w, coreX, coreWidth))
                     prefix += displayTexts[wordIndex] + " "
                 }
                 lines.append(LineLayout(
@@ -336,6 +374,7 @@ public final class CaptionsLayout {
                             line: lineIndex,
                             text: displayTexts[item.word],
                             frame: CGRect(x: originX + item.x, y: y, width: item.width, height: line.height),
+                            coreFrame: CGRect(x: originX + item.coreX, y: y, width: item.coreWidth, height: line.height),
                             fontSize: line.fontSize,
                             isRightToLeft: line.isRightToLeft
                         ))
@@ -425,7 +464,7 @@ public final class CaptionsLayout {
                     alpha = captionsAlpha(elapsed: time - self.phrases[placement.phrase].start)
                     // Placements run in word order: the last visible word already spoken is the plate's target,
                     // through a gap and the phrase's linger.
-                    plateWords.append((word.start, frame, placement.fontSize))
+                    plateWords.append((word.start, placement.coreFrame, placement.fontSize))
                     if word.start <= time {
                         plateTarget = (plateWords.count - 1, alpha * scale)
                     }

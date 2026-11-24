@@ -61,7 +61,85 @@ final class CaptionsWordHighlightTests: XCTestCase {
 
     func testHighlightOnLastWordDuringLinger() {
         let state = highlightLayout().state(at: 2.0, trimRange: nil)
-        XCTAssertEqual(state.highlight?.rect, state.runs.first(where: { $0.text == "c." })!.frame)
+        // The plate covers "c", not the full stop after it.
+        let run = state.runs.first(where: { $0.text == "c." })!.frame
+        XCTAssertEqual(state.highlight?.rect, CGRect(x: run.minX, y: run.minY, width: FakeMeasurer().width(of: "c", face: .system(bold: true), fontSize: 20), height: run.height))
+    }
+
+    // MARK: - The plate leaves punctuation out
+
+    /// The settled plate on the second word of "to <word> and", and that word's run frame.
+    private func settledPlate(_ word: String, measurer: CaptionsTextMeasurer = FakeMeasurer()) -> (plate: CGRect, run: CGRect) {
+        let l = CaptionsLayout(words: words([("to", 0, 0.5), (word, 0.5, 1.0), ("and", 1.0, 1.5)]), style: highlightStyle(), width: 400, measurer: measurer)
+        let state = l.state(at: 0.9, trimRange: nil)
+        return (state.highlight!.rect, state.runs.first(where: { $0.text == word })!.frame)
+    }
+
+    private func fakeWidth(_ text: String) -> CGFloat {
+        return FakeMeasurer().width(of: text, face: .system(bold: true), fontSize: 20)
+    }
+
+    func testPlateLeavesTrailingCommaOut() {
+        let (plate, run) = self.settledPlate("upload,")
+        XCTAssertEqual(plate.minX, run.minX, accuracy: 1e-6)
+        XCTAssertEqual(plate.maxX, run.minX + self.fakeWidth("upload"), accuracy: 1e-6)
+        XCTAssertLessThan(plate.maxX, run.maxX)
+        XCTAssertEqual(plate.minY, run.minY)
+        XCTAssertEqual(plate.height, run.height)
+    }
+
+    func testPlateLeavesQuotesOnBothSidesOut() {
+        let (plate, run) = self.settledPlate("«привет»,")
+        XCTAssertEqual(plate.minX, run.minX + self.fakeWidth("«"), accuracy: 1e-6)
+        XCTAssertEqual(plate.width, self.fakeWidth("привет"), accuracy: 1e-6)
+    }
+
+    func testPlateKeepsInnerPunctuation() {
+        let (plate, run) = self.settledPlate("по-русски,")
+        XCTAssertEqual(plate.minX, run.minX, accuracy: 1e-6)
+        XCTAssertEqual(plate.width, self.fakeWidth("по-русски"), accuracy: 1e-6)
+        let (apostrophe, apostropheRun) = self.settledPlate("(don't)")
+        XCTAssertEqual(apostrophe.minX, apostropheRun.minX + self.fakeWidth("("), accuracy: 1e-6)
+        XCTAssertEqual(apostrophe.width, self.fakeWidth("don't"), accuracy: 1e-6)
+    }
+
+    func testAllPunctuationWordKeepsItsFrame() {
+        let (plate, run) = self.settledPlate("—")
+        XCTAssertEqual(plate, run)
+        let (dots, dotsRun) = self.settledPlate("...")
+        XCTAssertEqual(dots, dotsRun)
+    }
+
+    func testWordWithoutPunctuationKeepsItsFrame() {
+        let (plate, run) = self.settledPlate("upload")
+        XCTAssertEqual(plate, run)
+    }
+
+    func testRightToLeftPlateLeavesTrailingCommaOut() {
+        // On a right-to-left line the trailing Arabic comma is drawn left of the letters: the plate hugs the letters
+        // from the word's right edge.
+        let measurer = CoreTextCaptionsMeasurer()
+        let l = CaptionsLayout(words: words([("سلام", 0, 0.5), ("دنیا،", 0.5, 1.0), ("خوش", 1.0, 1.5)]), style: highlightStyle(fontSize: 24), width: 400, measurer: measurer)
+        let state = l.state(at: 0.9, trimRange: nil)
+        let run = state.runs[1].frame
+        let plate = state.highlight!.rect
+        XCTAssertEqual(plate.maxX, run.maxX, accuracy: 0.5)
+        XCTAssertEqual(plate.width, measurer.width(of: "دنیا", face: .system(bold: true), fontSize: 24), accuracy: 0.5)
+        XCTAssertGreaterThan(plate.minX, run.minX + 1.0)
+    }
+
+    func testPlateSlidesBetweenCores() {
+        let l = self.lineLayout([("«aaaa»", 0, 0.5), ("bb,", 0.5, 1.0)])
+        let settled = l.state(at: 0.9, trimRange: nil)
+        let a = self.frame(settled, "«aaaa»"), b = self.frame(settled, "bb,")
+        let w = self.fakeWidth("x")
+        let aCore = CGRect(x: a.minX + w, y: a.minY, width: a.width - 2.0 * w, height: a.height)
+        let bCore = CGRect(x: b.minX, y: b.minY, width: b.width - w, height: b.height)
+        XCTAssertEqual(l.state(at: 0.4, trimRange: nil).highlight?.rect, aCore)
+        XCTAssertEqual(l.state(at: 0.5, trimRange: nil).highlight?.rect, aCore)
+        XCTAssertEqual(settled.highlight?.rect, bCore)
+        let mid = l.state(at: 0.55, trimRange: nil).highlight!.rect
+        XCTAssertEqual(mid.midX, aCore.midX + (bCore.midX - aCore.midX) * captionsPlateProgress(elapsed: 0.05), accuracy: 1e-6)
     }
 
     func testNoHighlightBeforeFirstWordAndInPlaceholder() {
