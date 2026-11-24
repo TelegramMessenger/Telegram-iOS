@@ -4575,7 +4575,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
             }
         case .remove:
-            data.members?.membersContext.removeMember(memberId: member.id)
+            data.members?.membersContext.removeMember(memberId: member.id, failed: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.controller?.present(textAlertController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, title: nil, text: self.presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            })
         case let .openStories(sourceView):
             guard let controller = self.controller else {
                 return
