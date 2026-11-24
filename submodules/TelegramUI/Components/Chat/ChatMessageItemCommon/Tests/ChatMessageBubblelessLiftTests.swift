@@ -131,16 +131,19 @@ final class ChatMessageBubblelessLiftTests: XCTestCase {
     func testALongerInfoRowWidensTheMenu() {
         self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, rowWidth: 244.0, textWidth: 176.0)
         self.assertInfoRow(masterTextWidth: 190.0, text: 185.0, rowWidth: 253.0, textWidth: 185.0)
-        self.assertInfoRow(masterTextWidth: 144.0, text: 300.0, rowWidth: 368.0, textWidth: 300.0)
-        self.assertInfoRow(masterTextWidth: 144.0, text: 310.0, rowWidth: 378.0, textWidth: 310.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 290.0, rowWidth: 358.0, textWidth: 290.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 292.0, rowWidth: 360.0, textWidth: 292.0)
     }
 
-    // Text even the widest menu on screen cannot show whole (a very long author's name) takes that widest menu and ends
-    // in an ellipsis there, never in less room than master gave it; with no room to grow, the row stays at the standard
-    // width with all of the room the row has.
+    // Text even the widest menu cannot show whole (a very long author's name) takes that widest menu, 360pt at most however
+    // wide the screen, and ends in an ellipsis there, never in less room than master gave it; with no room to grow, the
+    // row stays at the standard width with all of the room the row has.
     func testAnInfoRowTooLongForTheScreenTakesTheWidestMenu() {
-        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 378.0, textWidth: 310.0)
-        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 378.0, textWidth: 310.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 293.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 400.0, maximumWidth: 1000.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 340.0, maximumWidth: 350.0, rowWidth: 350.0, textWidth: 282.0)
         self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, maximumWidth: 240.0, rowWidth: 240.0, textWidth: 172.0)
         self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, maximumWidth: 200.0, rowWidth: 240.0, textWidth: 190.0)
     }
