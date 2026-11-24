@@ -103,11 +103,29 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   outside the current trim give the "no speech" message instead of an object.
 - **Right-to-left lines** (by the line's first strong character, `captionsIsRightToLeft`) mirror the word offsets
   in `CaptionsLayout`, and the typewriter types them from the word's right edge with the cursor on the left.
+- **Animations**: `words`, `typewriter`, `phrases`, `highlight` and `wordHighlight` (raw value 4, appended last). The
+  last shows the whole phrase like `phrases`, with a rounded plate behind the word being spoken
+  (`CaptionsFrameState.highlight`: the last word of the phrase whose start has passed, so the plate stays on it through
+  a gap and the linger; never a word hidden by the trim, never in `placeholderState`). `CaptionsRenderer` draws it under
+  the text and above the pills: the run frame outset by 0.18 × font size sideways and 0.06 × vertically, radius
+  0.22 × its height, the text's effective colour at 0.3 × the run's alpha. The plate is part of the frame state, so it
+  is in the export by construction and an unchanged word reuses the cached image.
+- **Editing is by phrase** (`CaptionsEditScreen`, a second tap on the selected object, `presentCaptionsEdit`): the
+  current phrase, as the canvas splits it (a `CaptionsLayout` from the entity's `captionsStyle` and `width`), is free
+  text in a dashed frame, with the previous and next phrases as small lines above and below; tapping one, or Return,
+  commits and moves there, and the paused video seeks to that phrase. Clear empties the field, Done commits. A commit
+  goes through `captionsReplacingWords` (`CaptionsRetiming.swift`): the edited text is split on whitespace and aligned
+  with the old words by longest common subsequence; matched words keep their times, each changed run divides the span
+  of the words it replaced in proportion to grapheme counts, a pure insertion shares the span of the matched word before
+  it (at the start: after it), and unmatched old words are removed. Phrases stay computed from the words, never stored,
+  so the layout is rebuilt after every commit and an edit that adds sentence punctuation re-splits its phrase. No words
+  left removes the object. The style panel and size slider are not hosted inside the phrase editor.
 - **Image size cap**: `CaptionsCanvas.image` lowers the pixel scale so one image stays within 8 MP
   (`CaptionsCanvas.maxPixelCount`), in the editor and in the export alike.
 - **DEBUG fixture**: the simulator's test account gets no speech models, so the Captions tile never appears. Launch with
   `SIMCTL_CHILD_TG_CAPTIONS_FIXTURE=1 xcrun simctl launch <udid> ph.telegra.Telegraph`: it shows the tile and delivers
   fixed Russian words about 1 s after the tap through the normal path (`captionsFixtureEnabled`, MediaEditorScreen).
 - **Out of scope in v1**: captions on covers, on a posted story being edited, on collages, on photos, music tracks or the
-  dual-camera video's audio; adding or re-timing words, splitting or merging phrases by hand; captions when several
+  dual-camera video's audio; setting word times by hand (they come only from recognition and the re-timing rule),
+  splitting or merging phrases other than through the words' punctuation and timing; captions when several
   items are selected (the Captions tile is offered for a single item only, `canAddCaptions`).

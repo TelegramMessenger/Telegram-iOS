@@ -9,37 +9,191 @@ import GlassBarButtonComponent
 import TelegramPresentationData
 import StoryCaptionsModel
 
-/// The captions' word correction: the words one per line over the dimmed, paused editor. Tapping a word turns it into
-/// a text field above the keyboard; Return or a tap outside applies the correction (an empty word is removed). The
-/// checkmark button (the story editor's text-editing Done, at the same place) hands the words back.
+private let captionsEditTransparentContents: CGImage? = {
+    let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    context?.clear(CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0))
+    return context?.makeImage()
+}()
+
+/// The previous or next phrase as one small line between two arrows; tapping it moves there. Its layer has transparent
+/// contents so it receives touches between and around its subviews.
+private final class CaptionsNeighbourLineView: UIControl {
+    private let label = UILabel()
+    private let leftArrow = UIImageView()
+    private let rightArrow = UIImageView()
+
+    private static let font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+    private static let color = UIColor(white: 1.0, alpha: 0.6)
+    private static let arrowSpacing: CGFloat = 6.0
+
+    init(isUp: Bool) {
+        super.init(frame: .zero)
+
+        self.layer.contents = captionsEditTransparentContents
+
+        let configuration = UIImage.SymbolConfiguration(pointSize: 11.0, weight: .semibold)
+        let arrow = UIImage(systemName: isUp ? "arrow.up" : "arrow.down", withConfiguration: configuration)?.withTintColor(CaptionsNeighbourLineView.color, renderingMode: .alwaysOriginal)
+        for view in [self.leftArrow, self.rightArrow] {
+            view.image = arrow
+            view.isUserInteractionEnabled = false
+            self.addSubview(view)
+        }
+        self.label.font = CaptionsNeighbourLineView.font
+        self.label.textColor = CaptionsNeighbourLineView.color
+        self.label.lineBreakMode = .byTruncatingTail
+        self.label.numberOfLines = 1
+        self.label.isUserInteractionEnabled = false
+        self.addSubview(self.label)
+
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    var text: String = "" {
+        didSet {
+            self.label.text = self.text
+            self.accessibilityLabel = self.text
+            self.setNeedsLayout()
+        }
+    }
+
+    static var height: CGFloat {
+        return ceil(CaptionsNeighbourLineView.font.lineHeight) + 12.0
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        let bounds = self.bounds
+        let arrowSize = self.leftArrow.image?.size ?? CGSize(width: 10.0, height: 12.0)
+        let maxLabelWidth = max(0.0, bounds.width - (arrowSize.width + CaptionsNeighbourLineView.arrowSpacing) * 2.0)
+        let labelSize = self.label.sizeThatFits(CGSize(width: maxLabelWidth, height: bounds.height))
+        let labelWidth = min(maxLabelWidth, ceil(labelSize.width))
+        let labelHeight = ceil(CaptionsNeighbourLineView.font.lineHeight)
+        let labelFrame = CGRect(x: floor((bounds.width - labelWidth) / 2.0), y: floor((bounds.height - labelHeight) / 2.0), width: labelWidth, height: labelHeight)
+        self.label.frame = labelFrame
+        self.leftArrow.frame = CGRect(x: labelFrame.minX - CaptionsNeighbourLineView.arrowSpacing - arrowSize.width, y: floor((bounds.height - arrowSize.height) / 2.0), width: arrowSize.width, height: arrowSize.height)
+        self.rightArrow.frame = CGRect(x: labelFrame.maxX + CaptionsNeighbourLineView.arrowSpacing, y: floor((bounds.height - arrowSize.height) / 2.0), width: arrowSize.width, height: arrowSize.height)
+    }
+}
+
+/// The current phrase as free text inside a dashed rounded frame (the captions object's selection border).
+private final class CaptionsPhraseFieldView: UIView {
+    let textView = UITextView()
+    private let border = SimpleShapeLayer()
+
+    static let font = UIFont.boldSystemFont(ofSize: 24.0)
+    private static let insets = UIEdgeInsets(top: 8.0, left: 14.0, bottom: 8.0, right: 14.0)
+    private static let cornerRadius: CGFloat = 12.0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        self.layer.contents = captionsEditTransparentContents
+
+        self.border.lineCap = .round
+        self.border.fillColor = UIColor.clear.cgColor
+        self.border.strokeColor = UIColor(rgb: 0xffffff, alpha: 0.75).cgColor
+        self.border.lineWidth = 2.0
+        self.layer.addSublayer(self.border)
+
+        self.textView.backgroundColor = .clear
+        self.textView.font = CaptionsPhraseFieldView.font
+        self.textView.textColor = .white
+        self.textView.tintColor = .white
+        self.textView.textAlignment = .center
+        self.textView.keyboardAppearance = .dark
+        self.textView.isScrollEnabled = false
+        self.textView.textContainerInset = .zero
+        self.textView.textContainer.lineFragmentPadding = 0.0
+        self.addSubview(self.textView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The field's height for `width`: the text's height plus the insets.
+    func height(width: CGFloat) -> CGFloat {
+        let textWidth = max(1.0, width - CaptionsPhraseFieldView.insets.left - CaptionsPhraseFieldView.insets.right)
+        let textHeight = max(ceil(CaptionsPhraseFieldView.font.lineHeight), ceil(self.textView.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height))
+        return textHeight + CaptionsPhraseFieldView.insets.top + CaptionsPhraseFieldView.insets.bottom
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        let bounds = self.bounds
+        self.textView.frame = bounds.inset(by: CaptionsPhraseFieldView.insets)
+
+        let rect = bounds.insetBy(dx: 1.0, dy: 1.0)
+        let radius = min(CaptionsPhraseFieldView.cornerRadius, rect.height / 2.0)
+        // The selection border's dashes: 12 per perimeter, a quarter of each dash period drawn.
+        let perimeter = 2.0 * (rect.width + rect.height - radius * (4.0 - .pi))
+        let dashLength = perimeter / 12.0
+        self.border.lineDashPattern = [dashLength * 0.25, dashLength * 0.25] as [NSNumber]
+        self.border.frame = bounds
+        self.border.path = UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
+    }
+}
+
+/// The captions' phrase editor over the dimmed, paused editor: the current phrase (as the canvas splits them) is a
+/// free-text field; the previous and next phrases are small lines above and below it, and tapping one commits the text
+/// and moves there (the video seeks to it). Return commits and moves to the next phrase, Clear empties the field, Done
+/// (the story editor's text-editing Done, at the same place) commits and hands the words back. A commit re-times the
+/// phrase's words (`captionsReplacingWords`) and recomputes the phrases, which an edit can re-split.
 final class CaptionsEditScreen: ViewController {
-    private final class Node: ASDisplayNode, UITextFieldDelegate {
+    private final class Node: ASDisplayNode, UITextViewDelegate {
         private weak var controller: CaptionsEditScreen?
         private let presentationData: PresentationData
+        private let captionsStyle: CaptionsStyle
+        private let width: CGFloat
 
-        private(set) var words: [CaptionWord]
+        private var layout: CaptionsLayout
+        private var phraseIndex: Int = 0
+        private(set) var hasChanges = false
 
         private let dimView = UIView()
-        private let titleLabel = UILabel()
+        private let clearButton = UIButton(type: .system)
         private let doneButton = ComponentView<Empty>()
-        private let scrollView = UIScrollView()
-        private var wordLabels: [UILabel] = []
-
-        private var editingIndex: Int?
-        private var editingField: UITextField?
-        private var savedContentOffset: CGPoint = .zero
+        private let contentView = UIView()
+        private let previousLine = CaptionsNeighbourLineView(isUp: true)
+        private let nextLine = CaptionsNeighbourLineView(isUp: false)
+        private let field = CaptionsPhraseFieldView()
 
         private var validLayout: ContainerViewLayout?
 
-        private static let wordFont = UIFont.boldSystemFont(ofSize: 28.0)
-        private static let wordSpacing: CGFloat = 10.0
-
-        init(controller: CaptionsEditScreen, words: [CaptionWord]) {
+        init(controller: CaptionsEditScreen, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, time: Double) {
             self.controller = controller
             self.presentationData = controller.context.sharedContext.currentPresentationData.with { $0 }
-            self.words = words
+            self.captionsStyle = style
+            self.width = width
+            self.layout = CaptionsLayout(words: words, style: style, width: width, measurer: CoreTextCaptionsMeasurer())
 
             super.init()
+
+            // The phrase at the playback time, else the nearest one.
+            let phrases = self.layout.phrases
+            if let index = phrases.firstIndex(where: { $0.start <= time && time < $0.end }) {
+                self.phraseIndex = index
+            } else {
+                var best: (index: Int, distance: Double)?
+                for (index, phrase) in phrases.enumerated() {
+                    let distance = time < phrase.start ? phrase.start - time : max(0.0, time - phrase.end)
+                    if best == nil || distance < best!.distance {
+                        best = (index, distance)
+                    }
+                }
+                self.phraseIndex = best?.index ?? 0
+            }
+        }
+
+        var words: [CaptionWord] {
+            return self.layout.words
         }
 
         override func didLoad() {
@@ -47,48 +201,39 @@ final class CaptionsEditScreen: ViewController {
 
             self.view.backgroundColor = .clear
 
-            self.dimView.backgroundColor = UIColor(white: 0.0, alpha: 0.75)
+            self.dimView.backgroundColor = UIColor(white: 0.0, alpha: 0.6)
             self.view.addSubview(self.dimView)
 
-            self.scrollView.alwaysBounceVertical = true
-            self.scrollView.showsVerticalScrollIndicator = false
-            self.scrollView.contentInsetAdjustmentBehavior = .never
-            self.scrollView.keyboardDismissMode = .none
-            self.view.addSubview(self.scrollView)
+            self.clearButton.setTitle(self.presentationData.strings.Story_Editor_Captions_Clear, for: .normal)
+            self.clearButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0)
+            self.clearButton.setTitleColor(.white, for: .normal)
+            self.clearButton.setTitleColor(UIColor(white: 1.0, alpha: 0.5), for: .highlighted)
+            self.clearButton.addTarget(self, action: #selector(self.clearPressed), for: .touchUpInside)
+            self.view.addSubview(self.clearButton)
 
-            self.titleLabel.text = self.presentationData.strings.Story_Editor_Captions_EditHint
-            self.titleLabel.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
-            self.titleLabel.textColor = .white
-            self.titleLabel.textAlignment = .center
-            self.view.addSubview(self.titleLabel)
+            self.view.addSubview(self.contentView)
+            self.contentView.addSubview(self.previousLine)
+            self.contentView.addSubview(self.field)
+            self.contentView.addSubview(self.nextLine)
 
+            self.previousLine.addTarget(self, action: #selector(self.previousPressed), for: .touchUpInside)
+            self.nextLine.addTarget(self, action: #selector(self.nextPressed), for: .touchUpInside)
 
-            self.scrollView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.listTapped(_:))))
-            self.dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.outsideTapped)))
+            self.field.textView.delegate = self
 
-            self.rebuildLabels()
+            self.showPhrase(at: self.phraseIndex, direction: 0)
         }
 
-        private func rebuildLabels() {
-            for label in self.wordLabels {
-                label.removeFromSuperview()
-            }
-            self.wordLabels = self.words.map { word in
-                let label = UILabel()
-                label.text = word.text
-                label.font = Node.wordFont
-                label.textColor = .white
-                label.textAlignment = .center
-                label.numberOfLines = 0
-                label.isAccessibilityElement = true
-                label.accessibilityTraits = .button
-                self.scrollView.addSubview(label)
-                return label
+        /// Raises the keyboard; a text view becomes first responder only once it is in a window.
+        func activateInput() {
+            if !self.field.textView.isFirstResponder && self.view.window != nil {
+                self.field.textView.becomeFirstResponder()
             }
         }
 
         func animateIn() {
             self.view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            self.activateInput()
         }
 
         func animateOut(completion: @escaping () -> Void) {
@@ -97,109 +242,144 @@ final class CaptionsEditScreen: ViewController {
             })
         }
 
-        private func donePressed() {
-            self.commitEditing()
-            self.controller?.complete(words: self.words)
+        private func phraseText(_ index: Int) -> String {
+            let phrase = self.layout.phrases[index]
+            return self.layout.words[phrase.words].map { $0.text }.joined(separator: " ")
         }
 
-        @objc private func listTapped(_ gestureRecognizer: UITapGestureRecognizer) {
-            guard self.editingIndex == nil else {
-                self.commitEditing()
+        /// The last phrase starting at or before `time`.
+        private func phraseIndex(atOrBefore time: Double) -> Int? {
+            return self.layout.phrases.lastIndex(where: { $0.start <= time + 1e-9 })
+        }
+
+        /// Applies the field's text to the current phrase's words and recomputes the phrases. Phrase indices from
+        /// before the call are stale afterwards; callers find their target by time.
+        private func commit() {
+            guard self.phraseIndex < self.layout.phrases.count else {
                 return
             }
-            let location = gestureRecognizer.location(in: self.scrollView)
-            for (index, label) in self.wordLabels.enumerated() {
-                let row = CGRect(x: 0.0, y: label.frame.minY - Node.wordSpacing / 2.0, width: self.scrollView.bounds.width, height: label.frame.height + Node.wordSpacing)
-                if row.contains(location) {
-                    self.beginEditing(index: index)
-                    return
-                }
+            let phrase = self.layout.phrases[self.phraseIndex]
+            let updated = captionsReplacingWords(self.layout.words, in: phrase.words, with: self.field.textView.text ?? "")
+            if updated != self.layout.words {
+                self.hasChanges = true
+                self.layout = CaptionsLayout(words: updated, style: self.captionsStyle, width: self.width, measurer: CoreTextCaptionsMeasurer())
             }
         }
 
-        @objc private func outsideTapped() {
-            self.commitEditing()
-        }
-
-        private func beginEditing(index: Int) {
-            guard index < self.wordLabels.count else {
+        /// Shows phrase `index`, its neighbours, and seeks the video there. `direction` -1 (moved up) or 1 (moved down)
+        /// animates the lines; 0 replaces them in place.
+        private func showPhrase(at index: Int, direction: Int) {
+            let phrases = self.layout.phrases
+            guard !phrases.isEmpty else {
                 return
             }
-            let label = self.wordLabels[index]
-            self.editingIndex = index
-            self.savedContentOffset = self.scrollView.contentOffset
-            self.scrollView.isScrollEnabled = false
+            let index = max(0, min(phrases.count - 1, index))
 
-            for (i, other) in self.wordLabels.enumerated() where i != index {
-                UIView.animate(withDuration: 0.2, animations: {
-                    other.alpha = 0.0
-                })
+            var snapshot: UIView?
+            if direction != 0, self.contentView.window != nil {
+                snapshot = self.contentView.snapshotView(afterScreenUpdates: false)
             }
 
-            let field = UITextField()
-            field.font = Node.wordFont
-            field.textColor = .white
-            field.tintColor = .white
-            field.textAlignment = .center
-            field.text = label.text
-            field.returnKeyType = .done
-            field.autocorrectionType = .no
-            field.keyboardAppearance = .dark
-            field.delegate = self
-            field.frame = label.convert(label.bounds, to: self.view).insetBy(dx: -16.0, dy: 0.0)
-            self.view.addSubview(field)
-            self.editingField = field
-            label.alpha = 0.0
-
-            field.becomeFirstResponder()
-            self.layoutEditingField(animated: true)
-        }
-
-        /// Centres the field in the area above the keyboard.
-        private func layoutEditingField(animated: Bool) {
-            guard let field = self.editingField, let layout = self.validLayout else {
-                return
-            }
-            let top = self.titleLabel.frame.maxY
-            let bottom = layout.size.height - (layout.inputHeight ?? 0.0)
-            let height = max(44.0, Node.wordFont.lineHeight + 12.0)
-            let frame = CGRect(x: 16.0, y: floor(top + (bottom - top - height) / 2.0), width: layout.size.width - 32.0, height: height)
-            if animated {
-                UIView.animate(withDuration: 0.25, delay: 0.0, options: [.curveEaseInOut], animations: {
-                    field.frame = frame
-                })
+            self.phraseIndex = index
+            self.field.textView.text = self.phraseText(index)
+            if index > 0 {
+                self.previousLine.text = self.phraseText(index - 1)
+                self.previousLine.isHidden = false
             } else {
-                field.frame = frame
+                self.previousLine.isHidden = true
+            }
+            if index < phrases.count - 1 {
+                self.nextLine.text = self.phraseText(index + 1)
+                self.nextLine.isHidden = false
+            } else {
+                self.nextLine.isHidden = true
+            }
+            self.field.textView.selectedRange = NSRange(location: (self.field.textView.text as NSString).length, length: 0)
+
+            // A little past the start, so the paused frame shows the phrase and not its first, invisible fade frame.
+            let phrase = phrases[index]
+            self.controller?.seek(min(phrase.start + 0.15, max(phrase.start, phrase.end - 0.01)))
+
+            if let validLayout = self.validLayout {
+                self.containerLayoutUpdated(layout: validLayout, transition: .immediate)
+            }
+
+            if let snapshot {
+                snapshot.frame = self.contentView.frame
+                self.view.insertSubview(snapshot, aboveSubview: self.contentView)
+                let offset: CGFloat = CGFloat(direction) * 24.0
+                snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                    snapshot?.removeFromSuperview()
+                })
+                snapshot.layer.animatePosition(from: .zero, to: CGPoint(x: 0.0, y: -offset), duration: 0.2, removeOnCompletion: false, additive: true)
+                self.contentView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                self.contentView.layer.animatePosition(from: CGPoint(x: 0.0, y: offset), to: .zero, duration: 0.2, additive: true)
             }
         }
 
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            self.commitEditing()
-            return false
-        }
-
-        private func commitEditing() {
-            guard let index = self.editingIndex, let field = self.editingField else {
+        private func move(by delta: Int) {
+            let target = self.phraseIndex + delta
+            guard target >= 0 && target < self.layout.phrases.count else {
                 return
             }
-            self.editingIndex = nil
-            self.editingField = nil
-
-            self.words = captionsApplyingCorrection(self.words, at: index, text: field.text ?? "")
-
-            field.delegate = nil
-            field.resignFirstResponder()
-            field.removeFromSuperview()
-
-            self.rebuildLabels()
-            self.scrollView.isScrollEnabled = true
-            if let layout = self.validLayout {
-                self.containerLayoutUpdated(layout: layout, transition: .immediate)
+            let targetStart = self.layout.phrases[target].start
+            self.commit()
+            if self.layout.phrases.isEmpty {
+                self.controller?.complete()
+                return
             }
-            let maxOffsetY = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
-            self.scrollView.contentOffset = CGPoint(x: 0.0, y: min(self.savedContentOffset.y, maxOffsetY))
-            for label in self.wordLabels {
-                label.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            self.showPhrase(at: self.phraseIndex(atOrBefore: targetStart) ?? 0, direction: delta)
+        }
+
+        @objc private func previousPressed() {
+            self.move(by: -1)
+        }
+
+        @objc private func nextPressed() {
+            self.move(by: 1)
+        }
+
+        private func returnPressed() {
+            if self.phraseIndex < self.layout.phrases.count - 1 {
+                self.move(by: 1)
+                return
+            }
+            // The last phrase: commit and stay (or, emptied, go to the one before).
+            let start = self.layout.phrases[self.phraseIndex].start
+            let removed = (self.field.textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            self.commit()
+            if self.layout.phrases.isEmpty {
+                self.controller?.complete()
+                return
+            }
+            if removed {
+                self.showPhrase(at: self.layout.phrases.count - 1, direction: -1)
+            } else {
+                self.showPhrase(at: self.phraseIndex(atOrBefore: start) ?? 0, direction: 0)
+            }
+        }
+
+        @objc private func clearPressed() {
+            self.field.textView.text = ""
+            self.textViewDidChange(self.field.textView)
+        }
+
+        private func donePressed() {
+            self.commit()
+            self.controller?.complete()
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == "\n" {
+                self.returnPressed()
+                return false
+            }
+            return true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            if let validLayout = self.validLayout {
+                self.containerLayoutUpdated(layout: validLayout, transition: .immediate)
             }
         }
 
@@ -210,7 +390,6 @@ final class CaptionsEditScreen: ViewController {
             self.dimView.frame = CGRect(origin: .zero, size: size)
 
             let headerHeight: CGFloat = 44.0
-
             let doneSize = self.doneButton.update(
                 transition: .immediate,
                 component: AnyComponent(GlassBarButtonComponent(
@@ -247,39 +426,40 @@ final class CaptionsEditScreen: ViewController {
                 }
                 doneView.frame = doneFrame
             }
-            // The title is centred on the screen and on the button's centre line, clear of the button on both sides.
-            let titleInset = size.width - doneFrame.minX + 8.0
-            let titleHeight = ceil(self.titleLabel.font.lineHeight)
-            self.titleLabel.frame = CGRect(x: titleInset, y: floor(doneFrame.midY - titleHeight / 2.0), width: max(0.0, size.width - titleInset * 2.0), height: titleHeight)
 
-            let listTop = doneFrame.maxY + 8.0
-            let bottomInset = max(layout.safeInsets.bottom, layout.intrinsicInsets.bottom) + 16.0
-            self.scrollView.frame = CGRect(x: 0.0, y: listTop, width: size.width, height: max(0.0, size.height - listTop))
+            // Clear: on Done's row and centre line, at the left, inset like the text-editing Cancel button (the safe
+            // inset and a reserved top-left corner, plus 16).
+            let clearSize = self.clearButton.sizeThatFits(CGSize(width: size.width / 3.0, height: headerHeight))
+            let clearWidth = max(headerHeight, ceil(clearSize.width))
+            let clearX = layout.safeInsets.left + (layout.reservedCorners.topLeft?.width ?? 0.0) + 16.0
+            self.clearButton.frame = CGRect(x: clearX, y: floor(doneFrame.midY - headerHeight / 2.0), width: clearWidth, height: headerHeight)
 
-            let width = size.width - layout.safeInsets.left - layout.safeInsets.right - 32.0
-            var y: CGFloat = 16.0
-            var heights: [CGFloat] = []
-            for label in self.wordLabels {
-                let labelSize = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-                heights.append(ceil(labelSize.height))
-            }
-            let contentHeight = heights.reduce(0.0, +) + CGFloat(max(0, heights.count - 1)) * Node.wordSpacing + 32.0
-            let visibleHeight = self.scrollView.frame.height - bottomInset
-            if contentHeight < visibleHeight {
-                y += floor((visibleHeight - contentHeight) / 2.0)
-            }
-            for (label, height) in zip(self.wordLabels, heights) {
-                label.frame = CGRect(x: floor((size.width - width) / 2.0), y: y, width: width, height: height)
-                y += height + Node.wordSpacing
-            }
-            self.scrollView.contentSize = CGSize(width: size.width, height: y - Node.wordSpacing + 16.0 + bottomInset)
+            // The three lines, centred between the top row and the keyboard.
+            let top = doneFrame.maxY + 8.0
+            let bottom = size.height - max(layout.inputHeight ?? 0.0, layout.safeInsets.bottom) - 8.0
+            let sideInset = max(layout.safeInsets.left, layout.safeInsets.right) + 24.0
+            let contentWidth = max(1.0, size.width - sideInset * 2.0)
+            let lineHeight = CaptionsNeighbourLineView.height
+            let spacing: CGFloat = 4.0
+            let availableFieldHeight = max(44.0, bottom - top - (lineHeight + spacing) * 2.0)
+            let fieldHeight = min(availableFieldHeight, self.field.height(width: contentWidth))
+            self.field.textView.isScrollEnabled = fieldHeight < self.field.height(width: contentWidth)
+            let stackHeight = lineHeight * 2.0 + spacing * 2.0 + fieldHeight
+            let stackY = max(top, floor(top + (bottom - top - stackHeight) / 2.0))
 
-            self.layoutEditingField(animated: transition.isAnimated)
+            self.contentView.frame = CGRect(x: sideInset, y: stackY, width: contentWidth, height: stackHeight)
+            self.previousLine.frame = CGRect(x: 0.0, y: 0.0, width: contentWidth, height: lineHeight)
+            self.field.frame = CGRect(x: 0.0, y: lineHeight + spacing, width: contentWidth, height: fieldHeight)
+            self.nextLine.frame = CGRect(x: 0.0, y: lineHeight + spacing * 2.0 + fieldHeight, width: contentWidth, height: lineHeight)
         }
     }
 
     fileprivate let context: AccountContext
     private let initialWords: [CaptionWord]
+    private let style: CaptionsStyle
+    private let width: CGFloat
+    private let time: Double
+    fileprivate let seek: (Double) -> Void
     /// The story editor's text-editing Done button frame in window coordinates.
     fileprivate let doneButtonFrame: () -> CGRect?
     private let completion: ([CaptionWord]) -> Void
@@ -289,9 +469,15 @@ final class CaptionsEditScreen: ViewController {
         return self.displayNode as! Node
     }
 
-    init(context: AccountContext, words: [CaptionWord], doneButtonFrame: @escaping () -> CGRect?, completion: @escaping ([CaptionWord]) -> Void) {
+    /// `words`, `style` and `width` as the captions object lays them out (`DrawingCaptionsEntityView`), so the phrases
+    /// here are the canvas' phrases; `time` picks the phrase to start on; `seek` moves the paused video (asset time).
+    init(context: AccountContext, words: [CaptionWord], style: CaptionsStyle, width: CGFloat, time: Double, seek: @escaping (Double) -> Void, doneButtonFrame: @escaping () -> CGRect?, completion: @escaping ([CaptionWord]) -> Void) {
         self.context = context
         self.initialWords = words
+        self.style = style
+        self.width = width
+        self.time = time
+        self.seek = seek
         self.doneButtonFrame = doneButtonFrame
         self.completion = completion
 
@@ -306,7 +492,7 @@ final class CaptionsEditScreen: ViewController {
     }
 
     override func loadDisplayNode() {
-        self.displayNode = Node(controller: self, words: self.initialWords)
+        self.displayNode = Node(controller: self, words: self.initialWords, style: self.style, width: self.width, time: self.time)
 
         super.displayNodeDidLoad()
     }
@@ -323,11 +509,21 @@ final class CaptionsEditScreen: ViewController {
         }
     }
 
-    fileprivate func complete(words: [CaptionWord]) {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        if !self.didComplete {
+            self.node.activateInput()
+        }
+    }
+
+    /// Hands back the edited words: the words as given when nothing changed, `[]` when every phrase was removed.
+    fileprivate func complete() {
         guard !self.didComplete else {
             return
         }
         self.didComplete = true
+        let words = self.node.hasChanges ? self.node.words : self.initialWords
         self.view.endEditing(true)
         self.completion(words)
         self.node.animateOut(completion: { [weak self] in

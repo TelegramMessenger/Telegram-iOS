@@ -2945,7 +2945,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var dismissPanGestureRecognizer: UIPanGestureRecognizer?
         
         private var isDisplayingTool: MediaEditorScreenComponent.DrawingScreenType? = nil
-        /// The captions' word correction screen is up (`presentCaptionsEdit`).
+        /// The captions' phrase editor is up (`presentCaptionsEdit`).
         private var isEditingCaptions = false
         private var isInteractingWithEntities = false
         private var isEnhancing = false
@@ -5753,8 +5753,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.mediaEditor?.maybeUnpauseVideo()
         }
         
-        /// The word correction screen over the paused editor; the corrected words replace the captions' words, and no
-        /// words left removes the captions (the tile comes back).
+        /// The phrase editor over the paused editor, starting on the phrase at the playback time; moving between phrases
+        /// seeks the paused video. The edited words replace the captions' words, and no words left removes the captions
+        /// (the tile comes back).
         private func presentCaptionsEdit(_ entity: DrawingCaptionsEntity) {
             guard let controller = self.controller else {
                 return
@@ -5762,7 +5763,20 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.mediaEditor?.maybePauseVideo()
             self.isEditingCaptions = true
             self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
-            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, doneButtonFrame: { [weak self] in
+            var time: Double = 0.0
+            if let seconds = self.mediaEditor?.currentPosition.seconds, seconds.isFinite {
+                time = seconds
+            }
+            let screen = CaptionsEditScreen(context: self.context, words: entity.payload.words, style: entity.captionsStyle, width: entity.width, time: time, seek: { [weak self] position in
+                guard let mediaEditor = self?.mediaEditor else {
+                    return
+                }
+                var position = position
+                if let trimRange = mediaEditor.values.videoTrimRange {
+                    position = min(max(position, trimRange.lowerBound), trimRange.upperBound)
+                }
+                mediaEditor.seek(position, andPlay: false)
+            }, doneButtonFrame: { [weak self] in
                 return self?.componentHostView?.textDoneButtonFrameInWindow
             }, completion: { [weak self, weak entity] words in
                 guard let self else {

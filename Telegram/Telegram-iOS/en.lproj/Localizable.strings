@@ -9764,6 +9764,7 @@ Sorry for the inconvenience.";
 "Story.Editor.Captions.NoSpeech" = "No speech detected";
 "Story.Editor.Captions.UnsupportedLanguage" = "Captions aren't available for this language";
 "Story.Editor.Captions.EditHint" = "Tap a word to edit";
+"Story.Editor.Captions.Clear" = "Clear";
 
 "Story.Editor.DraftDiscardMedia" = "Discard Media?";
 "Story.Editor.DraftDiscardDraft" = "Discard Draft?";
