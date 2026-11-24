@@ -1241,6 +1241,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             } else {
                 self.actionsStackNode.maxHeight = nil
             }
+            // A row that cannot show its content whole in the menu's standard width (the message menu's sent, edited or
+            // author row) may widen the menu as far as it fits between the side margins the menu keeps below.
+            self.actionsStackNode.maximumListWidth = max(0.0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right - actionsEdgeInset * 2.0)
             
             let actionsSize = self.actionsStackNode.update(
                 presentationData: presentationData,
