@@ -464,6 +464,76 @@ private func chatListTopPeerItem(context: AccountContext, nodeInteraction: ChatL
     )
 }
 
+/// A chat's row in a picker drawn as the chat list's own row, with its last message, date and unread badge
+/// (`ChatListNodePeersFilter.displayChatListRows`, the forward picker). It takes the `enabled` state and the disabled-tap
+/// reason the picker's contact-style row would; it shows no stories, inline topic list, swipe actions or preview.
+private func chatListPeerSelectionRowItem(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, peerEntry: ChatListNodeEntry.PeerEntryData, header: ListViewItemHeader?, peerSelection: ChatListItem.PeerSelection) -> ChatListItem {
+    let peer = peerEntry.peer
+    let combinedReadState = peerEntry.readState
+    return ChatListItem(
+        presentationData: peerEntry.presentationData,
+        context: context,
+        chatListLocation: location,
+        filterData: filterData,
+        index: peerEntry.index,
+        content: .peer(ChatListItemContent.PeerData(
+            messages: peerEntry.messages,
+            peer: peer,
+            avatarPeer: peerEntry.avatarPeer,
+            threadInfo: peerEntry.threadInfo,
+            combinedReadState: combinedReadState,
+            isRemovedFromTotalUnreadCount: peerEntry.isRemovedFromTotalUnreadCount,
+            presence: peerEntry.presence,
+            hasUnseenMentions: peerEntry.hasUnseenMentions,
+            hasUnseenReactions: peerEntry.hasUnseenReactions,
+            hasUnseenPollVotes: peerEntry.hasUnseenPollVotes,
+            draftState: peerEntry.draftState,
+            mediaDraftContentType: peerEntry.mediaDraftContentType,
+            inputActivities: peerEntry.inputActivities,
+            promoInfo: nil,
+            ignoreUnreadBadge: false,
+            displayAsMessage: false,
+            hasFailedMessages: peerEntry.hasFailedMessages,
+            forumTopicData: peerEntry.forumTopicData,
+            topForumTopicItems: [],
+            autoremoveTimeout: peerEntry.autoremoveTimeout,
+            storyState: nil,
+            requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
+            displayAsTopicList: false,
+            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: peerEntry.isRemovedFromTotalUnreadCount, isContact: peerEntry.isContact, hasUnseenMentions: peerEntry.hasUnseenMentions, chatListFilters: chatListFilters),
+            isSideListAllThreadsItem: false
+        )),
+        editing: peerEntry.editing,
+        hasActiveRevealControls: false,
+        selected: peerEntry.selected,
+        header: header,
+        enabledContextActions: nil,
+        hiddenOffset: false,
+        interaction: nodeInteraction,
+        peerSelection: peerSelection
+    )
+}
+
+/// Whether a picker row's chat is pinned: the picker's own first rows say so themselves (`displaysAsPinned`).
+private func chatListPeerSelectionRowIsPinned(_ peerEntry: ChatListNodeEntry.PeerEntryData) -> Bool {
+    if let displaysAsPinned = peerEntry.displaysAsPinned {
+        return displaysAsPinned
+    }
+    if case let .chatList(index) = peerEntry.index {
+        return index.pinningIndex != nil
+    }
+    return false
+}
+
+/// What a tap on a disabled picker row reports: nothing for a forum or community while several chats are selected
+/// (they are picked through their topics or chats), otherwise why the chat can't be picked.
+private func chatListPeerSelectionDisabledReason(isForum: Bool, isCommunity: Bool, isSelecting: Bool, editing: Bool, requiresPremiumForMessaging: Bool) -> ChatListDisabledPeerReason? {
+    if ((isForum && !isSelecting) || isCommunity) && editing && !requiresPremiumForMessaging {
+        return nil
+    }
+    return requiresPremiumForMessaging ? .premiumRequired : .generic
+}
+
 private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)?, entries: [ChatListNodeViewTransitionInsertEntry], presentationData: ChatListPresentationData) -> [ListViewInsertItem] {
     return entries.map { entry -> ListViewInsertItem in
         switch entry.entry {
@@ -718,6 +788,11 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                     var selectable = editing
                     if (isForum && !isSelecting) || isCommunity {
                         selectable = false
+                    }
+                
+                    if filter.contains(.displayChatListRows), case .chatList = location, threadInfo == nil {
+                        let disabledReason = chatListPeerSelectionDisabledReason(isForum: isForum, isCommunity: isCommunity, isSelecting: isSelecting, editing: editing, requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging)
+                        return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListPeerSelectionRowItem(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, peerEntry: peerEntry, header: header, peerSelection: ChatListItem.PeerSelection(isEnabled: enabled, disabledReason: disabledReason, isPinned: chatListPeerSelectionRowIsPinned(peerEntry))), directionHint: entry.directionHint)
                     }
 
                     return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
@@ -1043,6 +1118,11 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                         var selectable = editing
                         if (isForum && !isSelecting) || isCommunity {
                             selectable = false
+                        }
+                    
+                        if filter.contains(.displayChatListRows), case .chatList = location, threadInfo == nil {
+                            let disabledReason = chatListPeerSelectionDisabledReason(isForum: isForum, isCommunity: isCommunity, isSelecting: isSelecting, editing: editing, requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging)
+                            return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListPeerSelectionRowItem(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, peerEntry: peerEntry, header: header, peerSelection: ChatListItem.PeerSelection(isEnabled: enabled, disabledReason: disabledReason, isPinned: chatListPeerSelectionRowIsPinned(peerEntry))), directionHint: entry.directionHint)
                         }
                     
                         return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
@@ -4215,7 +4295,8 @@ public final class ChatListNode: ListViewImpl {
         var resultPeer: EnginePeer?
         self.forEachVisibleItemNode { itemNode in
             if resultPeer == nil, let itemNode = itemNode as? ListViewItemNode, itemNode.frame.contains(point) {
-                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+                // A picker's rows (`peerSelection`) are selected one by one, by their own rules.
+                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item, item.peerSelection == nil {
                     switch item.content {
                         case let .peer(peerData):
                             resultPeer = peerData.peer.peer
