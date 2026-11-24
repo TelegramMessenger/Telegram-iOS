@@ -597,6 +597,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         var isPresentation: Bool
     }
     private var ssrcMapping: [UInt32: SsrcMapping] = [:]
+    /// The volume last sent to the engine for each ssrc, so that a change is logged once (participant updates re-apply
+    /// every stored volume on each update).
+    private var appliedParticipantVolumes: [UInt32: Double] = [:]
     
     private var requestedVideoChannels: [OngoingGroupCallContext.VideoChannel] = []
     private var suspendVideoChannelRequests: Bool = false
@@ -2090,6 +2093,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
 
                     self.ssrcMapping.removeAll()
+                    self.appliedParticipantVolumes.removeAll()
                     for participant in joinCallResult.state.participants {
                         if let ssrc = participant.ssrc, let participantPeer = participant.peer {
                             self.ssrcMapping[ssrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: false)
@@ -2665,16 +2669,16 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         } else {
                             if let ssrc = participant.ssrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: 0.0)
                                 }
                             }
                             if let presentationSsrc = participant.presentationDescription?.audioSsrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: 0.0)
                                 }
                             }
 
@@ -3546,15 +3550,30 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     
+    /// A participant's volume from the participant list (the user's stored choice, or 0 for a participant muted by the
+    /// user). Logged when it changes, and once more after each join (the cache is cleared with `ssrcMapping`), so a
+    /// volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
+    private func applyParticipantVolume(ssrc: UInt32, volume: Double) {
+        if self.appliedParticipantVolumes.updateValue(volume, forKey: ssrc) != volume {
+            Logger.shared.log("GroupCall", "participant volume ssrc=\(ssrc) volume=\(volume)")
+        }
+        self.genericCallContext?.setVolume(ssrc: ssrc, volume: volume)
+    }
+    
     public func setVolume(peerId: PeerId, volume: Int32, sync: Bool) {
-        var found = false
+        var ssrcs: [UInt32] = []
         for (ssrc, mapping) in self.ssrcMapping {
             if mapping.peerId == peerId {
+                self.appliedParticipantVolumes[ssrc] = Double(volume) / 10000.0
                 self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
-                found = true
+                ssrcs.append(ssrc)
             }
         }
-        if found && sync {
+        if sync || volume == 0 {
+            // The final value of a slider drag (the drag itself sends one value per step), or a mute for the user only.
+            Logger.shared.log("GroupCall", "participant volume set by the user: peer=\(peerId) volume=\(Double(volume) / 10000.0) ssrcs=\(ssrcs)")
+        }
+        if !ssrcs.isEmpty && sync {
             self.participantsContext?.updateMuteState(peerId: peerId, muteState: nil, volume: volume, raiseHand: nil)
         }
     }
