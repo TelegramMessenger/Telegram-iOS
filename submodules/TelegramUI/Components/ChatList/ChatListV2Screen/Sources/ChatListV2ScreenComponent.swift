@@ -74,8 +74,13 @@ final class ChatListV2ScreenShared {
         self.currentHost = Promise(self.rootPageData.interactionHost)
     }
 
+    /// The selected folder's page data: a lookup only. `setSelectedFolder` makes it (`pageData(for:)`, which starts its
+    /// subscription and wires its host), so reading this never creates a page's data as a side effect.
     var currentPageData: ChatListV2PageData {
-        return self.pageData(for: self.selectedFolder) ?? self.rootPageData
+        if case .filter = self.selectedFolder, let data = self.folderPageData[self.selectedFolder] {
+            return data
+        }
+        return self.rootPageData
     }
 
     /// Every page's data that exists now.
@@ -123,8 +128,9 @@ final class ChatListV2ScreenShared {
 
     func setSelectedFolder(_ id: ChatListV2FolderId) {
         self.selectedFolder = id
-        let host = self.currentPageData.interactionHost
-        self.currentHost.set(.single(host))
+        // Made here on first selection, and a changed definition applied (`updateFolders` reaches here too).
+        let data = self.pageData(for: id) ?? self.rootPageData
+        self.currentHost.set(.single(data.interactionHost))
     }
 }
 
@@ -657,6 +663,16 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        /// A swipe's frame: the pages only move. Their size and insets are the last layout's, so their lists' passes
+        /// (`layoutPages`: a full CoreList pass over up to 160 rows per page, and the current page's header report) would
+        /// change nothing and cost about 2.4 ms per frame on the simulator, several times that on a phone. A neighbour
+        /// whose rows moved is matched by `matchNeighbours`, which scrolls only a page that needs it.
+        private func movePages(size: CGSize, transition: ComponentTransition) {
+            for (id, page) in self.pages {
+                transition.setFrame(view: page, frame: self.pageFrame(id: id, size: size))
+            }
+        }
+
         /// A page that is not current goes where switching to it leaves the header as it is (CLCN:825-842).
         private func matchToHeader(_ page: ChatListV2PageView) {
             guard let current = self.page, page !== current else {
@@ -1032,6 +1048,14 @@ final class ChatListV2ScreenComponent: Component {
                 self.layoutPages(size: size, insets: insets, transition: .immediate)
                 self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: self.pagerFraction, isDragging: true, transition: .immediate)
             case .changed:
+                #if DEBUG
+                let changedStart = CACurrentMediaTime()
+                defer {
+                    if ChatListV2DebugSwitches.scrollTrace {
+                        NSLog("CL-PAGER changed %.2f ms pages=%ld fraction=%.3f", (CACurrentMediaTime() - changedStart) * 1000.0, self.pages.count, self.pagerFraction)
+                    }
+                }
+                #endif
                 let translation = recognizer.translation(in: self).x
                 if canOpenStoryCamera {
                     if hasLiveStream {
@@ -1066,7 +1090,7 @@ final class ChatListV2ScreenComponent: Component {
                 self.pagerFraction = fraction + self.pagerFractionOffset
                 // On every change: a neighbour's rows can load or move at any point of the swipe.
                 self.matchNeighbours()
-                self.layoutPages(size: size, insets: insets, transition: transition)
+                self.movePages(size: size, transition: transition)
                 self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: self.pagerFraction, isDragging: true, transition: transition)
                 self.pinnedFractionMaybeChanged(transition: transition)
             case .ended, .cancelled:

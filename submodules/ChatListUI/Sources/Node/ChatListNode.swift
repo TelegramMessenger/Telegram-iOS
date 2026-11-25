@@ -2125,8 +2125,7 @@ public final class ChatListNode: ListViewImpl {
             if isPositive {
                 let _ = self.context.engine.accountData.confirmBotConnectionReview(botId: newBotConnectionReview.botId).startStandalone()
             } else {
-                let _ = removeNewBotConnectionReviews(postbox: self.context.account.postbox, botIds: [newBotConnectionReview.botId]).startStandalone()
-                let _ = self.context.engine.accountData.setAccountConnectedBot(bot: nil).startStandalone()
+                chatListDismissNewBotConnectionReview(context: self.context, botId: newBotConnectionReview.botId)
             }
         }, openChatFolderUpdates: { [weak self] in
             guard let self else {
@@ -3786,89 +3785,8 @@ public final class ChatListNode: ListViewImpl {
                         strongSelf._contentsReady.set(true)
                     }
                     
-                    var isEmpty = false
-                    var isLoading = false
-                    var hasArchiveInfo = false
-                    if transition.chatListView.filteredEntries.isEmpty {
-                        isEmpty = true
-                    } else {
-                        if transition.chatListView.filteredEntries.count <= 2 {
-                            isEmpty = true
-                            loop1: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HeaderEntry, .HoleEntry:
-                                    break
-                                default:
-                                    if case .ArchiveIntro = entry {
-                                        hasArchiveInfo = true
-                                    }
-                                    isEmpty = false
-                                    break loop1
-                                }
-                            }
-                            isLoading = true
-                            var hasHoles = false
-                            loop2: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HoleEntry:
-                                    hasHoles = true
-                                case .HeaderEntry:
-                                    break
-                                default:
-                                    isLoading = false
-                                    break loop2
-                                }
-                            }
-                            if !hasHoles {
-                                isLoading = false
-                            }
-                        } else {
-                            for entry in transition.chatListView.filteredEntries.reversed().prefix(2) {
-                                if case .ArchiveIntro = entry {
-                                    hasArchiveInfo = true
-                                    break
-                                }
-                            }
-                        }
-                    }
-                
-                    let isEmptyState: ChatListNodeEmptyState
-                    if transition.chatListView.isLoading {
-                        isEmptyState = .empty(isLoading: true, hasArchiveInfo: hasArchiveInfo)
-                    } else if isEmpty {
-                        isEmptyState = .empty(isLoading: isLoading, hasArchiveInfo: false)
-                    } else {
-                        var containsChats = false
-                        var threadCount = 0
-                        var hasGeneral = false
-                        var hasArchive = false
-                        loop: for entry in transition.chatListView.filteredEntries {
-                            switch entry {
-                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
-                                if case .GroupReferenceEntry = entry {
-                                    hasArchive = true
-                                } else {
-                                    containsChats = true
-                                }
-                                if case .forum = strongSelf.location {
-                                    if case let .PeerEntry(peerEntry) = entry, let threadInfo = peerEntry.threadInfo {
-                                        if threadInfo.id == 1 {
-                                            hasGeneral = true
-                                        }
-                                        threadCount += 1
-                                        if threadCount > 1 {
-                                            break loop
-                                        }
-                                    }
-                                } else {
-                                    break loop
-                                }
-                            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
-                                break
-                            }
-                        }
-                        isEmptyState = .notEmpty(containsChats: containsChats || hasArchive, onlyArchive: hasArchive && !containsChats, onlyGeneralThread: hasGeneral && threadCount == 1)
-                    }
+                    // The shared rule (`chatListNodeEmptyState`), which chat list v2 applies to the same entries.
+                    let isEmptyState = chatListNodeEmptyState(entries: transition.chatListView.filteredEntries, isLoading: transition.chatListView.isLoading, location: strongSelf.location)
                     
                     var insertedPeerIds: [EnginePeer.Id] = []
                     for item in transition.insertItems {

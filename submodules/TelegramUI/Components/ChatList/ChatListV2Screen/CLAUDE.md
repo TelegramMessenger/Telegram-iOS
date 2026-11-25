@@ -9,11 +9,16 @@ inline forum, context-menu previews and the chat side list.
 ## Which screen opens
 
 `SharedAccountContextImpl.makeChatListController` is the only construction site; it returns v2 when the process
-latched it. The latch (`latchChatListV2`, called once from `ApplicationContext` for the primary account) decides from
-Debug Settings ▸ "Chat List v2 [Restart App]" (`ExperimentalUISettings.chatListV2`) and the server's killswitch
-`ios_killswitch_disable_chat_list_v2` (any value, `false` too, turns v2 off): `ChatListV2Switch.opensV2`. A fresh store
-has the default configuration until the server's arrives, so the last value each account's server sent is remembered
-(`ChatListV2SwitchMemory`, written in `AccountContext`) and used until then. A change takes effect at the next launch.
+latched it. **v2 is the default since 2026-11-25.** The latch (`latchChatListV2`, called once from `ApplicationContext`
+for the primary account) opens it unless the server's killswitch `ios_killswitch_disable_chat_list_v2` (any value,
+`false` too) or Debug Settings ▸ "Chat list: legacy screen [Restart App]" (`ExperimentalUISettings.chatListLegacy`, one
+device) keeps the old screen: `ChatListV2Switch.opensV2`. The killswitch is read from the configuration stored at
+launch, so it reaches an updated install on its first launch if the server stated it before that install's last
+configuration fetch, else on the launch after the next fetch. A fresh store (a login, Clear Database) has the default
+configuration until the server's arrives, so the last value each account's server sent is remembered
+(`ChatListV2SwitchMemory`, written in `AccountContext`) and used until then; a first login on a device, with nothing
+remembered, opens v2 for that launch. A change takes effect at the next launch. The old opt-in flag
+(`ExperimentalUISettings.chatListV2`, stored as `chatListV2`) is no longer read: it was false on nearly every install.
 
 Code outside the screens reaches either one through `ChatListController` (AccountContext) and `ChatListMenuHost`
 (ChatListUI); never cast to a concrete screen.
@@ -51,6 +56,10 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
 - **Rows take the left and right insets each on its own side** (`ChatListV2PageData.updateSideInsets`), as ListView
   passes them: iPhone Duo's side strip is on one side only (`docs/iphone-duo-layout.md`), and the larger inset on both
   sides narrowed the rows by the strip's width again on the other side.
+- **A folder swipe only moves the pages** (`movePages` on every `.changed`): their size and insets are the last
+  layout's, so re-running their lists' passes (`layoutPages`) changed nothing and cost 2.4 ms per frame on the simulator
+  (median of 33 frames; 0.31 ms without, 2026-11-25), several times that on a phone. `.began` and the release lay them
+  out as before.
 - **Neighbour pages** load once the screen has appeared and are matched to the header's fold while a swipe runs; only
   the current page has callbacks wired and is visible to VoiceOver.
 - **The chat side list** (`isSideList`) uses inline side-list rows, the "All Messages" row of Saved Messages and direct
@@ -96,7 +105,17 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   ending in a hard line (2026-11-21). A recording keeps only what it captures: anything the pass changes outside the
   captured keys stays at the last vertex for the whole flight.
 - **Keyboard and iPad**: `keyShortcuts` (`ChatListV2ScreenKeyboard.swift`) and `updateNavigationCustomData` (the split
-  screen's open chat, highlighted on every page and in the side list).
+  screen's open chat, highlighted on every page and in the side list). **Escape** closes the screen on top as on the old
+  screen: both resolve it in ChatListUI's `chatListEscapeResolution` (the navigation walk, moved out of
+  `ChatListControllerImpl.escapePressed`) and close through `chatListCloseFromEscape` (the screen's own Back). A screen
+  over the list closes, then an open search, then the screen beside the list; then the inline forum closes or a pushed
+  list goes back (as the header's Back); only the root list with nothing open opens its search.
+- **No snap under a finger.** A touch that catches a fling ends the flight at touch delivery, before any drag begins,
+  and the pager or the pop recognizer can hold the drag's begin while the finger stays down: `ChatListV2ListView` holds
+  `onScrollingEnded` until the lift (`PhysicsScrollEngine.isTouchDown` / `onTouchUp`), or the screen snapped the list to
+  the header's folds under the still finger. A drag that follows reports the end itself.
+- **`currentPageData` is a lookup**: `setSelectedFolder` makes a folder's page data (`pageData(for:)`, which starts its
+  subscription and wires its host); reading the property never creates it.
 
 ## Tests
 
@@ -107,7 +126,8 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   (offsets, scroll targets), `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (the header's recording, shared
   with News), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`
   (hosted rows' taps and lifts).
-- On a simulator, check v2 against the old screen side by side (Debug Settings flag, relaunch) from recorded frames.
+- On a simulator, check v2 against the old screen side by side (Debug Settings ▸ "Chat list: legacy screen", relaunch)
+  from recorded frames.
 
 ## Measuring scroll (DEBUG)
 
@@ -115,7 +135,11 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
 `devicectl device process launch --console … -e '{"TG_CHATLIST_SCROLL_TRACE":"1","OS_ACTIVITY_DT_MODE":"YES"}'`; NSLog
 reaches the console only with `OS_ACTIVITY_DT_MODE`):
 - **Logs** `CL-TURN` (main-thread turns over 12 ms, the commit included), `CL-WINDOW` (window requests and applies, with
-  their cost) and `CL-END` (a window's last row loaded: the end a flight bounces on until the next window lands).
+  their cost), `CL-END` (a window's last row loaded: the end a flight bounces on until the next window lands) and
+  `CL-PAGER` (each folder swipe frame's cost). A swipe that reaches the pager's `.changed`:
+  `axe swipe --start-x 220 --start-y 500 --end-x 140 --end-y 500 --duration 0.3 --delta 4` (axe's default 50 pt sampling
+  makes an 80 pt swipe two samples, which pages without a `.changed`); from the middle of a row, 80 pt, 0.3 s, so no row
+  reveals or full-swipes (the real account).
   `TG_CHATLIST_FLIGHT_TRACE=1` adds CoreList's flight trace as `CL-TRACE` (launches, `STEPPED`/`KEYFRAME`, `REBAKE`,
   `HAND-OFF`, the rendered path against the planned one), without symbolicated callers.
 - **Flicks with no touch on a row** (the real account): `xcrun simctl spawn <udid> notifyutil -s <name> <pt/s> -p <name>`

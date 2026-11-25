@@ -337,9 +337,10 @@ subsystem from elsewhere.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
-- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the Debug Settings flag, the server
-  killswitch and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. Off by
-  default: Debug Settings ▸ "Chat List v2 [Restart App]" turns it on.
+- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the server killswitch, the Debug
+  Settings opt-out and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. **The
+  default since 2026-11-25**: the server's `ios_killswitch_disable_chat_list_v2` (any value) keeps the old screen for
+  everybody, Debug Settings ▸ "Chat list: legacy screen [Restart App]" for one device.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
   hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
   Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).

@@ -758,7 +758,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case widgetEngine(Int32)
     case openWidgetProfilePage
     case profileV2(Bool)
-    case chatListV2(Bool)
+    case chatListLegacy(Bool)
     case settingsV2(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
@@ -823,7 +823,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListV2, .settingsV2:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -1025,12 +1025,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .profileV2:
             // Appended right after `openWidgetProfilePage`; see the ordering note above.
             return 91
-        case .chatListV2:
-            // Appended right after `profileV2` (92 was "Chat: voice dictation", now Speech to Text's Live Text While
+        case .chatListLegacy:
+            // Was `chatListV2` (the opt-in before v2 became the default), in the same place. Appended right after `profileV2` (92 was "Chat: voice dictation", now Speech to Text's Live Text While
             // Recording); see the ordering note above.
             return 93
         case .settingsV2:
-            // Appended right after `chatListV2`; see the ordering note above.
+            // Appended right after `chatListLegacy` (then `chatListV2`); see the ordering note above.
             return 94
         case .forceSpeechAnalyzer:
             // Appended right after `settingsV2`; see the ordering note above.
@@ -1657,12 +1657,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .chatListV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat List v2 [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+        case let .chatListLegacy(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat list: legacy screen [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.chatListV2 = value
+                        settings.chatListLegacy = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2531,7 +2531,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.openWidgetProfilePage)
         #endif
         entries.append(.profileV2(experimentalSettings.profileV2))
-        entries.append(.chatListV2(experimentalSettings.chatListV2))
+        entries.append(.chatListLegacy(experimentalSettings.chatListLegacy))
         entries.append(.settingsV2(experimentalSettings.settingsV2))
         entries.append(.forceSpeechAnalyzer(experimentalSettings.forceSpeechAnalyzer))
         entries.append(.speechModels)

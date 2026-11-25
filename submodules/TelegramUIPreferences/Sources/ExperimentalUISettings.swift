@@ -118,10 +118,12 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
     /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
     public var profileV2: Bool
-    /// Debug Settings ▸ "Chat List v2 [Restart App]": the chat list opens on `ChatListV2Screen`, off by default. Read
-    /// once per process at launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch
-    /// `ios_killswitch_disable_chat_list_v2` overrides it (`ChatListV2Switch`).
-    public var chatListV2: Bool
+    /// Debug Settings ▸ "Chat list: legacy screen [Restart App]": this device keeps the old chat list
+    /// (`ChatListControllerImpl`) instead of `ChatListV2Screen`, the default since 2026-11-25. Read once per process at
+    /// launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch `ios_killswitch_disable_chat_list_v2`
+    /// keeps the old screen for everybody (`ChatListV2Switch`). Stored under its own key: the old opt-in flag
+    /// (`chatListV2`, false on nearly every install) is no longer read.
+    public var chatListLegacy: Bool
     /// Debug Settings ▸ "Settings v2 [Restart App]": the Settings tab opens on `SettingsScreen`, off by default. Read once
     /// per process at launch (`SharedAccountContextImpl.latchSettingsV2`); the server killswitch
     /// `ios_killswitch_disable_settings_v2` overrides it (`SettingsV2Switch`).
@@ -203,7 +205,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             chatCompanion: false,
             fakeWalletTransfers: false,
             profileV2: false,
-            chatListV2: false,
+            chatListLegacy: false,
             settingsV2: false,
             useModernVideoMessagePipeline: nil,
             showCrashReportAlerts: nil
@@ -278,7 +280,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         chatCompanion: Bool,
         fakeWalletTransfers: Bool,
         profileV2: Bool,
-        chatListV2: Bool,
+        chatListLegacy: Bool,
         settingsV2: Bool = false,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
@@ -353,7 +355,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
         self.profileV2 = profileV2
-        self.chatListV2 = chatListV2
+        self.chatListLegacy = chatListLegacy
         self.settingsV2 = settingsV2
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
@@ -434,7 +436,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
         self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
-        self.chatListV2 = try container.decodeIfPresent(Bool.self, forKey: "chatListV2") ?? false
+        self.chatListLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatListLegacy") ?? false
         self.settingsV2 = try container.decodeIfPresent(Bool.self, forKey: "settingsV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
@@ -513,7 +515,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
         try container.encode(self.profileV2, forKey: "profileV2")
-        try container.encode(self.chatListV2, forKey: "chatListV2")
+        try container.encode(self.chatListLegacy, forKey: "chatListLegacy")
         try container.encode(self.settingsV2, forKey: "settingsV2")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")
