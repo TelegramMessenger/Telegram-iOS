@@ -469,7 +469,8 @@ audioDevice:(SharedCallAudioDevice * _Nullable)audioDevice
 isConference:(bool)isConference
 isActiveByDefault:(bool)isActiveByDefault
 encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, bool, int32_t))encryptDecrypt
-useReferenceImpl:(bool)useReferenceImpl;
+useReferenceImpl:(bool)useReferenceImpl
+allowAv1ScreencastSending:(bool)allowAv1ScreencastSending;
 
 - (void)stop:(void (^ _Nullable)())completion;
 

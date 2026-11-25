@@ -31,14 +31,6 @@
 
 #include "submodules/TgVoipWebrtc/tgcalls/tools/go_sfu/go_sfu.h"
 
-// The host webrtc build leaves out audio_device_impl.cc; audio_device_data_observer.cc references its factory. Every
-// host binary supplies the stub (tgcalls_cli's main.cpp does the same).
-namespace webrtc {
-rtc::scoped_refptr<AudioDeviceModule> AudioDeviceModule::Create(AudioDeviceModule::AudioLayer, TaskQueueFactory *) {
-    return nullptr;
-}
-} // namespace webrtc
-
 namespace {
 
 // tools/cli/broadcast_mode.cpp's constants (here and below, the CLI's broadcast sources at tgcalls 66a4591).
@@ -75,7 +67,8 @@ public:
         tgcalls::AudioFrame frame;
         frame.audio_samples = _buffer.data();
         frame.num_samples = 480;
-        frame.bytes_per_sample = sizeof(int16_t);
+        // WebRTC's AudioTransport counts the bytes of one sample of every channel.
+        frame.bytes_per_sample = sizeof(int16_t) * 2;
         frame.num_channels = 2;
         frame.samples_per_sec = 48000;
         frame.elapsed_time_ms = 0;
@@ -97,7 +90,7 @@ private:
 // do not reach it. Everything else is the device's.
 class SharedDeviceChild : public tgcalls::DefaultWrappedAudioDeviceModule {
 public:
-    explicit SharedDeviceChild(rtc::scoped_refptr<webrtc::AudioDeviceModule> device) :
+    explicit SharedDeviceChild(webrtc::scoped_refptr<webrtc::AudioDeviceModule> device) :
     tgcalls::DefaultWrappedAudioDeviceModule(device) {
     }
 
@@ -281,7 +274,7 @@ int64_t BroadcastRunnerHarnessStart(BroadcastRunnerHarnessRef harness) {
         auto fakeCreator = tgcalls::FakeAudioDeviceModule::Creator(
             renderer, std::make_shared<SilentRecorder>(),
             tgcalls::FakeAudioDeviceModule::Options{.samples_per_sec = 48000, .num_channels = 2});
-        descriptor.createAudioDeviceModule = [fakeCreator, core](webrtc::TaskQueueFactory *factory) -> rtc::scoped_refptr<webrtc::AudioDeviceModule> {
+        descriptor.createAudioDeviceModule = [fakeCreator, core](webrtc::TaskQueueFactory *factory) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
             auto device = broadcast_audio::wrapWithBroadcastAudio(fakeCreator(factory), core);
             if (!device) {
                 return nullptr;
@@ -289,7 +282,7 @@ int64_t BroadcastRunnerHarnessStart(BroadcastRunnerHarnessRef harness) {
             device->Init();
             device->InitPlayout();
             device->StartPlayout();
-            return rtc::make_ref_counted<SharedDeviceChild>(device);
+            return webrtc::make_ref_counted<SharedDeviceChild>(device);
         };
         descriptor.requestMediaChannelDescriptions = [sfu](std::vector<uint32_t> const &ssrcs,
             std::function<void(std::vector<tgcalls::MediaChannelDescription> &&)> callback) -> std::shared_ptr<tgcalls::RequestMediaChannelDescriptionTask> {

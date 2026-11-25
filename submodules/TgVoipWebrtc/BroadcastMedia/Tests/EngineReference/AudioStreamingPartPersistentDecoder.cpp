@@ -5,7 +5,7 @@
 #include "AudioStreamingPartPersistentDecoder.h"
 
 #include "rtc_base/logging.h"
-#include "rtc_base/third_party/base64/base64.h"
+#include "rtc_base/base64.h"
 
 namespace engine_reference {
 

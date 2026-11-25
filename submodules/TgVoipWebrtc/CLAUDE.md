@@ -7,30 +7,50 @@ The tgcalls VoIP library source. See the root `CLAUDE.md` for build instructions
 This repo has been patched to support native macOS arm64 builds (`darwin_arm64` CPU) in addition to the original iOS targets. Changes made:
 - `third-party/webrtc/BUILD` — added `@platforms//os:linux` to `arch_specific_cflags` select (fixes macOS getting Linux flags via `//conditions:default`); moved `cocoa_threading.mm` from `cc_library` to `webrtc_platform_helpers` `objc_library` (Bazel 8 rejects `.mm` in `cc_library`); replaced UIKit with AppKit for macOS
 - `third-party/openh264/BUILD` — added `//conditions:default` to `select()` statements
-- `third-party/webrtc/absl/absl/base/attributes.h` — disabled `ABSL_ATTRIBUTE_LIFETIME_BOUND` (newer Xcode clang rejects it on void-returning functions)
 - **Host builds define `NDEBUG` in every compilation mode** (`debug_build` in `third-party/webrtc/BUILD` and here
   matches the iOS debug app only): the host tests, the tgcalls CLI and `Tests/BroadcastRunner` set `-DNDEBUG` in their
   own copts, and a binary whose parts disagree on `RTC_DCHECK_IS_ON` sees two layouts of one class (a stack smash, or an
-  unresolved `UnreachableCodeReached`, under the `-c dbg` that `Make.py test` forces). With DCHECKs off on the host one
-  contract goes unchecked: the CLI's and the runner's recorders pass `bytes_per_sample = 2` for stereo, where WebRTC's
-  `RecordedDataIsAvailable` DCHECKs `2 * channels` (nothing else reads it).
+  unresolved `UnreachableCodeReached`, under the `-c dbg` that `Make.py test` forces). absl follows the same select:
+  its swiss tables change layout with `NDEBUG`, and a mismatch corrupts every `flat_hash_set`.
+- **The macOS host builds WebRTC without `WEBRTC_IOS`** (`macos_specific_flags`, the `@platforms//os:macos` branch of
+  `arch_specific_cflags` in `third-party/webrtc/BUILD`), as tgcalls' host targets are built (`WEBRTC_MAC`; in tgcalls
+  `WEBRTC_IOS` means the iOS app: its audio device and its options). The define changes the layout of WebRTC API types
+  (`AudioOptions` has `ios_force_software_aec_HACK` under it, `AudioDeviceModule` two more virtuals), so a library and
+  a caller built on different sides of it read every option one field off; `channel_manager_test`'s
+  `TestAudioOptionsHaveTheLibrarysLayout` fails then. The iOS app (both defined) and Linux (neither) agree too. Without
+  `WEBRTC_IOS` the host voice engine turns on software echo cancellation, AGC and noise suppression, and Opus encodes
+  at complexity 9 (5 on iOS): the CLI's fake audio device reports the three built in (`cliAudioDeviceOptions()`), as
+  the app's shared call device does, or noise suppression removes its test tones.
+- **WebRTC's DCHECKs on the host**: build the CLI with `--copt=-DDCHECK_ALWAYS_ON --platform_suffix=dcheck` (every
+  file then agrees on `RTC_DCHECK_IS_ON`; the suffix keeps the normal outputs cached) and run the p2p versions, the
+  group runs, `--mode group-churn` and the suites with it. It is the check for thread and lifecycle contracts that
+  release builds and the host tests never assert (its send frame rates are lower: `run-av1-tests.sh`'s fps floors fail
+  there).
 
-### Vendored webrtc seams for tgcalls (no behaviour patches)
+### The WebRTC fork
 
-The fork carries five additive seams, each marked
-`TGCALLS SEAM (<consumer>)` in the source. None changes behaviour for a caller
-that does not opt in. When bumping webrtc, carry these forward, and drop one
-the moment upstream grows an equivalent.
+`third-party/webrtc/webrtc` is branch `telegram-m159`: `google/branch-heads/8154` (M159) plus eight commits, each
+marked `TGCALLS SEAM` or `TGCALLS PATCH` in the source. `git log --oneline google/branch-heads/8154..telegram-m159` lists
+them; when bumping WebRTC, carry each forward and drop one the moment upstream grows an equivalent.
 
-| Seam | Where | Consumer |
+| Commit | Where | Why |
 |---|---|---|
-| `PeerConnectionDependencies::dtls_transport_factory` | `api/peer_connection_interface.h`, `pc/peer_connection.{h,cc}` (plumbed to the `JsepTransportController::Config` field that already existed) | `tgcalls::MtProtoDtlsTransportFactory` |
-| `PeerConnectionFactoryInterface::Options::external_transport_security` | `api/peer_connection_interface.h`; `pc/peer_connection.cc` in `InitializeTransportController_n` (`config.disable_encryption`) and `SrtpRequired()` | `InstanceV2ReferenceImpl`, `CallCoreHost` under `network_use_mtproto` |
-| `PeerConnectionObserver::OnUnDemuxableRtpPacket(const RtpPacketReceived&)` | `api/peer_connection_interface.h`; `pc/peer_connection.cc` in `InitializeUnDemuxablePacketHandler` (network thread, before the hand-off to `Call`) | `GroupInstanceReferenceImpl` late-speaker SSRC discovery |
-| `RTCConfiguration::disable_payload_type_demuxing` | `api/peer_connection_interface.h`; `pc/peer_connection.cc` (equality struct); read in `SdpOfferAnswerHandler::UpdatePayloadTypeDemuxingState` in `pc/sdp_offer_answer.cc` | `GroupInstanceReferenceImpl` (2026-09-19): with the MID extension stripped from the answer, stock WebRTC routes unknown SSRCs by payload type to whichever audio m-line is the only receiving one, creating unsignaled receive streams there; this engine signals every SSRC and discovers new ones from the dropped packets, so it opts out |
-| `PeerConnectionSdpMethods::ResetSctpDataMidAfterRollback()` | `pc/peer_connection_internal.h`, `pc/peer_connection.{h,cc}`; called from `SdpOfferAnswerHandler::Rollback` in `pc/sdp_offer_answer.cc` | every PeerConnection engine, no opt-in — the one seam that changes stock behaviour, and only in a state stock never recovers from (below) |
+| reflector candidates (`.reflector` hostnames) | `p2p/` | Telegram's reflectors as ICE candidates |
+| reflector candidates on ports below 1024 | `p2p/` | reflectors listen on 598 |
+| `RtpTransport::ProcessRtpPacket` hook | `pc/rtp_transport.{h,cc}` | `GroupNetworkManager` (custom group engine): every received RTP packet; its `isUnresolved` is always true, and tgcalls ignores it |
+| the frame decryptor whenever one is set | `video/rtp_video_stream_receiver2.cc` | e2e group calls (8154 still requires `require_frame_encryption`) |
+| H.265 without aggregation packets | `modules/rtp_rtcp/source/rtp_packetizer_h265.cc` | our M123 builds (Intel's H.265 RTP code) drop an AP and with it every keyframe's VPS/SPS/PPS; drop the patch once no such build calls (`h265_round_trip_test` pins it, and runs H.265 from VideoToolbox through WebRTC's RTP path and `H26xPacketBuffer` back to VideoToolbox) |
+| SEAMS `Options::external_transport_security`, `PeerConnectionObserver::OnUnDemuxableRtpPacket` | `api/peer_connection_interface.h`, `pc/peer_connection.cc` | mtproto on the PeerConnection engines (`InstanceV2ReferenceImpl`, `CallCoreHost`); `GroupInstanceReferenceImpl`'s late-speaker SSRC discovery |
+| SEAM: rollback releases an unnegotiated `sctp_mid` | `pc/peer_connection.{h,cc}`, `pc/peer_connection_internal.h`, `pc/sdp_offer_answer.cc` | every PeerConnection engine, no opt-in (below) |
+| SEAM `RTCConfiguration::disable_payload_type_demuxing` | `api/peer_connection_interface.{h,cc}`, `pc/sdp_offer_answer.cc` | `GroupInstanceReferenceImpl`: it signals every SSRC and discovers new ones from the dropped packets, so stock payload-type routing to the only receiving audio m-line must not create unsignaled streams |
 
-The rollback seam (2026-09-17) closes a wedge that stock WebRTC cannot leave:
+Upstream already has what the M123 fork patched for: H.265 (packetizer, depacketizer, bitstream parser; tgcalls keeps
+its own VideoToolbox H.265 coders, which have no upstream ObjC counterpart), `PeerConnectionDependencies::
+dtls_transport_factory` (`tgcalls::MtProtoDtlsTransportFactory` uses it), setParameters matching a pinned codec ignoring
+the H.264/H.265 level (`IsSameRtpCodecIgnoringLevel`), and simulcast streams of different codecs (group AV1's Top mode,
+`WebRTC-MixedCodecSimulcast`).
+
+The rollback seam closes a wedge that stock WebRTC cannot leave:
 when the description that first set up the data-channel transport is rolled
 back by a colliding remote offer, `sctp_mid` keeps naming an m-section no
 stable description has (and which the remote offer may reuse for media).
@@ -40,37 +60,49 @@ set — an offer/answer loop for the rest of the call, one round per signaling
 RTT, stopping the video send stream twice and flapping the audio channel each
 round. The seam releases the mid (signaling- and network-side, without closing
 the channels, so `HasDataChannels()` stays true) and the next offer renegotiates
-data under a fresh mid. Production hit it in every 18/19 video call
-(`getlogstgcalls/analysis/FINDINGS-v19-video-loop.md`); the engine-side cause
-is fixed too (see `tgcalls/v2wasm/CLAUDE.md`), this seam is the backstop for any
-future start glare. Reproduce/verify with the CLI: `tgcalls_cli --mode p2p
---version 19.0.0 --version2 19.0.0 --video` must show 4 description sets per
-call and one `Creating data channel`.
+data under a fresh mid. The engine-side cause is fixed too (see `tgcalls/v2wasm/CLAUDE.md`); this seam is the backstop
+for any future start glare. Verify with the CLI: `tgcalls_cli --mode p2p --version 19.0.0 --version2 19.0.0 --video`
+must show 4 description sets per call and one `Creating data channel`.
 
-**One upstream backport changes behaviour**, marked `TGCALLS BACKPORT`: setParameters matches an encoding's codec
-(`RtpEncodingParameters::codec`, the send pin) ignoring the H.264/H.265 level, as upstream's
-`IsSameRtpCodecIgnoringLevel` (`media/base/codec_comparators`) does. `Codec::MatchesRtpCodecIgnoringLevel`
-(`media/base/codec.{h,cc}`) compares H.264's `profile-level-id` by profile only and drops H.265's `level-id`; every other
-parameter must still be equal. It replaces the exact match at three sites: `CheckScalabilityModeValues`
-(`media/base/media_engine.cc`, against the sender's own codecs) and `SetRtpSendParameters` /
-`GetChangedSenderParameters` (`media/engine/webrtc_video_engine.cc`, against the negotiated ones). Without it no H.264 pin
-passed both checks between devices of different H.264 levels (an iPhone's own `640c1f` against a peer's `640c29`).
-Drop it when a WebRTC bump brings upstream's. Test: tgcalls `run-av1-tests.sh` `av1-debug-h264-levels`.
+mtproto on the PeerConnection engines needs no behaviour patch: it rides the `dtls_transport_factory` slot and
+`external_transport_security` (engine-side detail in `tgcalls/CLAUDE.md`, "mtproto transport on the PeerConnection
+engines"). Do not reintroduce "Allow SCTP without DTLS"-style patches for it.
 
-History, so nobody reintroduces them: between 2026-09-01 and 2026-09-16 the
-fork carried three *behaviour* patches instead ("Allow SCTP without DTLS" in
-`pc/peer_connection.cc` and `pc/media_session.cc`, "Inactive DtlsTransport
-forwards packet flags" in `p2p/base/dtls_transport.cc`), all consequences of
-using `Options::disable_encryption` for mtproto. Engine-side detail and the
-regression they caused are in `tgcalls/CLAUDE.md` under "mtproto transport on
-the PeerConnection engines"; the design record is
-`docs/superpowers/specs/2026-09-16-tgcalls-mtproto-dtls-slot-design.md`.
+**Living on WebRTC's internals (the custom engines).** M159 replaced sigslot with callback lists keyed by the
+listener's address, and nothing removes a listener when it is destroyed. Whoever destroys an object that subscribed to
+a transport that outlives it must unsubscribe it first: WebRTC's `DcSctpTransport` never does
+(`SctpDataChannelProviderInterfaceImpl`'s destructor removes its four registrations, under `DcSctpTransport`'s tag, and
+clears its data channel sink first). Two host tests pin it without a fork patch: `sctp_data_channel_provider_test`
+poisons the memory freed by the provider's destruction and fires all four signals, so a leftover registration fails it
+at once, and `dcsctp_registrations_test` fails when `dcsctp_transport.cc`'s registrations on its transport and the
+provider's removals differ (after a WebRTC bump: add the removal). A packet transport's close callback is a single slot that it clears
+after running it, so nothing may install one from inside it (the group engine restarts its data channel from a task).
+A signed STUN message takes no more attributes: since M159 `StunMessage::AddAttribute` `RTC_CHECK`s it (release
+builds abort), and `TurnPort` signs every authenticated request (allocate after the server's challenge, refresh,
+permission, channel bind) before it calls the `TurnCustomizer`. tgcalls' `TurnCustomizerImpl` (the custom 1:1 engine's
+STUN marking, on with the server's `voip_enable_stun_marking`) takes the signature off, adds `SOFTWARE` and signs again
+with the same key (`turn_customizer_test`). The CLI never runs TURN with credentials, so no CLI suite shows this.
+`WebRtcVoiceEngine` no longer stops the audio device when destroyed: `ChannelManager` calls `Terminate()` first.
+A voice channel no longer applies its `AudioOptions` to the engine's audio processing (M123's did when created and when
+it started sending; M159's never does, only `Init` and `ApplyGlobalOptions`), so `ChannelManager::CreateVoiceChannel`
+applies them through `ApplyGlobalOptions`, as M123 did (`channel_manager_test`). In the app that rarely shows: the shared
+call audio device (`WrappedAudioDeviceModuleIOS`) reports echo cancellation, AGC and noise suppression built in, so the
+custom engines' requests go to it, and `WebRTC-Audio-MinimizeResamplingOnMobile` keeps the high-pass filter off; a custom
+engine on a plain `AudioDeviceModuleIOS` (`ios_killswitch_disable_call_device`) gets its software noise suppression back.
+A custom-engine screen share has no audio processing module at all.
+
+**Re-syncing `third-party/webrtc/BUILD`** at the next bump: its C++ source lists mirror the fork's tree (diff the file
+lists between the old and the new fork branch, the fork's own files included, and apply the additions and removals);
+the ObjC list (`objc/…`) holds only the classes tgcalls uses and what they need — a link error naming an
+`_OBJC_CLASS_$_RTC…` symbol means one more. WebRTC builds as C++20; `WEBRTC_WITHOUT_RUST` keeps corruption detection off
+Rust; `third-party/webrtc/sframe` vendors cisco/sframe, which `pc/` uses unconditionally.
 
 - 8 third-party BUILD files + 8 build shell scripts — added `darwin_arm64 -> macos_arm64` architecture support (opus, libvpx, ffmpeg, dav1d, mozjpeg, webp, libjxl, td)
 
 ## Linux Build Support
 
-The repo supports native Linux arm64 and x86_64 builds. Key changes from the iOS/macOS-only baseline:
+The repo supports native Linux arm64 builds (x86_64 lacks a wasi-sdk pin in `MODULE.bazel`, which the CLI's embedded wasm
+core needs). Key changes from the iOS/macOS-only baseline:
 - `.bazelrc` — Apple toolchain settings under `build:macos`, Linux uses default CC toolchain via `build:linux` (auto-selected by `--enable_platform_specific_config`)
 - `build-system/BUILD` — `linux_arm64` and `linux_x86_64` config_settings
 - `objc_library` → `cc_library` conversions for pure C/C++ targets (ogg, opusfile, rnnoise, opus, libvpx, dav1d, ffmpeg wrappers, WebRTC main target)
@@ -78,6 +110,11 @@ The repo supports native Linux arm64 and x86_64 builds. Key changes from the iOS
 - Third-party genrule build scripts — Linux architecture cases added (libvpx, dav1d, ffmpeg), system cmake/meson/ninja used instead of downloaded macOS binaries
 - BoringSSL — `_Generic` C11 guarded for C++ mode (GCC compatibility)
 - tgcalls headers — `#include <cstdint>` added for GCC 15 strictness
+- **Host `cc_test`s on Linux need `--dynamic_mode=off`**: by default Bazel links tests against `libwebrtc.so`, which
+  must resolve every reference of every WebRTC object (`BitWriter`, `VideoCaptureImpl`, … are not built on Linux) and
+  fails to link; the static link the CLI gets only pulls the objects it uses.
+- **The C++ toolchain is clang with libc++** (`tgcalls/CLAUDE.md`, "Linux Build"; the Dockerfile sets it). M159 does not
+  compile against libstdc++, and upstream builds with libc++ only. Don't patch the fork for libstdc++.
 
 ## AV1: the build pieces
 
@@ -106,6 +143,14 @@ InstanceV2ReferenceImpl".
   - AV1 code in shared files sits under the define: the Darwin interface and decoder factory, `InstanceV2ReferenceImpl`
     and the fake platform.
   - A new AV1 source file joins both BUILD lists and that `exclude:` list.
+- **Group calls** (tgcalls `CLAUDE.md`, "AV1 in group calls"): both group engines build their decoder factory with
+  `makeVideoDecoderFactoryWithAv1()` under the define. The in-app screen share sends AV1 on both of its layers
+  (Every, the default), on its top layer, or as one AV1 layer; two layers go through tgcalls'
+  `CustomSimulcastEncoderAdapter`, which
+  `tgcalls_core` lists explicitly (the glob excludes `platform/darwin/**`; the adapter is plain C++) so the CLI runs the
+  same adapter and stream hook as iOS.
+  `group/GroupVideoPayloadTypes.cpp` and `group/GroupAv1Decision.cpp` are in both source lists and compile without the
+  define (Telegram-Mac); `av1/Av1TopLayerFactory.cpp` and `av1/Av1TopStreamEncoder.cpp` are in `av1_sources`.
 - **The host tests** compile with `av1_test_copts` / `av1_test_linkopts`. `av1_videotoolbox_decoder_test`, and the
   `av1_videotoolbox_decoder` cc_library it uses, are macOS-only. That test lives in `tgcalls/av1/`, not
   `platform/darwin/`, because the objc_library compiles every source under `platform/darwin` and a test `main()` would
@@ -580,7 +625,7 @@ Key files:
 
 ## GroupInstanceCustomImpl (Group Calls)
 
-The group call implementation in `tgcalls/group/GroupInstanceCustomImpl.cpp` (~4700 lines). Uses a client-server model with an SFU, unlike 1:1 calls which are peer-to-peer.
+The other group call implementation, in `tgcalls/group/GroupInstanceCustomImpl.cpp` (~4700 lines): the app's fallback, and the engine of stream calls and ReplayKit shares (see "Selection in the app" below). Uses a client-server model with an SFU, unlike 1:1 calls which are peer-to-peer.
 
 ### Protocol Stack
 - **Join signaling**: JSON over application layer (`emitJoinPayload` → app sends to SFU → `setJoinResponsePayload`)
@@ -623,9 +668,9 @@ see "Receiver video constraints" under ReferenceImpl for what happened when one 
 
 ## GroupInstanceReferenceImpl (PeerConnection-based Group Calls)
 
-An alternative group call implementation that uses standard WebRTC PeerConnection instead of the manual ICE/DTLS/SRTP management in `GroupInstanceCustomImpl`. Supports both audio and video (H264 simulcast). Implements the same `GroupInstanceInterface`.
+The app's default group call implementation, which uses standard WebRTC PeerConnection instead of the manual ICE/DTLS/SRTP management in `GroupInstanceCustomImpl`. Supports both audio and video (H264 simulcast). Implements the same `GroupInstanceInterface`.
 
-**Selection in the app:** opt-in in any build through Debug Settings ▸ "Group calls: reference engine" (`ExperimentalUISettings.groupCallReferenceEngine`, read in `PresentationGroupCall.swift` when the call context is created — a running call keeps its engine), or from the server via the `ios_calls_group_reference_impl` app-config flag (non-zero turns it on; it cannot turn the debug switch off). Stream-audio calls (an RTC live story's viewer; RTMP streams have no engine) always use the custom engine: the reference engine has no connection modes (its `setConnectionMode` does nothing), and a stream's viewer is always a broadcast listener. A large voice chat's listener on the reference engine plays broadcast through the app's listener session all the same; that pairing has not been run on a real call. Before 2026-09-04 the reference engine was the default of every DEBUG build, which is what the fixed real-call bugs above were found under.
+**Selection in the app:** the default, decided by `GroupCallEngineSelection` when `PresentationGroupCall.swift` creates the call context (a running call keeps its engine). The `ios_calls_group_custom_impl` app-config killswitch (non-zero) and Debug Settings ▸ "Group calls: custom engine" (`ExperimentalUISettings.groupCallCustomEngine`) go back to `GroupInstanceCustomImpl`; "screen share as camera" keeps the reference engine whatever they say. A share fed by the ReplayKit extension alone stays on the custom engine. Stream-audio calls (an RTC live story's viewer; RTMP streams have no engine) always use the custom engine: the reference engine has no connection modes (its `setConnectionMode` does nothing), and a stream's viewer is always a broadcast listener. A large voice chat's listener on the reference engine plays broadcast through the app's listener session all the same; that pairing has not been run on a real call.
 
 **Reference-engine calls wrote EMPTY log files until 2026-09-08.** The constructor built its
 `LogSinkImpl` and the destructor called `RemoveLogToStream` on it, but nothing ever called
@@ -859,9 +904,8 @@ and re-applies from `SetSsrc`.
 
 **`isConference` is NOT read by this engine, and must not be.** It is unrelated to encryption
 (CustomImpl gates every transformer install on the callback too; `_isConference` there controls
-only the simulcast layer count). Setting it drops outgoing video to one layer, which removes the
-`SIM` ssrc-group that the SFU resolves a sender's video through — in the CLI that silently took
-video from 2/2 to 0/2.
+only the simulcast layer count). Setting it drops outgoing video to one layer, without the `SIM`
+ssrc-group.
 
 **`ssrc → userId` comes from a shared registry, not a constructor argument.** CustomImpl creates
 an incoming channel *from* the `requestMediaChannelDescriptions` response, so it knows the id up
@@ -890,7 +934,18 @@ we are speaking (it sets `takeAudioLevelFromNetwork = false`). CustomImpl's RNNo
 `AudioCapturePostProcessor` — extracted to `group/GroupAudioCapturePostProcessor.{h,cpp}` — is
 installed on this engine's APM. Two side effects reach non-conference calls: `pollAudioLevels`
 now emits the **ssrc-0 self level** this engine never reported, and `setIsNoiseSuppressionEnabled`
-does something (both it and its outer forwarder were no-ops).
+does something (both it and its outer forwarder were no-ops). A screen share connection has no such
+processor (its audio is the app's): in both engines its own level is its app audio's, measured where
+`ExternalAudioRecorder` records it (the microphone's measure, peak / 4000 over ~100 ms; voice never
+set), or an encrypted call's CustomImpl peers never see the screen audio at all
+(`group_external_audio_test`; the CLI's `av1-e2e`, `av1-ref-e2e`).
+
+**Levels from the start, connected or not.** `pollAudioLevels` runs every 100 ms from the end of `start()`, as
+CustomImpl's levels timer does (its own level at least): the app's group call state waits for the engine's first levels
+report (`PresentationGroupCall`'s speaking participants feed the handler that applies the participant list and the own
+entry), and a voice chat's stream listener never connects (its join answers with a stream, so no join response reaches
+the engine). Polling only once ICE connected left such a call's member list, speaking indicators and Raise Hand never
+updated (`group_reference_levels_test`).
 
 **Testing.** `--e2e` on the CLI installs a reversible per-participant keyed transform. Note the
 CLI's pass counters do **not** discriminate decrypted media from garbage: the tap used to forward
@@ -924,8 +979,10 @@ The iOS in-app capture's share connection runs on this engine when the call's ma
   5.2 (`640c34`) only, with screen-content rate control. The synthesized answer must name **the profile the local
   offer has** on our outgoing m-line (`offeredH264ProfileLevelId`): an answer with another H264 profile negotiates no
   H264, and the old hard-coded `42e01f` would also have held the hardware encoder near 27 fps at screen size. Incoming
-  m-lines keep `42e01f`.
-- **Layers**: two for a `Screencast` connection (as CustomImpl), three otherwise. `applyScreencastEncodingIfNeeded`
+  m-lines keep `42e01f`. With the AV1 switch a `Screencast` connection uses the AV1 screen-share factory instead and may
+  send AV1 (tgcalls `CLAUDE.md`, "AV1 in group calls", its `GroupInstanceReferenceImpl` bullet: the answer's codec
+  order, L1T3, and the descriptor's ID).
+- **Layers**: two for a `Screencast` connection (as CustomImpl; one for an AV1 share in Single), three otherwise. `applyScreencastEncodingIfNeeded`
   sets `iosScreencastLayerParameters` for the outgoing track's frame size through `sender()->SetParameters`, after the
   first local description (the sender has its SIM encodings only then), after every renegotiation, when a track is
   attached and once a second (folding and rotation change the frame size); it writes only when the sender's
@@ -938,8 +995,10 @@ The iOS in-app capture's share connection runs on this engine when the call's ma
 - **A `Generic` connection with the flag** (CustomImpl ignores it there) is the app's debug "screen share as camera":
   its camera transceiver carries the screen capture with the same encoder, three layers and caps.
 - **Probing**: `RTCConfiguration::media_config.video.periodic_alr_bandwidth_probing` (CustomImpl: the outgoing
-  video channel's `cricket::MediaConfig`), and `GRFieldTrials` answers `iosScreencastFieldTrial`'s
-  `WebRTC-Bwe-ProbingConfiguration` (`skip_if_est_larger_than_fraction_of_max:0.9`) for this factory only. Logged as
+  video channel's `cricket::MediaConfig`), and `GroupReferenceFieldTrials` answers `iosScreencastFieldTrial`'s
+  `WebRTC-Bwe-ProbingConfiguration` (`skip_if_est_larger_than_fraction_of_max:0.9`) for this factory only. Those
+  field trials answer nothing else: never the process-wide trial string, which the custom group engine of a ReplayKit
+  share started mid-call and the 1:1 engines rewrite (`group_reference_field_trials_test`). Logged as
   `GroupRef: in-app screen capture, periodic bandwidth probing on …`. Why, and what it costs:
   `submodules/TelegramCallsUI/CLAUDE.md`, "Periodic bandwidth probes"; pinned against WebRTC's `ProbeController` by
   `//submodules/TgVoipWebrtc:screencast_probing_test` (a misspelled trial is otherwise ignored silently).
@@ -962,7 +1021,7 @@ below 180) fails reference receivers on the old mapping and passes on the new.
 
 ### Incoming Video: SSRC-Based Demux
 
-The answer for incoming video m-lines includes remote SSRCs from `VideoChannelDescription.ssrcGroups`. This is required because CustomImpl sets the `WebRTC-Video-DiscardPacketsWithUnknownSsrc` field trial process-wide, which disables unsignaled stream creation. Without explicit SSRCs, PeerConnection drops incoming video packets in mixed groups.
+The answer for incoming video m-lines includes remote SSRCs from `VideoChannelDescription.ssrcGroups`. This is required because ReferenceImpl's own field trials enable `WebRTC-Video-DiscardPacketsWithUnknownSsrc` (`GroupReferenceFieldTrials`), which disables unsignaled stream creation. Without explicit SSRCs, PeerConnection drops incoming video packets.
 
 ### Key Implementation Details
 
@@ -1018,8 +1077,12 @@ PeerConnection's API doesn't support SSRC-based simulcast (only RID-based). With
 ### MID RTP Header Extension Causes Wrong Channel Routing in SFU
 The SFU forwards raw RTP packets including all header extensions. If the sender's video RTP includes a MID extension (e.g., MID="1"), the receiver's PeerConnection BUNDLE demuxer routes the packet to its own mid=1 channel — which is the outgoing video, not the incoming video transceiver. Fix: exclude `urn:ietf:params:rtp-hdrext:sdes:mid` from ALL m-lines in `buildRemoteAnswer()`. Without MID negotiated, PeerConnection falls back to SSRC/PT-based routing. This must be done for ALL m-lines (including audio) because the BUNDLE transport shares the extension map across all channels.
 
-### `DiscardPacketsWithUnknownSsrc` Is Process-Wide
-CustomImpl calls `field_trial::InitFieldTrialsFromString(...)` which sets `WebRTC-Video-DiscardPacketsWithUnknownSsrc/Enabled/` globally for the process. In mixed groups, this prevents ReferenceImpl's PeerConnection from creating unsignaled receive streams for incoming video. Fix: include explicit remote video SSRCs in the `buildRemoteAnswer()` for incoming video m-lines, so PeerConnection registers SSRC-based demux entries instead of relying on unsignaled stream handling.
+### `DiscardPacketsWithUnknownSsrc` in Both Engines
+CustomImpl sets `WebRTC-Video-DiscardPacketsWithUnknownSsrc/Enabled/` in the process-wide trial string
+(`webrtc::DeprecatedGlobalFieldTrials::Set` in its `start()`); ReferenceImpl's PeerConnection factory enables it in
+its own field trials (`GroupReferenceFieldTrials`), which never read the process-wide string. Either way no unsignaled
+receive stream is created for incoming video, so `buildRemoteAnswer()` includes explicit remote video SSRCs in the
+incoming video m-lines and PeerConnection registers SSRC-based demux entries.
 
 ### `OnTrack` Doesn't Fire for Locally-Created Recvonly Transceivers
 When you call `AddTransceiver(MEDIA_TYPE_VIDEO, {direction=recvonly})`, PeerConnection creates the transceiver and its receiver track immediately. `OnTrack` only fires when a REMOTE-initiated track is added. For locally-created recvonly transceivers, you must wire sinks explicitly after `SetRemoteDescription` completes — don't wait for `OnTrack`.

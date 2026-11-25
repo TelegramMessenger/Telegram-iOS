@@ -1840,20 +1840,20 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         prioritizeVP8 = value != 0.0
                     }
                     
-                    // The PeerConnection-based GroupInstanceReferenceImpl is opt-in through
-                    // Debug Settings ▸ "Group calls: reference engine" (any build); the
-                    // ios_calls_group_reference_impl app-config flag can turn it on as well. A large voice chat's
-                    // listener on the reference engine plays broadcast through the listener session all the same;
-                    // that pairing has not been run on a real call. Rules: GroupCallEngineSelection.
-                    var appConfigReferenceEngine = false
-                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_calls_group_reference_impl"] as? Double, value != 0.0 {
-                        appConfigReferenceEngine = true
+                    // The PeerConnection-based GroupInstanceReferenceImpl is the default; the
+                    // ios_calls_group_custom_impl app-config killswitch (non-zero) and Debug Settings ▸ "Group calls:
+                    // custom engine" go back to GroupInstanceCustomImpl. A large voice chat's listener on the
+                    // reference engine plays broadcast through the listener session. Rules: GroupCallEngineSelection.
+                    var appConfigCustomEngine = false
+                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data {
+                        appConfigCustomEngine = GroupCallEngineSelection.appConfigSwitchIsOn(data["ios_calls_group_custom_impl"])
                     }
                     let experimentalSettings = self.accountContext.sharedContext.immediateExperimentalUISettings
                     let engineSelection = GroupCallEngineSelection.resolve(
-                        debugReferenceEngine: experimentalSettings.groupCallReferenceEngine,
-                        appConfigReferenceEngine: appConfigReferenceEngine,
+                        debugCustomEngine: experimentalSettings.groupCallCustomEngine,
+                        appConfigCustomEngine: appConfigCustomEngine,
                         debugScreenAsCamera: experimentalSettings.groupCallScreenShareAsCamera,
+                        debugAv1ScreenSharing: experimentalSettings.groupCallAv1ScreenSharing,
                         isStream: self.isStream
                     )
                     self.engineSelection = engineSelection
@@ -1868,6 +1868,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
                     if engineSelection.usesReferenceEngine {
                         Logger.shared.log("GroupCall", "engine: reference\(engineSelection.sendsScreenAsCamera ? ", screen share as camera" : "")")
+                    } else {
+                        Logger.shared.log("GroupCall", "engine: custom\(self.isStream ? ", stream" : "")")
                     }
 
                     genericCallContext = .call(OngoingGroupCallContext(audioSessionActive: contextAudioSessionActive, video: self.videoCapturer, requestMediaChannelDescriptions: { [weak self] ssrcs, completion in

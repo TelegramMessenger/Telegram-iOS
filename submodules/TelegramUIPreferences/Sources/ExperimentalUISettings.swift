@@ -61,15 +61,18 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var dustEffect: Bool
     public var disableCallV2: Bool
     public var experimentalCallMute: Bool
-    // Group calls: use the PeerConnection-based GroupInstanceReferenceImpl instead of
-    // GroupInstanceCustomImpl (the ios_calls_group_reference_impl app-config flag can
-    // also turn it on; live streams always use the custom engine).
-    public var groupCallReferenceEngine: Bool
+    // Group calls: use GroupInstanceCustomImpl instead of the default, the PeerConnection-based
+    // GroupInstanceReferenceImpl (the ios_calls_group_custom_impl app-config killswitch can turn it on too;
+    // live streams always use the custom engine).
+    public var groupCallCustomEngine: Bool
     // 1:1 calls: an overlay on the call screen that switches the camera's codec and bitrate cap live and shows the
     // engine's latest video stats (call versions 10.0.0 and 11.0.0).
     public var callVideoDebugControls: Bool
     /// A group call's in-app screen share goes out as the camera video of the main connection, on the reference engine.
     public var groupCallScreenShareAsCamera: Bool
+    /// A group call's in-app screen share may send its top simulcast layer in AV1 when the SFU lists AV1 (the custom
+    /// engine; GroupInstanceDescriptor::allowAv1ScreencastSending).
+    public var groupCallAv1ScreenSharing: Bool
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
@@ -162,9 +165,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
             dustEffect: false,
             disableCallV2: false,
             experimentalCallMute: false,
-            groupCallReferenceEngine: false,
+            groupCallCustomEngine: false,
             callVideoDebugControls: false,
             groupCallScreenShareAsCamera: false,
+            groupCallAv1ScreenSharing: false,
             allowWebViewInspection: false,
             disableReloginTokens: false,
             dynamicStreaming: false,
@@ -236,9 +240,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         dustEffect: Bool,
         disableCallV2: Bool,
         experimentalCallMute: Bool,
-        groupCallReferenceEngine: Bool,
+        groupCallCustomEngine: Bool,
         callVideoDebugControls: Bool,
         groupCallScreenShareAsCamera: Bool,
+        groupCallAv1ScreenSharing: Bool,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
@@ -310,9 +315,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.dustEffect = dustEffect
         self.disableCallV2 = disableCallV2
         self.experimentalCallMute = experimentalCallMute
-        self.groupCallReferenceEngine = groupCallReferenceEngine
+        self.groupCallCustomEngine = groupCallCustomEngine
         self.callVideoDebugControls = callVideoDebugControls
         self.groupCallScreenShareAsCamera = groupCallScreenShareAsCamera
+        self.groupCallAv1ScreenSharing = groupCallAv1ScreenSharing
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
@@ -388,9 +394,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.dustEffect = try container.decodeIfPresent(Bool.self, forKey: "dustEffect") ?? false
         self.disableCallV2 = try container.decodeIfPresent(Bool.self, forKey: "disableCallV2") ?? false
         self.experimentalCallMute = try container.decodeIfPresent(Bool.self, forKey: "experimentalCallMute") ?? false
-        self.groupCallReferenceEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallReferenceEngine") ?? false
+        self.groupCallCustomEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallCustomEngine") ?? false
         self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
         self.groupCallScreenShareAsCamera = try container.decodeIfPresent(Bool.self, forKey: "groupCallScreenShareAsCamera") ?? false
+        self.groupCallAv1ScreenSharing = try container.decodeIfPresent(Bool.self, forKey: "groupCallAv1ScreenSharing") ?? false
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
@@ -468,9 +475,10 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.dustEffect, forKey: "dustEffect")
         try container.encode(self.disableCallV2, forKey: "disableCallV2")
         try container.encode(self.experimentalCallMute, forKey: "experimentalCallMute")
-        try container.encode(self.groupCallReferenceEngine, forKey: "groupCallReferenceEngine")
+        try container.encode(self.groupCallCustomEngine, forKey: "groupCallCustomEngine")
         try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
         try container.encode(self.groupCallScreenShareAsCamera, forKey: "groupCallScreenShareAsCamera")
+        try container.encode(self.groupCallAv1ScreenSharing, forKey: "groupCallAv1ScreenSharing")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")

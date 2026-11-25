@@ -28,8 +28,9 @@ pass false and keep none):
 - **Volumes, channels, video.** `setVolume` and `setRequestedVideoChannels` go to both; `video(endpointId:)` merges the engine's output and
   `GroupCallBroadcastVideoOutput`'s (one of them produces at a time).
 - **Bandwidth.** The session's network class follows `account.networkType` (`broadcastNetworkClass`: none, wifi,
-  cellular), sharing `HLSBandwidthStore`'s estimate with HLS videos.
-- **Log.** The session and its controller write their events (plays, stalls, abandons, edges, rejoins) to the app log
+  cellular); a new class starts every tile at its ceiling again. The player keeps no bandwidth estimate (nothing reaches
+  `HLSBandwidthStore`).
+- **Log.** The session and its controller write their events (plays, stalls, quality steps, edges, rejoins) to the app log
   as `BroadcastListenerSession`; an RTMP stream's controller writes as `GroupCallStreamPlayer`.
 - **Teardown.** `stop` (and `deinit`) stop the session and close the platform before the engine stops: the audio core
   is the ObjC context's (`broadcastAudioCore`, borrowed), and after `close()` no answer, decode, enqueue or core call
@@ -71,5 +72,7 @@ real fixtures (`submodules/TgVoipWebrtc/BroadcastMedia/CLAUDE.md`). The file nam
 `//submodules/TelegramVoip:TelegramVoipTests` (`Make.py test --target`): the fetcher's mapping and the part slice
 (`GroupCallBroadcastFetcherTests`), an H.264 fixture part decoded into `VideoFrameData` for its endpoint
 (`GroupCallBroadcastVideoOutputTests`, `BroadcastMedia/Tests/fixtures/h264.mp4`), a closed platform dropping late
-answers and audio (`GroupCallBroadcastPlatformTests`, a one-second Ogg Opus fixture), and the part-capture switch
-(`NetworkBroadcastPartSourceTests`).
+answers and audio (`GroupCallBroadcastPlatformTests`, a one-second Ogg Opus fixture), the part-capture switch
+(`NetworkBroadcastPartSourceTests`), and the 1:1 versions the app advertises, with a version no engine is
+registered for failing the call instead of leaving it initializing (`CallVersionsTests`; the bridge schedules that
+failure, since its queue's `dispatch:` runs inline and the owner sets `stateChanged` after init).

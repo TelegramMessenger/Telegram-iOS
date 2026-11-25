@@ -100,7 +100,7 @@ final class RunnerTeardownTests: XCTestCase {
                 break
             }
         }
-        let session = BroadcastListenerSession(platform: platform, bandwidthStore: HLSBandwidthStore())
+        let session = BroadcastListenerSession(platform: platform)
         queue.sync {
             session.setMode(.broadcast, keepBroadcastIfWasEnabled: false)
             platform.stop()

@@ -18,7 +18,7 @@ namespace tgcalls_ios {
 // before the wrapper is destroyed. The mixer's removal waits for a pull in progress.
 class BroadcastAudioChildModule : public tgcalls::DefaultWrappedAudioDeviceModule {
 public:
-    BroadcastAudioChildModule(rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> child, std::shared_ptr<broadcast_audio::Core> core) :
+    BroadcastAudioChildModule(webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> child, std::shared_ptr<broadcast_audio::Core> core) :
     tgcalls::DefaultWrappedAudioDeviceModule(broadcast_audio::wrapWithBroadcastAudio(child, std::move(core))),
     _child(child) {
     }
@@ -61,7 +61,7 @@ public:
     }
 
 private:
-    rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> _child;
+    webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> _child;
     bool _isInMix = false;
 };
 
