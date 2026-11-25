@@ -2014,11 +2014,11 @@ final class VideoChatParticipantsComponent: Component {
                     if let expandedVideoState = component.expandedVideoState {
                         if expandedVideoState.mainParticipant.id == participant.id, expandedVideoState.mainParticipant.isPresentation {
                             if component.maxVideoQuality == Int.max {
-                                maxVideoQuality = .full
+                                maxPresentationQuality = .full
                             } else if component.maxVideoQuality == 360 {
-                                maxVideoQuality = .medium
+                                maxPresentationQuality = .medium
                             } else {
-                                maxVideoQuality = .thumbnail
+                                maxPresentationQuality = .thumbnail
                             }
                         } else {
                             maxPresentationQuality = .thumbnail

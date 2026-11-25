@@ -4,7 +4,6 @@
 #import "MediaUtils.h"
 
 #import "Instance.h"
-#import "InstanceImpl.h"
 #import "v2/InstanceV2Impl.h"
 #import "v2/InstanceV2ReferenceImpl.h"
 #import "v2/InstanceV2CompatImpl.h"
@@ -28,6 +27,7 @@
 #import "platform/darwin/CustomExternalCapturer.h"
 
 #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+#include "platform/darwin/iOS/tgcalls_voice_processing_audio_unit.h"
 #include "SharedAudioDeviceMixer.h"
 #include "BroadcastAudioCoreBridge.h"
 #include "BroadcastPlayoutObserver.h"
@@ -138,8 +138,8 @@ public:
     virtual ~SharedAudioDeviceModule() = default;
     
 public:
-    virtual rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> audioDeviceModule() = 0;
-    virtual rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> makeChildAudioDeviceModule(bool isActive) = 0;
+    virtual webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> audioDeviceModule() = 0;
+    virtual webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> makeChildAudioDeviceModule(bool isActive) = 0;
     // Starts the real device, retrying a bounded number of times on failure. Idempotent once running.
     virtual void start() = 0;
     // Stops the real device for good; later start() calls are ignored.
@@ -505,7 +505,7 @@ public:
         uint32_t currentMicLevel,
         bool keyPressed,
         uint32_t& newMicLevel,
-        absl::optional<int64_t> estimatedCaptureTimeNS
+        std::optional<int64_t> estimatedCaptureTimeNS
     ) override {
         _mixer.forEachTransport([&](webrtc::AudioTransport *transport) {
             transport->RecordedDataIsAvailable(
@@ -721,8 +721,8 @@ public:
     _onStartResult(std::move(onStartResult)) {
         RTC_DCHECK(tgcalls::StaticThreads::getThreads()->getWorkerThread()->IsCurrent());
         _safety = webrtc::PendingTaskSafetyFlag::Create();
-        auto sourceDeviceModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
-        _audioDeviceModule = rtc::make_ref_counted<WrappedAudioDeviceModuleIOS>(sourceDeviceModule);
+        auto sourceDeviceModule = webrtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
+        _audioDeviceModule = webrtc::make_ref_counted<WrappedAudioDeviceModuleIOS>(sourceDeviceModule);
     }
     
     virtual ~SharedAudioDeviceModuleImpl() override {
@@ -740,12 +740,12 @@ public:
     }
     
 public:
-    virtual rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> audioDeviceModule() override {
+    virtual webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> audioDeviceModule() override {
         return _audioDeviceModule;
     }
     
-    rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> makeChildAudioDeviceModule(bool isActive) override {
-        return rtc::make_ref_counted<WrappedChildAudioDeviceModule>(_audioDeviceModule, isActive);
+    webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> makeChildAudioDeviceModule(bool isActive) override {
+        return webrtc::make_ref_counted<WrappedChildAudioDeviceModule>(_audioDeviceModule, isActive);
     }
     
     virtual void start() override {
@@ -806,10 +806,10 @@ private:
     }
     
 private:
-    rtc::scoped_refptr<WrappedAudioDeviceModuleIOS> _audioDeviceModule;
+    webrtc::scoped_refptr<WrappedAudioDeviceModuleIOS> _audioDeviceModule;
     bool _legacyBehavior = false;
     std::function<void(bool started, std::string const &failure, int failedAttempts)> _onStartResult;
-    rtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> _safety;
+    webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> _safety;
     int _failedStartAttempts = 0;
     bool _isRetryScheduled = false;
     bool _isStopped = false;
@@ -832,6 +832,10 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 + (bool)legacyBehaviorEnabled {
     return sharedCallAudioDeviceLegacyBehavior.load();
+}
+
++ (void)setReducesOtherAudioDucking:(bool)reduces {
+    webrtc::tgcalls_ios_adm::SetReducesOtherAudioDucking(reduces);
 }
 
 - (instancetype _Nonnull)initWithDisableRecording:(bool)disableRecording enableSystemMute:(bool)enableSystemMute {
@@ -1126,7 +1130,7 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 @implementation CallVideoFrameNV12Buffer
 
-- (instancetype)initWithBuffer:(rtc::scoped_refptr<webrtc::NV12BufferInterface>)nv12Buffer {
+- (instancetype)initWithBuffer:(webrtc::scoped_refptr<webrtc::NV12BufferInterface>)nv12Buffer {
     self = [super init];
     if (self != nil) {
         _width = nv12Buffer->width();
@@ -1150,7 +1154,7 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 @implementation CallVideoFrameI420Buffer
 
-- (instancetype)initWithBuffer:(rtc::scoped_refptr<webrtc::I420BufferInterface>)i420Buffer {
+- (instancetype)initWithBuffer:(webrtc::scoped_refptr<webrtc::I420BufferInterface>)i420Buffer {
     self = [super init];
     if (self != nil) {
         _width = i420Buffer->width();
@@ -1228,7 +1232,7 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 namespace {
 
-class GroupCallVideoSinkAdapter : public rtc::VideoSinkInterface<webrtc::VideoFrame> {
+class GroupCallVideoSinkAdapter : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
 public:
     GroupCallVideoSinkAdapter(void (^frameReceived)(webrtc::VideoFrame const &)) {
         _frameReceived = [frameReceived copy];
@@ -1345,10 +1349,10 @@ private:
                     }
                 }
             } else if (videoFrame.video_frame_buffer()->type() == webrtc::VideoFrameBuffer::Type::kNV12) {
-                rtc::scoped_refptr<webrtc::NV12BufferInterface> nv12Buffer(static_cast<webrtc::NV12BufferInterface *>(videoFrame.video_frame_buffer().get()));
+                webrtc::scoped_refptr<webrtc::NV12BufferInterface> nv12Buffer(static_cast<webrtc::NV12BufferInterface *>(videoFrame.video_frame_buffer().get()));
                 mappedBuffer = [[CallVideoFrameNV12Buffer alloc] initWithBuffer:nv12Buffer];
             } else if (videoFrame.video_frame_buffer()->type() == webrtc::VideoFrameBuffer::Type::kI420) {
-                rtc::scoped_refptr<webrtc::I420BufferInterface> i420Buffer(static_cast<webrtc::I420BufferInterface *>(videoFrame.video_frame_buffer().get()));
+                webrtc::scoped_refptr<webrtc::I420BufferInterface> i420Buffer(static_cast<webrtc::I420BufferInterface *>(videoFrame.video_frame_buffer().get()));
                 mappedBuffer = [[CallVideoFrameI420Buffer alloc] initWithBuffer:i420Buffer];
             }
 
@@ -1360,7 +1364,7 @@ private:
     return self;
 }
 
-- (std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
+- (std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
     return _adapter;
 }
 
@@ -1556,7 +1560,7 @@ tgcalls::VideoCaptureInterfaceObject *GetVideoCaptureAssumingSameThread(tgcalls:
 #endif
             }
 
-            std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
+            std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
 
             interface->setOutput(sink);
 
@@ -1598,8 +1602,8 @@ tgcalls::VideoCaptureInterfaceObject *GetVideoCaptureAssumingSameThread(tgcalls:
     int _nextSinkId;
     NSMutableDictionary<NSNumber *, GroupCallVideoSink *> *_sinks;
     
-    rtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> _currentAudioDeviceModule;
-    rtc::Thread *_currentAudioDeviceModuleThread;
+    webrtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> _currentAudioDeviceModule;
+    webrtc::Thread *_currentAudioDeviceModuleThread;
     
     OngoingCallNetworkTypeWebrtc _networkType;
     NSTimeInterval _callReceiveTimeout;
@@ -1614,6 +1618,7 @@ tgcalls::VideoCaptureInterfaceObject *GetVideoCaptureAssumingSameThread(tgcalls:
     OngoingCallStateWebrtc _state;
     bool _didPushStateOnce;
     GroupCallDisposable *_pushStateDisposable;
+    GroupCallDisposable *_noEngineFailureDisposable;
     
     OngoingCallVideoStateWebrtc _videoState;
     bool _connectedOnce;
@@ -1686,7 +1691,7 @@ namespace {
 // Debug builds only: the calls' WebRTC log, mirrored to stdout, for a developer tool that launched the app
 // with TG_LOG_TO_CONSOLE=1 and reads its stdout (`xcrun devicectl device process launch --console`). The
 // call log files themselves are in the app group container, which device tools cannot read.
-class ConsoleCallLogSink : public rtc::LogSink {
+class ConsoleCallLogSink : public webrtc::LogSink {
 public:
     void OnLogMessage(const std::string &message) override {
         fputs(message.c_str(), stdout);
@@ -1704,7 +1709,7 @@ static void installConsoleCallLogSinkIfRequested() {
         const char *value = getenv("TG_LOG_TO_CONSOLE");
         if (value != NULL && strcmp(value, "1") == 0) {
             static ConsoleCallLogSink *sink = new ConsoleCallLogSink();
-            rtc::LogMessage::AddLogToStream(sink, rtc::LS_INFO);
+            webrtc::LogMessage::AddLogToStream(sink, webrtc::LS_INFO);
         }
     });
 #endif
@@ -1756,7 +1761,6 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 + (void)ensureRegisteredImplementations {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        tgcalls::Register<tgcalls::InstanceImpl>();
         tgcalls::Register<tgcalls::InstanceV2Impl>();
         tgcalls::Register<tgcalls::InstanceV2ReferenceImpl>();
         tgcalls::Register<tgcalls::InstanceV2CompatImpl>();
@@ -1783,16 +1787,6 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     return list;
 }
 
-+ (tgcalls::ProtocolVersion)protocolVersionFromLibraryVersion:(NSString *)version {
-    if ([version isEqualToString:@"2.7.7"]) {
-        return tgcalls::ProtocolVersion::V0;
-    } else if ([version isEqualToString:@"5.0.0"]) {
-        return tgcalls::ProtocolVersion::V1;
-    } else {
-        return tgcalls::ProtocolVersion::V0;
-    }
-}
-
 - (instancetype _Nonnull)initWithVersion:(NSString * _Nonnull)version
                         customParameters:(NSString * _Nullable)customParameters
                                    queue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
@@ -1817,8 +1811,6 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
         _version = version;
         _queue = queue;
         assert([queue isCurrent]);
-        
-        assert([[OngoingCallThreadLocalContextWebrtc versionsWithIncludeReference:true] containsObject:version]);
         
         _audioDevice = audioDevice;
         
@@ -1926,7 +1918,6 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
             .maxApiLayer = [OngoingCallThreadLocalContextWebrtc maxLayer],
             .enableHighBitrateVideo = true,
             .preferredVideoCodecs = preferredVideoCodecs,
-            .protocolVersion = [OngoingCallThreadLocalContextWebrtc protocolVersionFromLibraryVersion:version],
             .customParameters = customParametersString
         };
         
@@ -2071,12 +2062,12 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
                     }
                 }];
             },
-            .createAudioDeviceModule = [weakSelf, queue, audioDeviceModule](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<webrtc::AudioDeviceModule> {
+            .createAudioDeviceModule = [weakSelf, queue, audioDeviceModule](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
                 if (audioDeviceModule) {
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
-                    rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
-                    auto resultModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, false, false, 1);
+                    webrtc::Thread *audioDeviceModuleThread = webrtc::Thread::Current();
+                    auto resultModule = webrtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, false, false, 1);
                     [queue dispatch:^{
                         __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;
                         if (strongSelf) {
@@ -2087,7 +2078,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
                     return resultModule;
                 }
             },
-            .createWrappedAudioDeviceModule = [audioDeviceModule](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
+            .createWrappedAudioDeviceModule = [audioDeviceModule](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
                 if (audioDeviceModule) {
                     auto result = audioDeviceModule->getSyncAssumingSameThread()->makeChildAudioDeviceModule(true);
                     return result;
@@ -2097,6 +2088,20 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
             },
             .directConnectionChannel = directConnectionChannel
         });
+        if (!_tgVoip) {
+            // No engine is registered for this version (one this build does not advertise, a legacy one say): the
+            // call fails at once instead of waiting for state updates that never come. Scheduled, not dispatched:
+            // `dispatch:` runs inline on the current queue, and the owner sets `stateChanged` after this returns.
+            if (InternalVoipLoggingFunction) {
+                InternalVoipLoggingFunction([NSString stringWithFormat:@"OngoingCallThreadLocalContext: no engine for version %@", version]);
+            }
+            _noEngineFailureDisposable = [queue scheduleBlock:^{
+                __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;
+                if (strongSelf) {
+                    [strongSelf controllerStateChanged:tgcalls::State::Failed];
+                }
+            } after:0.0];
+        }
         _state = OngoingCallStateInitializing;
         _pendingState = OngoingCallStateInitializing;
         _signalBars = 4;
@@ -2118,6 +2123,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     }
     
     [_pushStateDisposable dispose];
+    [_noEngineFailureDisposable dispose];
     
     if (_tgVoip != NULL) {
         [self stop:nil];
@@ -2160,6 +2166,15 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 
 - (void)stop:(void (^)(NSString *, int64_t, int64_t, int64_t, int64_t))completion {
     if (!_tgVoip) {
+        // No engine was ever made (a version no engine is registered for): the call's end still waits for a result.
+        // After an engine's stop the result went to that stop's completion; a second one would upload the log again.
+        if (!_didStop && completion) {
+            _didStop = true;
+            void (^capturedCompletion)(NSString *, int64_t, int64_t, int64_t, int64_t) = [completion copy];
+            [_queue dispatch:^{
+                [OngoingCallThreadLocalContextWebrtc stopWithTerminationResult:nil completion:capturedCompletion];
+            }];
+        }
         return;
     }
     if (completion == nil) {
@@ -2386,7 +2401,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
             remoteRenderer.videoContentMode = UIViewContentModeScaleAspect;
 #endif
             
-            std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
+            std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
             __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;
             if (strongSelf) {
                 [remoteRenderer setOrientation:strongSelf->_remoteVideoOrientation];
@@ -2434,10 +2449,14 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 }
 
 - (void)switchAudioOutput:(NSString * _Nonnull)deviceId {
-    _tgVoip->setAudioOutputDevice(deviceId.UTF8String);
+    if (_tgVoip) {
+        _tgVoip->setAudioOutputDevice(deviceId.UTF8String);
+    }
 }
 - (void)switchAudioInput:(NSString * _Nonnull)deviceId {
-    _tgVoip->setAudioInputDevice(deviceId.UTF8String);
+    if (_tgVoip) {
+        _tgVoip->setAudioInputDevice(deviceId.UTF8String);
+    }
 }
 
 - (void)addExternalAudioData:(NSData * _Nonnull)data {
@@ -2494,8 +2513,8 @@ private:
     int _nextSinkId;
     NSMutableDictionary<NSNumber *, GroupCallVideoSink *> *_sinks;
 
-    rtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> _currentAudioDeviceModule;
-    rtc::Thread *_currentAudioDeviceModuleThread;
+    webrtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> _currentAudioDeviceModule;
+    webrtc::Thread *_currentAudioDeviceModuleThread;
 
     // Broadcast audio for this call (BroadcastAudio/CLAUDE.md): attached to the call's audio device by the device
     // hooks below, which hold it by shared_ptr, so it outlives this handle while a device still renders.
@@ -2533,7 +2552,8 @@ audioDevice:(SharedCallAudioDevice * _Nullable)audioDevice
 isConference:(bool)isConference
 isActiveByDefault:(bool)isActiveByDefault
 encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, bool, int32_t))encryptDecrypt
-useReferenceImpl:(bool)useReferenceImpl {
+useReferenceImpl:(bool)useReferenceImpl
+allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
     self = [super init];
     if (self != nil) {
         installConsoleCallLogSinkIfRequested();
@@ -2686,6 +2706,7 @@ useReferenceImpl:(bool)useReferenceImpl {
             .ios_enableSystemMute = enableSystemMute,
             .videoContentType = _videoContentType,
             .iosInAppScreencast = iosInAppScreencast,
+            .allowAv1ScreencastSending = allowAv1ScreencastSending,
             .videoCodecPreferences = videoCodecPreferences,
             .initialEnableNoiseSuppression = enableNoiseSuppression,
             .requestMediaChannelDescriptions = [requestMediaChannelDescriptions](std::vector<uint32_t> const &ssrcs, std::function<void(std::vector<tgcalls::MediaChannelDescription> &&)> completion) -> std::shared_ptr<tgcalls::RequestMediaChannelDescriptionTask> {
@@ -2722,14 +2743,14 @@ useReferenceImpl:(bool)useReferenceImpl {
                 return std::make_shared<RequestMediaChannelDescriptionTaskImpl>(task);
             },
             .minOutgoingVideoBitrateKbit = minOutgoingVideoBitrateKbit,
-            .createAudioDeviceModule = [weakSelf, queue, disableAudioInput, enableSystemMute, audioDeviceModule, broadcastAudioCore, onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<webrtc::AudioDeviceModule> {
+            .createAudioDeviceModule = [weakSelf, queue, disableAudioInput, enableSystemMute, audioDeviceModule, broadcastAudioCore, onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
                 if (audioDeviceModule) {
                     // The shared root is not wrapped: broadcast audio there would overwrite every call on the device.
                     // This call's own share is wrapped in createWrappedAudioDeviceModule.
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
-                    rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
-                    auto resultModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
+                    webrtc::Thread *audioDeviceModuleThread = webrtc::Thread::Current();
+                    auto resultModule = webrtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
                     if (resultModule) {
                         resultModule->mutedSpeechDetectionChanged = ^(bool value) {
                             if (onMutedSpeechActivityDetected) {
@@ -2751,13 +2772,13 @@ useReferenceImpl:(bool)useReferenceImpl {
                     return broadcast_audio::wrapWithBroadcastAudio(resultModule, broadcastAudioCore);
                 }
             },
-            .createWrappedAudioDeviceModule = [audioDeviceModule, isActiveByDefault, broadcastAudioCore](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
+            .createWrappedAudioDeviceModule = [audioDeviceModule, isActiveByDefault, broadcastAudioCore](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
                 if (audioDeviceModule) {
                     auto result = audioDeviceModule->getSyncAssumingSameThread()->makeChildAudioDeviceModule(isActiveByDefault || true);
                     if (!result) {
                         return result;
                     }
-                    return rtc::make_ref_counted<tgcalls_ios::BroadcastAudioChildModule>(result, broadcastAudioCore);
+                    return webrtc::make_ref_counted<tgcalls_ios::BroadcastAudioChildModule>(result, broadcastAudioCore);
                 } else {
                     return nullptr;
                 }
@@ -3011,7 +3032,7 @@ useReferenceImpl:(bool)useReferenceImpl {
                 VideoSampleBufferView *remoteRenderer = [[VideoSampleBufferView alloc] initWithFrame:CGRectZero];
                 remoteRenderer.videoContentMode = UIViewContentModeScaleAspectFill;
 
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
+                std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
 
                 VideoSampleBufferView *cloneRenderer = nil;
                 if (requestClone) {
@@ -3048,8 +3069,8 @@ useReferenceImpl:(bool)useReferenceImpl {
 #endif
                 }
                 
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink = [cloneRenderer getSink];
+                std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
+                std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink = [cloneRenderer getSink];
                 
                 [queue dispatch:^{
                     __strong GroupCallThreadLocalContext *strongSelf = weakSelf;

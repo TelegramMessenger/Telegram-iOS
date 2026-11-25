@@ -72,3 +72,54 @@ final class MinimumContentHeightTests: XCTestCase {
         XCTAssertEqual(try self.range(fixture), 200, accuracy: 1e-6, "\(fixture.declaredEdges)")
     }
 }
+
+/// The minimum handed to a pass (`applyChanges(minimumContentHeight:)`, chat list v2's way): read with the pass's own
+/// size and insets. Set through the property just before a pass that changes them, the property's setter first declared
+/// edges mixing the new minimum with the old viewport, which the pass then replaced.
+final class MinimumContentHeightInPassTests: XCTestCase {
+    private let viewport = CGSize(width: 390, height: 400)
+    private let insets = UIEdgeInsets(top: 100, left: 0, bottom: 50, right: 0)
+
+    private func items(_ ids: [UUID]) -> [CoreListItem] {
+        return ids.map { IdentifiableFixedHeightItem(id: $0, height: 50) }
+    }
+
+    private func range(_ fixture: VirtualListFixture) throws -> CGFloat {
+        let minimum = try XCTUnwrap(fixture.declaredEdges.min)
+        let maximum = try XCTUnwrap(fixture.declaredEdges.max)
+        return max(0, maximum - minimum)
+    }
+
+    /// Three 50 pt rows; the area between the insets is 250, so a minimum of 450 scrolls the list by 200.
+    func test_theMinimumGivenToAPassApplies() throws {
+        let ids = (0..<3).map { _ in UUID() }
+        let fixture = VirtualListFixture(viewport: viewport, items: [])
+        fixture.listView.applyChanges(items: self.items(ids), newInsets: insets, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try self.range(fixture), 0, accuracy: 1e-6)
+        fixture.listView.applyChanges(items: self.items(ids), minimumContentHeight: 450, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(fixture.listView.minimumContentHeight, 450)
+        XCTAssertEqual(try self.range(fixture), 200, accuracy: 1e-6, "\(fixture.declaredEdges)")
+    }
+
+    /// A taller viewport and its minimum in one pass: the area becomes 350 (500 − 150) and the minimum 550, so the range
+    /// stays 200. Read against the old viewport it would be 300 (550 − 250).
+    func test_aNewViewportAndItsMinimumInOnePass() throws {
+        let ids = (0..<3).map { _ in UUID() }
+        let fixture = VirtualListFixture(viewport: viewport, items: [])
+        fixture.listView.applyChanges(items: self.items(ids), newInsets: insets, minimumContentHeight: 450, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try self.range(fixture), 200, accuracy: 1e-6, "\(fixture.declaredEdges)")
+        let taller = CGSize(width: 390, height: 500)
+        fixture.listView.frame = CGRect(origin: .zero, size: taller)
+        fixture.listView.applyChanges(items: self.items(ids), newSize: taller, minimumContentHeight: 550, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try self.range(fixture), 200, accuracy: 1e-6, "\(fixture.declaredEdges)")
+    }
+
+    /// Only the minimum changes: its edges are declared at once, as the property's setter declares them.
+    func test_aPassChangingOnlyTheMinimumDeclaresIt() throws {
+        let ids = (0..<3).map { _ in UUID() }
+        let fixture = VirtualListFixture(viewport: viewport, items: [])
+        fixture.listView.applyChanges(items: self.items(ids), newInsets: insets, transition: .easeInOut(duration: 0))
+        fixture.listView.applyChanges(minimumContentHeight: 450, transition: .easeInOut(duration: 0))
+        XCTAssertEqual(try self.range(fixture), 200, accuracy: 1e-6, "\(fixture.declaredEdges)")
+    }
+}

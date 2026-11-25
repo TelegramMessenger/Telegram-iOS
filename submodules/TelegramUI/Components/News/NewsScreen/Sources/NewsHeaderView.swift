@@ -12,6 +12,7 @@ import NavigationBarComponent
 import GlassBackgroundComponent
 import EdgeEffect
 import SideColumnLayout
+import TelegramUIPreferences
 import NewsFeedSupport
 
 /// The top row's content. It spans the header, above the search block, so its children keep the header's coordinates;
@@ -29,12 +30,12 @@ private final class NewsHeaderRowContentView: UIView {
 /// - the mockup's static header gradient;
 /// - page overlays, a page's content drawn above the edges (Added's New posts pill);
 /// - the tab-switch shutter, over the edges too: they only blend towards its colour, so it looks the same there;
-/// - the top row (the tabs island and "…"), which never moves.
+/// - the top row (the tabs island and the Compact / Expanded switch), which never moves.
 ///
 /// The view covers the screen and takes only its children's touches. In a navigation transition the top row is the
-/// bar: it is lifted above both screens, its "…" capsule drawn by the transition's glass and its island taking part as
-/// the bar's title pill (it morphs with the other screen's, a chat's header), while the search block, the shutter and
-/// the edges ride this screen.
+/// bar: it is lifted above both screens, its switch's capsule drawn by the transition's glass and its island taking
+/// part as the bar's title pill (it morphs with the other screen's, a chat's header), while the search block, the
+/// shutter and the edges ride this screen.
 final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     struct Params {
         let context: AccountContext
@@ -45,8 +46,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let selectedSegment: Int
         let tabSwitchFraction: CGFloat
         let isSwitchingByDragging: Bool
-        /// iPhone Duo: where the "…" button goes in the side strip (`sideColumnRegion`, above the vertical tab bar), as
-        /// Chats' buttons do; nil lays it out in the top row.
+        /// iPhone Duo: where the Compact / Expanded switch goes in the side strip (`sideColumnRegion`, above the
+        /// vertical tab bar), as Chats' buttons do; nil lays it out in the top row.
         let sideColumn: SideColumnRegion?
     }
 
@@ -107,9 +108,18 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     private var params: Params?
     private var searchTheme: PresentationTheme?
     private var searchStrings: PresentationStrings?
+    /// The posts' mode the switch shows (`NewsDisplayModeButtonComponent`), and whether its latest change plays the
+    /// switch's animation.
+    private var displayMode: NewsFeedDisplayMode = .compact
+    private var displayModeChangeAnimates = false
 
     var activateSearch: (() -> Void)?
-    var openMoreMenu: ((UIView) -> Void)?
+    /// The switch was tapped: the screen switches the feed to the other mode.
+    var toggleDisplayMode: (() -> Void)?
+    /// The tab bar item's menu (Reload Feed, Mark All as Read), which VoiceOver cannot long-press: the switch offers
+    /// both as VoiceOver actions.
+    var reloadFeed: (() -> Void)?
+    var markAllAsRead: (() -> Void)?
     var selectSegment: ((Int) -> Void)?
 
     override init(frame: CGRect) {
@@ -235,55 +245,10 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             self.wholeSearchFieldFrame = measuredSearchField
         }
 
-        // The "…" button, laid out by the chat list's header component exactly as before (where it sits, its glass,
-        // its morph into the menu).
-        let rightInset = layout.safeInsets.right + 16.0
-        let buttonsSize = self.buttons.update(
-            transition: transition,
-            component: AnyComponent(ChatListHeaderComponent(
-                leftInset: layout.safeInsets.left + 16.0,
-                rightInset: rightInset,
-                trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
-                primaryContent: ChatListHeaderComponent.Content(
-                    title: "",
-                    titleComponent: nil,
-                    chatListTitle: nil,
-                    leftButton: nil,
-                    rightButtons: [
-                        NavigationBarComponent.Button(
-                            id: "more",
-                            content: .more,
-                            action: { [weak self] sourceView in
-                                guard let self else {
-                                    return
-                                }
-                                self.openMoreMenu?(self.headerComponentView?.navigationButtonContextContainer(sourceView: sourceView) ?? sourceView)
-                            }
-                        )
-                    ],
-                    backPressed: nil
-                ),
-                secondaryContent: nil,
-                secondaryTransition: 0.0,
-                storySubscriptions: nil,
-                storiesIncludeHidden: true,
-                storiesFraction: 0.0,
-                storiesUnlocked: false,
-                uploadProgress: [:],
-                context: params.context,
-                theme: theme,
-                strings: params.strings,
-                openStatusSetup: { _ in
-                },
-                toggleIsLocked: {
-                },
-                sideColumnLength: params.sideColumn?.frame.height
-            )),
-            environment: {},
-            containerSize: CGSize(width: width, height: NewsHeaderMetrics.topRowHeight)
-        )
+        let buttonsSize = self.updateButtons(params: params, transition: transition)
         self.updateSideColumn(params: params, transition: transition)
-        // What the island keeps clear of at the row's end: the "…" button, or the band's edge once it is in the column.
+        // What the island keeps clear of at the row's end: the switch, or the band's edge once it is in the column (the
+        // switch takes the "…" button's cell, so the geometry kept its terms).
         let moreButtonMinX = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: layout.safeInsets.right, trailingButtonsInset: layout.navigationBarTrailingButtonsInset, moreButtonInSideColumn: params.sideColumn != nil)
 
         let geometry = newsHeaderGeometry(
@@ -365,6 +330,93 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         return geometry
     }
 
+    /// The top row's button, the Compact / Expanded switch (in place of the "…" menu, which the tab bar item's long
+    /// press keeps), laid out by the chat list's header component as the "…" button was: where it sits, its glass,
+    /// iPhone Duo's side column. The bar owns its taps and highlight; a tap switches the feed's mode at once.
+    private func updateButtons(params: Params, transition: ComponentTransition) -> CGSize {
+        let layout = params.layout
+        let displayMode = self.displayMode
+        return self.buttons.update(
+            transition: transition,
+            component: AnyComponent(ChatListHeaderComponent(
+                leftInset: layout.safeInsets.left + 16.0,
+                rightInset: layout.safeInsets.right + 16.0,
+                trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
+                primaryContent: ChatListHeaderComponent.Content(
+                    title: "",
+                    titleComponent: nil,
+                    chatListTitle: nil,
+                    leftButton: nil,
+                    rightButtons: [
+                        NavigationBarComponent.Button(
+                            id: "displayMode",
+                            content: .custom(AnyComponent(NewsDisplayModeButtonComponent(
+                                displayMode: displayMode,
+                                animatesChange: self.displayModeChangeAnimates
+                            ))),
+                            action: { [weak self] _ in
+                                self?.toggleDisplayMode?()
+                            },
+                            // VoiceOver names the action: a mode's name would be heard as the mode on screen.
+                            accessibilityLabel: displayMode == .compact ? params.strings.VoiceOver_Common_Expand : params.strings.VoiceOver_Common_Collapse,
+                            // The tab bar item's long-press menu, which VoiceOver cannot reach there.
+                            accessibilityActions: [
+                                NavigationBarComponent.Button.AccessibilityAction(name: params.strings.News_ReloadFeed, perform: { [weak self] in
+                                    self?.reloadFeed?()
+                                }),
+                                NavigationBarComponent.Button.AccessibilityAction(name: params.strings.News_MarkAllAsRead, perform: { [weak self] in
+                                    self?.markAllAsRead?()
+                                })
+                            ]
+                        )
+                    ],
+                    backPressed: nil
+                ),
+                secondaryContent: nil,
+                secondaryTransition: 0.0,
+                storySubscriptions: nil,
+                storiesIncludeHidden: true,
+                storiesFraction: 0.0,
+                storiesUnlocked: false,
+                uploadProgress: [:],
+                context: params.context,
+                theme: params.theme,
+                strings: params.strings,
+                openStatusSetup: { _ in
+                },
+                toggleIsLocked: {
+                },
+                sideColumnLength: params.sideColumn?.frame.height
+            )),
+            environment: {},
+            containerSize: CGSize(width: layout.size.width, height: NewsHeaderMetrics.topRowHeight)
+        )
+    }
+
+    /// The switch shows `displayMode`, playing its animation into it when `animated`. Only the top row's button is laid
+    /// out again: a layout pass of the whole header would cut what it animates meanwhile (the search's fold, the row's
+    /// fade with search).
+    func setDisplayMode(_ displayMode: NewsFeedDisplayMode, animated: Bool) {
+        guard self.displayMode != displayMode else {
+            return
+        }
+        self.displayMode = displayMode
+        self.displayModeChangeAnimates = animated
+        if let params = self.params {
+            if newsDisplayModeChangeHandsOverGlassFirst(arrowsAnimate: animated, isGlassHeld: self.glassHold.isHeld) {
+                // The hold keeps the bar's capsules out of the window, where the arrows' animation would stop on its
+                // end frame: they come back (`applyGlassVisibility`, through the hold's `changed`) before the button
+                // updates.
+                self.glassHold.interrupt()
+            }
+            let _ = self.updateButtons(params: params, transition: .immediate)
+            // A glass hold compares the bar's content: a switch during one hands the glass over at once, as a layout
+            // does.
+            self.glassHold.barLaidOut(content: self.transitionContent, rowFrame: self.transitionRowFrame)
+            self.applyGlassVisibility()
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if self.window == nil {
@@ -384,7 +436,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         return self.headerComponentView?.transitionContent
     }
 
-    /// The "…" row's frame in the top row's content.
+    /// The button row's frame in the top row's content.
     private var transitionRowFrame: CGRect {
         guard let barView = self.headerComponentView?.navigationBarComponentView else {
             return CGRect()
@@ -416,7 +468,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     }
 
     func updateTransition(role: NavigationBarTransitionRole?, fraction: CGFloat, transition: ContainedViewLayoutTransition) {
-        // In a role the transition draws the "…" capsule and the island.
+        // In a role the transition draws the switch's capsule and the island.
         self.transitionRole = role
         self.applyGlassVisibility()
     }
@@ -534,6 +586,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
             leftInset: layout.safeInsets.left + 16.0,
             rightInset: layout.safeInsets.right + 16.0,
             trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
+            placesLeadingButtonsOnRight: headerView.placesLeadingButtonsOnRight,
             sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, geometry.edgeEffectHeight - 24.0),

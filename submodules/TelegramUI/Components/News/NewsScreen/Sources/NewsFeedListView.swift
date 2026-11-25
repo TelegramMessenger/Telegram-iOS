@@ -355,11 +355,11 @@ final class NewsFeedListView: UIView {
         }
     }
 
-    /// A switch of the feed's mode to `displayMode`: every open row closes, at once where the switch morphs it, its
-    /// content springing back on the morph's spring (`NewsFeedPostComponent.View.closeSwipeForMorph`).
-    func closeSwipedRowsForMorph(to displayMode: NewsFeedDisplayMode) {
+    /// A switch of the feed's mode: every open row closes at once, the switch morphing it, its content springing back
+    /// on the morph's spring (`NewsFeedPostComponent.View.closeSwipeForMorph`).
+    func closeSwipedRowsForMorph() {
         for view in self.coreList.loadedItemViews {
-            self.postRow(view)?.closeSwipeForMorph(to: displayMode)
+            self.postRow(view)?.closeSwipeForMorph()
         }
     }
 
@@ -391,19 +391,6 @@ final class NewsFeedListView: UIView {
     func hasSwipeableRow(at point: CGPoint) -> Bool {
         for view in self.coreList.loadedItemViews {
             guard let row = self.postRow(view), row.hasSwipeActions else {
-                continue
-            }
-            if row.bounds.contains(row.convert(point, from: self)) {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Whether `point` (in this view) is on a post row with the left side's Expand / Collapse, for Added's pager rule.
-    func hasLeftSwipeableRow(at point: CGPoint) -> Bool {
-        for view in self.coreList.loadedItemViews {
-            guard let row = self.postRow(view), row.hasLeftSwipeAction else {
                 continue
             }
             if row.bounds.contains(row.convert(point, from: self)) {
@@ -448,9 +435,9 @@ final class NewsFeedListView: UIView {
     private lazy var restingPreloadMargin: CGFloat = self.coreList.preloadMargin
     private var heightChangeGeneration = 0
 
-    /// Before an animated pass that changes rows' heights (a display-mode switch, one row's Expand / Collapse, Show
-    /// more), so every row the pass carries across the screen morphs (`NewsFeedPostComponent`'s morph runs only in an
-    /// animated update of a loaded row). CoreList animates only the union of the old loaded window and the new one, a
+    /// Before an animated pass that changes rows' heights (a display-mode switch, Show more), so every row the pass
+    /// carries across the screen morphs (`NewsFeedPostComponent`'s morph runs only in an animated update of a loaded
+    /// row). CoreList animates only the union of the old loaded window and the new one, a
     /// screen plus `preloadMargin` each, and such a pass carries nothing out of it: a row a taller layout pushes past
     /// the new band leaves in the pass's first frame, and a row a shorter layout pulls in from beyond the old band
     /// arrives at its final place with no morph. So the margin grows by how far rows may travel (`travel`) for the

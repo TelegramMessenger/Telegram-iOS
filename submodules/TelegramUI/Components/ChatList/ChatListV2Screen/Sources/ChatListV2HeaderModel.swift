@@ -49,9 +49,12 @@ final class ChatListV2HeaderModel {
         if let rightButton = self.rightButton {
             result.append(rightButton)
         }
+        // No story button on Mac Catalyst, as on the old screen (`ChatListLocationContext.rightButtons`).
+        #if !targetEnvironment(macCatalyst)
         if let storyButton = self.storyButton {
             result.append(storyButton)
         }
+        #endif
         if let proxyButton = self.proxyButton {
             result.append(proxyButton)
         }

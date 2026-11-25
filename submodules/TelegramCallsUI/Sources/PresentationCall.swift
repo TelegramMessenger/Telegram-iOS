@@ -91,6 +91,9 @@ public final class PresentationCallImpl: PresentationCall {
     
     private let isMutedPromise = ValuePromise<Bool>(false)
     private var isMutedValue = false
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
     }
@@ -361,6 +364,20 @@ public final class PresentationCallImpl: PresentationCall {
             self.sharedAudioContext = SharedCallAudioContext.get(audioSession: audioSession, callKitIntegration: callKitIntegration, defaultToSpeaker: startWithVideo || initialState?.type == .video, legacyBehavior: legacyAudioDeviceBehavior)
         }
         
+        self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+            guard let self else {
+                return
+            }
+            if self.conferenceCallContext != nil || self.conferenceCallImpl != nil || self.isMovedToConference {
+                // The conference is a group call, which mutes itself while the voice message records.
+                return
+            }
+            if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue) {
+                self.applyIsMuted(isMuted)
+            }
+        })
+
         if let _ = self.sharedAudioContext {
         } else {
             self.audioSessionDisposable = audioSession.push(audioSessionType: .voiceCall, manualActivate: { [weak self] control in
@@ -461,6 +478,7 @@ public final class PresentationCallImpl: PresentationCall {
     deinit {
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.sessionStateDisposable?.dispose()
         self.ongoingContextStateDisposable?.dispose()
         self.receptionDisposable?.dispose()
@@ -1602,6 +1620,14 @@ public final class PresentationCallImpl: PresentationCall {
     }
     
     public func setIsMuted(_ value: Bool) {
+        if self.isMovedToConference {
+            return
+        }
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyIsMuted(value)
+    }
+
+    private func applyIsMuted(_ value: Bool) {
         if self.isMovedToConference {
             return
         }

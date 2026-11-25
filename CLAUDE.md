@@ -58,7 +58,9 @@ Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, n
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:broadcast_audio_core_test --test_output=all`
 (likewise `:mtproto_dtls_transport_test`, the AV1 ones `:svt_av1_encoder_test`, `:av1_round_trip_test`,
 `:av1_videotoolbox_decoder_test`, `:av1_platform_factories_test`, `:av1_send_codec_test`, `:av1_encoder_fallback_test`, the 1:1 call's
-`:video_stats_log_test`, the iOS camera capturer's frame rotation `:camera_frame_rotation_test` and
+`:video_stats_log_test`, the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group AV1's
+`:group_video_payload_types_test`, `:av1_top_stream_encoder_test`, `:av1_top_layer_factory_test`,
+`:group_av1_decision_test` and
 `//third-party/svt-av1:svt_av1_api_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
 `//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs). The
 tgcalls ones follow a plain `CHECK_TRUE` + `main()` pattern, are listed
@@ -78,7 +80,8 @@ their real models: the dictation's language choice, coordinator and replayed cli
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
 `//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
 `//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules),
-`//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests` (story captions' phrasing and wrapping).
+`//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests` (story captions' phrasing and wrapping),
+`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
@@ -97,6 +100,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
 `//submodules/AttachmentUI:AttachmentUITests`,
+`//submodules/WebUI:WebUITests`,
 `//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
 `//submodules/ShareItems:ShareItemsTests`,
@@ -304,6 +308,9 @@ subsystem from elsewhere.
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
   [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
   `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
+- **Audio session** (`ManagedAudioSession`: the concurrent session, the default, and the stack it replaced, which
+  Debug Settings ▸ "Concurrent Audio Session [Restart App]" or the server's killswitch bring back; the shared route
+  code, the restart after CallKit): `submodules/TelegramAudio/CLAUDE.md`.
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
 - **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
   `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:
@@ -335,9 +342,10 @@ subsystem from elsewhere.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
-- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the Debug Settings flag, the server
-  killswitch and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. Off by
-  default: Debug Settings ▸ "Chat List v2 [Restart App]" turns it on.
+- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the server killswitch, the Debug
+  Settings opt-out and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. **The
+  default since 2026-11-25**: the server's `ios_killswitch_disable_chat_list_v2` (any value) keeps the old screen for
+  everybody, Debug Settings ▸ "Chat list: legacy screen [Restart App]" for one device.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
   hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
   Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).

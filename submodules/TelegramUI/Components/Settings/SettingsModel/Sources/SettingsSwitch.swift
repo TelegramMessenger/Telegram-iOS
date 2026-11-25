@@ -1,9 +1,10 @@
 import Foundation
 
 /// Which Settings tab the app builds: Settings v2 (`SettingsScreen`) or today's `PeerInfoScreenImpl(isSettings: true)`
-/// (docs/superpowers/specs/2026-11-20-settings-v2-design.md §4.8). As `ChatListV2Switch`: v2 only with Debug Settings ▸
-/// "Settings v2" on and the server's killswitch off (any value under `appConfigurationKey`, `false` too); decided once
-/// per process (`SettingsV2Latch`), so a change takes effect at the next launch.
+/// (docs/superpowers/specs/2026-11-20-settings-v2-design.md §4.8). As `ChatListV2Switch` was before it became the
+/// default: v2 only with Debug Settings ▸ "Settings v2" on and the server's killswitch off (any value under
+/// `appConfigurationKey`, `false` too); decided once per process (`SettingsV2Latch`), so a change takes effect at the
+/// next launch.
 public enum SettingsV2Switch {
     public static let appConfigurationKey = "ios_killswitch_disable_settings_v2"
 

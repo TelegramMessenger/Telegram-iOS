@@ -55,6 +55,9 @@ NSString *const kGPUImageThreeInputTextureVertexShaderString = SHADER_STRING
     
     thirdFrameTime = kCMTimeInvalid;
     
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
         filterThirdTextureCoordinateAttribute = [filterProgram attributeIndex:@"inputTexCoord3"];
@@ -62,6 +65,7 @@ NSString *const kGPUImageThreeInputTextureVertexShaderString = SHADER_STRING
         filterInputTextureUniform3 = [filterProgram uniformIndex:@"inputImageTexture3"]; // This does assume a name of "inputImageTexture3" for the third input texture in the fragment shader
         glEnableVertexAttribArray(filterThirdTextureCoordinateAttribute);
     });
+#endif
     
     return self;
 }
@@ -82,6 +86,9 @@ NSString *const kGPUImageThreeInputTextureVertexShaderString = SHADER_STRING
 
 - (void)renderToTextureWithVertices:(const GLfloat *)vertices textureCoordinates:(const GLfloat *)textureCoordinates;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (self.preventRendering)
     {
         [firstInputFramebuffer unlock];
@@ -128,6 +135,7 @@ NSString *const kGPUImageThreeInputTextureVertexShaderString = SHADER_STRING
     {
         dispatch_semaphore_signal(imageCaptureSemaphore);
     }
+#endif
 }
 
 #pragma mark -

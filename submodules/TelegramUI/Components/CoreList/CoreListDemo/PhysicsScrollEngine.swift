@@ -131,8 +131,16 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         super.init()
         pan.addTarget(self, action: #selector(handlePan(_:)))
         host.absorbsTouches = { [weak self] in self?.touchWouldCatchMovingContent ?? false }
-        pan.onTouchDown = { [weak self] timestamp in self?.noteTouchDown(at: timestamp) }
-        pan.onTouchUp = { [weak self] in self?.handleTouchUp() }
+        pan.onTouchDown = { [weak self] timestamp in
+            self?.isTouchDown = true
+            self?.noteTouchDown(at: timestamp)
+        }
+        pan.onTouchUp = { [weak self] in
+            guard let self else { return }
+            self.isTouchDown = false
+            self.handleTouchUp()
+            self.onTouchUp?()
+        }
         // Grab the scroll the instant a finger lands on MOVING content (UIScrollView's no-deadzone feel).
         // The STOP already happened in `noteTouchDown`; what the forced `.began` adds is absorption —
         // because the engine grants no simultaneity, UIKit's plain exclusion FAILS the content
@@ -227,6 +235,12 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     public var onDidEndDecelerating: (() -> Void)?
     public var onWillBeginDragging: (() -> Void)?
     public var onDidEndDragging: (() -> Void)?
+    /// A finger is on the content: from the pan's touch delivery (`onTouchDown`) to its lift, a failed pan's reset
+    /// included. Not a drag: a touch that catches a flight ends it here, before any drag begins, and a drag's begin can
+    /// be held by other recognizers' arbitration while the finger stays down.
+    public private(set) var isTouchDown = false
+    /// The finger lifted (after the engine's own lift handling: a caught overscroll's bounce has started by then).
+    public var onTouchUp: (() -> Void)?
     public var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
     public var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
     /// The physics scroll position, advanced once per frame by whichever driver is running — NEVER a sample of

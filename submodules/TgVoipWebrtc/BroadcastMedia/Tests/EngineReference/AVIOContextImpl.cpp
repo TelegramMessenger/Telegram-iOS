@@ -5,7 +5,7 @@
 #include "AVIOContextImpl.h"
 
 #include "rtc_base/logging.h"
-#include "rtc_base/third_party/base64/base64.h"
+#include "rtc_base/base64.h"
 #include "api/video/i420_buffer.h"
 
 #include <string>

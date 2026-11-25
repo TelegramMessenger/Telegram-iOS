@@ -306,6 +306,10 @@ public final class SliderComponent: Component {
                     sliderView = current
                 } else {
                     sliderView = SliderView()
+                    #if targetEnvironment(macCatalyst)
+                    // Telegram customizes the track colors, which UISlider only supports in the pad style.
+                    sliderView.preferredBehavioralStyle = .pad
+                    #endif
                     sliderView.disablesInteractiveTransitionGestureRecognizer = true
                     sliderView.addTarget(self, action: #selector(self.sliderValueChanged), for: .valueChanged)
                     sliderView.layer.allowsGroupOpacity = true

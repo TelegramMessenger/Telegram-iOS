@@ -758,7 +758,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case widgetEngine(Int32)
     case openWidgetProfilePage
     case profileV2(Bool)
-    case chatListV2(Bool)
+    case chatListLegacy(Bool)
     case settingsV2(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
@@ -775,12 +775,14 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case enableQuickReactionSwitch(Bool)
     case disableReloginTokens(Bool)
     case experimentalCallMute(Bool)
-    case groupCallReferenceEngine(Bool)
+    case groupCallCustomEngine(Bool)
     case callVideoDebugControls(Bool)
     case groupCallScreenShareAsCamera(Bool)
+    case groupCallAv1ScreenSharing(Bool)
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
+    case concurrentAudioSession(Bool)
     case pwa(Bool)
     case enableLocalTranslation(Bool)
     case forceSpeechAnalyzer(Bool)
@@ -820,9 +822,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListV2, .settingsV2:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -957,12 +959,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 59
         case .experimentalCallMute:
             return 61
-        case .groupCallReferenceEngine:
+        case .groupCallCustomEngine:
             return 62
         case .callVideoDebugControls:
             return 114
         case .groupCallScreenShareAsCamera:
             return 115
+        case .groupCallAv1ScreenSharing:
+            // Appended right after `groupCallScreenShareAsCamera` (115); 116 to 120 are taken (two equal ids crash the
+            // list's merge).
+            return 121
         case .playerV2:
             return 63
         case .devRequests:
@@ -1020,12 +1026,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .profileV2:
             // Appended right after `openWidgetProfilePage`; see the ordering note above.
             return 91
-        case .chatListV2:
-            // Appended right after `profileV2` (92 was "Chat: voice dictation", now Speech to Text's Live Text While
+        case .chatListLegacy:
+            // Was `chatListV2` (the opt-in before v2 became the default), in the same place. Appended right after `profileV2` (92 was "Chat: voice dictation", now Speech to Text's Live Text While
             // Recording); see the ordering note above.
             return 93
         case .settingsV2:
-            // Appended right after `chatListV2`; see the ordering note above.
+            // Appended right after `chatListLegacy` (then `chatListV2`); see the ordering note above.
             return 94
         case .forceSpeechAnalyzer:
             // Appended right after `settingsV2`; see the ordering note above.
@@ -1033,6 +1039,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .speechModels:
             // Right after `forceSpeechAnalyzer`.
             return 96
+        case .concurrentAudioSession:
+            // Right after `speechModels`; see the ordering note above.
+            return 97
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1652,12 +1661,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .chatListV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat List v2 [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+        case let .chatListLegacy(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat list: legacy screen [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.chatListV2 = value
+                        settings.chatListLegacy = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -1974,12 +1983,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .groupCallReferenceEngine(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: reference engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
+        case let .groupCallCustomEngine(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: custom engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.groupCallReferenceEngine = value
+                        settings.groupCallCustomEngine = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2000,6 +2009,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.groupCallScreenShareAsCamera = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .groupCallAv1ScreenSharing(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: AV1 screen sharing", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.groupCallAv1ScreenSharing = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2030,6 +2049,17 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.enableUpdates = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .concurrentAudioSession(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Concurrent Audio Session [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                UserDefaults.standard.set(value, forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey)
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.concurrentAudioSession = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2465,7 +2495,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.checkSerializedData(experimentalSettings.checkSerializedData))
         entries.append(.enableQuickReactionSwitch(!experimentalSettings.disableQuickReaction))
         entries.append(.experimentalCallMute(experimentalSettings.experimentalCallMute))
-        entries.append(.groupCallReferenceEngine(experimentalSettings.groupCallReferenceEngine))
+        entries.append(.groupCallCustomEngine(experimentalSettings.groupCallCustomEngine))
         
         entries.append(.playerV2(experimentalSettings.playerV2))
         
@@ -2516,13 +2546,15 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.openWidgetProfilePage)
         #endif
         entries.append(.profileV2(experimentalSettings.profileV2))
-        entries.append(.chatListV2(experimentalSettings.chatListV2))
+        entries.append(.chatListLegacy(experimentalSettings.chatListLegacy))
         entries.append(.settingsV2(experimentalSettings.settingsV2))
         entries.append(.forceSpeechAnalyzer(experimentalSettings.forceSpeechAnalyzer))
         entries.append(.speechModels)
-        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
+        entries.append(.concurrentAudioSession(experimentalSettings.concurrentAudioSession))
+        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115 and 121 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
+        entries.append(.groupCallAv1ScreenSharing(experimentalSettings.groupCallAv1ScreenSharing))
 
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)

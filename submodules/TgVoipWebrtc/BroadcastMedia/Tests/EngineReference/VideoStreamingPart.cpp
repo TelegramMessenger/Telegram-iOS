@@ -6,7 +6,7 @@
 #include "VideoStreamingPart.h"
 
 #include "rtc_base/logging.h"
-#include "rtc_base/third_party/base64/base64.h"
+#include "rtc_base/base64.h"
 #include "api/video/i420_buffer.h"
 
 #include "AVIOContextImpl.h"
@@ -121,9 +121,9 @@ struct VideoStreamInfo {
     std::vector<VideoStreamEvent> events;
 };
 
-absl::optional<int32_t> readInt32(std::vector<uint8_t> const &data, int &offset) {
+std::optional<int32_t> readInt32(std::vector<uint8_t> const &data, int &offset) {
     if (offset + 4 > data.size()) {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     int32_t value = 0;
@@ -133,13 +133,13 @@ absl::optional<int32_t> readInt32(std::vector<uint8_t> const &data, int &offset)
     return value;
 }
 
-absl::optional<uint8_t> readBytesAsInt32(std::vector<uint8_t> const &data, int &offset, int count) {
+std::optional<uint8_t> readBytesAsInt32(std::vector<uint8_t> const &data, int &offset, int count) {
     if (offset + count > data.size()) {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (count == 0) {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (count <= 4) {
@@ -148,7 +148,7 @@ absl::optional<uint8_t> readBytesAsInt32(std::vector<uint8_t> const &data, int &
         offset += count;
         return value;
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 }
 
@@ -165,7 +165,7 @@ int32_t roundUp(int32_t numToRound, int32_t multiple) {
     return numToRound + multiple - remainder;
 }
 
-absl::optional<std::string> readSerializedString(std::vector<uint8_t> const &data, int &offset) {
+std::optional<std::string> readSerializedString(std::vector<uint8_t> const &data, int &offset) {
     if (const auto tmp = readBytesAsInt32(data, offset, 1)) {
         int paddingBytes = 0;
         int length = 0;
@@ -174,7 +174,7 @@ absl::optional<std::string> readSerializedString(std::vector<uint8_t> const &dat
                 length = len.value();
                 paddingBytes = roundUp(length, 4) - length;
             } else {
-                return absl::nullopt;
+                return std::nullopt;
             }
         }
         else {
@@ -183,7 +183,7 @@ absl::optional<std::string> readSerializedString(std::vector<uint8_t> const &dat
         }
 
         if (offset + length > data.size()) {
-            return absl::nullopt;
+            return std::nullopt;
         }
 
         std::string result(data.data() + offset, data.data() + offset + length);
@@ -193,48 +193,48 @@ absl::optional<std::string> readSerializedString(std::vector<uint8_t> const &dat
 
         return result;
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 }
 
-absl::optional<VideoStreamEvent> readVideoStreamEvent(std::vector<uint8_t> const &data, int &offset) {
+std::optional<VideoStreamEvent> readVideoStreamEvent(std::vector<uint8_t> const &data, int &offset) {
     VideoStreamEvent event;
 
     if (const auto offsetValue = readInt32(data, offset)) {
         event.offset = offsetValue.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (const auto endpointId = readSerializedString(data, offset)) {
         event.endpointId = endpointId.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (const auto rotation = readInt32(data, offset)) {
         event.rotation = rotation.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (const auto extra = readInt32(data, offset)) {
         event.extra = extra.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     return event;
 }
 
-absl::optional<VideoStreamInfo> consumeVideoStreamInfo(std::vector<uint8_t> &data) {
+std::optional<VideoStreamInfo> consumeVideoStreamInfo(std::vector<uint8_t> &data) {
     int offset = 0;
     if (const auto signature = readInt32(data, offset)) {
         if (signature.value() != 0xa12e810d) {
-            return absl::nullopt;
+            return std::nullopt;
         }
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     VideoStreamInfo info;
@@ -242,13 +242,13 @@ absl::optional<VideoStreamInfo> consumeVideoStreamInfo(std::vector<uint8_t> &dat
     if (const auto container = readSerializedString(data, offset)) {
         info.container = container.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (const auto activeMask = readInt32(data, offset)) {
         info.activeMask = activeMask.value();
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     if (const auto eventCount = readInt32(data, offset)) {
@@ -256,13 +256,13 @@ absl::optional<VideoStreamInfo> consumeVideoStreamInfo(std::vector<uint8_t> &dat
             if (const auto event = readVideoStreamEvent(data, offset)) {
                 info.events.push_back(event.value());
             } else {
-                return absl::nullopt;
+                return std::nullopt;
             }
         } else {
-            return absl::nullopt;
+            return std::nullopt;
         }
     } else {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     data.erase(data.begin(), data.begin() + offset);
@@ -578,18 +578,18 @@ public:
         return _endpointId;
     }
 
-    absl::optional<MediaDataPacket> readPacket() {
+    std::optional<MediaDataPacket> readPacket() {
         if (_didReadToEnd) {
-            return absl::nullopt;
+            return std::nullopt;
         }
         if (!_inputFormatContext) {
-            return absl::nullopt;
+            return std::nullopt;
         }
 
         MediaDataPacket packet;
         int result = av_read_frame(_inputFormatContext, packet.packet());
         if (result < 0) {
-            return absl::nullopt;
+            return std::nullopt;
         }
 
         return packet;
@@ -597,7 +597,7 @@ public:
 
     std::shared_ptr<DecodableFrame> readNextDecodableFrame() {
         while (true) {
-            absl::optional<MediaDataPacket> packet = readPacket();
+            std::optional<MediaDataPacket> packet = readPacket();
             if (packet) {
                 if (_videoStream && packet->packet()->stream_index == _videoStream->index) {
                     return std::make_shared<DecodableFrame>(std::move(packet.value()), packet->packet()->pts, packet->packet()->dts);
@@ -608,7 +608,7 @@ public:
         }
     }
 
-    absl::optional<VideoStreamingPartFrame> convertCurrentFrame() {
+    std::optional<VideoStreamingPartFrame> convertCurrentFrame() {
         webrtc::scoped_refptr<webrtc::I420Buffer> i420Buffer = webrtc::I420Buffer::Copy(
             _frame.frame()->width,
             _frame.frame()->height,
@@ -627,11 +627,11 @@ public:
 
             return VideoStreamingPartFrame(_endpointId, videoFrame, _frame.pts(_videoStream, _firstFramePts), _frameIndex);
         } else {
-            return absl::nullopt;
+            return std::nullopt;
         }
     }
 
-    absl::optional<VideoStreamingPartFrame> getNextFrame(VideoStreamingSharedState const *sharedState) {
+    std::optional<VideoStreamingPartFrame> getNextFrame(VideoStreamingSharedState const *sharedState) {
         if (!_videoStream) {
             return {};
         }
@@ -794,7 +794,7 @@ public:
     ~VideoStreamingPartState() {
     }
 
-    absl::optional<VideoStreamingPartFrame> getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp) {
+    std::optional<VideoStreamingPartFrame> getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp) {
         while (true) {
             while (_availableFrames.size() >= 2) {
                 if (timestamp >= _availableFrames[1].pts) {
@@ -824,16 +824,16 @@ public:
                 }
                 return _availableFrames[_availableFrames.size() - 1];
             } else {
-                return absl::nullopt;
+                return std::nullopt;
             }
         }
     }
 
-    absl::optional<std::string> getActiveEndpointId() const {
+    std::optional<std::string> getActiveEndpointId() const {
         if (!_parsedVideoParts.empty()) {
             return _parsedVideoParts[0]->endpointId();
         } else {
-            return absl::nullopt;
+            return std::nullopt;
         }
     }
     
@@ -866,7 +866,7 @@ public:
     }
 
 private:
-    absl::optional<VideoStreamInfo> _videoStreamInfo;
+    std::optional<VideoStreamInfo> _videoStreamInfo;
     std::vector<std::unique_ptr<VideoStreamingPartInternal>> _parsedVideoParts;
     std::vector<VideoStreamingPartFrame> _availableFrames;
 
@@ -885,16 +885,16 @@ VideoStreamingPart::~VideoStreamingPart() {
     }
 }
 
-absl::optional<VideoStreamingPartFrame> VideoStreamingPart::getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp) {
+std::optional<VideoStreamingPartFrame> VideoStreamingPart::getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp) {
     return _state
         ? _state->getFrameAtRelativeTimestamp(sharedState, timestamp)
-        : absl::nullopt;
+        : std::nullopt;
 }
 
-absl::optional<std::string> VideoStreamingPart::getActiveEndpointId() const {
+std::optional<std::string> VideoStreamingPart::getActiveEndpointId() const {
     return _state
         ? _state->getActiveEndpointId()
-        : absl::nullopt;
+        : std::nullopt;
 }
 
 bool VideoStreamingPart::hasRemainingFrames() const {

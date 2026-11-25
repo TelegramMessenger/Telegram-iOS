@@ -127,9 +127,10 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   also lowers WebRTC's padding from what keeps the top layer allocated to the lowest layer's minimum.
   `//submodules/TgVoipWebrtc:screencast_probing_test` drives WebRTC's `ProbeController` with both.
 - **Engines.** An in-app share's connection runs the engine of the call's main connection
-  (`GroupCallEngineSelection`: Debug Settings ▸ "Group calls: reference engine", or `ios_calls_group_reference_impl`;
-  stream-audio calls always custom). A share fed by the ReplayKit broadcast alone, and the extension's own instance,
-  stay on the custom engine. Both group engines encode the in-app capture the same way, take its app audio
+  (`GroupCallEngineSelection`: the reference engine by default; the `ios_calls_group_custom_impl` killswitch or Debug
+  Settings ▸ "Group calls: custom engine" go back to custom; stream-audio calls always custom). A share fed by the
+  ReplayKit broadcast alone, and the extension's own instance, stay on the custom engine. Both group engines encode
+  the in-app capture the same way, take its app audio
   (`addExternalAudioSamples` into a `FakeAudioDeviceModule`, `group/GroupExternalAudio.{h,cpp}`; the ObjC wrapper
   leaves the audio device hooks unset for every screencast so the engines reach it), and log `Screencast send
   parameters …` (`GroupRef: …` on the reference engine).
@@ -142,6 +143,14 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   The vendored `UIDevice+H264Profile` table answers High 4.1 for recent iPhones, which caps the encoder near 20 fps at
   screen size; that is why the screencast factory advertises 5.2 itself. H264 is used when the SFU offers it, and the
   chosen codec is logged (`Screencast video codec: …`). Camera video is unchanged.
+- **AV1 screen sharing** (either engine; with "screen share as camera" the screen stays H264): with Debug Settings ▸ "Group calls: AV1 screen sharing"
+  (`groupCallAv1ScreenSharing`, read into `GroupCallEngineSelection.allowsAv1ScreenSharing` when the call creates its
+  engine) the in-app share's context gets `allowAv1ScreencastSending` (`shareAllowsAv1Sending`: the in-app capture
+  only). The share then sends both of its layers in software AV1 (WebRTC's AV1 simulcast, three temporal layers each,
+  at most 30 fps) if the SFU lists AV1 in its join response, and in H264 if not; never AV1 on a chip before A18/M4 or
+  in an encrypted call. Until the server maps the AV1 Dependency Descriptor the production bridge forwards only the low
+  layer, so the switch stays off for real calls until then. The decision and its reason are logged as `GroupAv1: …`. Every client of
+  this build receives AV1 (both engines). The rules: tgcalls `CLAUDE.md`, "AV1 in group calls".
 - Private calls, iOS only (`kIosPrivateCallScreencast`; tgcalls is shared with Desktop and Android): every engine
   sends a capture flagged `isScreenCapture` (the iOS custom capturer always is). `InstanceV2Impl` (7/8/9/12/13) uses
   its screencast channel, H264 first, its `profile-level-id` raised to level 5.2 (`iosScreencastH264ProfileLevelId`;

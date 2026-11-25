@@ -18,6 +18,62 @@ final class BroadcastLabInfrastructureTests: XCTestCase {
         XCTAssertEqual(link.finishTime(bytes: 18_750, sentAt: 0.0), 0.5, accuracy: 1e-9)
     }
 
+    // The server's answer time as the owner's iPhone saw it (2026-11-23): a seeded draw per request, the same every run.
+    func testServerWaitIsDeterministicAndCalibrated() {
+        let first = (0 ..< 1000).map { LabProfiles.deviceServerWait($0) }
+        let second = (0 ..< 1000).map { LabProfiles.deviceServerWait($0) }
+        XCTAssertEqual(first, second)
+        let sorted = first.sorted()
+        XCTAssertEqual(sorted[500], 0.37, accuracy: 0.03)
+        XCTAssertEqual(sorted[900], 0.75, accuracy: 0.06)
+        XCTAssertGreaterThanOrEqual(sorted.first ?? 0.0, 0.25)
+        XCTAssertLessThanOrEqual(sorted.last ?? 0.0, 1.6)
+    }
+
+    func testAWaitingResponseStartsAfterItsWait() {
+        let profile = LabProfile(name: "test-wait", steps: [(0.0, 50_000_000.0)], roundTrip: 0.02, serverWait: { _ in 0.5 })
+        let link = PartLink(profile: profile, startTime: 0.0)
+        let transfer = link.transfer(bytes: 12_500, sentAt: 0.0)
+        XCTAssertEqual(transfer.begin, 0.52, accuracy: 1e-9)
+        XCTAssertEqual(transfer.finish, 0.522, accuracy: 1e-9)
+    }
+
+    // The server's wait leaves the link idle and answers come back as the server sends them: a short wait is not queued
+    // behind a longer one asked before it.
+    func testAShortWaitIsNotQueuedBehindALongerOne() {
+        let waits = [1.0, 0.3]
+        let profile = LabProfile(name: "test-waits", steps: [(0.0, 50_000_000.0)], roundTrip: 0.02, serverWait: { waits[$0] })
+        let link = PartLink(profile: profile, startTime: 0.0)
+        let slow = link.transfer(bytes: 12_500, sentAt: 0.0)
+        let fast = link.transfer(bytes: 12_500, sentAt: 0.0)
+        XCTAssertEqual(slow.begin, 1.02, accuracy: 1e-9)
+        XCTAssertEqual(fast.begin, 0.32, accuracy: 1e-9)
+        XCTAssertEqual(fast.finish, 0.322, accuracy: 1e-9)
+    }
+
+    // The share of video played at its tile's ceiling: each played segment's latest delivery, its parts against the tiles'
+    // ceilings at the play time.
+    func testTheQualityMetricCountsPlayedPartsAtTheirCeiling() {
+        func segment(_ timestampMs: Int64, _ video: [String: BroadcastQuality]) -> BroadcastSegment {
+            var parts: [String: BroadcastPartRequest] = [:]
+            for (endpointId, quality) in video {
+                parts[endpointId] = BroadcastPartRequest(timestampMs: timestampMs, kind: .video(channelId: 1, quality: quality))
+            }
+            return BroadcastSegment(timestampMs: timestampMs, primary: BroadcastPartRequest(timestampMs: timestampMs, kind: .audio), video: parts, info: BroadcastPartInfo())
+        }
+        let ceilings: [String: BroadcastQuality] = ["ep-1": .full, "ep-2": .thumbnail]
+        let plays: [(time: Double, timestampMs: Int64)] = [(4.0, 4_000), (5.0, 5_000), (6.0, 6_000)]
+        let deliveries: [(time: Double, segment: BroadcastSegment)] = [
+            (3.5, segment(4_000, ["ep-1": .medium, "ep-2": .thumbnail])),
+            // Re-delivered at full: the latest delivery counts.
+            (3.8, segment(4_000, ["ep-1": .full, "ep-2": .thumbnail])),
+            (4.5, segment(5_000, ["ep-1": .medium, "ep-2": .thumbnail]))
+            // 6 000 never delivered: not counted.
+        ]
+        let share = BroadcastLab.atCeilingShare(plays: plays, deliveries: deliveries, ceilings: { _ in ceilings }, from: 3.0, excluding: nil)
+        XCTAssertEqual(share ?? -1.0, 3.0 / 4.0, accuracy: 1e-9)
+    }
+
     func testTheBandwidthIsTheStepInForceWhenTheResponseBegins() {
         let link = PartLink(profile: LabProfiles.stepDown, startTime: 0.0)
         // Sent at 29.95, it begins at 30.03, after the step to 1 Mbit/s.

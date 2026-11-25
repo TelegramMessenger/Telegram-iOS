@@ -5,12 +5,12 @@
 #ifndef ENGINE_REFERENCE_AVIOCONTEXTIMPL_H
 #define ENGINE_REFERENCE_AVIOCONTEXTIMPL_H
 
-#include "absl/types/optional.h"
+#include <optional>
 #include <vector>
 #include <stdint.h>
 
 #include "api/video/video_frame.h"
-#include "absl/types/optional.h"
+#include <optional>
 
 // Fix build on Windows - this should appear before FFmpeg timestamp include.
 #define _USE_MATH_DEFINES

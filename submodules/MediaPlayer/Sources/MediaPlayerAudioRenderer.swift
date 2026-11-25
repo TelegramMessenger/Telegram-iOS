@@ -1,6 +1,8 @@
 import Foundation
 import SwiftSignalKit
 import CoreMedia
+// UnsafeMutableAudioBufferListPointer is the CoreAudio overlay's: AVFoundation re-exports it on iOS but not on Mac Catalyst.
+import CoreAudio
 import AVFoundation
 import TelegramCore
 import TelegramAudio
@@ -249,6 +251,9 @@ private final class AudioPlayerRendererContext {
     
     let audioSessionDisposable = MetaDisposable()
     var audioSessionControl: ManagedAudioSessionControl?
+    /// The session deactivated this renderer temporarily (a recording that mixes with others joined), and it
+    /// kept its graph running on purpose. The next activation must not restart that graph.
+    private var keptRenderingThroughTemporaryDeactivation = false
     let playAndRecord: Bool
     var soundMuted: Bool
     var ambient: Bool
@@ -438,7 +443,7 @@ private final class AudioPlayerRendererContext {
     private func acquireAudioSession() {
         switch self.audioSession {
             case let .manager(manager):
-                self.audioSessionDisposable.set(manager.push(audioSessionType: self.ambient ? .ambient : (self.playAndRecord ? .playWithPossiblePortOverride : .play(mixWithOthers: self.mixWithOthers)), outputMode: self.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system, once: self.ambient, manualActivate: { [weak self] control in
+                self.audioSessionDisposable.set(manager.push(audioSessionType: self.ambient ? .ambient : (self.playAndRecord ? .playWithPossiblePortOverride : .play(mixWithOthers: self.mixWithOthers)), outputMode: self.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system, once: self.ambient, restartsAudioOnActivation: true, manualActivate: { [weak self] control in
                     audioPlayerRendererQueue.async {
                         if let strongSelf = self {
                             strongSelf.audioSessionControl = control
@@ -460,6 +465,7 @@ private final class AudioPlayerRendererContext {
                         audioPlayerRendererQueue.async {
                             if let strongSelf = self {
                                 strongSelf.audioSessionControl = nil
+                                strongSelf.keptRenderingThroughTemporaryDeactivation = temporary
                                 if !temporary {
                                     strongSelf.audioPaused()
                                     strongSelf.stop()
@@ -663,8 +669,30 @@ private final class AudioPlayerRendererContext {
         
         self.startAudioUnit()
         
+        let keptRenderingThroughTemporaryDeactivation = self.keptRenderingThroughTemporaryDeactivation
+        self.keptRenderingThroughTemporaryDeactivation = false
+        
         if let audioGraph = self.audioGraph {
             let startTime = CFAbsoluteTimeGetCurrent()
+            
+            // The graph thinks it is running, but the system may have stopped its I/O with the session
+            // (CallKit's deactivation at a call's end), and starting a running graph does nothing. Restart
+            // it, unless it kept rendering through a temporary deactivation on purpose.
+            var isRunning: DarwinBoolean = false
+            if !keptRenderingThroughTemporaryDeactivation, AUGraphIsRunning(audioGraph, &isRunning) == noErr, isRunning.boolValue {
+                let status = AUGraphStop(audioGraph)
+                if status != noErr {
+                    Logger.shared.log("AudioPlayerRenderer", "AUGraphStop before restart error \(status)")
+                }
+                // While the I/O was stopped the timebase ran on without audio. Have the first render after
+                // the restart anchor it to the audio again (as flushBuffers does), or video and the end of
+                // the track would run ahead of the sound.
+                self.bufferContext.with { context in
+                    if case let .playing(rate, _) = context.state {
+                        context.state = .playing(rate: rate, didSetRate: false)
+                    }
+                }
+            }
             
             guard AUGraphStart(audioGraph) == noErr else {
                 self.closeAudioUnit()

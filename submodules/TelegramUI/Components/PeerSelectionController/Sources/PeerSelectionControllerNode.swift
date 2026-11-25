@@ -1575,7 +1575,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             if self.hasGlobalSearch {
                 categories.insert(.global)
             }
-            self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, contentNode: ContactsSearchContainerNode(context: self.context, updatedPresentationData: self.updatedPresentationData, onlyWriteable: true, categories: categories, addContact: nil, openPeer: { [weak self] peer, _ in
+            self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, contentNode: ContactsSearchContainerNode(context: self.context, updatedPresentationData: self.updatedPresentationData, onlyWriteable: true, categories: categories, highlightTitleMatches: self.filter.contains(.displaySearchPeerDetails), addContact: nil, openPeer: { [weak self] peer, _ in
                 if let strongSelf = self {
                     var updated = false
                     var count = 0
@@ -1780,7 +1780,9 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     }
                 }
             } else if let contactListNode = self.contactListNode {
-                if let controller = self.controller, controller.chatListFiltersNonEmpty {
+                // While searching, the navigation bar is hidden without its folder tabs (`activateSearch`); putting them
+                // back there would lower the search field under them. Closing the search puts them back.
+                if let controller = self.controller, controller.chatListFiltersNonEmpty, self.searchDisplayController == nil {
                     self.navigationBar?.setSecondaryContentNode(self.controller?.tabContainerNode, animated: false)
                 }
                 contactListNode.enableUpdates = false

@@ -1,0 +1,20 @@
+Mac Catalyst: libavcodec/videotoolbox.c selects the CVPixelBuffer GL-compatibility key by
+TARGET_OS_IPHONE. On Catalyst (TARGET_OS_IPHONE=1, TARGET_OS_MACCATALYST=1) the iOS key
+kCVPixelBufferOpenGLESCompatibilityKey is API_UNAVAILABLE(macCatalyst) and the macOS key
+kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey is __IOS_PROHIBITED (also unavailable on
+Catalyst), so the file fails to compile with the SDK's unavailability errors. Use the Metal
+compatibility key (ios 8.0 / macos 10.11, available on Catalyst) there instead.
+Applied by catalyst-build/native-scripts/ffmpeg.sh to the scratch copy only.
+--- a/ffmpeg-8.1.2/libavcodec/videotoolbox.c
++++ b/ffmpeg-8.1.2/libavcodec/videotoolbox.c
+@@ -817,7 +817,9 @@
+     CFDictionarySetValue(buffer_attributes, kCVPixelBufferIOSurfacePropertiesKey, io_surface_properties);
+     CFDictionarySetValue(buffer_attributes, kCVPixelBufferWidthKey, w);
+     CFDictionarySetValue(buffer_attributes, kCVPixelBufferHeightKey, h);
+-#if TARGET_OS_IPHONE
++#if TARGET_OS_MACCATALYST
++    CFDictionarySetValue(buffer_attributes, kCVPixelBufferMetalCompatibilityKey, kCFBooleanTrue);
++#elif TARGET_OS_IPHONE
+     CFDictionarySetValue(buffer_attributes, kCVPixelBufferOpenGLESCompatibilityKey, kCFBooleanTrue);
+ #else
+     CFDictionarySetValue(buffer_attributes, kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, kCFBooleanTrue);

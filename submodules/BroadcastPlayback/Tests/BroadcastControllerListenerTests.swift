@@ -6,12 +6,9 @@ import HLSPlayback
 // The controller in listener format, on a scripted environment. The live edge is the server's time, 100 500 ms unless
 // stated: the start position is 97 500, inside part 97 000.
 final class BroadcastControllerListenerTests: XCTestCase {
-    // On a 100 Mbit/s estimate, so every channel takes its ceiling and these tests are about scheduling, not quality.
     private func makeListener(_ configuration: BroadcastPlaybackController.Configuration = BroadcastPlaybackController.Configuration()) -> (ScriptedEnvironment, BroadcastPlaybackController) {
         let environment = ScriptedEnvironment()
-        let store = HLSBandwidthStore()
-        let _ = store.sample(durationMs: 1000.0, bytes: 12_500_000, networkClass: .unknown, defaultEstimate: 500_000.0, now: 0.0)
-        let controller = BroadcastPlaybackController(format: .listener, environment: environment, bandwidthStore: store, configuration: configuration)
+        let controller = BroadcastPlaybackController(format: .listener, environment: environment, configuration: configuration)
         return (environment, controller)
     }
 
@@ -203,7 +200,7 @@ final class BroadcastControllerListenerTests: XCTestCase {
         env.answerEdge(100_500)
         XCTAssertEqual(env.loads.map(\.request), [self.audio(97_000), self.audio(98_000)])
         env.complete(self.audio(97_000), env.data(videoChannels: self.mapping))
-        XCTAssertEqual(env.pendingRequests, [self.audio(98_000), self.audio(99_000), self.video(99_000, 1, .thumbnail), self.video(99_000, 2, .medium), self.video(99_000, 3, .full)])
+        XCTAssertEqual(env.pendingRequests, [self.audio(98_000), self.audio(99_000), self.video(99_000, 3, .full), self.video(99_000, 2, .medium), self.video(99_000, 1, .thumbnail)])
         env.complete(self.audio(98_000), env.data(videoChannels: self.mapping))
         XCTAssertEqual(env.deliveries.map(\.video), [[:], [:]])
     }

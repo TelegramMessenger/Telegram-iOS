@@ -158,6 +158,9 @@ later, separate decision.
   read at launch when the configuration is the default.
 - **The Debug Settings row** "Chat List v2 [Restart App]" (`ExperimentalUISettings.chatListV2`, default off, appended
   with the next stable id).
+- **Update 2026-11-25: v2 is the default.** `opensV2(debugOptOut:serverKillswitch:rememberedKillswitch:)` =
+  `!debugOptOut && !killswitch`; the row became the opt-out "Chat list: legacy screen [Restart App]"
+  (`ExperimentalUISettings.chatListLegacy`, its own key; the opt-in flag is no longer read). The killswitch is unchanged.
 
 ## 6. Screen structure
 

@@ -284,10 +284,13 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
                 picker.add(self)
             }
             // The call owns the microphone and the camera; the picker offers neither.
+            // (Those two controls exist in the iOS picker only; the Mac picker never shows them.)
+            #if !targetEnvironment(macCatalyst)
             var configuration = picker.defaultConfiguration
             configuration.showsMicrophoneControl = false
             configuration.showsCameraControl = false
             picker.defaultConfiguration = configuration
+            #endif
             picker.isActive = true
             screencastCaptureKitLog("presenting the picker")
             picker.present()

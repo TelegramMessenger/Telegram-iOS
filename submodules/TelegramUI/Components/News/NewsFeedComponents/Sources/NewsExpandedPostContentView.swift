@@ -213,6 +213,10 @@ private final class NewsGalleryItemView: UIView {
     private let durationLabel = UILabel()
     private(set) var mediaId: EngineMedia.Id?
     var action: (() -> Void)?
+    /// A concealed spoiler's blur and dust, over the photo (beside it, so the media viewer's snapshot and hiding of the
+    /// photo stay the photo's); kept through its reveal until the dust's reveal ends.
+    private var spoiler: NewsMediaSpoilerOverlayNode?
+    private var spoilerReveal: (() -> Void)?
     /// The photo this view shows, for the media viewer's hidden media: while the viewer shows it, the photo here is
     /// hidden, as the chat hides its own (the viewer zooms out of a copy).
     private var shownMedia: (accountId: AccountRecordId, messageId: EngineMessage.Id, media: EngineMedia)?
@@ -230,7 +234,7 @@ private final class NewsGalleryItemView: UIView {
         self.addSubview(self.imageNode.view)
         self.durationLabel.isHidden = true
         self.addSubview(self.durationLabel)
-        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped)))
+        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped(_:))))
     }
 
     required init?(coder: NSCoder) {
@@ -241,7 +245,13 @@ private final class NewsGalleryItemView: UIView {
         self.hiddenMediaDisposable?.dispose()
     }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+        // A concealed spoiler's first tap reveals it; the viewer opens on the next.
+        if let spoiler = self.spoiler, !spoiler.isRevealing {
+            self.spoilerReveal?()
+            spoiler.reveal(at: recognizer.location(in: spoiler.view))
+            return
+        }
         self.action?()
     }
 
@@ -260,7 +270,7 @@ private final class NewsGalleryItemView: UIView {
         self.durationLabel.alpha = isHidden ? 0.0 : 1.0
     }
 
-    func update(context: AccountContext, item: NewsGalleryMedia, size: CGSize) {
+    func update(context: AccountContext, item: NewsGalleryMedia, size: CGSize, spoilerReveals: NewsSpoilerReveals?) {
         if self.hiddenMediaDisposable == nil {
             self.hiddenMediaDisposable = (context.sharedContext.mediaManager.galleryHiddenMediaManager.hiddenIds()
             |> deliverOnMainQueue).start(next: { [weak self] ids in
@@ -287,6 +297,7 @@ private final class NewsGalleryItemView: UIView {
         }
         let apply = self.imageNode.asyncLayout()(TransformImageArguments(corners: ImageCorners(), imageSize: item.dimensions.aspectFilled(size), boundingSize: size, intrinsicInsets: UIEdgeInsets()))
         apply()
+        self.updateSpoiler(context: context, item: item, size: size, spoilerReveals: spoilerReveals)
         if let duration = item.videoDuration {
             // A text shadow, not a layer shadow: no offscreen pass for every video while scrolling.
             self.durationLabel.attributedText = newsVideoDurationString(duration: duration)
@@ -296,6 +307,42 @@ private final class NewsGalleryItemView: UIView {
         } else {
             self.durationLabel.isHidden = true
         }
+    }
+
+    /// A spoiler photo or video stays concealed until revealed on the screen: blurred, under the chat's dust.
+    private func updateSpoiler(context: AccountContext, item: NewsGalleryMedia, size: CGSize, spoilerReveals: NewsSpoilerReveals?) {
+        let messageId = item.message.id
+        let isConcealed = spoilerReveals?.isMediaConcealed(messageId: messageId, hasSpoiler: item.message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })) ?? false
+        if isConcealed {
+            let spoiler: NewsMediaSpoilerOverlayNode
+            if let current = self.spoiler {
+                spoiler = current
+            } else {
+                spoiler = NewsMediaSpoilerOverlayNode(enableAnimations: context.sharedContext.energyUsageSettings.fullTranslucency)
+                spoiler.revealed = { [weak self, weak spoiler] in
+                    guard let self, let spoiler, self.spoiler === spoiler else {
+                        return
+                    }
+                    self.removeSpoiler()
+                }
+                // Under "▶ 0:12", over the photo.
+                self.insertSubview(spoiler.view, aboveSubview: self.imageNode.view)
+                self.spoiler = spoiler
+            }
+            self.spoilerReveal = { [weak spoilerReveals] in
+                spoilerReveals?.revealMedia(messageId: messageId)
+            }
+            spoiler.frame = self.imageNode.frame
+            spoiler.update(context: context, message: item.message, media: item.media, dimensions: item.dimensions, size: size, cornerRadius: NewsExpandedPostMetrics.galleryCornerRadius)
+        } else if let spoiler = self.spoiler, !spoiler.isRevealing {
+            self.removeSpoiler()
+        }
+    }
+
+    private func removeSpoiler() {
+        self.spoiler?.view.removeFromSuperview()
+        self.spoiler = nil
+        self.spoilerReveal = nil
     }
 
     /// A mode morph: the photo travels into its place from `rect` (in this view) on `transition`, on the path the row's
@@ -385,7 +432,11 @@ private final class NewsBubbleSlot {
         return self.itemNode?.supernode != nil
     }
 
+    /// The item and width of the last layout, for `relayoutInPlace`.
+    private var lastItem: (item: ListViewItem, width: CGFloat)?
+
     func update(item: ListViewItem, width: CGFloat, synchronousLoad: Bool) {
+        self.lastItem = (item, width)
         let params = ListViewItemLayoutParams(width: width, leftInset: 0.0, rightInset: 0.0, availableHeight: 10000.0, isStandalone: true)
         let neighbors = ListViewItemNeighbors(previous: nil, next: nil)
         if let itemNode = self.itemNode {
@@ -417,6 +468,33 @@ private final class NewsBubbleSlot {
             self.contentBottom = (itemNode as? ChatMessageItemView)?.contentBottom() ?? self.contentFrame.maxY
             self.updateVisibility()
         }
+    }
+
+    /// The item asked to be laid out again (`ChatMessageFeedItemActions.requestUpdate`: a spoiler revealed, and whatever
+    /// else of the chat's asks it). Laid out in place on the chat's animated update, which plays a spoiler's reveal from
+    /// the tap, when its size holds (`newsBubbleRelayout`). Otherwise nothing is applied here and the answer is
+    /// `.rowLayout`: the row lays itself out again, since its height is the list's. Nothing the layout's measure reads is
+    /// consumed before its apply. Nil: no bubble shown.
+    func relayoutInPlace() -> NewsBubbleRelayout? {
+        guard let (item, width) = self.lastItem, let itemNode = self.itemNode, itemNode.supernode != nil else {
+            return nil
+        }
+        let params = ListViewItemLayoutParams(width: width, leftInset: 0.0, rightInset: 0.0, availableHeight: 10000.0, isStandalone: true)
+        let size = self.size
+        var result: NewsBubbleRelayout?
+        item.updateNode(async: { $0() }, node: {
+            return itemNode
+        }, params: params, neighbors: ListViewItemNeighbors(previous: nil, next: nil), animation: .System(duration: 0.3, transition: ControlledTransition(duration: 0.3, curve: .easeInOut, interactive: false)), completion: { layout, apply in
+            let relayout = newsBubbleRelayout(currentSize: size, measuredSize: layout.size)
+            result = relayout
+            guard case .inPlace = relayout else {
+                return
+            }
+            itemNode.contentSize = layout.contentSize
+            itemNode.insets = layout.insets
+            apply(ListViewItemApply())
+        })
+        return result
     }
 
     /// In a window, the whole bubble counts as on screen for the chat's media: a video plays as it would in the
@@ -506,6 +584,11 @@ final class NewsExpandedPostContentView: UIView {
     private var isRevealing = false
     /// A collapsed post's link preview, after Show more.
     private let previewBubble = NewsBubbleSlot()
+    /// A bubble asked to be laid out again; the next main-queue turn does it once (a request may come from inside the
+    /// bubble's own layout).
+    private var isBubbleRelayoutScheduled = false
+    /// A bubble's size changes with what it asked for: the row lays itself out again (its height is the list's).
+    var requestRowLayout: (() -> Void)?
     private let showMoreView = ComponentView<Empty>()
     private let galleryView = NewsHorizontalStripView()
     private var galleryItemViews: [NewsGalleryItemView] = []
@@ -613,6 +696,23 @@ final class NewsExpandedPostContentView: UIView {
 
     required init?(coder: NSCoder) {
         preconditionFailure()
+    }
+
+    private func scheduleBubbleRelayout() {
+        guard !self.isBubbleRelayoutScheduled else {
+            return
+        }
+        self.isBubbleRelayoutScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isBubbleRelayoutScheduled = false
+            let relayouts = [self.bubble.relayoutInPlace(), self.previewBubble.relayoutInPlace()]
+            if relayouts.contains(.rowLayout) {
+                self.requestRowLayout?()
+            }
+        }
     }
 
     /// Whether `gesture` at `point` (in this view) belongs to the content: a bubble's link or media (the bubble's
@@ -796,6 +896,8 @@ final class NewsExpandedPostContentView: UIView {
             content.openInstantPage(message)
         }, navigateToMessage: { id in
             content.openMessage(id)
+        }, requestUpdate: { [weak self] in
+            self?.scheduleBubbleRelayout()
         })
         let bubbleWidth = contentWidth + metrics.bubbleWidthOverhead
         // Show more toggled: the rows and the gallery below ride the pass's spring, and the rest of the text is
@@ -908,7 +1010,7 @@ final class NewsExpandedPostContentView: UIView {
             for (index, media) in parts.gallery.enumerated() {
                 let view = self.galleryItemViews[index]
                 frameTransition.setFrame(view: view, frame: layout.items[index])
-                view.update(context: context, item: media, size: layout.items[index].size)
+                view.update(context: context, item: media, size: layout.items[index].size, spoilerReveals: component.spoilerReveals)
                 view.action = { [weak view] in
                     let _ = content.openMedia(media.message, media.media, view?.transition)
                 }

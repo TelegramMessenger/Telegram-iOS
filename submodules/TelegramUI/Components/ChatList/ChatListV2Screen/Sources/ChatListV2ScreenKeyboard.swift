@@ -7,7 +7,8 @@ import ChatListV2Model
 
 // The hardware keyboard's shortcuts, copied from `ChatListControllerImpl.keyShortcuts` (CLC:4784-4866): the chat above or
 // below the open one (Alt+↑/↓), the nearest unread one (Alt+Shift+↑/↓), a new message (Cmd+N), the passcode lock (Cmd+L),
-// search (Tab, Esc), a folder (Cmd+1…9), Saved Messages (Cmd+0) and the n-th chat from the top (Cmd+Alt+1…9).
+// search (Tab), Escape (`v2EscapePressed`), a folder (Cmd+1…9), Saved Messages (Cmd+0) and the n-th chat from the top
+// (Cmd+Alt+1…9).
 extension ChatListV2Screen {
     func v2KeyShortcuts() -> [KeyShortcut] {
         let strings = self.presentationData.strings
@@ -47,7 +48,9 @@ extension ChatListV2Screen {
                 self?.context.sharedContext.appLockContext.lock()
             }),
             KeyShortcut(title: strings.KeyCommand_Find, input: "\t", modifiers: [], action: toggleSearch),
-            KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: toggleSearch)
+            KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: { [weak self] in
+                self?.v2EscapePressed(toggleSearch: toggleSearch)
+            })
         ]
 
         let openTab: (Int) -> Void = { [weak self] index in
@@ -94,5 +97,38 @@ extension ChatListV2Screen {
         }
 
         return inputShortcuts + folderShortcuts + chatShortcuts
+    }
+
+    /// Escape, when no screen in front registered its own: the screen on top closes, as on the old screen
+    /// (`ChatListControllerImpl.escapePressed`; both resolve it in `chatListEscapeResolution`). A screen over the list
+    /// closes through its Back, then an open search, then the screen beside the list (a split view's details column);
+    /// then a forum open in place closes, or a pushed list (the Archive, a forum's topics, Saved Messages' chats) goes
+    /// back; only the root list with nothing open opens its search. A list in no navigation stack only toggles search.
+    func v2EscapePressed(toggleSearch: () -> Void) {
+        guard let resolution = chatListEscapeResolution(list: self, isSearchActive: self.isSearchActive, hasInlineList: self.inlineData != nil) else {
+            toggleSearch()
+            return
+        }
+        switch resolution.action {
+        case .closeScreen:
+            if let controller = resolution.target {
+                chatListCloseFromEscape(controller, navigationController: resolution.navigationController)
+            }
+        case .deactivateSearch:
+            self.deactivateSearch(animated: true)
+        case .leave:
+            if self.inlineData != nil {
+                // A forum opened in place in the list, closed as its Back does (the header's secondary back).
+                self.setInlineChatList(location: nil, animated: true)
+            } else {
+                // The list itself leaves, as on the old screen (`navigationBackPressed`): in a split view a list in the
+                // details column can have master-column screens above it, which a pop would take instead.
+                self.dismiss()
+            }
+        case .activateSearch:
+            self.activateSearch(query: nil)
+        case .none:
+            break
+        }
     }
 }

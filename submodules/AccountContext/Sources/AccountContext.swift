@@ -1508,13 +1508,17 @@ public final class ChatMessageFeedItemActions {
     public let openInstantPage: (EngineMessage) -> Void
     /// A tap on a reply header: the message it replies to.
     public let navigateToMessage: (EngineMessage.Id) -> Void
+    /// The bubble asks to be laid out again (`ChatControllerInteraction.requestMessageUpdate`: a spoiler revealed, a
+    /// quote toggled, a widget resized). The host decides what it applies.
+    public let requestUpdate: () -> Void
 
-    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void) {
+    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}) {
         self.openUrl = openUrl
         self.openMessage = openMessage
         self.openPeer = openPeer
         self.openInstantPage = openInstantPage
         self.navigateToMessage = navigateToMessage
+        self.requestUpdate = requestUpdate
     }
 }
 

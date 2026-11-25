@@ -1,5 +1,7 @@
 import Foundation
 import AudioToolbox
+// UnsafeMutableAudioBufferListPointer is the CoreAudio overlay's: AudioToolbox re-exports it on iOS but not on Mac Catalyst.
+import CoreAudio
 import CoreMedia
 
 /// Converts the app audio of a screen share (ReplayKit's `audioApp` buffers, ScreenCaptureKit's

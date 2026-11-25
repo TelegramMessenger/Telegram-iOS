@@ -371,9 +371,12 @@ final class ChatListV2PageView: UIView {
         }
     }
 
-    /// Checks every 0.1 s, so the end of any motion (a drag, a flight, a programmatic scroll) fades it.
+    /// Checks every 0.1 s, so the end of any motion (a drag, a flight, a programmatic scroll) fades it. One timer: every
+    /// offset report and flight tick asks, and a pending check already re-arms itself while the list moves.
     private func scheduleScrollIndicatorHide() {
-        self.scrollIndicatorHideTimer?.invalidate()
+        if self.scrollIndicatorHideTimer != nil {
+            return
+        }
         let timer = Foundation.Timer(timeInterval: 0.1, repeats: false, block: { [weak self] _ in
             guard let self else {
                 return

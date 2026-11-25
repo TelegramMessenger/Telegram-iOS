@@ -2610,6 +2610,7 @@ Unused sets are archived when you add more.";
 
 "Call.PhoneCallInProgressMessage" = "You can’t place a Telegram call if you’re already on a phone call.";
 "Call.RecordingDisabledMessage" = "Please end your call before recording a voice message.";
+"Call.VideoMessageRecordingDisabledMessage" = "Please end your call before recording a video message.";
 
 "Call.EmojiDescription" = "If these emoji are the same on %@'s screen, this call is 100%% secure.";
 
@@ -6035,6 +6036,8 @@ Sorry for the inconvenience.";
 
 "Conversation.VoiceChatMediaRecordingRestricted" = "You can't record voice and video messages during a voice chat.";
 "Conversation.LiveStreamMediaRecordingRestricted" = "You can't record voice and video messages during a live stream.";
+"Conversation.VoiceChatVideoMessageRecordingRestricted" = "You can't record video messages during a voice chat.";
+"Conversation.LiveStreamVideoMessageRecordingRestricted" = "You can't record video messages during a live stream.";
 
 "CallList.ActiveVoiceChatsHeader" = "ACTIVE VOICE CHATS";
 "CallList.RecentCallsHeader" = "RECENT CALLS";
@@ -17333,8 +17336,6 @@ Error: %8$@";
 "News.Refresh" = "Refresh";
 "News.Swipe.Interesting" = "Interesting";
 "News.Swipe.NotInterested" = "Not Interested";
-"News.Swipe.Expand" = "Expand";
-"News.Swipe.Collapse" = "Collapse";
 "News.Feedback.Hidden" = "Post hidden. Tell us more?";
 "News.Feedback.HideChannel" = "Don't show posts from %@";
 "News.Feedback.FewerLikeThis" = "Don't show posts like this";

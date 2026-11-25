@@ -11,20 +11,6 @@ import ContextUI
 import SearchUI
 import ChatListHeaderComponent
 
-private final class NewsContextReferenceContentSource: ContextReferenceContentSource {
-    private let controller: ViewController
-    private let sourceView: UIView
-
-    init(controller: ViewController, sourceView: UIView) {
-        self.controller = controller
-        self.sourceView = sourceView
-    }
-
-    func transitionInfo() -> ContextControllerReferenceViewInfo? {
-        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
-    }
-}
-
 /// The News tab: For you and Added feeds under the chat list's header and search.
 public final class NewsScreen: ViewController {
     private let context: AccountContext
@@ -109,9 +95,6 @@ public final class NewsScreen: ViewController {
         self.newsNode.requestDeactivateSearch = { [weak self] in
             self?.deactivateSearch(animated: true)
         }
-        self.newsNode.openMoreMenu = { [weak self] sourceView in
-            self?.openMoreMenu(sourceView: sourceView)
-        }
         self.newsNode.openPostMenu = { [weak self] contentView, gesture, menu in
             self?.openPostMenu(contentView: contentView, gesture: gesture, menu: menu)
         }
@@ -171,14 +154,10 @@ public final class NewsScreen: ViewController {
         self.requestLayout(transition: .animated(duration: 0.5, curve: .spring))
     }
 
+    /// The "…" menu, on a long press of the tab bar's item: the header shows only the Compact / Expanded switch.
     override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
         let contextController = makeContextController(presentationData: self.presentationData, source: .reference(NewsTabBarContextReferenceContentSource(controller: self, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(self.moreMenuItems()))), recognizer: nil, gesture: gesture)
         self.context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
-    }
-
-    private func openMoreMenu(sourceView: UIView) {
-        let contextController = makeContextController(presentationData: self.presentationData, source: .reference(NewsContextReferenceContentSource(controller: self, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(self.moreMenuItems()))), gesture: nil)
-        self.presentInGlobalOverlay(contextController)
     }
 
     /// A post row's context menu: For you's votes, Show in Chat and Forward.

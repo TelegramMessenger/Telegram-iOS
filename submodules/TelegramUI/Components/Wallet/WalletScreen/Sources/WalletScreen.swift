@@ -3183,20 +3183,6 @@ private final class WalletScreenComponent: Component {
                 backPressed: {}
             )
 
-            let headerSize = self.header.update(
-                component: NavigationBarComponent(
-                    theme: NavigationBarTheme(rootControllerTheme: environment.theme),
-                    strings: NavigationBarStrings(presentationStrings: environment.strings),
-                    leftInset: 16.0 + environment.safeInsets.left,
-                    rightInset: 16.0 + environment.safeInsets.right,
-                    trailingButtonsInset: environment.navigationBarTrailingButtonsInset,
-                    primaryContent: primaryContent,
-                    secondaryContent: nil,
-                    secondaryTransition: 0.0
-                ),
-                width: availableSize.width,
-                transition: transition
-            )
             let headerOriginY: CGFloat
             if environment.metrics.widthClass == .regular {
                 headerOriginY = 16.0
@@ -3205,6 +3191,27 @@ private final class WalletScreenComponent: Component {
             } else {
                 headerOriginY = environment.statusBarHeight + 10.0
             }
+            #if targetEnvironment(macCatalyst)
+            let placesLeadingButtonsOnRight = true
+            #else
+            let placesLeadingButtonsOnRight = false
+            #endif
+            let headerSize = self.header.update(
+                component: NavigationBarComponent(
+                    theme: NavigationBarTheme(rootControllerTheme: environment.theme),
+                    strings: NavigationBarStrings(presentationStrings: environment.strings),
+                    leftInset: 16.0 + environment.safeInsets.left,
+                    rightInset: 16.0 + environment.safeInsets.right,
+                    trailingButtonsInset: environment.navigationBarTrailingButtonsInset,
+                    placesLeadingButtonsOnRight: placesLeadingButtonsOnRight,
+                    windowControlsInset: catalystWindowControlsInset(in: self, rowTop: headerOriginY),
+                    primaryContent: primaryContent,
+                    secondaryContent: nil,
+                    secondaryTransition: 0.0
+                ),
+                width: availableSize.width,
+                transition: transition
+            )
             if self.header.superview == nil {
                 self.insertSubview(self.header, aboveSubview: self.cardBalanceClippingView)
             }

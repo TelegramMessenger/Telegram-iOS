@@ -23,9 +23,9 @@ namespace {
         _isOutgoing(isOutgoing),
         _threads(tgcalls::StaticThreads::getThreads()),
         _taskQueueFactory(webrtc::CreateDefaultTaskQueueFactory()),
-        _uniqueRandomIdGenerator(std::make_unique<rtc::UniqueRandomIdGenerator>()) {
+        _uniqueRandomIdGenerator(std::make_unique<webrtc::UniqueRandomIdGenerator>()) {
             _threads->getWorkerThread()->Invoke<void>(RTC_FROM_HERE, [&]() {
-                cricket::MediaEngineDependencies mediaDeps;
+                webrtc::MediaEngineDependencies mediaDeps;
                 mediaDeps.task_queue_factory = _taskQueueFactory.get();
                 mediaDeps.audio_encoder_factory = webrtc::CreateAudioEncoderFactory<webrtc::AudioEncoderOpus, webrtc::AudioEncoderL16>();
                 mediaDeps.audio_decoder_factory = webrtc::CreateAudioDecoderFactory<webrtc::AudioDecoderOpus, webrtc::AudioDecoderL16>();
@@ -39,9 +39,9 @@ namespace {
                 
                 mediaDeps.adm = _audioDeviceModule;
 
-                _mediaEngine = cricket::CreateMediaEngine(std::move(mediaDeps));
+                _mediaEngine = webrtc::CreateMediaEngine(std::move(mediaDeps));
 
-                _channelManager = cricket::ChannelManager::Create(
+                _channelManager = webrtc::ChannelManager::Create(
                     std::move(_mediaEngine),
                     true,
                     _threads->getWorkerThread(),
@@ -131,10 +131,10 @@ namespace {
         __unused bool _isOutgoing = false;
         std::shared_ptr<tgcalls::Threads> _threads;
         std::unique_ptr<webrtc::TaskQueueFactory> _taskQueueFactory;
-        std::unique_ptr<rtc::UniqueRandomIdGenerator> _uniqueRandomIdGenerator;
-        rtc::scoped_refptr<webrtc::AudioDeviceModule> _audioDeviceModule;
-        std::unique_ptr<cricket::MediaEngineInterface> _mediaEngine;
-        std::unique_ptr<cricket::ChannelManager> _channelManager;
+        std::unique_ptr<webrtc::UniqueRandomIdGenerator> _uniqueRandomIdGenerator;
+        webrtc::scoped_refptr<webrtc::AudioDeviceModule> _audioDeviceModule;
+        std::unique_ptr<webrtc::MediaEngineInterface> _mediaEngine;
+        std::unique_ptr<webrtc::ChannelManager> _channelManager;
         std::unique_ptr<tgcalls::ContentNegotiationContext> _contentNegotiationContext;
     };
 

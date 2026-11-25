@@ -6658,6 +6658,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         if case .tap = gesture, let actionButtonsNode = self.actionButtonsNode, actionButtonsNode.hitTest(self.view.convert(point, to: actionButtonsNode.view), with: nil) != nil {
             return true
         }
+        // A tap on a spoiler the text still conceals reveals it (the text's own recognizer): the host's tap stays out.
+        if case .tap = gesture, self.contentNodes.contains(where: { $0.hasConcealedSpoiler(at: self.view.convert(point, to: $0.view)) }) {
+            return true
+        }
         guard let action = self.gestureRecognized(gesture: gesture, location: point, recognizer: nil) else {
             return false
         }

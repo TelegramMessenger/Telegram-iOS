@@ -3,9 +3,10 @@ import Foundation
 /// Which chat list screen the app opens: `ChatListV2Screen` or today's `ChatListControllerImpl`
 /// (docs/superpowers/specs/2026-11-18-chat-list-v2-design.md, section 5).
 ///
-/// v2 opens only when Debug Settings ▸ "Chat List v2" is on and the server's killswitch is off. The killswitch is any
-/// value under `appConfigurationKey`, `false` too, as with the app's other killswitches. The decision is made once per
-/// process (`ChatListV2Latch`), so a change takes effect at the next launch.
+/// v2 is the default (since 2026-11-25): it opens unless the server's killswitch is on, or Debug Settings ▸ "Chat list:
+/// legacy screen" keeps the old screen on this device. The killswitch is any value under `appConfigurationKey`, `false`
+/// too, as with the app's other killswitches. The decision is made once per process (`ChatListV2Latch`), so a change
+/// takes effect at the next launch.
 public enum ChatListV2Switch {
     public static let appConfigurationKey = "ios_killswitch_disable_chat_list_v2"
 
@@ -20,10 +21,11 @@ public enum ChatListV2Switch {
     }
 
     /// Whether v2 opens. The killswitch is the server's value when the configuration states one, else the last value
-    /// the server sent (`ChatListV2SwitchMemory`), else off.
-    public static func opensV2(debugFlag: Bool, serverKillswitch: Bool?, rememberedKillswitch: Bool?) -> Bool {
+    /// the server sent (`ChatListV2SwitchMemory`), else off: a first login on a device opens v2 until the server's
+    /// configuration has been seen once.
+    public static func opensV2(debugOptOut: Bool, serverKillswitch: Bool?, rememberedKillswitch: Bool?) -> Bool {
         let killswitch = serverKillswitch ?? rememberedKillswitch ?? false
-        return debugFlag && !killswitch
+        return !debugOptOut && !killswitch
     }
 }
 
