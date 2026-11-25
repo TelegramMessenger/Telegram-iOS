@@ -858,9 +858,9 @@ final class DictationCoordinatorTests: XCTestCase {
 
     /// Item 0 (the coordinator's call): a dictation whose only confirmation came from `other` (a short Portuguese phrase
     /// heard as `other` at 2 s, with a Russian keyboard) still gets the stop's verdict on all its speech, which finds
-    /// Portuguese: the full-context pass writes it. Portuguese at 0.70 after 2.5 s is sure at the stop's 0.60 but not at
-    /// the live bar (0.75), so it isn't remembered (the review of Force SpeechAnalyzer overturned ruling (c), which remembered it);
-    /// the dictation's language is the pass's.
+    /// Portuguese: the full-context pass writes it. Portuguese at 0.70 after 2.5 s is sure at the stop's 0.60, and the
+    /// pass wrote: remembered (the user, 2026-11-25; under the live bar, 0.75, it wasn't until then); the dictation's
+    /// language is the pass's.
     func testAStopAfterOnlyAnOtherConfirmationStillRunsTheLastVerdict() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -882,7 +882,7 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(identifier.windows.count, 3)
         XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["pt"])])
         XCTAssertEqual(self.finished, ["file pt"])
-        XCTAssertEqual(self.confirmed, [])
+        XCTAssertEqual(self.confirmed, ["pt"])
         XCTAssertEqual(self.queue.sync { coordinator.language }, "pt")
     }
 
@@ -1892,9 +1892,10 @@ final class DictationCoordinatorTests: XCTestCase {
 
     // MARK: - The stop's verdict reported, a cancel during its pass, the stand-in's make limit (the review of Force SpeechAnalyzer)
 
-    /// Overturned ruling (c): a real language found at the stop is reported only when it is sure at the live bar for
-    /// that much speech (es 0.65 after 3 s, under 0.75: the pass writes it, unreported).
-    func testTheStopsVerdictUnderTheLiveBarIsNotReported() {
+    /// The user, 2026-11-25 ("My transcriptions flipped to Russian several times, yet the next one is still started in
+    /// English"): a real language the stop is sure of at its own bar (es 0.65 after 3 s, over 0.60) is remembered once
+    /// its pass writes, as one sure during the recording is; under the live bar (0.75) it wasn't (overturned ruling (c)).
+    func testTheStopsVerdictAtItsBarIsReportedWhenThePassWrites() {
         let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.65, "en": 0.35] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
@@ -1903,7 +1904,7 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(self.finished, ["file es"])
-        XCTAssertEqual(self.confirmed, [])
+        XCTAssertEqual(self.confirmed, ["es"])
         XCTAssertEqual(self.queue.sync { coordinator.language }, "es")
     }
 
@@ -1920,11 +1921,11 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.confirmed, ["es"])
     }
 
-    /// Sure at the live bar, but the pass wrote nothing (its pack isn't on the device): not reported, and `language`
-    /// doesn't claim it (the live text, English's, stays).
+    /// Sure at the stop, but the pass wrote nothing (its pack isn't on the device): not reported, and `language` doesn't
+    /// claim it (the live text, English's, stays). Under the live bar too (es 0.65).
     func testTheStopsVerdictIsNotReportedWhenThePassWritesNothing() {
         self.fileWritesNothing = true
-        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.8, "en": 0.2] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.65, "en": 0.35] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {

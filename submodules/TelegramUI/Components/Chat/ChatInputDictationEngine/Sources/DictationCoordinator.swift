@@ -386,11 +386,12 @@ public final class DictationCoordinator {
             var found: String?
             let isLongEnough = window >= self.configuration.finalMinimumSpeech
             if let verdict, !verdict.isOther, !SpeechVerdict.catchAll.contains(verdict.language), verdict.probability >= self.configuration.finalSureBar, isLongEnough {
-                // A real language sure over all the speech at the stop's bar: its route. Remembered only when it is sure
-                // at the live bar for that much speech too, and its route writes it (the pass wrote, or no pass): the
-                // review of Force SpeechAnalyzer overturned ruling (c), which remembered it at 0.60 whatever the pass.
+                // A real language sure over all the speech at the stop's bar: its route, remembered once its route writes
+                // it (the pass wrote, or no pass). The user, 2026-11-25: a dictation flipped to Russian at the stop wasn't
+                // remembered (it had to be sure at the live bar too, 0.75 for a short one), and the next started in
+                // English again; the pass writing stays the condition (the review of Force SpeechAnalyzer, ruling (c)).
                 next = self.routing.route(for: verdict.language, current: self.route, isSure: true)
-                if next != nil, let bar = SpeechVerdict.bar(speechSeconds: window), verdict.probability >= bar {
+                if next != nil {
                     found = verdict.language
                 }
             } else if self.isOnRememberedStart {

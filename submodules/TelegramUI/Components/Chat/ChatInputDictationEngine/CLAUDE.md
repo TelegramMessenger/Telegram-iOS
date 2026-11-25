@@ -105,10 +105,13 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
     (`lastRealConfirmed`, the review of fix pass 3, M1): 0.80 for any language but that one. Leaving a language
     confirmed for real for the fallback still takes 0.80, and `other` standing for a language already confirmed for
     real leaves that confirmation (and its bar) as it was.
-  - **A real language found at the stop is remembered only when it is sure at the live bar** for that much speech
-    (`SpeechVerdict.bar(speechSeconds:)`: 0.75 for 2–5 s, not the stop's 0.60) **and its route writes it**: the pass
-    wrote, or the route needed no pass (the review of "Force SpeechAnalyzer", overturning the coordinator's ruling
-    (c), which remembered it at 0.60 even when the pass wrote nothing). Neither reported nor confirmed before the pass
+  - **A real language found at the stop is remembered once its route writes it**: sure at the stop's bar (0.60 over
+    at least 1 s of speech), and the pass wrote or the route needed no pass. Until 2026-11-25 it also had to be sure
+    at the live bar (`SpeechVerdict.bar(speechSeconds:)`: 0.75 for 2–5 s), so a short Russian dictation that flipped
+    to Russian at the stop wasn't remembered and the next started in English again (the user: "My transcriptions
+    flipped to Russian several times, yet the next one is still started in English"). The pass writing stays the
+    condition (the review of "Force SpeechAnalyzer", ruling (c), remembered it even when the pass wrote nothing).
+    Neither reported nor confirmed before the pass
     answers: a pass that writes nothing leaves `confirmedLanguage` and `language` as they were (the live text's). One
     from `routeAmong` never is.
   - **On the real models** (`DictationReplayTests`, fix pass 3): ru, en, en→ru, pt and en-phrase, each with a
@@ -202,8 +205,8 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
 3. A sure language on another route: the recognizer is replaced and the new one gets the whole capture in 320 ms
    pieces (its text grows); on the same route it is confirmed. A confirmed language leads the next dictation.
 4. Stop: the recognizer finishes; with no language confirmed in the speech itself (none, or only `other`'s guess), one
-   more verdict on all the speech (a real language at 0.60 after at least 1 s → `route(for:)`, reported only when sure
-   at the live bar and its route writes it; else `routeAmong`; else `other` at 0.60 with no real language at the floor
+   more verdict on all the speech (a real language at 0.60 after at least 1 s → `route(for:)`, reported once its route
+   writes it; on a remembered start nothing else moves it; else `routeAmong`; else `other` at 0.60 with no real language at the floor
    → the fallback's route, unless `other` confirmed it already); another route → one full-context pass
    (`DictationFilePass`) whose text is the result.
 5. tinyasr is waited for however long its backlog takes; any other recognizer (Apple's stand-in) is given up on after
