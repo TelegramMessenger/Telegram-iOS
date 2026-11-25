@@ -3999,6 +3999,13 @@ extension ChatControllerImpl {
             unarchiveAutomaticallyArchivedPeer(account: strongSelf.context.account, peerId: peerId)
             
             strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .succeed(text: strongSelf.presentationData.strings.Conversation_UnarchiveDone, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)
+        }, reportPeerNotSpam: { [weak self] in
+            guard let self, case let .peer(peerId) = self.chatLocation else {
+                return
+            }
+            let _ = self.context.engine.peers.reportPeerNotSpam(peerId: peerId).startStandalone()
+            
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: self.presentationData.strings.Conversation_NotSpamDone_Title, text: self.presentationData.strings.Conversation_UnarchiveDone, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in return false }), in: .current)
         }, scrollToTop: { [weak self] in
             guard let strongSelf = self else {
                 return

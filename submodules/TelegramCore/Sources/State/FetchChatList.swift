@@ -28,6 +28,9 @@ struct ParsedDialogs {
     let forumTopics: [Api.ForumTopic]
     let ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout]
     let viewForumAsMessages: [PeerId: Bool]
+    /// `dialog.spam`: the chats the server marked as spam (a private chat a non-contact opened), for
+    /// `applyFetchedDialogSpamMarks`.
+    let spamMarks: [PeerId: Bool]
     let inputStates: [(PeerId, Api.DraftMessage)]
 
     let lowerNonPinnedIndex: MessageIndex?
@@ -68,6 +71,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
     var topMessageIds: [PeerId: MessageId] = [:]
     var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
     var viewForumAsMessages: [PeerId: Bool] = [:]
+    var spamMarks: [PeerId: Bool] = [:]
     
     var storeMessages: [StoreMessage] = []
     var nonPinnedDialogsTopMessageIds = Set<MessageId>()
@@ -121,6 +125,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
                 apiChannelPts = pts
             
                 viewForumAsMessages[peer.peerId] = (flags & (1 << 6)) != 0
+                spamMarks[peer.peerId] = (flags & (1 << 7)) != 0
                 ttlPeriods[peer.peerId] = .known(ttlPeriod.flatMap(CachedPeerAutoremoveTimeout.Value.init(peerValue:)))
                         
                 let isPinned = (flags & (1 << 2)) != 0
@@ -219,6 +224,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
         forumTopics: apiTopics ?? [],
         ttlPeriods: ttlPeriods,
         viewForumAsMessages: viewForumAsMessages,
+        spamMarks: spamMarks,
         inputStates: inputStates,
 
         lowerNonPinnedIndex: lowerNonPinnedIndex,
@@ -233,6 +239,8 @@ struct FetchedChatList {
     var notificationSettings: [PeerId: PeerNotificationSettings]
     var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout]
     var viewForumAsMessages: [PeerId: Bool]
+    /// `dialog.spam` of every fetched dialog (`applyFetchedDialogSpamMarks`).
+    var spamMarks: [PeerId: Bool] = [:]
     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]]
     var mentionTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary]
     var reactionTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary]
@@ -297,6 +305,7 @@ func fetchedFirstLaunchPage(root: Api.messages.Dialogs, archive: Api.messages.Di
         notificationSettings: parsedRoot.notificationSettings,
         ttlPeriods: parsedRoot.ttlPeriods,
         viewForumAsMessages: parsedRoot.viewForumAsMessages,
+        spamMarks: parsedRoot.spamMarks,
         readStates: parsedRoot.readStates,
         mentionTagSummaries: parsedRoot.mentionTagSummaries,
         reactionTagSummaries: parsedRoot.reactionTagSummaries,
@@ -322,6 +331,7 @@ func fetchedFirstLaunchPage(root: Api.messages.Dialogs, archive: Api.messages.Di
         result.notificationSettings.merge(parsedArchive.notificationSettings, uniquingKeysWith: { _, updated in updated })
         result.ttlPeriods.merge(parsedArchive.ttlPeriods, uniquingKeysWith: { _, updated in updated })
         result.viewForumAsMessages.merge(parsedArchive.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+        result.spamMarks.merge(parsedArchive.spamMarks, uniquingKeysWith: { _, updated in updated })
         result.readStates.merge(parsedArchive.readStates, uniquingKeysWith: { _, updated in updated })
         result.mentionTagSummaries.merge(parsedArchive.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
         result.reactionTagSummaries.merge(parsedArchive.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
@@ -473,6 +483,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
                     var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
                     var viewForumAsMessages: [PeerId: Bool] = [:]
+                    var spamMarks: [PeerId: Bool] = [:]
                     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
                     var mentionTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary] = [:]
                     var reactionTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary] = [:]
@@ -487,6 +498,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     notificationSettings.merge(parsedRemoteChats.notificationSettings, uniquingKeysWith: { _, updated in updated })
                     ttlPeriods.merge(parsedRemoteChats.ttlPeriods, uniquingKeysWith: { _, updated in updated })
                     viewForumAsMessages.merge(parsedRemoteChats.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+                    spamMarks.merge(parsedRemoteChats.spamMarks, uniquingKeysWith: { _, updated in updated })
                     readStates.merge(parsedRemoteChats.readStates, uniquingKeysWith: { _, updated in updated })
                     mentionTagSummaries.merge(parsedRemoteChats.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
                     reactionTagSummaries.merge(parsedRemoteChats.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
@@ -502,6 +514,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         notificationSettings.merge(parsedPinnedChats.notificationSettings, uniquingKeysWith: { _, updated in updated })
                         ttlPeriods.merge(parsedPinnedChats.ttlPeriods, uniquingKeysWith: { _, updated in updated })
                         viewForumAsMessages.merge(parsedPinnedChats.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+                        spamMarks.merge(parsedPinnedChats.spamMarks, uniquingKeysWith: { _, updated in updated })
                         readStates.merge(parsedPinnedChats.readStates, uniquingKeysWith: { _, updated in updated })
                         mentionTagSummaries.merge(parsedPinnedChats.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
                         reactionTagSummaries.merge(parsedPinnedChats.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
@@ -529,6 +542,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         notificationSettings.merge(folderChats.notificationSettings, uniquingKeysWith: { _, updated in updated })
                         ttlPeriods.merge(folderChats.ttlPeriods, uniquingKeysWith: { _, updated in updated })
                         viewForumAsMessages.merge(folderChats.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+                        spamMarks.merge(folderChats.spamMarks, uniquingKeysWith: { _, updated in updated })
                         readStates.merge(folderChats.readStates, uniquingKeysWith: { _, updated in updated })
                         mentionTagSummaries.merge(folderChats.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
                         reactionTagSummaries.merge(folderChats.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
@@ -570,6 +584,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         notificationSettings: notificationSettings,
                         ttlPeriods: ttlPeriods,
                         viewForumAsMessages: viewForumAsMessages,
+                        spamMarks: spamMarks,
                         readStates: readStates,
                         mentionTagSummaries: mentionTagSummaries,
                         reactionTagSummaries: reactionTagSummaries,
@@ -606,4 +621,33 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
             }
         }
     }
+}
+
+/// Stores `dialog.spam` of fetched dialogs as `PeerStatusSettings.Flags.spam`, so that a chat list row shows the mark
+/// before the chat's own settings (`peerSettings.spam`) were ever fetched. Only users are marked.
+func applyFetchedDialogSpamMarks(transaction: Transaction, spamMarks: [PeerId: Bool]) {
+    for (peerId, isSpam) in spamMarks {
+        if peerId.namespace != Namespaces.Peer.CloudUser {
+            continue
+        }
+        transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+            return cachedPeerDataWithDialogSpamMark(current: current, isSpam: isSpam)
+        })
+    }
+}
+
+/// A user's cached data with a dialog's `spam` flag as its mark; `current` itself when the mark is already that.
+func cachedPeerDataWithDialogSpamMark(current: CachedPeerData?, isSpam: Bool) -> CachedPeerData? {
+    let currentData = current as? CachedUserData
+    let currentIsSpam = currentData?.peerStatusSettings?.flags.contains(.spam) ?? false
+    if currentIsSpam == isSpam {
+        return current
+    }
+    var peerStatusSettings = currentData?.peerStatusSettings ?? PeerStatusSettings()
+    if isSpam {
+        peerStatusSettings.flags.insert(.spam)
+    } else {
+        peerStatusSettings.flags.remove(.spam)
+    }
+    return (currentData ?? CachedUserData()).withUpdatedPeerStatusSettings(peerStatusSettings)
 }

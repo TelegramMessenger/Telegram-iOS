@@ -206,3 +206,16 @@ Non-obvious:
   Removing an inline pill drops its label from its node's text, so such a message cannot be partially quoted
   while the state lasts.
 - Private chats only. Chat list rows, search, and groups or channels with a report panel are unchanged.
+
+## A chat the server marked as spam (layer 235)
+
+`PeerStatusSettings.Flags.spam` is one mark with two sources: `peerSettings.spam` (the chat's settings) and
+`dialog.spam` (`applyFetchedDialogSpamMarks`, so a chat list row has it before the settings were ever fetched). It
+shows the SPAM badge in chat list rows (`EngineChatList.Item.isSpam`) and the chat title, and turns the report panel
+into the spam bar (info line, Block User / Not Spam).
+
+- **The bar needs another flag as well** (`canReport`, `canBlock` or `autoArchived`; the server sets `autoarchived`
+  with `spam`): the close button (`dismissPeerStatusOptions`) clears every flag but `spam`, so the badge stays and the
+  bar does not come back. Only Not Spam (`reportPeerNotSpam`, `messages.reportNotSpam`) clears the mark.
+- Not Spam applies the server's effect locally at once (main list, default notification settings, no mark) and then
+  fetches the user's settings again for the bar the server leaves.

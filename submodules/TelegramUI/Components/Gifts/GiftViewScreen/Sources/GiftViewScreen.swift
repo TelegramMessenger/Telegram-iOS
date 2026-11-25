@@ -2877,6 +2877,12 @@ private final class GiftViewSheetContent: CombinedComponent {
                         balanceView.isHidden = !isVisible
                     }
                 },
+                purchaseSentFromWallet: { [weak controller] in
+                    // A Stars listing paid with Grams from the wallet does not go through the list's buyStarGift:
+                    // the lot leaves the store or profile list it was opened from, as an on-chain lot does.
+                    controller?.onchainPurchaseSent?(uniqueGift)
+                    controller?.profileGiftsContext?.removeStarGift(gift: .unique(uniqueGift))
+                },
                 completion: { [weak controller] in
                     guard let controller else {
                         return

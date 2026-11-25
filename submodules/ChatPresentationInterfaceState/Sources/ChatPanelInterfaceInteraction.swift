@@ -163,6 +163,8 @@ public final class ChatPanelInterfaceInteraction {
     public let openScheduledMessages: () -> Void
     public let displaySearchResultsTooltip: (ASDisplayNode, CGRect) -> Void
     public let unarchivePeer: () -> Void
+    /// "Not Spam" on the bar of a chat the server marked as spam.
+    public let reportPeerNotSpam: () -> Void
     public let scrollToTop: () -> Void
     public let viewReplies: (EngineMessage.Id?, ChatReplyThreadMessage) -> Void
     public let activatePinnedListPreview: (ASDisplayNode, ContextGesture) -> Void
@@ -297,6 +299,7 @@ public final class ChatPanelInterfaceInteraction {
         openScheduledMessages: @escaping () -> Void,
         displaySearchResultsTooltip: @escaping (ASDisplayNode, CGRect) -> Void,
         unarchivePeer: @escaping () -> Void,
+        reportPeerNotSpam: @escaping () -> Void = {},
         scrollToTop: @escaping () -> Void,
         viewReplies: @escaping (EngineMessage.Id?, ChatReplyThreadMessage) -> Void,
         activatePinnedListPreview: @escaping (ASDisplayNode, ContextGesture) -> Void,
@@ -430,6 +433,7 @@ public final class ChatPanelInterfaceInteraction {
         self.openScheduledMessages = openScheduledMessages
         self.displaySearchResultsTooltip = displaySearchResultsTooltip
         self.unarchivePeer = unarchivePeer
+        self.reportPeerNotSpam = reportPeerNotSpam
         self.scrollToTop = scrollToTop
         self.viewReplies = viewReplies
         self.activatePinnedListPreview = activatePinnedListPreview

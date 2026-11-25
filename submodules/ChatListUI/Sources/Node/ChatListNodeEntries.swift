@@ -192,6 +192,9 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
         /// several): its pinning index only orders it, and this says whether the chat itself is pinned. Nil: the index says.
         public internal(set) var displaysAsPinned: Bool? = nil
         
+        /// The server marked the chat as spam (`EngineChatList.Item.isSpam`): the SPAM badge.
+        public internal(set) var isSpam: Bool = false
+        
         public static func ==(lhs: PeerEntryData, rhs: PeerEntryData) -> Bool {
             if lhs.index != rhs.index {
                 return false
@@ -200,6 +203,9 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
                 return false
             }
             if lhs.displaysAsPinned != rhs.displaysAsPinned {
+                return false
+            }
+            if lhs.isSpam != rhs.isSpam {
                 return false
             }
             if lhs.presentationData !== rhs.presentationData {
@@ -767,7 +773,7 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
             }
         }
 
-        let entry: ChatListNodeEntry = .PeerEntry(ChatListNodeEntry.PeerEntryData(
+        var peerEntryData = ChatListNodeEntry.PeerEntryData(
             index: offsetPinnedIndex(entry.index, offset: pinnedIndexOffset),
             presentationData: state.presentationData,
             messages: updatedMessages,
@@ -800,7 +806,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
             },
             requiresPremiumForMessaging: entry.isPremiumRequiredToMessage,
             displayAsTopicList: entry.displayAsTopicList
-        ))
+        )
+        peerEntryData.isSpam = entry.isSpam
+        let entry: ChatListNodeEntry = .PeerEntry(peerEntryData)
         
         if let threadInfo, threadInfo.isHidden {
             hiddenGeneralThread = entry

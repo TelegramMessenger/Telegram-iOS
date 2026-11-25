@@ -60,6 +60,9 @@ extension PeerStatusSettings {
         if (flags & (1 << 8)) != 0 {
             result.insert(.suggestAddMembers)
         }
+        if (flags & (1 << 21)) != 0 {
+            result.insert(.spam)
+        }
 
         var managingBot: ManagingBot?
         if let businessBotId {

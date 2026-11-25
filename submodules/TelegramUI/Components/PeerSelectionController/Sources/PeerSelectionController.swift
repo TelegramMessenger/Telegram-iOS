@@ -47,6 +47,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     }
     
     public var customDismiss: (() -> Void)?
+    public var didDisappear: (() -> Void)?
     
     private var peerSelectionNode: PeerSelectionControllerNode {
         return super.displayNode as! PeerSelectionControllerNode
@@ -452,6 +453,12 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         if !self.hasFilters {
             self._ready.set(self.peerSelectionNode.ready)
         }
+    }
+    
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        
+        self.didDisappear?()
     }
     
     public override func viewDidAppear(_ animated: Bool) {

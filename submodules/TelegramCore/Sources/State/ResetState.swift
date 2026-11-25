@@ -431,6 +431,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     })
                 }
             }
+            applyFetchedDialogSpamMarks(transaction: transaction, spamMarks: fetchedChats.spamMarks)
             
             for hole in transaction.allChatListHoles(groupId: .root) {
                 transaction.replaceChatListHole(groupId: .root, index: hole.index, hole: nil)

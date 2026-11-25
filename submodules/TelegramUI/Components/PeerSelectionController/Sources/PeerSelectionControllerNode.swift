@@ -757,13 +757,13 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             }
         }, openDateEditing: {
         }, displaySlowmodeTooltip: { _, _ in
-        }, displaySendMessageOptions: { [weak self] node, gesture in
+        }, displaySendMessageOptions: { [weak self, weak controller] node, gesture in
             guard let strongSelf = self else {
                 return
             }
 
             let _ = (ChatSendMessageContextScreen.initialData(context: strongSelf.context, currentMessageEffectId: nil)
-            |> deliverOnMainQueue).start(next: { [controller] initialData in
+            |> deliverOnMainQueue).start(next: { [weak controller] initialData in
                 guard let strongSelf = self, let textInputPanelNode = strongSelf.textInputPanelNode else {
                     return
                 }

@@ -17682,3 +17682,14 @@ Error: %8$@";
 "SpeechToTextInfo.Offline.Title" = "Works Offline";
 "SpeechToTextInfo.Offline.Text" = "Each language downloads once. After that, recognition needs no internet connection.";
 "SpeechToTextInfo.Understood" = "Understood";
+
+"Chat.SpamBadge" = "Spam";
+"Conversation.AutoSpamInfo" = "This message was automatically marked as spam.";
+"Conversation.NotSpam" = "Not Spam";
+"Conversation.NotSpamDone.Title" = "Noted!";
+
+"Gift.StarsResaleTon.Title" = "Not Enough Stars";
+"Gift.StarsResaleTon.Text" = "You can pay **%1$@** from your wallet to buy **%2$@** for %3$@.";
+"Gift.StarsResaleTon.Pay_1" = "Pay %@ Gram";
+"Gift.StarsResaleTon.Pay_any" = "Pay %@ Grams";
+"Gift.StarsResaleTon.BuyStars" = "Buy Stars";

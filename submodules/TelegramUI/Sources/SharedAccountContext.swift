@@ -2727,6 +2727,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return createChannelController(context: context, mode: .community, completion: completion)
     }
     
+    public func openRequestedPeerSelection(context: AccountContext, botId: EnginePeer.Id?, botName: String, peerType: ReplyMarkupButtonRequestPeerType, maxQuantity: Int32, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, completion: @escaping ([EnginePeer.Id]) -> Void) {
+        openRequestedPeerSelectionImpl(context: context, presentationData: context.sharedContext.currentPresentationData.with { $0 }, botId: botId, botName: botName, peerType: peerType, maxQuantity: maxQuantity, push: push, present: present, completion: completion)
+    }
+    
     /// Decides chat list v2 (the default) for this process from the primary account's configuration at launch, the last
     /// killswitch value that account's server sent and the debug opt-out (`ChatListV2Switch`); later calls return the
     /// first decision.

@@ -49,14 +49,49 @@ func firstValueOrNil<T>(_ signal: Signal<T?, NoError>) -> Signal<T?, NoError> {
     |> map { $0 ?? nil }
 }
 
-private var installedSharedLogger = false
-
-private func setupSharedLogger(rootPath: String, path: String) {
-    if !installedSharedLogger {
-        installedSharedLogger = true
-        Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: path))
-    }
+/// What every handler of this process works from.
+private struct ExtensionEnvironment {
+    let appGroupUrl: URL
+    let rootPath: String
+    let baseAppBundleId: String
+    let encryptionParameters: ValueBoxEncryptionParameters
 }
+
+/// The process-wide setup, run once. Intents asks for handlers on concurrent queues (the two
+/// widget configuration intents arrive together), and each handler's init used to run this
+/// itself: two of them wrote `TempBox`'s shared instance and the shared logger at the same
+/// time, which crashed in the release of a torn reference. A global's initializer runs under
+/// `swift_once`, so every other handler waits for the first one and reads its result. Nothing
+/// in it may read `extensionEnvironment` (a once that re-enters itself deadlocks).
+private let extensionEnvironment: ExtensionEnvironment? = {
+    guard let appBundleIdentifier = Bundle.main.bundleIdentifier, let lastDotRange = appBundleIdentifier.range(of: ".", options: [.backwards]) else {
+        return nil
+    }
+    
+    let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
+    
+    let appGroupName = "group.\(baseAppBundleId)"
+    guard let appGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) else {
+        return nil
+    }
+    
+    let rootPath = rootPathForBasePath(appGroupUrl.path)
+    performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
+    
+    TempBox.initializeShared(basePath: rootPath, processType: "siri", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
+    
+    let logsPath = rootPath + "/logs/siri-logs"
+    let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
+    
+    Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: logsPath))
+    
+    initializeAccountManagement()
+    
+    let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
+    let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+    
+    return ExtensionEnvironment(appGroupUrl: appGroupUrl, rootPath: rootPath, baseAppBundleId: baseAppBundleId, encryptionParameters: encryptionParameters)
+}()
 
 private let accountAuxiliaryMethods = AccountAuxiliaryMethods(fetchResource: { account, resource, ranges, _ in
     return nil
@@ -151,34 +186,22 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         
         let appGroupName = "group.\(baseAppBundleId)"
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
         
-        guard let appGroupUrl = maybeAppGroupUrl else {
+        guard let environment = extensionEnvironment else {
             return
         }
         
-        self.appGroupUrl = appGroupUrl
+        self.appGroupUrl = environment.appGroupUrl
         
-        let rootPath = rootPathForBasePath(appGroupUrl.path)
-        performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
-        
+        let rootPath = environment.rootPath
         self.rootPath = rootPath
-        
-        TempBox.initializeShared(basePath: rootPath, processType: "siri", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
-        
-        let logsPath = rootPath + "/logs/siri-logs"
-        let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
-        
-        setupSharedLogger(rootPath: logsPath, path: logsPath)
         
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
-        initializeAccountManagement()
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
         self.accountManager = accountManager
         
-        let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+        let encryptionParameters = environment.encryptionParameters
         self.encryptionParameters = encryptionParameters
         
         // One read of the account records serves both the account list and the choice of the
@@ -993,39 +1016,19 @@ private final class WidgetIntentHandler {
     private var appGroupUrl: URL?
     
     init() {
-        guard let appBundleIdentifier = Bundle.main.bundleIdentifier, let lastDotRange = appBundleIdentifier.range(of: ".", options: [.backwards]) else {
+        guard let environment = extensionEnvironment else {
             return
         }
         
-        let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
+        self.appGroupUrl = environment.appGroupUrl
         
-        let appGroupName = "group.\(baseAppBundleId)"
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-        
-        guard let appGroupUrl = maybeAppGroupUrl else {
-            return
-        }
-        
-        self.appGroupUrl = appGroupUrl
-        
-        let rootPath = rootPathForBasePath(appGroupUrl.path)
-        performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
-        
+        let rootPath = environment.rootPath
         self.rootPath = rootPath
+        self.encryptionParameters = environment.encryptionParameters
         
-        TempBox.initializeShared(basePath: rootPath, processType: "siri", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
-        
-        let logsPath = rootPath + "/logs/siri-logs"
-        let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
-        
-        setupSharedLogger(rootPath: rootPath, path: logsPath)
-        
-        initializeAccountManagement()
-        
-        let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
-        self.encryptionParameters = encryptionParameters
-        
+        // Read for every handler, not once per process: the app adds, removes and switches
+        // accounts while the extension's process lives. It is a read of one file that touches
+        // no shared state, so handlers made at the same time may each do it.
         let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata")
         
         var result: [(AccountRecordId, Int, PeerId, Bool)] = []

@@ -623,7 +623,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                             displayAsTopicList: peerEntry.displayAsTopicList,
                             tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                            isSpam: peerEntry.isSpam
                         )),
                         editing: editing,
                         hasActiveRevealControls: hasActiveRevealControls,
@@ -1003,7 +1004,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                 requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                                 displayAsTopicList: peerEntry.displayAsTopicList,
                                 tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                                isSpam: peerEntry.isSpam
                             )),
                             editing: editing,
                             hasActiveRevealControls: hasActiveRevealControls,

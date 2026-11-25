@@ -1772,6 +1772,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
             })
         }
     }
+    applyFetchedDialogSpamMarks(transaction: transaction, spamMarks: fetchedChats.spamMarks)
     
     transaction.replaceChatListHole(groupId: groupId, index: hole.index, hole: fetchedChats.lowerNonPinnedIndex.flatMap(ChatListHole.init))
     

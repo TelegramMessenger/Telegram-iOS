@@ -286,6 +286,11 @@ public final class GiftStoreContentComponent: Component {
                                                 getController: controller,
                                                 updateProgress: { _ in },
                                                 updateIsBalanceVisible: { _ in },
+                                                purchaseSentFromWallet: { [weak self] in
+                                                    // Paid with Grams from the wallet, not through the context's
+                                                    // buyStarGift: the lot leaves the list here.
+                                                    self?.starGiftsContext?.removeStarGift(gift: .unique(uniqueGift))
+                                                },
                                                 completion: { [weak self] in
                                                     if let self, let component = self.component {
                                                         if uniqueGift.flags.contains(.isOnchainSale) {

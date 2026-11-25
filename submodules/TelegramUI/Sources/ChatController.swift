@@ -5247,160 +5247,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             let context = self.context
             let peerId = self.chatLocation.peerId
             
-            let presentConfirmation: (String, Bool, @escaping () -> Void) -> Void = { [weak self] peerName, isChannel, completion in
-                guard let strongSelf = self else {
+            openRequestedPeerSelectionImpl(context: context, presentationData: self.presentationData, botId: peerId, botName: botName, peerType: peerType, maxQuantity: maxQuantity, push: { [weak self] controller in
+                self?.push(controller)
+            }, present: { [weak self] controller in
+                self?.present(controller, in: .window(.root))
+            }, completion: { peerIds in
+                if peerIds.isEmpty {
                     return
                 }
-                
-                func boldedMarkdown(_ string: String, ranges: [NSRange]) -> String {
-                    let markdownText = NSMutableString(string: string)
-                    for range in ranges.sorted(by: { $0.location > $1.location }) {
-                        markdownText.insert("**", at: range.location + range.length)
-                        markdownText.insert("**", at: range.location)
-                    }
-                    return markdownText as String
-                }
-                
-                let titleString = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationTitle(peerName, botName).string
-                var textString = ""
-                
-                if case .user = peerType {
-                } else {
-                    var botAdminRights: TelegramChatAdminRights?
-                    switch peerType {
-                    case let .group(group):
-                        botAdminRights = group.botAdminRights
-                    case let .channel(channel):
-                        botAdminRights = channel.botAdminRights
-                    default:
-                        break
-                    }
-                    if let botAdminRights {
-                        if botAdminRights.rights.isEmpty {
-                            let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteAdminText(botName, peerName)
-                            textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
-                        } else {
-                            let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteWithRightsText(botName, peerName, stringForAdminRights(strings: strongSelf.presentationData.strings, adminRights: botAdminRights, isChannel: isChannel))
-                            textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
-                        }
-                    } else if case let .group(group) = peerType, group.botParticipant {
-                        let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteText(botName, peerName)
-                        textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
-                    }
-                }
-                
-                let controller = AlertScreen(context: context, title: titleString, text: textString, actions: [
-                    AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel),
-                    AlertScreen.Action(title: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationSend, type: .default, action: {
-                        completion()
-                    })
-                ])
-                strongSelf.present(controller, in: .window(.root))
-            }
-            
-            if case let .user(requestUser) = peerType, maxQuantity > 1, requestUser.isBot == nil && requestUser.isPremium == nil {
-                let presentationData = self.presentationData
-                var reachedLimitImpl: ((Int32) -> Void)?
-                let controller = context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(context: context, mode: .requestedUsersSelection(isBot: requestUser.isBot, isPremium: requestUser.isPremium), isPeerEnabled: { peer in
-                    if case let .user(user) = peer, user.botInfo == nil {
-                        return true
-                    } else {
-                        return false
-                    }
-                }, limit: maxQuantity, reachedLimit: { limit in
-                    reachedLimitImpl?(limit)
-                }))
-                controller.navigationPresentation = .modal
-                reachedLimitImpl = { [weak controller] limit in
-                    guard let controller else {
-                        return
-                    }
-                    HapticFeedback().error()
-                    controller.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.RequestPeer_ReachedMaximum(limit), timeout: nil, customUndoText: nil), elevatedLayout: true, position: .bottom, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                }
-                
-                let _ = (controller.result
-                |> deliverOnMainQueue).startStandalone(next: { [weak controller] result in
-                    guard let controller else {
-                        return
-                    }
-                    var peerIds: [PeerId] = []
-                    if case let .result(peerIdsValue, _) = result {
-                        peerIds = peerIdsValue.compactMap({ peerId in
-                            if case let .peer(peerId) = peerId {
-                                return peerId
-                            } else {
-                                return nil
-                            }
-                        })
-                    }
-                    let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: peerIds).startStandalone()
-                    controller.dismiss()
-                })
-                
-                self.push(controller)
-            } else {
-                var createNewGroupImpl: (() -> Void)?
-                let controller = self.context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: self.context, filter: [.excludeRecent, .doNotSearchMessages], requestPeerType: [peerType], hasContactSelector: false, createNewGroup: {
-                    createNewGroupImpl?()
-                }, multipleSelection: maxQuantity > 1, multipleSelectionLimit: maxQuantity > 1 ? maxQuantity : nil, hasCreation: true, immediatelyActivateMultipleSelection: maxQuantity > 1))
-                   
-                controller.peerSelected = { [weak self, weak controller] peer, _ in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    if case .user = peerType {
-                        let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: [peer.id]).startStandalone()
-                        controller?.dismiss()
-                    } else {
-                        var isChannel = false
-                        if case let .channel(channel) = peer, case .broadcast = channel.info {
-                            isChannel = true
-                        }
-                        let peerName = peer.displayTitle(strings: strongSelf.presentationData.strings, displayOrder: strongSelf.presentationData.nameDisplayOrder)
-                        presentConfirmation(peerName, isChannel, {
-                            let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: [peer.id]).startStandalone()
-                            controller?.dismiss()
-                        })
-                    }
-                }
-                controller.multiplePeersSelected = { [weak controller] peers, _, _, _, _, _ in
-                    let peerIds = peers.map { $0.id }
-                    let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: peerIds).startStandalone()
-                    controller?.dismiss()
-                }
-                createNewGroupImpl = { [weak controller] in
-                    switch peerType {
-                    case .createBot:
-                        break
-                    case .user:
-                        break
-                    case let .group(group):
-                        let createGroupController = createGroupControllerImpl(context: context, peerIds: group.botParticipant || group.botAdminRights != nil ? (peerId.flatMap { [$0] } ?? []) : [], mode: .requestPeer(group), willComplete: { peerName, complete in
-                            presentConfirmation(peerName, false, {
-                                complete()
-                            })
-                        }, completion: { peerId, dismiss in
-                            let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: [peerId]).startStandalone()
-                            dismiss()
-                        })
-                        createGroupController.navigationPresentation = .modal
-                        controller?.replace(with: createGroupController)
-                    case let .channel(channel):
-                        let createChannelController = createChannelController(context: context, mode: .requestPeer(channel), willComplete: { peerName, complete in
-                            presentConfirmation(peerName, true, {
-                                complete()
-                            })
-                        }, completion: { peerId, dismiss in
-                            let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: [peerId]).startStandalone()
-                            dismiss()
-                        })
-                        createChannelController.navigationPresentation = .modal
-                        controller?.replace(with: createChannelController)
-                    }
-                }
-                self.push(controller)
-            }
+                let _ = context.engine.peers.sendBotRequestedPeer(messageId: messageId, buttonId: buttonId, requestedPeerIds: peerIds).startStandalone()
+            })
         }, saveMediaToFiles: { [weak self] messageId in
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
             |> deliverOnMainQueue).startStandalone(next: { message in

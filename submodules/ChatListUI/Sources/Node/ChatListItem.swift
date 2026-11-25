@@ -164,6 +164,8 @@ public enum ChatListItemContent {
         public var customMessageListData: CustomMessageListData?
         /// The chat side list's "All Messages" row: the parent's own chat, previewing its latest message.
         public var isSideListAllThreadsItem: Bool
+        /// The server marked the chat as spam: the SPAM badge beside the title.
+        public var isSpam: Bool
         
         public init(
             messages: [EngineMessage],
@@ -191,7 +193,8 @@ public enum ChatListItemContent {
             displayAsTopicList: Bool,
             tags: [Tag],
             customMessageListData: CustomMessageListData? = nil,
-            isSideListAllThreadsItem: Bool = false
+            isSideListAllThreadsItem: Bool = false,
+            isSpam: Bool = false
         ) {
             self.messages = messages
             self.peer = peer
@@ -219,6 +222,7 @@ public enum ChatListItemContent {
             self.tags = tags
             self.customMessageListData = customMessageListData
             self.isSideListAllThreadsItem = isSideListAllThreadsItem
+            self.isSpam = isSpam
         }
     }
     
@@ -3971,6 +3975,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         currentCredibilityIconContent = nil
                     } else if case let .savedMessagesChats(peerId) = item.chatListLocation, peer.id == peerId {
                         currentCredibilityIconContent = nil
+                    } else if case let .peer(peerData) = item.content, peerData.isSpam {
+                        currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Chat_SpamBadge.uppercased())
                     } else if peer.isScam {
                         currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_ScamAccount.uppercased())
                     } else if peer.isFake {
@@ -6017,7 +6023,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     case .premium:
                         strongSelf.accessibilityCredibilityText = item.presentationData.strings.Premium_Premium
                     case let .text(_, string):
-                        strongSelf.accessibilityCredibilityText = string == item.presentationData.strings.Message_FakeAccount.uppercased() ? item.presentationData.strings.Message_FakeAccount : item.presentationData.strings.Message_ScamAccount
+                        strongSelf.accessibilityCredibilityText = string == item.presentationData.strings.Chat_SpamBadge.uppercased() ? item.presentationData.strings.Chat_SpamBadge : string == item.presentationData.strings.Message_FakeAccount.uppercased() ? item.presentationData.strings.Message_FakeAccount : item.presentationData.strings.Message_ScamAccount
                     default:
                         strongSelf.accessibilityCredibilityText = nil
                     }

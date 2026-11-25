@@ -78,12 +78,29 @@ final class WalletReceiveQrRevealView: UIView {
         let reach = hypot(center, center)
         self.unit = moduleSide
 
+        // The eyes as qrCode(...) draws them: CIQRCodeGenerator's matrix has a one-module quiet zone, so a marker
+        // starts at module 1, and its ring is 1.05 times the finder pattern, about 7.3 modules from edge to edge
+        // (drawMarker in QrCode.swift). A box of 7 modules from module 0 cuts the ring's far sides off, and the
+        // modules past it then show them at full size around the growing eye.
+        let markerSide = floor(6.0 * moduleSide * 1.05 * self.image.scale) / self.image.scale
+        let markerOuter = markerSide + moduleSide
+        let eyeInset = -moduleSide * 0.25
+        let eyeFrames: [CGRect] = [
+            CGRect(x: padding + moduleSide, y: padding + moduleSide, width: markerOuter, height: markerOuter),
+            CGRect(x: padding + CGFloat(n - 1) * moduleSide - markerOuter, y: padding + moduleSide, width: markerOuter, height: markerOuter),
+            CGRect(x: padding + moduleSide, y: padding + CGFloat(n - 1) * moduleSide - markerOuter, width: markerOuter, height: markerOuter)
+        ].map { $0.insetBy(dx: eyeInset, dy: eyeInset) }
+
         var candidates: [(x: Int, y: Int)] = []
         var centers: [CGPoint] = []
         for y in 0 ..< n {
-            for x in 0 ..< n where !QrCodeMatrix.isEye(x: x, y: y, size: n) {
+            for x in 0 ..< n {
+                let point = CGPoint(x: padding + (CGFloat(x) + 0.5) * moduleSide, y: padding + (CGFloat(y) + 0.5) * moduleSide)
+                if eyeFrames.contains(where: { $0.contains(point) }) {
+                    continue
+                }
                 candidates.append((x, y))
-                centers.append(CGPoint(x: padding + (CGFloat(x) + 0.5) * moduleSide, y: padding + (CGFloat(y) + 0.5) * moduleSide))
+                centers.append(point)
             }
         }
         guard let dark = Self.darkModules(cgImage: cgImage, imageSize: imageSize, centers: centers) else {
@@ -95,24 +112,29 @@ final class WalletReceiveQrRevealView: UIView {
             self.cells.append(Cell(center: centers[i], distance: hypot(Double(cell.x) - center, Double(cell.y) - center) / reach))
         }
 
+        // The eyes grow as whole layers, so the modules' raster has them cleared: a window of a neighboring
+        // module, which overshoots past its cell, must not show a sliver of a full-size eye.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = self.image.scale
+        format.opaque = false
+        let codeImage = UIGraphicsImageRenderer(size: imageSize, format: format).image { context in
+            self.image.draw(at: .zero)
+            for frame in eyeFrames {
+                context.cgContext.clear(frame)
+            }
+        }
+
         let codeLayer = CALayer()
         codeLayer.frame = CGRect(origin: .zero, size: imageSize)
-        codeLayer.contents = cgImage
+        codeLayer.contents = codeImage.cgImage ?? cgImage
         codeLayer.contentsScale = self.image.scale
         self.layer.addSublayer(codeLayer)
 
-        // The eyes' modules are left out of the mask and grow as whole layers instead.
         self.revealMask.frame = codeLayer.bounds
         self.revealMask.path = nil
         codeLayer.mask = self.revealMask
 
-        for (eyeX, eyeY) in [(0, 0), (n - 7, 0), (0, n - 7)] {
-            let frame = CGRect(
-                x: padding + CGFloat(eyeX) * moduleSide,
-                y: padding + CGFloat(eyeY) * moduleSide,
-                width: 7.0 * moduleSide,
-                height: 7.0 * moduleSide
-            )
+        for frame in eyeFrames {
             let eyeLayer = CALayer()
             eyeLayer.frame = frame
             eyeLayer.contents = cgImage
@@ -125,7 +147,9 @@ final class WalletReceiveQrRevealView: UIView {
             )
             eyeLayer.transform = CATransform3DMakeScale(0.001, 0.001, 1.0)
             self.layer.addSublayer(eyeLayer)
-            self.eyes.append((eyeLayer, hypot(Double(eyeX) + 3.0 - center, Double(eyeY) + 3.0 - center) / reach))
+            let eyeX = Double((frame.midX - padding) / moduleSide) - 0.5
+            let eyeY = Double((frame.midY - padding) / moduleSide) - 0.5
+            self.eyes.append((eyeLayer, hypot(eyeX - center, eyeY - center) / reach))
         }
         return true
     }

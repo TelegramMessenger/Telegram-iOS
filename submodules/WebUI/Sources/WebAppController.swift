@@ -2473,63 +2473,74 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller, !self.dismissed else {
                 return
             }
-            let _ = (self.context.engine.messages.requestMiniAppButton(peerId: controller.botId, requestId: requestId)
+            let botId = controller.botId
+            let botName = controller.botName
+            let _ = (self.context.engine.messages.requestMiniAppButton(peerId: botId, requestId: requestId)
             |> deliverOnMainQueue).startStandalone(next: { [weak self] button in
-                guard let self, let button else {
+                guard let self, let controller = self.controller else {
                     return
                 }
-                switch button.action {
-                case let .requestPeer(peerType, buttonId, maxQuantity):
-                    let _ = maxQuantity
-                    
-                    switch peerType {
-                    case let .createBot(createBot):
-                        Task { @MainActor [weak self] in
-                            guard let self, let controller = self.controller else {
-                                return
-                            }
-                            let createBotScreen = await self.context.sharedContext.makeCreateBotScreen(
-                                context: self.context,
-                                parentBot: controller.botId,
-                                initialUsername: createBot.suggestedUsername,
-                                initialTitle: createBot.suggestedName,
-                                openAutomatically: false,
-                                viaDeeplink: false,
-                                completion: { [weak self] resultId in
-                                    guard let self, let controller = self.controller else {
-                                        return
-                                    }
-                                    if let resultId {
-                                        let _ = (self.context.engine.peers.sendBotRequestedPeer(peerId: controller.botId, requestId: requestId, buttonId: buttonId, requestedPeerIds: [resultId])
-                                        |> deliverOnMainQueue).startStandalone(error: { [weak self] _ in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.webView?.sendEvent(name: "requested_chat_failed", data: nil)
-                                        }, completed: { [weak self] in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.webView?.sendEvent(name: "requested_chat_sent", data: nil)
-                                        })
-                                    } else {
-                                        self.webView?.sendEvent(name: "requested_chat_failed", data: nil)
-                                    }
-                                }
-                            )
-                            if let createBotScreen, let navigationController = controller.getNavigationController() {
-                                navigationController.pushViewController(createBotScreen)
-                            }
-                        }
-                    case let .channel(channel):
-                        if channel.isCreator {
-                            
-                        }
-                    default:
-                        break
+                guard let button, case let .requestPeer(peerType, buttonId, maxQuantity) = button.action else {
+                    self.webView?.sendEvent(name: "requested_chat_failed", data: nil)
+                    return
+                }
+                
+                let sendRequestedPeers: ([EnginePeer.Id]) -> Void = { [weak self] peerIds in
+                    guard let self else {
+                        return
                     }
-                default:
-                    break
+                    guard !peerIds.isEmpty else {
+                        self.webView?.sendEvent(name: "requested_chat_failed", data: nil)
+                        return
+                    }
+                    let _ = (self.context.engine.peers.sendBotRequestedPeer(peerId: botId, requestId: requestId, buttonId: buttonId, requestedPeerIds: peerIds)
+                    |> deliverOnMainQueue).startStandalone(error: { [weak self] _ in
+                        self?.webView?.sendEvent(name: "requested_chat_failed", data: nil)
+                    }, completed: { [weak self] in
+                        self?.webView?.sendEvent(name: "requested_chat_sent", data: nil)
+                    })
+                }
+                
+                switch peerType {
+                case let .createBot(createBot):
+                    Task { @MainActor [weak self] in
+                        guard let self, let controller = self.controller else {
+                            return
+                        }
+                        let createBotScreen = await self.context.sharedContext.makeCreateBotScreen(
+                            context: self.context,
+                            parentBot: botId,
+                            initialUsername: createBot.suggestedUsername,
+                            initialTitle: createBot.suggestedName,
+                            openAutomatically: false,
+                            viaDeeplink: false,
+                            completion: { resultId in
+                                sendRequestedPeers(resultId.flatMap { [$0] } ?? [])
+                            }
+                        )
+                        if let createBotScreen, let navigationController = controller.getNavigationController() {
+                            navigationController.pushViewController(createBotScreen)
+                        } else {
+                            self.webView?.sendEvent(name: "requested_chat_failed", data: nil)
+                        }
+                    }
+                case .user, .group, .channel:
+                    self.context.sharedContext.openRequestedPeerSelection(
+                        context: self.context,
+                        botId: botId,
+                        botName: botName,
+                        peerType: peerType,
+                        maxQuantity: maxQuantity,
+                        push: { [weak controller] c in
+                            controller?.getNavigationController()?.pushViewController(c)
+                        },
+                        present: { [weak controller] c in
+                            controller?.present(c, in: .window(.root))
+                        },
+                        completion: { peerIds in
+                            sendRequestedPeers(peerIds)
+                        }
+                    )
                 }
             })
         }
