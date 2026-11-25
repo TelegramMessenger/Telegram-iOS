@@ -9,27 +9,28 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
     public var autoDetect: Bool
     /// With Auto-Detect off: the languages dictation recognizes, in the screen's order (packs as the server lists them).
     public var enabledLanguages: [String]
-    /// Transcribe voice and video messages on the device; nil: the default, on without Premium (no server
-    /// transcription), off with it.
-    public var localTranscription: Bool?
-    /// A system recognizer (Apple's) writes the languages no pack has.
-    public var systemFallback: Bool
+    /// Transcribe voice and video messages on the device, one value with Premium and one without (the guide of
+    /// 2026-11-24, §8.3: buying or losing Premium switches to the other's); nil: the default, off with Premium (it has
+    /// server transcription), on without. Read and set through `transcribesLocally` / `settingLocalTranscription`.
+    public var localTranscriptionPremium: Bool?
+    public var localTranscriptionFree: Bool?
     /// "Live Text While Recording": a voice recording in the composer can turn into dictation (on by default; it
     /// replaced Debug Settings ▸ "Chat: voice dictation", the user, 2026-11-24).
     public var liveText: Bool
     /// The variant picked for a language a pack writes in several codes (label → pack code: "uz" → "uz-Cyrl"); a
-    /// language not here follows the keyboard rule (`ChatInputDictationLanguages.preferredPackCodes`).
+    /// language not here gets the model's default (`TinyASRLanguageCodes.defaultCode`: "uz-Latn", "ar"; the guide of
+    /// 2026-11-24, §3.2), in dictation and messages alike.
     public var variants: [String: String]
 
     public static var defaultSettings: SpeechRecognitionSettings {
-        return SpeechRecognitionSettings(autoDetect: true, enabledLanguages: [], localTranscription: nil, systemFallback: true)
+        return SpeechRecognitionSettings(autoDetect: true, enabledLanguages: [])
     }
 
-    public init(autoDetect: Bool, enabledLanguages: [String], localTranscription: Bool?, systemFallback: Bool, liveText: Bool = true, variants: [String: String] = [:]) {
+    public init(autoDetect: Bool, enabledLanguages: [String], localTranscriptionPremium: Bool? = nil, localTranscriptionFree: Bool? = nil, liveText: Bool = true, variants: [String: String] = [:]) {
         self.autoDetect = autoDetect
         self.enabledLanguages = enabledLanguages
-        self.localTranscription = localTranscription
-        self.systemFallback = systemFallback
+        self.localTranscriptionPremium = localTranscriptionPremium
+        self.localTranscriptionFree = localTranscriptionFree
         self.liveText = liveText
         self.variants = variants
     }
@@ -38,8 +39,12 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
         self.autoDetect = try container.decodeIfPresent(Bool.self, forKey: "autoDetect") ?? true
         self.enabledLanguages = try container.decodeIfPresent([String].self, forKey: "enabledLanguages") ?? []
-        self.localTranscription = try container.decodeIfPresent(Bool.self, forKey: "localTranscription")
-        self.systemFallback = try container.decodeIfPresent(Bool.self, forKey: "systemFallback") ?? true
+        // One value before the two ("localTranscription", 2026-11-24): it seeds both. No longer written.
+        let single = try container.decodeIfPresent(Bool.self, forKey: "localTranscription")
+        self.localTranscriptionPremium = try container.decodeIfPresent(Bool.self, forKey: "localTranscriptionPremium") ?? single
+        self.localTranscriptionFree = try container.decodeIfPresent(Bool.self, forKey: "localTranscriptionFree") ?? single
+        // "systemFallback" (Apple's recognizer for the languages no pack has; its row long gone, removed 2026-11-25) may
+        // still be stored: not read.
         self.liveText = try container.decodeIfPresent(Bool.self, forKey: "liveText") ?? true
         // Two lists, not a dictionary: Postbox's adapted coder (the shared preferences) traps on a dictionary, both
         // ways. The key "variants", which a build of 2026-11-24 wrote as one, is never read.
@@ -56,16 +61,31 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
         var container = encoder.container(keyedBy: StringCodingKey.self)
         try container.encode(self.autoDetect, forKey: "autoDetect")
         try container.encode(self.enabledLanguages, forKey: "enabledLanguages")
-        try container.encodeIfPresent(self.localTranscription, forKey: "localTranscription")
-        try container.encode(self.systemFallback, forKey: "systemFallback")
+        try container.encodeIfPresent(self.localTranscriptionPremium, forKey: "localTranscriptionPremium")
+        try container.encodeIfPresent(self.localTranscriptionFree, forKey: "localTranscriptionFree")
         try container.encode(self.liveText, forKey: "liveText")
         let variants = self.variants.sorted(by: { $0.key < $1.key })
         try container.encode(variants.map(\.key), forKey: "variantLanguages")
         try container.encode(variants.map(\.value), forKey: "variantCodes")
     }
 
+    /// The switch flipped with Premium or without: that state's value only.
+    public func settingLocalTranscription(_ value: Bool, isPremium: Bool) -> SpeechRecognitionSettings {
+        var result = self
+        if isPremium {
+            result.localTranscriptionPremium = value
+        } else {
+            result.localTranscriptionFree = value
+        }
+        return result
+    }
+
     public func transcribesLocally(isPremium: Bool) -> Bool {
-        return self.localTranscription ?? !isPremium
+        if isPremium {
+            return self.localTranscriptionPremium ?? false
+        } else {
+            return self.localTranscriptionFree ?? true
+        }
     }
 
     // Speech to Text's language list is one checkmark list (the user, 2026-11-24): Auto-Detect, or the languages checked.
@@ -105,21 +125,18 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
         return result
     }
 
-    /// A variant picked in a language's menu (`code` nil: the plain entry, the keyboard rule). It is stored; with
-    /// Auto-Detect off it also checks the language, and the variant already picked, picked again on a checked language,
-    /// unchecks it (as iOS's dictation-language menus do).
-    public func choosingVariant(_ code: String?, of language: String, packLanguages: [String]) -> SpeechRecognitionSettings {
+    /// A variant picked in a language's menu. It is stored; with Auto-Detect off it also checks the language, and the
+    /// variant in use (`inUse`: the one picked, else the model's default; `SpeechModelVariants.current`), picked again on
+    /// a checked language, unchecks it (as iOS's dictation-language menus do). The menu has no plain entry since the
+    /// guide of 2026-11-24 (the default is a variant like the others).
+    public func choosingVariant(_ code: String, of language: String, inUse: String?, packLanguages: [String]) -> SpeechRecognitionSettings {
         var result = self
-        let previous = self.variants[language]
-        if let code {
-            result.variants[language] = code
-        } else {
-            result.variants.removeValue(forKey: language)
-        }
+        result.variants[language] = code
         if self.autoDetect {
             return result
         }
-        if self.enabledLanguages.contains(language) && previous != code {
+        let pickedAgain = inUse.map { $0.caseInsensitiveCompare(code) == .orderedSame } ?? false
+        if self.enabledLanguages.contains(language) && !pickedAgain {
             return result
         }
         return result.tappingLanguage(language, packLanguages: packLanguages)

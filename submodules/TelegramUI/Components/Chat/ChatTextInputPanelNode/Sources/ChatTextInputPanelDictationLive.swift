@@ -608,7 +608,7 @@ extension ChatTextInputPanelDictation {
         let languages = live.pickedLocale.map { live.languages.picked($0) } ?? live.languages
         // Debug builds: a launch-environment clip can stand in for the microphone.
         let audio = ChatInputDictationDebugOverrides.audio(live.source.fork())
-        let session = ChatInputDictationSession(audio: audio, languages: languages, speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = ChatInputDictationSession(audio: audio, languages: languages)
         live.session = session
         // Where the recognizer starts hearing is settled once the fork is attached, before its first transcript.
         live.sessionTranscript = { transcript in
@@ -1582,7 +1582,7 @@ extension ChatTextInputPanelDictation {
         self.haptic.impact(.medium)
 
         // Never started when the recognizer had already finished: it only carries the text to its end.
-        let session = liveSession ?? ChatInputDictationSession(audio: live.source.fork(), languages: live.languages, speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = liveSession ?? ChatInputDictationSession(audio: live.source.fork(), languages: live.languages)
         let current = Session(session: session, recorder: live.recorder, composition: composition)
         current.showsListeningControls = false
         current.enhancesWhenFinished = enhancing
@@ -1828,7 +1828,7 @@ extension ChatTextInputPanelDictation {
             return
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: interfaceState.theme)
-        let menu = chatInputDictationLanguageMenu(candidates: live.languages.locales.map(\.identifier), picked: live.pickedLocale?.identifier, heard: live.session?.language ?? live.heardLanguage, transcribed: ChatInputDictationLanguages.menuLanguages(speechAnalyzer: self.isSpeechAnalyzerForced()))
+        let menu = chatInputDictationLanguageMenu(candidates: live.languages.locales.map(\.identifier), remembered: live.languages.remembered, picked: live.pickedLocale?.identifier, heard: live.session?.language ?? live.heardLanguage, transcribed: ChatInputDictationLanguages.transcribedLanguages)
         guard !menu.isEmpty else {
             return
         }

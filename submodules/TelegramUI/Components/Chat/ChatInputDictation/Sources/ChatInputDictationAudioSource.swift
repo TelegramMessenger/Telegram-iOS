@@ -53,7 +53,7 @@ public enum ChatInputDictationDebugOverrides {
         if let list = ProcessInfo.processInfo.environment["TG_DICTATION_CANDIDATES"], !list.isEmpty {
             let locales = list.split(separator: ",").map { Locale(identifier: $0.trimmingCharacters(in: .whitespaces)) }
             dictationLog("debug: candidates \(locales.map(\.identifier))")
-            return ChatInputDictationLanguages(locales: locales, currentKeyboard: languages.currentKeyboard, keyboards: languages.keyboards, userLanguages: languages.userLanguages)
+            return ChatInputDictationLanguages(locales: locales, currentKeyboard: languages.currentKeyboard, keyboards: languages.keyboards)
         }
         #endif
         return languages

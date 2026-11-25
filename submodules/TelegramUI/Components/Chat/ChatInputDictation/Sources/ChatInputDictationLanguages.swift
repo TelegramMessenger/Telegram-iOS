@@ -2,11 +2,11 @@ import Foundation
 import ChatInputDictationEngine
 import TelegramUIPreferences
 
-/// The languages a dictation listens for (the integration guide's §6.1): the remembered one, the app's, every
-/// keyboard's, the device's and the phone number's country's. The dictation starts on the route of the first a pack
-/// writes, and tinylid confirms or switches it; the language it was sure of leads the next dictation. Dictation is
-/// on-device only (the user's decision, 2026-11-17): only the languages the server's packs list are written, and with
-/// "Force SpeechAnalyzer" (the user, 2026-11-18) those Apple's SpeechAnalyzer supports on the phone.
+/// The languages a dictation listens for (the guide of 2026-11-24, §7.1): the keyboards' only, the one up first. The
+/// language tinylid was last sure of in the person's speech travels beside them (`remembered`) and starts the dictation
+/// when a pack writes it; else the first candidate a pack writes; else the first downloaded pack. tinylid confirms or
+/// switches it. Dictation is on-device only (the user's decision, 2026-11-17): only the languages the server's packs
+/// list are written.
 public struct ChatInputDictationLanguages: Equatable {
     /// At most this many candidates.
     public static let maximumCount = 4
@@ -26,36 +26,23 @@ public struct ChatInputDictationLanguages: Equatable {
     /// Settings order, as the composer saw them: what tinylid's `other` counts for comes from them (`otherFallback`).
     public let currentKeyboard: String?
     public let keyboards: [String]
-    /// The person's dictation languages as tinylid labels, from the raw sources (the remembered one, the app's, the
-    /// keyboards', the device's, the speech settings' enabled ones; `userLanguages(...)`), not the candidates (four at
-    /// most, filtered by what is written, one after a menu pick): with "Force SpeechAnalyzer" an install never releases
-    /// their Apple reservations (the review of "Force SpeechAnalyzer", I1).
-    public let userLanguages: Set<String>
+    /// The language tinylid was last sure of in the person's speech (`DictationLanguageUsage`), as a tinylid label: no
+    /// candidate (the guide's §7.1), it starts the dictation when a pack writes it
+    /// (`DictationCoordinator.Configuration.remembered`). Nil with Auto-Detect off (the checked languages' order has it
+    /// first when it is checked: `enabledInOrder`) and for a picked language.
+    public let remembered: String?
 
-    public init(locales: [Locale], identifiesLanguage: Bool = true, currentKeyboard: String? = nil, keyboards: [String] = [], userLanguages: Set<String> = []) {
+    public init(locales: [Locale], identifiesLanguage: Bool = true, currentKeyboard: String? = nil, keyboards: [String] = [], remembered: String? = nil) {
         self.locales = locales
         self.identifiesLanguage = identifiesLanguage
         self.currentKeyboard = currentKeyboard
         self.keyboards = keyboards
-        self.userLanguages = userLanguages
+        self.remembered = remembered
     }
 
-    /// The same, written in `locale` alone and not identified: a language picked from the live card's menu (the person's
-    /// languages kept).
+    /// The same, written in `locale` alone and not identified: a language picked from the live card's menu.
     public func picked(_ locale: Locale) -> ChatInputDictationLanguages {
-        return ChatInputDictationLanguages(locales: [locale], identifiesLanguage: false, currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, userLanguages: self.userLanguages)
-    }
-
-    /// The person's dictation languages (tinylid labels): the remembered one, the app's, the keyboard up, the other
-    /// keyboards, the device's preferred languages and the speech settings' enabled languages (`enabledLanguages`, with
-    /// Auto-Detect on too: they stay stored; the review of the flag's fix pass, M-c), every one that names a language,
-    /// none left out (not capped, not filtered by what is written).
-    public static func userLanguages(remembered: String?, appLanguage: String?, currentKeyboard: String?, keyboards: [String], deviceLanguages: [String], enabledLanguages: [String] = []) -> Set<String> {
-        var labels = Set<String>()
-        for identifier in [remembered, appLanguage, currentKeyboard].compactMap({ $0 }) + keyboards + deviceLanguages + enabledLanguages where ChatInputDictationLanguages.isLanguage(identifier) {
-            labels.insert(DictationLanguageLabel.label(forIdentifier: identifier))
-        }
-        return labels
+        return ChatInputDictationLanguages(locales: [locale], identifiesLanguage: false, currentKeyboard: self.currentKeyboard, keyboards: self.keyboards)
     }
 
     /// Where a dictation's `other` fallback came from (logged).
@@ -91,22 +78,43 @@ public struct ChatInputDictationLanguages: Equatable {
         return nil
     }
 
-    /// The pack codes a dictation or a message asks tinyasr for where one language has several (`TinyASRLanguageCodes`):
-    /// tinyasr 3's Uzbek pack writes "uz-Latn", "uz-Cyrl" or "uz-Latin-Russian" for tinylid's "uz". By keyboard, else
-    /// Latin (the user, 2026-11-21): the current keyboard if it is Uzbek, else the first enabled Uzbek one, Cyrillic when
-    /// that keyboard is (a "Cyrl" script subtag), else Latin. `currentKeyboard`: the focused field's (nil for messages).
-    /// `chosen`, the variants picked in Speech to Text (`SpeechRecognitionSettings.variants`), wins over that rule.
-    public static func preferredPackCodes(currentKeyboard: String?, keyboards: [String], chosen: [String: String]) -> [String: String] {
-        let uzbek = ([currentKeyboard].compactMap { $0 } + keyboards).first(where: { DictationLanguageLabel.label(forIdentifier: $0) == "uz" })
-        let isCyrillic = uzbek.map { identifier in
-            identifier.split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst().contains(where: { $0.lowercased() == "cyrl" })
-        } ?? false
-        var result = ["uz": isCyrillic ? "uz-Cyrl" : "uz-Latn"]
-        // A variant picked in Speech to Text wins (the user, 2026-11-24).
-        for (language, code) in chosen {
-            result[language] = code
+    /// Whether a dictation identifies its language, and among which.
+    public enum Identification: Equatable {
+        /// The language is known: one language checked, or picked from the card.
+        case none
+        /// Auto-Detect: tinylid restricted to the candidates and every language a pack writes (the guide's §7.2,
+        /// `SpeechRouting.identifiableLanguages`).
+        case any
+        /// Auto-Detect off with several languages checked: tinylid among those alone (`tinylid_restrict`).
+        case among([String])
+    }
+
+    /// One language per tinyasr session (the user, 2026-11-24): with Auto-Detect off and several languages checked, the
+    /// dictation no longer hands tinyasr all of them at once (it decoded in each and kept the surest, and sometimes lost
+    /// one's text), so tinylid chooses among them. `identifiesLanguage`: false for a language picked from the card.
+    /// `enabledLanguages`: with Auto-Detect off, the checked languages a pack writes (the session's labels); none usable
+    /// counts as Auto-Detect (an older build stored Auto-Detect off with an empty list while the model list was empty, and
+    /// the candidates are then the person's: the review of the one-language change, 5b).
+    public static func identification(autoDetect: Bool, identifiesLanguage: Bool, enabledLanguages: [String]) -> Identification {
+        guard identifiesLanguage else {
+            return .none
         }
-        return result
+        if autoDetect || enabledLanguages.isEmpty {
+            return .any
+        }
+        return enabledLanguages.count >= 2 ? .among(enabledLanguages) : .none
+    }
+
+    /// Auto-Detect off: the checked languages, the first of the person's own that is checked going first (the guide's
+    /// §7.1, "the first candidate that is enabled goes first, else the first enabled language"): the remembered language,
+    /// the keyboard up, then the other keyboards. With one language per tinyasr session the first is where a dictation
+    /// starts (the review of the one-language change, finding 2).
+    public static func enabledInOrder(_ enabled: [String], remembered: String?, currentKeyboard: String?, keyboards: [String]) -> [String] {
+        let own = ([remembered, currentKeyboard].compactMap { $0 } + keyboards).filter(ChatInputDictationLanguages.isLanguage).map { DictationLanguageLabel.label(forIdentifier: $0) }
+        guard let first = own.first(where: { enabled.contains($0) }) else {
+            return enabled
+        }
+        return [first] + enabled.filter { $0 != first }
     }
 
     /// Whether a keyboard's `primaryLanguage` (or a preferred language) names a language: a two- or three-letter
@@ -119,21 +127,19 @@ public struct ChatInputDictationLanguages: Equatable {
         return !["mul", "und", "zxx", "mis"].contains(code)
     }
 
-    /// In order: `remembered`, the language tinylid was last sure of in the person's speech (`DictationLanguageUsage`);
-    /// the app's language; the keyboard up, then the other keyboards; the device's preferred languages; the language of
-    /// the phone number's country (`phoneRegion`, `ChatInputDictationRegionLanguages`). One locale per language, the most
-    /// specific one given. A language nothing can transcribe is left out, when `transcribedLanguages` are known: it
-    /// would take the place of one that can. When nothing is left, `Locale.current` stands in only if its language is
-    /// transcribed. `enabledLanguages` (the speech settings') are never candidates here, only the person's languages
-    /// (`userLanguages`).
-    public static func candidates(remembered: String?, currentKeyboard: String?, appLanguage: String?, keyboards: [String], deviceLanguages: [String] = [], phoneRegion: String? = nil, transcribedLanguages: [String] = [], enabledLanguages: [String] = []) -> ChatInputDictationLanguages {
+    /// The guide of 2026-11-24, §7.1: the keyboard up, then the other enabled keyboards, past emoji and dictation. The
+    /// app's language, the device's and the phone number's country's are no candidates (they aren't necessarily spoken;
+    /// until 2026-11-25 they were, with the remembered language first). One locale per language, the most specific one
+    /// given. A language nothing can transcribe is left out, when `transcribedLanguages` are known: it would take the
+    /// place of one that can. Nothing left is no candidate at all (the dictation starts on the first downloaded pack:
+    /// `SpeechRouting.startingRoute`). `remembered` (a locale identifier) travels beside them as a label.
+    public static func candidates(currentKeyboard: String?, keyboards: [String], transcribedLanguages: [String] = [], remembered: String? = nil) -> ChatInputDictationLanguages {
         func isTranscribed(_ identifier: String) -> Bool {
             let language = ChatInputDictationLanguages.languageCode(identifier)
             return transcribedLanguages.isEmpty || transcribedLanguages.contains(where: { ChatInputDictationLanguages.languageCode($0) == language })
         }
         var identifiers: [String] = []
-        let regionLanguage = phoneRegion.flatMap(ChatInputDictationRegionLanguages.language(forRegion:))
-        for identifier in [remembered, appLanguage, currentKeyboard].compactMap({ $0 }) + keyboards + deviceLanguages + [regionLanguage].compactMap({ $0 }) {
+        for identifier in [currentKeyboard].compactMap({ $0 }) + keyboards {
             guard !identifier.isEmpty, identifier != "emoji", identifier != "dictation" else {
                 continue
             }
@@ -150,12 +156,11 @@ public struct ChatInputDictationLanguages: Equatable {
                 identifiers.append(identifier)
             }
         }
-        if identifiers.isEmpty && isTranscribed(Locale.current.identifier) {
-            identifiers.append(Locale.current.identifier)
-        }
         let locales = identifiers.prefix(ChatInputDictationLanguages.maximumCount).map { Locale(identifier: $0) }
-        let userLanguages = ChatInputDictationLanguages.userLanguages(remembered: remembered, appLanguage: appLanguage, currentKeyboard: currentKeyboard, keyboards: keyboards, deviceLanguages: deviceLanguages, enabledLanguages: enabledLanguages)
-        return ChatInputDictationLanguages(locales: Array(locales), currentKeyboard: currentKeyboard, keyboards: keyboards, userLanguages: userLanguages)
+        let rememberedLabel = remembered.flatMap { identifier in
+            ChatInputDictationLanguages.isLanguage(identifier) ? DictationLanguageLabel.label(forIdentifier: identifier) : nil
+        }
+        return ChatInputDictationLanguages(locales: Array(locales), currentKeyboard: currentKeyboard, keyboards: keyboards, remembered: rememberedLabel)
     }
 
     /// Whether dictation is offered: the app's language or one of the keyboards' is transcribed (someone using the app
@@ -170,58 +175,35 @@ public struct ChatInputDictationLanguages: Equatable {
 
     /// What dictation can write: Apple's locales for every language but those of the listed packs (`listedPackLanguages`,
     /// refused ones included; `packLanguages` when nil), then the usable pack languages (sorted) when this device runs
-    /// tinyasr (`DictationDeviceCapability`). Where it can't, they are not offered at all.
-    /// `systemFallback` off (the speech settings): Apple's languages are out.
-    public static func transcribedLanguages(system: [String], packLanguages: Set<String>, listedPackLanguages: Set<String>? = nil, supportsTinyASR: Bool, systemFallback: Bool = true) -> [String] {
+    /// tinyasr (`DictationDeviceCapability`). Where it can't, they are not offered at all. The app passes no system
+    /// locales (`system`): dictation is on-device only.
+    public static func transcribedLanguages(system: [String], packLanguages: Set<String>, listedPackLanguages: Set<String>? = nil, supportsTinyASR: Bool) -> [String] {
         let notApples = packLanguages.union(listedPackLanguages ?? [])
-        let apple = systemFallback ? system.filter { !notApples.contains(ChatInputDictationLanguages.languageCode($0)) } : []
+        let apple = system.filter { !notApples.contains(ChatInputDictationLanguages.languageCode($0)) }
         return apple + (supportsTinyASR ? packLanguages.sorted() : [])
     }
 
-    /// What dictation can write with `catalog`: the usable pack languages, when this device runs tinyasr. Apple's only
-    /// with SpeechAnalyzer forced (`speechAnalyzerLocales`: the locales its `DictationTranscriber` supports, those of a
-    /// language no listed pack writes; the user, 2026-11-18): otherwise dictation is on-device only, and the speech
-    /// settings' stored `systemFallback` (its row is gone) is not read. Apple's count only when the list has tinylid and
-    /// the VAD (`offersLanguageChoice`), which every dictation needs: they never offer dictation with an empty list (the
-    /// review of "Force SpeechAnalyzer", M3). `speechAnalyzerInstalled` (the live card's menu): only the locales of these
-    /// languages (tinylid labels; their Apple model installed), since a language picked there has no tinylid.
-    public static func transcribedLanguages(catalog: SpeechModelCatalog, supportsTinyASR: Bool = DictationDeviceCapability.supportsTinyASR, speechAnalyzerLocales: [String] = [], speechAnalyzerInstalled: Set<String>? = nil) -> [String] {
-        var apple = catalog.offersLanguageChoice ? speechAnalyzerLocales : []
-        if let installed = speechAnalyzerInstalled {
-            apple = apple.filter { installed.contains(DictationLanguageLabel.label(forIdentifier: $0)) }
-        }
-        return ChatInputDictationLanguages.transcribedLanguages(system: apple, packLanguages: catalog.packLanguages, listedPackLanguages: catalog.listedPackLanguages, supportsTinyASR: supportsTinyASR, systemFallback: !apple.isEmpty)
+    /// What dictation can write with `catalog`: the usable pack languages, when this device runs tinyasr. Never Apple's:
+    /// dictation is on-device only, and Apple's recognizers only stand in while a pack downloads (the user removed
+    /// "Force SpeechAnalyzer" on 2026-11-25).
+    public static func transcribedLanguages(catalog: SpeechModelCatalog, supportsTinyASR: Bool = DictationDeviceCapability.supportsTinyASR) -> [String] {
+        return ChatInputDictationLanguages.transcribedLanguages(system: [], packLanguages: catalog.packLanguages, listedPackLanguages: catalog.listedPackLanguages, supportsTinyASR: supportsTinyASR)
     }
 
-    /// What dictation can write on this device, with the current account's list. `speechAnalyzer`: forced
-    /// (`ChatInputDictationModels.isSpeechAnalyzerForced`), so SpeechAnalyzer's supported locales as last read count
-    /// too (`ChatInputDictationSpeechAnalyzer.supportedIdentifiers`; none before the first read ends).
-    public static func transcribedLanguages(speechAnalyzer: Bool) -> [String] {
-        return ChatInputDictationLanguages.transcribedLanguages(catalog: ChatInputDictationModels.catalog, speechAnalyzerLocales: speechAnalyzer ? ChatInputDictationSpeechAnalyzer.supportedIdentifiers : [])
-    }
-
-    /// The live card's language menu: as `transcribedLanguages(speechAnalyzer:)`, but a language only Apple writes only
-    /// when its model was installed at the last read (`ChatInputDictationSpeechAnalyzer.installedLanguages`; the review
-    /// of "Force SpeechAnalyzer", M3).
-    public static func menuLanguages(speechAnalyzer: Bool) -> [String] {
-        return ChatInputDictationLanguages.transcribedLanguages(catalog: ChatInputDictationModels.catalog, speechAnalyzerLocales: speechAnalyzer ? ChatInputDictationSpeechAnalyzer.supportedIdentifiers : [], speechAnalyzerInstalled: ChatInputDictationSpeechAnalyzer.installedLanguages)
-    }
-
-    /// What dictation can write on this device, with the current account's list, SpeechAnalyzer not forced.
+    /// What dictation can write on this device, with the current account's list (the live card's language menu too).
     public static var transcribedLanguages: [String] {
-        return ChatInputDictationLanguages.transcribedLanguages(speechAnalyzer: false)
+        return ChatInputDictationLanguages.transcribedLanguages(catalog: ChatInputDictationModels.catalog)
     }
 
-    /// A dictation's candidates as the speech settings say: with Auto-Detect off, the enabled languages; otherwise
-    /// `candidates(...)` with the device's languages and the phone number's country. `speechAnalyzer`: forced, so a
-    /// language SpeechAnalyzer supports is a candidate too.
-    public static func dictationCandidates(remembered: String?, currentKeyboard: String?, appLanguage: String?, keyboards: [String], speechAnalyzer: Bool = false) -> ChatInputDictationLanguages {
+    /// A dictation's candidates as the speech settings say: with Auto-Detect off, the enabled languages (the remembered
+    /// one first when it is checked); otherwise `candidates(...)`, the keyboards', with the remembered language beside.
+    public static func dictationCandidates(remembered: String?, currentKeyboard: String?, keyboards: [String]) -> ChatInputDictationLanguages {
         let settings = ChatInputDictationModels.speechSettings
         if !settings.autoDetect && !settings.enabledLanguages.isEmpty {
-            let userLanguages = ChatInputDictationLanguages.userLanguages(remembered: remembered, appLanguage: appLanguage, currentKeyboard: currentKeyboard, keyboards: keyboards, deviceLanguages: Locale.preferredLanguages, enabledLanguages: settings.enabledLanguages)
-            return ChatInputDictationLanguages(locales: settings.enabledLanguages.map { Locale(identifier: $0) }, currentKeyboard: currentKeyboard, keyboards: keyboards, userLanguages: userLanguages)
+            let enabled = ChatInputDictationLanguages.enabledInOrder(settings.enabledLanguages, remembered: remembered, currentKeyboard: currentKeyboard, keyboards: keyboards)
+            return ChatInputDictationLanguages(locales: enabled.map { Locale(identifier: $0) }, currentKeyboard: currentKeyboard, keyboards: keyboards)
         }
-        return ChatInputDictationLanguages.candidates(remembered: remembered, currentKeyboard: currentKeyboard, appLanguage: appLanguage, keyboards: keyboards, deviceLanguages: Locale.preferredLanguages, phoneRegion: ChatInputDictationModels.phoneRegion, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages(speechAnalyzer: speechAnalyzer), enabledLanguages: settings.enabledLanguages)
+        return ChatInputDictationLanguages.candidates(currentKeyboard: currentKeyboard, keyboards: keyboards, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages, remembered: remembered)
     }
 
     /// A locale for a language a dictation found outside the person's candidates (a tinylid label; spec decision 15),

@@ -324,6 +324,7 @@ final class SpeechModelLibraryTests: XCTestCase {
         let url = try XCTUnwrap(library.localURL(for: fa))
         library.fileDidNotLoad(at: url)
         XCTAssertFalse(library.isDownloaded(fa))
+        XCTAssertFalse(library.hasGivenUp(on: fa))
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         XCTAssertNotNil(library.catalog.pack(for: "fa"))
         XCTAssertEqual(fetcher.discardedIds.filter { $0 == 5 }.count, 2)
@@ -333,10 +334,14 @@ final class SpeechModelLibraryTests: XCTestCase {
         fetcher.finish(5, content: Data("still not a model".utf8))
         waitFor { self.currentCompletions == [true, true] }
         library.fileDidNotLoad(at: try XCTUnwrap(library.localURL(for: fa)))
-        // Twice bad: not again this launch.
+        // Twice bad: not again this launch (Speech to Text's row then unchecks on tap: `SpeechModelRowTap`).
+        XCTAssertTrue(library.hasGivenUp(on: fa))
         let third = self.ensure(library, [fa])
         waitFor { self.currentCompletions == [true, true, false] }
         XCTAssertEqual(fetcher.callCount, 2)
+        // Delete All Models starts over.
+        library.deleteAll()
+        XCTAssertFalse(library.hasGivenUp(on: fa))
         withExtendedLifetime((first, second, third)) {
         }
     }
@@ -426,9 +431,16 @@ final class SpeechModelLibraryTests: XCTestCase {
         library.update(records: [new])
         library.prune(keeping: [4], lines: [new.line])
         XCTAssertNotNil(library.localURL(for: new))
-        // A line no list has any more goes.
+        // `lines` (every account's lists, a second subscription that can lag) lacking the line keeps it all the same:
+        // this account's list names it (the re-review of 21de266078).
         library.prune(keeping: [4], lines: ["fa"])
-        XCTAssertNil(library.localURL(for: new))
+        XCTAssertNotNil(library.localURL(for: new))
+        // A line no list has any more: the file stays, usable as an unlisted model (the guide of 2026-11-24, §3.3; until
+        // then it went).
+        let persian = self.record(5, ["fa"], fileName: "en-fa.tzf.gz")
+        library.update(records: [persian])
+        library.prune(keeping: [5], lines: [persian.line])
+        XCTAssertTrue(library.catalog.packs.contains(old))
         withExtendedLifetime(request) {
         }
     }
@@ -594,9 +606,198 @@ final class SpeechModelLibraryTests: XCTestCase {
         XCTAssertTrue(library.isDownloaded(pack))
         library.prune(keeping: [1])
         XCTAssertTrue(library.isDownloaded(lid))
-        XCTAssertFalse(library.isDownloaded(pack))
-        XCTAssertEqual(self.files(), ["1-tinylid.bin", "manifest.json"])
+        // A downloaded model no list names stays usable (the guide of 2026-11-24, §3.3; until then it was pruned).
+        XCTAssertTrue(library.isDownloaded(pack))
+        XCTAssertEqual(library.catalog.packs.map(\.documentId), [3])
+        XCTAssertEqual(self.files(), ["1-tinylid.bin", "3-en-ru-uk.tzf", "manifest.json"])
         withExtendedLifetime(request) {
+        }
+    }
+
+    /// A model the list drops stays usable and is kept (§3.3); a superseded one goes (the old `id` once `id-ms` is
+    /// listed: kept, it was never used nor updated, and counted in the size until Delete All; the review of phase 1).
+    func testPruneKeepsAnUnlistedModelAndDropsASupersededOne() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let khmer = self.record(7, ["km"], fileName: "en-km.tzf.gz")
+        let indonesian = self.record(20, ["id"], fileName: "id.tzf.gz")
+        let request = self.ensure(library, [khmer, indonesian])
+        fetcher.finish(7, content: Data("km".utf8))
+        fetcher.finish(20, content: Data("id".utf8))
+        waitFor { self.currentCompletions == [true] }
+        let enRuUk = self.record(3, ["en", "ru", "uk"])
+        let indonesianMalay = self.record(21, ["id", "ms"], fileName: "id-ms.tzf.gz")
+        library.update(records: [enRuUk, indonesian, indonesianMalay])
+        XCTAssertEqual(library.catalog.packs.map(\.documentId), [3, 21, 7])
+        library.prune(keeping: [3, 20, 21], lines: [enRuUk.line, indonesian.line, indonesianMalay.line])
+        XCTAssertTrue(library.isDownloaded(khmer))
+        XCTAssertFalse(library.isDownloaded(indonesian))
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// tinylid updates on any network (the guide's §2.3: an old file doesn't know the newer languages), where a pack's
+    /// update waits for `allowsUpdates` (Wi-Fi with auto-download on).
+    func testTinyLIDUpdatesOnAnyNetwork() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        library.allowsUpdates = { false }
+        let oldLid = self.record(1, ["tinylid"], fileName: "tinylid.bin.gz")
+        let oldPack = self.record(3, ["en", "ru", "uk"])
+        let request = self.ensure(library, [oldLid, oldPack])
+        fetcher.finish(1, content: Data("lid v12".utf8))
+        fetcher.finish(3, content: Data("pack".utf8))
+        waitFor { self.currentCompletions == [true] }
+        let newLid = self.record(2, ["tinylid"], fileName: "tinylid.bin.gz")
+        let newPack = self.record(4, ["en", "ru", "uk"])
+        library.update(records: [newLid, newPack])
+        library.downloadUpdates()
+        waitFor { fetcher.callCount == 3 }
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertEqual(fetcher.callCount, 3)
+        fetcher.finish(2, content: Data("lid v5".utf8))
+        waitFor { library.isDownloaded(newLid) }
+        XCTAssertFalse(library.isDownloaded(newPack))
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// A stalled download is given up after 2 minutes without progress (the guide's §2.3; was 20 s).
+    func testTheDefaultStallIsTwoMinutes() {
+        XCTAssertEqual(SpeechModelLibrary.defaultStallTimeout, 120.0)
+    }
+
+    /// With two tinylid records listed and the newest in, updates fetch nothing (no swap; the review of phase 2).
+    func testUpdatesDontSwapTwoLanguageIdentifiers() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let old = SpeechModelRecord(documentId: 70, languages: ["tinylid"], version: 1, size: 1000, fileName: "tinylid.bin.gz")
+        let new = SpeechModelRecord(documentId: 71, languages: ["tinylid"], version: 5, size: 1000, fileName: "tinylid.bin.gz")
+        library.update(records: [old, new])
+        let request = self.ensure(library, [new])
+        fetcher.finish(71, content: Data("v5".utf8))
+        waitFor { library.isDownloaded(new) }
+        library.downloadUpdates()
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertEqual(fetcher.callCount, 1)
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// A background update that keeps failing isn't started again this launch after two failures (the review of
+    /// phase 2: tinylid's, on any network, looped: failure, list refresh, update).
+    func testAFailingBackgroundUpdateStopsAfterTwoTries() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let old = self.record(1, ["tinylid"], fileName: "tinylid.bin.gz")
+        let request = self.ensure(library, [old])
+        fetcher.finish(1, content: Data("v12".utf8))
+        waitFor { self.currentCompletions == [true] }
+        let new = self.record(2, ["tinylid"], fileName: "tinylid.bin.gz")
+        library.update(records: [new])
+        for attempt in 0 ..< 3 {
+            library.downloadUpdates()
+            Thread.sleep(forTimeInterval: 0.1)
+            if attempt < 2 {
+                waitFor { fetcher.callCount == 2 + attempt }
+                fetcher.fail(2)
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        XCTAssertEqual(fetcher.callCount, 3)
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// The files changed (a download landed, a prune, Delete All): `filesChanged` says so, on the callback queue, so the
+    /// speech settings redraw (the review of phase 2, finding 3: a background update that landed left "Update" shown).
+    func testFilesChangedIsReported() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let lock = NSLock()
+        var changes = 0
+        library.filesChanged = {
+            lock.lock()
+            changes += 1
+            lock.unlock()
+        }
+        let pack = self.record(3, ["en", "ru", "uk"])
+        let request = self.ensure(library, [pack])
+        fetcher.finish(3, content: Data("pack".utf8))
+        waitFor {
+            lock.lock()
+            defer { lock.unlock() }
+            return changes >= 1
+        }
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// A manifest entry whose file is gone is no unlisted pack, from the first read on (the review of phase 2, finding 6:
+    /// the catalog was cached before the entry was dropped).
+    func testAMissingFileIsNoPackAfterRelaunch() throws {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let pack = self.record(3, ["en", "ru", "uk"])
+        let request = self.ensure(library, [pack])
+        fetcher.finish(3, content: Data("pack".utf8))
+        waitFor { library.isDownloaded(pack) }
+        let url = try XCTUnwrap(library.localURL(for: pack))
+        try FileManager.default.removeItem(at: url)
+        let relaunched = self.library(nil)
+        XCTAssertEqual(relaunched.catalog.packs, [])
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// A file serving a listed line is kept whatever `lines` says (the re-review of 21de266078: the lines of every
+    /// account's list came from a second subscription, which can lag; a withdrawn Uzbek v3 serving the listed v2 was
+    /// pruned when they did).
+    func testPruneKeepsAFileServingAListedLine() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let uzbekV3 = SpeechModelRecord(documentId: 51, languages: ["uz-cyrl", "uz-latin-russian", "uz-latn"], version: 3, size: 1000, fileName: "uz-v3.tzf.gz")
+        let request = self.ensure(library, [uzbekV3])
+        fetcher.finish(51, content: Data("v3".utf8))
+        waitFor { library.isDownloaded(uzbekV3) }
+        let uzbekV2 = SpeechModelRecord(documentId: 50, languages: ["uz"], version: 2, size: 1000, fileName: "uz.tzf.gz")
+        library.update(records: [uzbekV2])
+        library.prune(keeping: [50], lines: [])
+        XCTAssertNotNil(library.localURL(for: uzbekV2))
+        withExtendedLifetime(request) {
+        }
+    }
+
+    /// A failed background update counts no more once its file is in, nor after Delete All (the re-review of
+    /// 21de266078: two flaky failures parked an update for the whole launch).
+    func testAFailedUpdatesCountResetsWhenTheFileIsIn() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher, stallTimeout: 60.0)
+        let old = self.record(1, ["tinylid"], fileName: "tinylid.bin.gz")
+        let first = self.ensure(library, [old])
+        fetcher.finish(1, content: Data("v12".utf8))
+        waitFor { self.currentCompletions == [true] }
+        let new = self.record(2, ["tinylid"], fileName: "tinylid.bin.gz")
+        library.update(records: [new])
+        for attempt in 0 ..< 2 {
+            library.downloadUpdates()
+            waitFor { fetcher.callCount == 2 + attempt }
+            fetcher.fail(2)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        // Parked now: no third try.
+        library.downloadUpdates()
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertEqual(fetcher.callCount, 3)
+        library.deleteAll()
+        let second = self.ensure(library, [old])
+        waitFor { fetcher.callCount == 4 }
+        fetcher.finish(1, content: Data("v12".utf8))
+        waitFor { library.isDownloaded(old) }
+        // After Delete All the update tries again.
+        library.downloadUpdates()
+        waitFor { fetcher.callCount == 5 }
+        withExtendedLifetime((first, second)) {
         }
     }
 
@@ -729,6 +930,31 @@ final class SpeechModelLibraryTests: XCTestCase {
         XCTAssertFalse(library.isDownloaded(kept))
         XCTAssertFalse(library.isDownloaded(awaited))
         withExtendedLifetime(waiting) {
+        }
+    }
+
+    /// The guide's §3.1: once a file is loaded its own languages win over its record's. The library keeps the codes a
+    /// file named when it loaded (`DictationModelStore.loaded` reports them) while that file is on the device, across
+    /// launches; none before its first load.
+    func testAFilesOwnLanguagesAreKeptWhileTheFileIs() throws {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher)
+        let uz = self.record(5, ["uz-Latn", "uz-Cyrl"], fileName: "uz-v3.tzf.gz")
+        let request = self.ensure(library, [uz])
+        fetcher.finish(5, content: Data("model".utf8))
+        waitFor { self.currentCompletions == [true] }
+        XCTAssertNil(library.fileLanguages(for: uz))
+        let codes = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]
+        library.noteLanguages(codes, ofFileAt: try XCTUnwrap(library.localURL(for: uz)))
+        XCTAssertEqual(library.fileLanguages(for: uz), codes)
+        XCTAssertEqual(self.library(nil).fileLanguages(for: uz), codes)
+        // A file the library doesn't hold is no one's.
+        library.noteLanguages(["en"], ofFileAt: self.folder.appendingPathComponent("elsewhere.tzf"))
+        XCTAssertEqual(library.fileLanguages(for: uz), codes)
+        library.deleteAll()
+        XCTAssertNil(library.fileLanguages(for: uz))
+        XCTAssertNil(self.library(nil).fileLanguages(for: uz))
+        withExtendedLifetime(request) {
         }
     }
 }

@@ -2,24 +2,24 @@ import Foundation
 import UIKit
 import Display
 import AsyncDisplayKit
-import TelegramCore
-import SwiftSignalKit
-import AccountContext
-import TelegramPresentationData
 import ComponentFlow
+import SwiftSignalKit
+import TelegramCore
+import TelegramPresentationData
+import AccountContext
 import ViewControllerComponent
 import SheetComponent
 import MultilineTextComponent
 import BalancedTextComponent
 import BundleIconComponent
-import Markdown
-import TextFormat
-import GlassBarButtonComponent
 import ButtonComponent
 import LottieComponent
+import GlassBarButtonComponent
+import ChatTextInputMediaRecordingButton
 
-/// Speech to Text's "Learn More": that speech becomes text on this phone and is never sent to a server (the user,
-/// 2026-11-24: "an explanation sheet like the Cocoon one"). Laid out as `CocoonInfoScreen`, on the theme's sheet.
+/// Dictation's "Learn More" (Settings ▸ Data and Storage ▸ Dictation): what on-device speech recognition is, laid out as
+/// Telegram for Android's sheet (the voice turning into text over the microphone, then three points), in the style of
+/// this app's info sheets (`GiftAuctionInfoScreen`, `CocoonInfoScreen`).
 private final class SpeechToTextInfoSheetContent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
 
@@ -27,11 +27,7 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
     let animateOut: ActionSlot<Action<()>>
     let getController: () -> ViewController?
 
-    init(
-        context: AccountContext,
-        animateOut: ActionSlot<Action<()>>,
-        getController: @escaping () -> ViewController?
-    ) {
+    init(context: AccountContext, animateOut: ActionSlot<Action<()>>, getController: @escaping () -> ViewController?) {
         self.context = context
         self.animateOut = animateOut
         self.getController = getController
@@ -51,10 +47,7 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
         fileprivate let playButtonAnimation = ActionSlot<Void>()
         private var didPlayAnimation = false
 
-        init(
-            animateOut: ActionSlot<Action<()>>,
-            getController: @escaping () -> ViewController?
-        ) {
+        init(animateOut: ActionSlot<Action<()>>, getController: @escaping () -> ViewController?) {
             self.animateOut = animateOut
             self.getController = getController
 
@@ -88,14 +81,14 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
 
     static var body: Body {
         let closeButton = Child(GlassBarButtonComponent.self)
-        let iconBackground = Child(Circle.self)
-        let icon = Child(BundleIconComponent.self)
-        let title = Child(MultilineTextComponent.self)
+        let animation = Child(SpeechToTextAnimationComponent.self)
+        let title = Child(BalancedTextComponent.self)
         let text = Child(BalancedTextComponent.self)
         let list = Child(List<Empty>.self)
         let button = Child(ButtonComponent.self)
 
         return { context in
+            let component = context.component
             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
             let state = context.state
 
@@ -107,41 +100,36 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
 
             let textColor = theme.actionSheet.primaryTextColor
             let secondaryTextColor = theme.actionSheet.secondaryTextColor
-            let accentColor = theme.actionSheet.controlAccentColor
+            let linkColor = theme.actionSheet.controlAccentColor
 
             let spacing: CGFloat = 16.0
-            var contentSize = CGSize(width: context.availableSize.width, height: 36.0)
+            var contentSize = CGSize(width: context.availableSize.width, height: 18.0)
 
-            let iconDiameter: CGFloat = 92.0
-            let iconBackground = iconBackground.update(
-                component: Circle(fillColor: accentColor, size: CGSize(width: iconDiameter, height: iconDiameter)),
-                availableSize: CGSize(width: iconDiameter, height: iconDiameter),
-                transition: .immediate
-            )
-            let icon = icon.update(
-                component: BundleIconComponent(
-                    name: "Premium/BoostPerk/AudioTranscription",
-                    tintColor: .white,
-                    scaleFactor: 1.9
+            // The chat's recording blob, as the mic button picks it.
+            let usesGlassBlob = !ChatRecordingBlobKillswitch.isActive(appConfigurationValue: component.context.getAppConfigValue)
+            let animation = animation.update(
+                component: SpeechToTextAnimationComponent(
+                    accentColor: linkColor,
+                    isDark: theme.overallDarkAppearance,
+                    usesGlassBlob: usesGlassBlob,
+                    isFlat: !component.context.sharedContext.energyUsageSettings.fullTranslucency,
+                    text: strings.SpeechToTextInfo_Sample
                 ),
-                availableSize: CGSize(width: iconDiameter, height: iconDiameter),
+                availableSize: CGSize(width: context.availableSize.width, height: 168.0),
                 transition: .immediate
             )
-            let iconCenter = CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + iconDiameter / 2.0)
-            context.add(iconBackground
-                .position(iconCenter)
+            context.add(animation
+                .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + animation.size.height / 2.0))
             )
-            context.add(icon
-                .position(iconCenter)
-            )
-            contentSize.height += iconDiameter
-            contentSize.height += 20.0
+            contentSize.height += animation.size.height
+            contentSize.height += 4.0
 
             let title = title.update(
-                component: MultilineTextComponent(
+                component: BalancedTextComponent(
                     text: .plain(NSAttributedString(string: strings.SpeechToTextInfo_Title, font: Font.bold(24.0), textColor: textColor)),
                     horizontalAlignment: .center,
-                    maximumNumberOfLines: 0
+                    maximumNumberOfLines: 0,
+                    lineSpacing: 0.1
                 ),
                 availableSize: CGSize(width: context.availableSize.width - textSideInset * 2.0, height: context.availableSize.height),
                 transition: .immediate
@@ -150,11 +138,11 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + title.size.height / 2.0))
             )
             contentSize.height += title.size.height
-            contentSize.height += 10.0
+            contentSize.height += spacing - 8.0
 
             let text = text.update(
                 component: BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: strings.SpeechToTextInfo_Description, font: Font.regular(15.0), textColor: textColor)),
+                    text: .plain(NSAttributedString(string: strings.SpeechToTextInfo_Description, font: Font.regular(15.0), textColor: secondaryTextColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0,
                     lineSpacing: 0.2
@@ -166,21 +154,21 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + text.size.height / 2.0))
             )
             contentSize.height += text.size.height
-            contentSize.height += spacing + 12.0
+            contentSize.height += spacing + 9.0
 
-            let paragraphs: [(id: String, title: String, text: String, iconName: String)] = [
-                ("on-device", strings.SpeechToTextInfo_OnDevice_Title, strings.SpeechToTextInfo_OnDevice_Text, "Premium/BoostPerk/AudioTranscription"),
+            let paragraphs: [(id: String, title: String, text: String, icon: String)] = [
                 ("private", strings.SpeechToTextInfo_Private_Title, strings.SpeechToTextInfo_Private_Text, "Ads/Privacy"),
-                ("offline", strings.SpeechToTextInfo_Offline_Title, strings.SpeechToTextInfo_Offline_Text, "Chat/Context Menu/Download")
+                ("models", strings.SpeechToTextInfo_Models_Title, strings.SpeechToTextInfo_Models_Text, "Settings/Dictation/Model"),
+                ("compact", strings.SpeechToTextInfo_Compact_Title, strings.SpeechToTextInfo_Compact_Text, "Premium/Stories/Save")
             ]
             let items: [AnyComponentWithIdentity<Empty>] = paragraphs.map { paragraph in
-                return AnyComponentWithIdentity(id: paragraph.id, component: AnyComponent(SpeechToTextInfoParagraphComponent(
+                return AnyComponentWithIdentity(id: paragraph.id, component: AnyComponent(ParagraphComponent(
                     title: paragraph.title,
                     titleColor: textColor,
                     text: paragraph.text,
                     textColor: secondaryTextColor,
-                    iconName: paragraph.iconName,
-                    iconColor: accentColor
+                    iconName: paragraph.icon,
+                    iconColor: linkColor
                 )))
             }
             let list = list.update(
@@ -192,7 +180,7 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + list.size.height / 2.0))
             )
             contentSize.height += list.size.height
-            contentSize.height += spacing + 6.0
+            contentSize.height += spacing + 8.0
 
             let closeButton = closeButton.update(
                 component: GlassBarButtonComponent(
@@ -232,7 +220,6 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
                 badgeBackground: theme.list.itemCheckColors.foregroundColor,
                 badgeForeground: theme.list.itemCheckColors.fillColor
             ))))
-
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
@@ -322,15 +309,16 @@ private final class SpeechToTextInfoSheetComponent: CombinedComponent {
                         hasInputHeight: !environment.inputHeight.isZero,
                         regularMetricsSize: CGSize(width: 430.0, height: 900.0),
                         dismiss: { animated in
-                            guard let controller = controller() as? SpeechToTextInfoScreen else {
-                                return
-                            }
                             if animated {
-                                animateOut.invoke(Action { _ in
-                                    controller.dismiss(completion: nil)
-                                })
+                                if let controller = controller() as? SpeechToTextInfoScreen {
+                                    animateOut.invoke(Action { _ in
+                                        controller.dismiss(completion: nil)
+                                    })
+                                }
                             } else {
-                                controller.dismiss(completion: nil)
+                                if let controller = controller() as? SpeechToTextInfoScreen {
+                                    controller.dismiss(completion: nil)
+                                }
                             }
                         }
                     )
@@ -397,10 +385,16 @@ public final class SpeechToTextInfoScreen: ViewControllerComponentContainer {
 
         self.view.disablesInteractiveModalDismiss = true
     }
+
+    public func dismissAnimated() {
+        if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
+            view.dismissAnimated()
+        }
+    }
 }
 
-/// One point of the sheet: an icon, a title and its text.
-private final class SpeechToTextInfoParagraphComponent: CombinedComponent {
+/// A point of the sheet: its icon, a title and a line of text, as in this app's other info sheets.
+private final class ParagraphComponent: CombinedComponent {
     let title: String
     let titleColor: UIColor
     let text: String
@@ -408,14 +402,7 @@ private final class SpeechToTextInfoParagraphComponent: CombinedComponent {
     let iconName: String
     let iconColor: UIColor
 
-    init(
-        title: String,
-        titleColor: UIColor,
-        text: String,
-        textColor: UIColor,
-        iconName: String,
-        iconColor: UIColor
-    ) {
+    init(title: String, titleColor: UIColor, text: String, textColor: UIColor, iconName: String, iconColor: UIColor) {
         self.title = title
         self.titleColor = titleColor
         self.text = text
@@ -424,8 +411,26 @@ private final class SpeechToTextInfoParagraphComponent: CombinedComponent {
         self.iconColor = iconColor
     }
 
-    static func ==(lhs: SpeechToTextInfoParagraphComponent, rhs: SpeechToTextInfoParagraphComponent) -> Bool {
-        return lhs.title == rhs.title && lhs.titleColor == rhs.titleColor && lhs.text == rhs.text && lhs.textColor == rhs.textColor && lhs.iconName == rhs.iconName && lhs.iconColor == rhs.iconColor
+    static func ==(lhs: ParagraphComponent, rhs: ParagraphComponent) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.titleColor != rhs.titleColor {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.textColor != rhs.textColor {
+            return false
+        }
+        if lhs.iconName != rhs.iconName {
+            return false
+        }
+        if lhs.iconColor != rhs.iconColor {
+            return false
+        }
+        return true
     }
 
     static var body: Body {
@@ -444,12 +449,7 @@ private final class SpeechToTextInfoParagraphComponent: CombinedComponent {
 
             let title = title.update(
                 component: MultilineTextComponent(
-                    text: .plain(NSAttributedString(
-                        string: component.title,
-                        font: Font.semibold(15.0),
-                        textColor: component.titleColor,
-                        paragraphAlignment: .natural
-                    )),
+                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(15.0), textColor: component.titleColor, paragraphAlignment: .natural)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 1
                 ),
@@ -469,11 +469,7 @@ private final class SpeechToTextInfoParagraphComponent: CombinedComponent {
             )
 
             let icon = icon.update(
-                component: BundleIconComponent(
-                    name: component.iconName,
-                    tintColor: component.iconColor,
-                    maxSize: CGSize(width: 30.0, height: 30.0)
-                ),
+                component: BundleIconComponent(name: component.iconName, tintColor: component.iconColor),
                 availableSize: CGSize(width: context.availableSize.width, height: context.availableSize.height),
                 transition: .immediate
             )

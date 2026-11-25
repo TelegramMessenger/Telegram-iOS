@@ -26,7 +26,10 @@ public enum MessageAudioDecoder {
         guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: outputCapacity) else {
             return nil
         }
+        // Sized from the file's length up front (a little over, for the converter's tail): grown as it fills, the buffer
+        // doubled, and a long message held up to twice its samples at once (a 20-minute one is 73 MB).
         var samples: [Float] = []
+        samples.reserveCapacity(Int(Double(max(file.length, 0)) * target.sampleRate / source.sampleRate) + Int(outputCapacity))
         var ended = false
         var failed = false
         while true {

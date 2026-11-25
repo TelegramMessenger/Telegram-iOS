@@ -223,9 +223,6 @@ private final class StoryCaptionsJob {
         let transcription = ChatInputDictationModels.makeMessageTranscriber(context: self.context, log: { line in
             storyCaptionsLog(line)
         })
-        if let off = transcription.speechAnalyzerOff {
-            storyCaptionsLog("SpeechAnalyzer: \(off)")
-        }
         self.transcription = transcription
 
         transcription.transcriber.transcribe(samples, callbackQueue: DispatchQueue.main, downloadProgress: { [weak self] value in

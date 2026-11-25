@@ -3,11 +3,6 @@ import TinyASR
 
 /// What this build's tinyasr knows (`third-party/tinyasr`).
 public enum TinyASRLibrary {
-    /// The languages the app writes with tinyasr, as the dictation's labels (tinylid's): a pack the server lists for any
-    /// other is ignored. Since version 3 a pack names its own codes ("uz-Latn"; `TinyASRModels.languages`), which
-    /// `TinyASRLanguageCodes` maps to and from these.
-    public static let languages: Set<String> = ["en", "ru", "uk", "es", "it", "pt", "uz", "fa", "km"]
-
     /// The library's version (its API and the model files it reads, `tinyasr_version()`): what the app asks the server's
     /// list for, so it is only offered files this build can read.
     public static let version: UInt32 = tinyasr_version()
@@ -278,7 +273,7 @@ public final class TinyASRStream {
     public let languages: [String]
 
     /// Starts in `startLanguage`. `languages` are the dictation's labels ("uz"), run in the pack's codes for them
-    /// (`TinyASRLanguageCodes`; `preferredCodes`: the person's keyboard's, "uz": "uz-Cyrl"). `beam`: the full-context
+    /// (`TinyASRLanguageCodes`; `preferredCodes`: the variants picked, "uz": "uz-Cyrl"). `beam`: the full-context
     /// passes' beam width (`DictationDeviceCapability.beamWidth`). Nil when the pack has no code for one of them, or
     /// tinyasr doesn't start in one: it ignores codes its pack lacks and falls back to all of its own (writing Spanish
     /// speech in Russian would be the worst result there is).

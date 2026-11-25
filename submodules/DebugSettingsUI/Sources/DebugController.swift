@@ -30,6 +30,7 @@ import ImageObjectSeparation
 import ImageInpainting
 import FaceScanScreen
 import ChatInputDictation
+import ChatMessageLocalTranscription
 
 @objc private final class DebugControllerMailComposeDelegate: NSObject, MFMailComposeViewControllerDelegate {
     public func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
@@ -785,8 +786,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case concurrentAudioSession(Bool)
     case pwa(Bool)
     case enableLocalTranslation(Bool)
-    case forceSpeechAnalyzer(Bool)
     case speechModels
+    case deleteLocalTranscriptions
     case disableVideoAspectScaling(Bool)
     case enableNetworkFramework(Bool)
     case enableNetworkExperiments(Bool)
@@ -822,7 +823,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration, .concurrentAudioSession:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
@@ -1033,15 +1034,15 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .settingsV2:
             // Appended right after `chatListLegacy` (then `chatListV2`); see the ordering note above.
             return 94
-        case .forceSpeechAnalyzer:
-            // Appended right after `settingsV2`; see the ordering note above.
-            return 95
         case .speechModels:
-            // Right after `forceSpeechAnalyzer`.
+            // After `settingsV2` (95 was "Force SpeechAnalyzer", removed 2026-11-25); see the ordering note above.
             return 96
         case .concurrentAudioSession:
             // Right after `speechModels`; see the ordering note above.
             return 97
+        case .deleteLocalTranscriptions:
+            // After `concurrentAudioSession`; see the ordering note above.
+            return 98
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -2084,19 +2085,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .forceSpeechAnalyzer(value):
-            // Dictation and message transcription on Apple's SpeechAnalyzer for the languages it serves on the phone
-            // (iOS 26+); off defers to the app-config flag ios_dictation_speech_analyzer; the dictation killswitch wins
-            // (ChatInputDictationModels.isSpeechAnalyzerForced).
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Force SpeechAnalyzer", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.forceSpeechAnalyzer = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case .speechModels:
             // The speech models from messages.getTranscriptionModels: what the server lists, what is downloaded.
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Speech Models", label: "", sectionId: self.section, style: .blocks, action: {
@@ -2104,6 +2092,20 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     return
                 }
                 arguments.pushController(speechModelsDebugController(context: context))
+            })
+        case .deleteLocalTranscriptions:
+            // The transcriptions this phone made of voice and video messages (the guide's beta-only tool; the user,
+            // 2026-11-25: in Debug Settings, not Dictation's screen).
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Delete Local Transcriptions", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                let _ = (LocalMessageTranscription.deleteAllMadeOnDevice(context: context)
+                |> deliverOnMainQueue).startStandalone(next: { count in
+                    arguments.presentController(textAlertController(sharedContext: arguments.sharedContext, title: nil, text: "Deleted the transcriptions of \(count) messages made on this phone.", actions: [
+                        TextAlertAction(type: .defaultAction, title: "OK", action: {})
+                    ]), nil)
+                })
             })
         case let .disableVideoAspectScaling(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Video Cropping Optimization", value: !value, sectionId: self.section, style: .blocks, updated: { value in
@@ -2548,9 +2550,9 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.profileV2(experimentalSettings.profileV2))
         entries.append(.chatListLegacy(experimentalSettings.chatListLegacy))
         entries.append(.settingsV2(experimentalSettings.settingsV2))
-        entries.append(.forceSpeechAnalyzer(experimentalSettings.forceSpeechAnalyzer))
         entries.append(.speechModels)
         entries.append(.concurrentAudioSession(experimentalSettings.concurrentAudioSession))
+        entries.append(.deleteLocalTranscriptions)
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115 and 121 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
