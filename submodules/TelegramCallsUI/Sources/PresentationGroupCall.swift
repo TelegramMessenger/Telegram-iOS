@@ -622,6 +622,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     private let isMutedPromise = ValuePromise<PresentationGroupCallMuteAction>(.muted(isPushToTalkActive: false))
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     private var microphoneAccessGate = GroupCallMicrophoneAccessGate()
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
@@ -1018,6 +1021,21 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         
         self.sharedAudioContext = sharedAudioContext
         
+        if !self.isStream {
+            // While a voice message records during the call (concurrent audio session only), the call mutes itself.
+            // Any `.muted` mode counts as muted: a push-to-talk user is left in push-to-talk (restoring `.unmuted`
+            // afterwards would turn their microphone on for good). The mute is not saved as the next join's default.
+            self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+                guard let self else {
+                    return
+                }
+                if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue != .unmuted) {
+                    self.applyMuteAction(isMuted ? .muted(isPushToTalkActive: false) : .unmuted, persistsDefault: false)
+                }
+            })
+        }
+        
         if self.sharedAudioContext == nil && GroupCallMediaPath.callPushesAudioSession(isRtmp: isRtmpStream) {
             self.pushAudioSession()
         }
@@ -1242,6 +1260,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.audioSessionActiveDisposable?.dispose()
         self.summaryStateDisposable?.dispose()
         self.audioSessionDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.joinDisposable.dispose()
         self.screencastJoinDisposable.dispose()
         self.requestDisposable.dispose()
@@ -2641,6 +2660,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                 if muteState.canUnmute {
                                     if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                         self.isMutedValue = .muted(isPushToTalkActive: false)
+                                        self.muteDuringRecording.muteChangedByUser()
                                         self.isMutedPromise.set(self.isMutedValue)
                                         self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                         self.genericCallContext?.setIsMuted(true)
@@ -2654,12 +2674,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                     }
                                 } else {
                                     self.isMutedValue = .muted(isPushToTalkActive: false)
+                                    self.muteDuringRecording.muteChangedByUser()
                                     self.isMutedPromise.set(self.isMutedValue)
                                     self.genericCallContext?.setIsMuted(true)
                                     self.stateValue.muteState = muteState
                                 }
                             } else if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                                self.muteDuringRecording.muteChangedByUser()
                                 self.isMutedPromise.set(self.isMutedValue)
                                 self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                 self.genericCallContext?.setIsMuted(true)
@@ -3031,6 +3053,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             } else {
                 self.disableVideo()
                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                self.muteDuringRecording.muteChangedByUser()
                 self.isMutedPromise.set(self.isMutedValue)
                 
                 self.reconnectingAsPeer = myPeer
@@ -3098,6 +3121,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func setIsMuted(action: PresentationGroupCallMuteAction) {
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyMuteAction(action)
+    }
+
+    private func applyMuteAction(_ action: PresentationGroupCallMuteAction, persistsDefault: Bool = true) {
         /*if "".isEmpty {
             self.messagesContext?.send(text: "test\(UInt32.random(in: 0 ... UInt32.max))", entities: [])
             return
@@ -3138,7 +3166,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
         self.genericCallContext?.setIsMuted(isEffectivelyMuted)
         
-        if let callId = self.callId {
+        if persistsDefault, let callId = self.callId {
             let context = self.accountContext
             let _ = (context.engine.calls.getGroupCallPersistentSettings(callId: callId)
             |> deliverOnMainQueue).startStandalone(next: { value in
@@ -3759,6 +3787,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private func pushAudioSession() {
         let audioSession = self.audioSession
         var didReceiveAudioOutputs = false
+
         
         if !audioSession.getIsHeadsetPluggedIn() {
             self.currentSelectedAudioOutputValue = .speaker

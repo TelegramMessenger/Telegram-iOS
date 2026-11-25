@@ -614,6 +614,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 ManagedAudioSessionImpl.respectsSystemRecordingInput = settings.respectSystemMicrophone
                 MediaEditorVideoExport.forceLegacyStoryWriter = settings.storyLegacyVideoWriter
                 MediaEditorVideoExport.forceLegacyChatWriter = settings.chatLegacyVideoWriter
+                // Read at the next launch, before these settings load (see MediaManager.swift).
+                if UserDefaults.standard.bool(forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey) != settings.concurrentAudioSession {
+                    UserDefaults.standard.set(settings.concurrentAudioSession, forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey)
+                }
             }
         })
         

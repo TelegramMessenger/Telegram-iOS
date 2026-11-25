@@ -4348,7 +4348,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let mediaInputDisabled: Bool
         if !interfaceState.voiceMessagesAvailable {
             mediaInputDisabled = true
-        } else if interfaceState.hasActiveGroupCall {
+        } else if mediaInputDisabledByGroupCall(hasActiveGroupCall: interfaceState.hasActiveGroupCall, sessionAdmitsVoiceMessagesDuringCalls: self.context?.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls ?? false) {
             mediaInputDisabled = true
         } else if let channel = interfaceState.renderedPeer?.peer as? TelegramChannel, channel.hasBannedPermission(.banSendVoice, ignoreDefault: canBypassRestrictions) != nil, channel.hasBannedPermission(.banSendInstantVideos, ignoreDefault: canBypassRestrictions) != nil {
             mediaInputDisabled = true

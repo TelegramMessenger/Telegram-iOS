@@ -782,6 +782,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
+    case concurrentAudioSession(Bool)
     case pwa(Bool)
     case enableLocalTranslation(Bool)
     case forceSpeechAnalyzer(Bool)
@@ -821,7 +822,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .forceSpeechAnalyzer, .speechModels, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
@@ -1038,6 +1039,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .speechModels:
             // Right after `forceSpeechAnalyzer`.
             return 96
+        case .concurrentAudioSession:
+            // Right after `speechModels`; see the ordering note above.
+            return 97
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -2049,6 +2053,17 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .concurrentAudioSession(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Concurrent Audio Session [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                UserDefaults.standard.set(value, forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey)
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.concurrentAudioSession = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
         case let .pwa(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Test1", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -2535,6 +2550,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.settingsV2(experimentalSettings.settingsV2))
         entries.append(.forceSpeechAnalyzer(experimentalSettings.forceSpeechAnalyzer))
         entries.append(.speechModels)
+        entries.append(.concurrentAudioSession(experimentalSettings.concurrentAudioSession))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115 and 121 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

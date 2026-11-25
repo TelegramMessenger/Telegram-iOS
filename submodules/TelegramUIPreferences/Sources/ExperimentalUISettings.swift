@@ -135,6 +135,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var showCrashReportAlerts: Bool?
     public var useModernVideoMessagePipeline: Bool?
     public var videoMessageCameraMode: VideoMessageCameraMode
+    /// Debug Settings ▸ "Concurrent Audio Session [Restart App]": `ConcurrentManagedAudioSession`, on by default; off
+    /// selects the stack (`ManagedAudioSessionImpl`) at the next launch. The server's killswitch overrides it
+    /// (`ConcurrentAudioSessionSwitch`). Mirrored to `UserDefaults` (`concurrentAudioSessionDefaultsKey`, on when absent)
+    /// because the audio session is created before these settings load.
+    public var concurrentAudioSession: Bool
+    
+    public static let concurrentAudioSessionDefaultsKey = "telegram.experimental.concurrentAudioSession"
 
     public static var defaultSettings: ExperimentalUISettings {
         return ExperimentalUISettings(
@@ -208,7 +215,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
             chatListLegacy: false,
             settingsV2: false,
             useModernVideoMessagePipeline: nil,
-            showCrashReportAlerts: nil
+            showCrashReportAlerts: nil,
+            concurrentAudioSession: true
         )
     }
     
@@ -286,7 +294,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
         showCrashReportAlerts: Bool? = nil,
         groupCallCaptionsEnabled: Bool = false,
-        groupCallCaptionsLocale: String? = nil
+        groupCallCaptionsLocale: String? = nil,
+        concurrentAudioSession: Bool = true
     ) {
         self.keepChatNavigationStack = keepChatNavigationStack
         self.skipReadHistory = skipReadHistory
@@ -362,6 +371,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.videoMessageCameraMode = videoMessageCameraMode
         self.groupCallCaptionsEnabled = groupCallCaptionsEnabled
         self.groupCallCaptionsLocale = groupCallCaptionsLocale
+        self.concurrentAudioSession = concurrentAudioSession
     }
     
     public init(from decoder: Decoder) throws {
@@ -443,6 +453,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.videoMessageCameraMode = (try container.decodeIfPresent(String.self, forKey: "videoMessageCameraMode")).flatMap(VideoMessageCameraMode.init(rawValue:)) ?? .hdBilinear
         self.groupCallCaptionsEnabled = try container.decodeIfPresent(Bool.self, forKey: "groupCallCaptionsEnabled") ?? false
         self.groupCallCaptionsLocale = try container.decodeIfPresent(String.self, forKey: "groupCallCaptionsLocale")
+        self.concurrentAudioSession = try container.decodeIfPresent(Bool.self, forKey: "concurrentAudioSession") ?? true
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -522,6 +533,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.videoMessageCameraMode.rawValue, forKey: "videoMessageCameraMode")
         try container.encode(self.groupCallCaptionsEnabled, forKey: "groupCallCaptionsEnabled")
         try container.encodeIfPresent(self.groupCallCaptionsLocale, forKey: "groupCallCaptionsLocale")
+        try container.encode(self.concurrentAudioSession, forKey: "concurrentAudioSession")
     }
 }
 

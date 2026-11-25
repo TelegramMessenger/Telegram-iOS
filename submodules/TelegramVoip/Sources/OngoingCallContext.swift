@@ -887,6 +887,11 @@ public final class OngoingCallContext {
         public static func setLegacyBehaviorEnabled(_ enabled: Bool) {
             SharedCallAudioDevice.setLegacyBehaviorEnabled(enabled)
         }
+
+        /// Media played during a call is ducked less, and only while someone speaks (concurrent audio session only).
+        public static func setReducesOtherAudioDucking(_ reduces: Bool) {
+            SharedCallAudioDevice.setReducesOtherAudioDucking(reduces)
+        }
         
         private init(impl: SharedCallAudioDevice) {
             self.impl = impl

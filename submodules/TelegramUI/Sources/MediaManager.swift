@@ -6,6 +6,7 @@ import Display
 import TelegramCore
 import MediaPlayer
 import TelegramAudio
+import TelegramVoip
 import UniversalMediaPlayer
 import AudioFeatureExtraction
 import TelegramPresentationData
@@ -23,7 +24,21 @@ enum SharedMediaPlayerGroup: Int {
 }
 
 private let sharedAudioSession: ManagedAudioSession = {
-    let audioSession = ManagedAudioSessionImpl()
+    // Decided at launch, before ExperimentalUISettings and the app configuration load, so both inputs come from
+    // UserDefaults: Debug Settings ▸ "Concurrent Audio Session [Restart App]" (on when never set) and the server's
+    // killswitch as last remembered (`ConcurrentAudioSessionSwitch`).
+    let audioSession: ManagedAudioSession
+    let isConcurrent = ConcurrentAudioSessionSwitch.usesConcurrentSession(
+        debugFlag: UserDefaults.standard.object(forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey) as? Bool,
+        rememberedKillswitch: ConcurrentAudioSessionSwitch.rememberedKillswitch()
+    )
+    if isConcurrent {
+        audioSession = ConcurrentManagedAudioSession()
+    } else {
+        audioSession = ManagedAudioSessionImpl()
+    }
+    // Media can play during calls only with the concurrent session; the call then ducks it less.
+    OngoingCallContext.AudioDevice.setReducesOtherAudioDucking(isConcurrent)
     let _ = (audioSession.headsetConnected() |> deliverOnMainQueue).startStandalone(next: { value in
         DeviceProximityManager.shared().setGloballyEnabled(!value)
     })

@@ -79,7 +79,8 @@ on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests
 their real models: the dictation's language choice, coordinator and replayed clips),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
 `//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
-`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules).
+`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules),
+`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
@@ -306,6 +307,9 @@ subsystem from elsewhere.
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
   [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
   `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
+- **Audio session** (`ManagedAudioSession`: the concurrent session, the default, and the stack it replaced, which
+  Debug Settings ▸ "Concurrent Audio Session [Restart App]" or the server's killswitch bring back; the shared route
+  code, the restart after CallKit): `submodules/TelegramAudio/CLAUDE.md`.
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
 - **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
   `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:

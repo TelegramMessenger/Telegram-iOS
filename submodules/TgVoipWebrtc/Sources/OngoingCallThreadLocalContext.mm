@@ -27,6 +27,7 @@
 #import "platform/darwin/CustomExternalCapturer.h"
 
 #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+#include "platform/darwin/iOS/tgcalls_voice_processing_audio_unit.h"
 #include "SharedAudioDeviceMixer.h"
 #include "BroadcastAudioCoreBridge.h"
 #include "BroadcastPlayoutObserver.h"
@@ -831,6 +832,10 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 + (bool)legacyBehaviorEnabled {
     return sharedCallAudioDeviceLegacyBehavior.load();
+}
+
++ (void)setReducesOtherAudioDucking:(bool)reduces {
+    webrtc::tgcalls_ios_adm::SetReducesOtherAudioDucking(reduces);
 }
 
 - (instancetype _Nonnull)initWithDisableRecording:(bool)disableRecording enableSystemMute:(bool)enableSystemMute {

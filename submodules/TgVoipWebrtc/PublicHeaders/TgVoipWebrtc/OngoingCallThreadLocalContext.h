@@ -65,6 +65,11 @@
 + (void)setLegacyBehaviorEnabled:(bool)enabled;
 + (bool)legacyBehaviorEnabled;
 
+/// Call audio units initialized afterwards duck the app's other audio (media played during a call) as little as the
+/// system allows, and only while someone in the call speaks (iOS 17+). Off by default. The app sets it at launch
+/// with the concurrent audio session's switch.
++ (void)setReducesOtherAudioDucking:(bool)reduces;
+
 /// Called on the WebRTC worker thread after every attempt to start the real audio unit. `started`
 /// is false while attempts fail (`failure` names the failed step) and true once the device runs,
 /// with `failedAttempts` counting the failures that preceded it.
