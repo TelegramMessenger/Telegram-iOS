@@ -1565,6 +1565,9 @@ public final class ChatListNode: ListViewImpl {
     
     public var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     public private(set) var pinnedScrollFraction: CGFloat = 0.0
+    /// A picker drawing the chat list's rows (`ChatListNodePeersFilter.displayChatListRows`): the list index past the
+    /// run of rows shown pinned that its top row starts (0 if that row isn't pinned). Nil elsewhere.
+    private var peerSelectionPinnedRunEnd: Int?
     public var pinnedHeaderDisplayFractionUpdated: ((ContainedViewLayoutTransition) -> Void)?
     public var contentScrollingEnded: ((ListView) -> Bool)?
     public var didBeginInteractiveDragging: ((ListView) -> Void)?
@@ -3469,26 +3472,7 @@ public final class ChatListNode: ListViewImpl {
             }
             strongSelf.scrolledAtTopValue = atTop
             
-            var maxPinnedOffset: CGFloat = 0.0
-            strongSelf.forEachItemNode { itemNode in
-                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
-                    if item.isPinned {
-                        if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
-                        } else {
-                            maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
-                        }
-                    }
-                }
-            }
-            maxPinnedOffset = max(0.0, maxPinnedOffset)
-            var pinnedScrollFraction = 1.0
-            if strongSelf.insets.top == 0.0 {
-                pinnedScrollFraction = 0.0
-            } else {
-                if maxPinnedOffset < strongSelf.insets.top {
-                    pinnedScrollFraction = maxPinnedOffset / strongSelf.insets.top
-                }
-            }
+            let pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
             
             strongSelf.contentOffsetChanged?(offset)
             strongSelf.pinnedScrollFraction = pinnedScrollFraction
@@ -3639,6 +3623,33 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
+    private func currentPinnedScrollFraction() -> CGFloat {
+        var maxPinnedOffset: CGFloat = 0.0
+        self.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+                if let peerSelectionPinnedRunEnd = self.peerSelectionPinnedRunEnd, let index = itemNode.index, index >= peerSelectionPinnedRunEnd {
+                    return
+                }
+                if item.isPinned {
+                    if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
+                    } else {
+                        maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
+                    }
+                }
+            }
+        }
+        maxPinnedOffset = max(0.0, maxPinnedOffset)
+        var pinnedScrollFraction = 1.0
+        if self.insets.top == 0.0 {
+            pinnedScrollFraction = 0.0
+        } else {
+            if maxPinnedOffset < self.insets.top {
+                pinnedScrollFraction = maxPinnedOffset / self.insets.top
+            }
+        }
+        return pinnedScrollFraction
+    }
+    
     public func updateThemeAndStrings(theme: PresentationTheme, fontSize: PresentationFontSize, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, disableAnimations: Bool) {
         if theme !== self.currentState.presentationData.theme || strings !== self.currentState.presentationData.strings || dateTimeFormat != self.currentState.presentationData.dateTimeFormat {
             self.theme = theme
@@ -3761,15 +3772,32 @@ public final class ChatListNode: ListViewImpl {
                                 }
                             }
                         }
-                    } else if case let .peers(filter, _, _, _, _, _, _) = strongSelf.mode, filter.contains(.displayChatListRows), case .chatList = strongSelf.location {
-                        // A picker drawing the chat list's rows colours what is above its top row, under the header, as
-                        // the chat list does when that row is pinned (a chat it lists first is pinned only if it shows so).
-                        for entry in transition.chatListView.filteredEntries.reversed() {
-                            if case let .PeerEntry(peerEntry) = entry {
-                                pinnedOverscroll = peerEntry.threadInfo == nil && chatListPeerSelectionRowIsPinned(peerEntry)
-                                break
+                    }
+                    
+                    var peerSelectionPinnedRunEnd: Int?
+                    if case let .peers(filter, _, _, _, _, _, _) = strongSelf.mode, filter.contains(.displayChatListRows), case .chatList = strongSelf.location {
+                        // A picker drawing the chat list's rows lists Saved Messages and the chats picked from search
+                        // first, pinned only if they show so, so its pinned rows needn't run from the top as the chat
+                        // list's do. Only the run its top row starts colours the header and what is above that row.
+                        var runEnd = 0
+                        entries: for (index, entry) in transition.chatListView.filteredEntries.reversed().enumerated() {
+                            switch entry {
+                            case .HeaderEntry:
+                                continue
+                            case let .PeerEntry(peerEntry) where peerEntry.threadInfo == nil && chatListPeerSelectionRowIsPinned(peerEntry):
+                                runEnd = index + 1
+                            default:
+                                break entries
                             }
                         }
+                        pinnedOverscroll = runEnd != 0
+                        peerSelectionPinnedRunEnd = runEnd
+                    }
+                    if strongSelf.peerSelectionPinnedRunEnd != peerSelectionPinnedRunEnd {
+                        strongSelf.peerSelectionPinnedRunEnd = peerSelectionPinnedRunEnd
+                        // The list laid its rows out before this run was known.
+                        strongSelf.pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
+                        strongSelf.pinnedHeaderDisplayFractionUpdated?(.immediate)
                     }
 
                     if pinnedOverscroll != (strongSelf.keepTopItemOverscrollBackground != nil) {
