@@ -17,6 +17,16 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         XCTAssertEqual(ChatInputDictationLanguages.candidates(currentKeyboard: nil, keyboards: []).locales, [])
     }
 
+    /// The user, 2026-11-25: the remembered language starts the dictation only when the keyboard isn't up; with it up,
+    /// its language leads (the first candidate) and nothing is remembered for this one.
+    func testTheRememberedLanguageLeadsOnlyWithTheKeyboardDown() {
+        let down = ChatInputDictationLanguages.candidates(currentKeyboard: "en-US", keyboards: ["en-US", "ru-RU"], remembered: "ru-RU", keyboardIsUp: false)
+        XCTAssertEqual(down.remembered, "ru")
+        let up = ChatInputDictationLanguages.candidates(currentKeyboard: "en-US", keyboards: ["en-US", "ru-RU"], remembered: "ru-RU", keyboardIsUp: true)
+        XCTAssertNil(up.remembered)
+        XCTAssertEqual(up.locales.first?.identifier, "en-US")
+    }
+
     /// The remembered language is no candidate: it travels beside them, and starts the dictation (`route(for:)`).
     func testTheRememberedLanguageTravelsBesideTheCandidates() {
         let languages = ChatInputDictationLanguages.candidates(currentKeyboard: "en-US", keyboards: ["en-US"], remembered: "ru-RU")

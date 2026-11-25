@@ -132,8 +132,10 @@ public struct ChatInputDictationLanguages: Equatable {
     /// until 2026-11-25 they were, with the remembered language first). One locale per language, the most specific one
     /// given. A language nothing can transcribe is left out, when `transcribedLanguages` are known: it would take the
     /// place of one that can. Nothing left is no candidate at all (the dictation starts on the first downloaded pack:
-    /// `SpeechRouting.startingRoute`). `remembered` (a locale identifier) travels beside them as a label.
-    public static func candidates(currentKeyboard: String?, keyboards: [String], transcribedLanguages: [String] = [], remembered: String? = nil) -> ChatInputDictationLanguages {
+    /// `SpeechRouting.startingRoute`). `remembered` (a locale identifier) travels beside them as a label, only with the
+    /// keyboard down (the user, 2026-11-25: the language tinylid was last sure of starts the dictation "if the keyboard
+    /// is not up"; with it up, its language leads).
+    public static func candidates(currentKeyboard: String?, keyboards: [String], transcribedLanguages: [String] = [], remembered: String? = nil, keyboardIsUp: Bool = false) -> ChatInputDictationLanguages {
         func isTranscribed(_ identifier: String) -> Bool {
             let language = ChatInputDictationLanguages.languageCode(identifier)
             return transcribedLanguages.isEmpty || transcribedLanguages.contains(where: { ChatInputDictationLanguages.languageCode($0) == language })
@@ -157,7 +159,7 @@ public struct ChatInputDictationLanguages: Equatable {
             }
         }
         let locales = identifiers.prefix(ChatInputDictationLanguages.maximumCount).map { Locale(identifier: $0) }
-        let rememberedLabel = remembered.flatMap { identifier in
+        let rememberedLabel = keyboardIsUp ? nil : remembered.flatMap { identifier in
             ChatInputDictationLanguages.isLanguage(identifier) ? DictationLanguageLabel.label(forIdentifier: identifier) : nil
         }
         return ChatInputDictationLanguages(locales: Array(locales), currentKeyboard: currentKeyboard, keyboards: keyboards, remembered: rememberedLabel)
@@ -197,13 +199,13 @@ public struct ChatInputDictationLanguages: Equatable {
 
     /// A dictation's candidates as the speech settings say: with Auto-Detect off, the enabled languages (the remembered
     /// one first when it is checked); otherwise `candidates(...)`, the keyboards', with the remembered language beside.
-    public static func dictationCandidates(remembered: String?, currentKeyboard: String?, keyboards: [String]) -> ChatInputDictationLanguages {
+    public static func dictationCandidates(remembered: String?, currentKeyboard: String?, keyboardIsUp: Bool, keyboards: [String]) -> ChatInputDictationLanguages {
         let settings = ChatInputDictationModels.speechSettings
         if !settings.autoDetect && !settings.enabledLanguages.isEmpty {
             let enabled = ChatInputDictationLanguages.enabledInOrder(settings.enabledLanguages, remembered: remembered, currentKeyboard: currentKeyboard, keyboards: keyboards)
             return ChatInputDictationLanguages(locales: enabled.map { Locale(identifier: $0) }, currentKeyboard: currentKeyboard, keyboards: keyboards)
         }
-        return ChatInputDictationLanguages.candidates(currentKeyboard: currentKeyboard, keyboards: keyboards, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages, remembered: remembered)
+        return ChatInputDictationLanguages.candidates(currentKeyboard: currentKeyboard, keyboards: keyboards, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages, remembered: remembered, keyboardIsUp: keyboardIsUp)
     }
 
     /// A locale for a language a dictation found outside the person's candidates (a tinylid label; spec decision 15),

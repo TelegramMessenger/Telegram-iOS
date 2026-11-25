@@ -136,6 +136,19 @@ public final class DictationCoordinator {
     /// The language tinylid was last sure of in the speech itself (never `other`'s fallback): while an `other`
     /// confirmation stands, leaving it still takes `SpeechVerdict.switchBar` (the review of fix pass 3, M1).
     private var lastRealConfirmed: String?
+    /// The dictation started in the remembered language (`Configuration.remembered`).
+    private var startedFromRemembered = false
+    /// Still on the remembered start, tinylid sure of nothing yet: only a sure verdict moves it (the user, 2026-11-25:
+    /// "use that as the first language until tinylid is sure"). `other` stands for it meanwhile, and the stop's unsure
+    /// verdict keeps it.
+    private var isOnRememberedStart: Bool {
+        return self.startedFromRemembered && self.lastRealConfirmed == nil
+    }
+    /// What tinylid's `other` counts for: the remembered language on a remembered start, else the keyboard's or the
+    /// system's (`Configuration.otherFallback`).
+    private var otherFallback: String? {
+        return self.isOnRememberedStart ? self.configuration.remembered : self.configuration.otherFallback
+    }
     /// A verdict is in flight (tests pace on it).
     public private(set) var isIdentifying = false
 
@@ -247,12 +260,14 @@ public final class DictationCoordinator {
         }
         if !self.didStart {
             self.didStart = true
-            self.log?("candidates \(self.configuration.candidates), auto-detect \(self.identifier != nil)\(self.identifier != nil ? ", other → \(self.configuration.otherFallback ?? "nothing")" : "")")
             guard let route = self.routing.startingRoute(remembered: self.configuration.remembered, fallsBack: self.identifier != nil) else {
+                self.log?("candidates \(self.configuration.candidates), auto-detect \(self.identifier != nil)")
                 self.log?("no route for the candidates")
                 self.fail(.unavailable)
                 return
             }
+            self.startedFromRemembered = self.configuration.remembered.map { route.firstLanguage == $0 } ?? false
+            self.log?("candidates \(self.configuration.candidates), remembered \(self.configuration.remembered ?? "-")\(self.startedFromRemembered ? " (the start)" : ""), auto-detect \(self.identifier != nil)\(self.identifier != nil ? ", other → \(self.otherFallback ?? "nothing")" : "")")
             self.log?("starting route \(DictationCoordinator.describe(route))")
             self.route = route
             self.startRecognizer(route)
@@ -360,7 +375,7 @@ public final class DictationCoordinator {
         // confirmation it made sets no switch bar of its own (fix pass 3's ruling): the bar is the last real
         // confirmation's (the review of fix pass 3, M1).
         let barConfirmation = self.isConfirmedFromOther ? self.lastRealConfirmed : self.confirmedLanguage
-        let verdict = SpeechVerdict.judge(scores, speechSeconds: window, confirmed: barConfirmation, otherFallback: self.configuration.otherFallback)
+        let verdict = SpeechVerdict.judge(scores, speechSeconds: window, confirmed: barConfirmation, otherFallback: self.otherFallback)
         let top = scores.sorted(by: { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }).prefix(3).map { "\($0.key) \(String(format: "%.2f", $0.value))" }.joined(separator: ", ")
         let otherNote = verdict.flatMap { $0.isOther ? " → \($0.language)" : nil } ?? ""
         self.log?("check \(String(format: "%.1f", window)) s of speech (\(kind)): \(rawScores == nil ? "no model" : top)\(otherNote)\(verdict?.isSure == true ? ", sure" : ""), \(milliseconds) ms")
@@ -378,6 +393,9 @@ public final class DictationCoordinator {
                 if next != nil, let bar = SpeechVerdict.bar(speechSeconds: window), verdict.probability >= bar {
                     found = verdict.language
                 }
+            } else if self.isOnRememberedStart {
+                // Tinylid wasn't sure over all the speech: a remembered start stays (the user, 2026-11-25).
+                next = nil
             } else if let among = self.routing.routeAmong(scores, current: self.route, keepingCurrent: self.confirmedLanguage != nil) {
                 // The current language is kept within the margin only when confirmed (here only `other`'s can be): an
                 // unconfirmed starting language is no better than the verdict (the review of the one-language change).

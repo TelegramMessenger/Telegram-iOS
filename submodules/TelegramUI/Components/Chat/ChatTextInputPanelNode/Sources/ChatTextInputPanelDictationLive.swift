@@ -609,6 +609,9 @@ extension ChatTextInputPanelDictation {
         // Debug builds: a launch-environment clip can stand in for the microphone.
         let audio = ChatInputDictationDebugOverrides.audio(live.source.fork())
         let session = ChatInputDictationSession(audio: audio, languages: languages)
+        session.languageConfirmed = { [weak self] language in
+            self?.panel?.recordDictationLanguage(language)
+        }
         live.session = session
         // Where the recognizer starts hearing is settled once the fork is attached, before its first transcript.
         live.sessionTranscript = { transcript in

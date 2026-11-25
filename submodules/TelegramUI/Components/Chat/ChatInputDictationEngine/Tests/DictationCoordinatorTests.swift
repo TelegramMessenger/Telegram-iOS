@@ -131,10 +131,11 @@ final class DictationCoordinatorTests: XCTestCase {
     /// The texts published as one replacement (`replacesText`: the stand-in's giving way to the pack's).
     private var replacements: [String] = []
 
-    private func makeCoordinator(candidates: [String], identifier: FakeIdentifier?, system: Set<String> = ["de", "ar"], otherFallback: String? = nil, noAnswerTimeout: Double = 0.2, standIn: Bool = false, standInsRuledOut: Set<String> = [], standInMakeTimeout: Double = 3.0, downloaded: Set<TinyASRPack> = []) -> DictationCoordinator {
+    private func makeCoordinator(candidates: [String], identifier: FakeIdentifier?, system: Set<String> = ["de", "ar"], otherFallback: String? = nil, noAnswerTimeout: Double = 0.2, standIn: Bool = false, standInsRuledOut: Set<String> = [], standInMakeTimeout: Double = 3.0, downloaded: Set<TinyASRPack> = [], remembered: String? = nil) -> DictationCoordinator {
         self.identifier = identifier
         let routing = SpeechRouting(packs: [self.enru, self.esitpt], downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
         var configuration = DictationCoordinator.Configuration(candidates: candidates, routing: routing, otherFallback: otherFallback)
+        configuration.remembered = remembered
         configuration.noAnswerTimeout = noAnswerTimeout
         configuration.standInMakeTimeout = standInMakeTimeout
         configuration.standInsRuledOut = { [unowned self] in
@@ -300,6 +301,44 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
         XCTAssertEqual(identifier.windows, [])
         XCTAssertEqual(self.queue.sync { coordinator.route }, .pack(self.enru, languages: ["en"]))
+    }
+
+    // MARK: - The remembered start (the user, 2026-11-25)
+
+    /// "Let's use that as the first language until tinylid is sure, if the keyboard is not up": a dictation started in
+    /// the remembered language stays in it on unsure verdicts, the stop's included (it ran `routeAmong`, and a pass in
+    /// English rewrote Russian speech as English).
+    func testARememberedStartStaysUntilTinylidIsSure() {
+        let identifier = FakeIdentifier { _, _ in DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"])])
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertTrue(self.fileRoutes.isEmpty, "\(self.fileRoutes.map(\.0))")
+        XCTAssertEqual(self.routes, [])
+    }
+
+    /// A sure verdict moves it as any other start.
+    func testARememberedStartSwitchesOnASureVerdict() {
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.waitUntil { self.made.count == 2 }
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"]), .pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.confirmed, ["es"])
+    }
+
+    /// tinylid's `other` names no language: on a remembered start it stands for the remembered language, not the
+    /// keyboard's (`otherFallback`), so the dictation stays in it.
+    func testOtherKeepsARememberedStart() {
+        let identifier = FakeIdentifier { _, _ in ["other": 0.9, "en": 0.05, "ru": 0.05] }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "en", remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.routes, [])
     }
 
     func testVerdictsAtThePointsAndAfterPauses() {

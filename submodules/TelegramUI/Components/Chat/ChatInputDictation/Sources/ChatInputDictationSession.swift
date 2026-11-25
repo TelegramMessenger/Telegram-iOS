@@ -94,6 +94,9 @@ public final class ChatInputDictationSession {
     /// coordinator doesn't report that one (`languageConfirmed`), as the guide remembers only a language tinylid was sure
     /// of in the user's own speech.
     public private(set) var confirmedLanguage: String?
+    /// tinylid was sure of this language (a locale identifier): remembered at once for the next dictation (the user,
+    /// 2026-11-25), not only once the text is sent or kept. Main queue.
+    public var languageConfirmed: ((String) -> Void)?
 
     private var isStopping = false
     private var isFinished = false
@@ -357,7 +360,9 @@ public final class ChatInputDictationSession {
             guard let self else {
                 return
             }
-            self.confirmedLanguage = self.localeByLabel[label] ?? label
+            let language = self.localeByLabel[label] ?? label
+            self.confirmedLanguage = language
+            self.languageConfirmed?(language)
         }
         coordinator.recognizerStarted = { [weak self] in
             self?.reportStarted()

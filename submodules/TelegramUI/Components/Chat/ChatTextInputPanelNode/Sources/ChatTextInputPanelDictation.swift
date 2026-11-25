@@ -636,7 +636,12 @@ final class ChatTextInputPanelDictation {
             return
         }
         self.languageModelRecorder = recorder
-        ChatInputDictationModels.prepare(leadingLanguage: panel.dictationLanguageUsage?.lastDictationLanguage)
+        // The dictation's likely start: the keyboard's language with it up, else the one tinylid was last sure of.
+        var leadingLanguage = panel.dictationLanguageUsage?.lastDictationLanguage
+        if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder, let keyboardLanguage = richTextInputNode.primaryLanguage {
+            leadingLanguage = keyboardLanguage
+        }
+        ChatInputDictationModels.prepare(leadingLanguage: leadingLanguage)
     }
 
     /// The voice recording state as the panel lays it out: keeps what the recording hears while it is held, and once
@@ -705,15 +710,20 @@ final class ChatTextInputPanelDictation {
             return ChatInputDictationLanguages(locales: [])
         }
         var inputLanguage: String?
+        var keyboardIsUp = false
         if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
             inputLanguage = richTextInputNode.primaryLanguage
+            keyboardIsUp = true
         }
         if inputLanguage == nil {
             inputLanguage = interfaceState.interfaceState.inputLanguage
         }
+        // The keyboard down: the language tinylid was last sure of starts the dictation; up: its language leads (the
+        // user, 2026-11-25).
         let languages = ChatInputDictationLanguages.dictationCandidates(
             remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
             currentKeyboard: inputLanguage,
+            keyboardIsUp: keyboardIsUp,
             keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }
         )
         dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier)), remembered \(languages.remembered ?? "-")")
@@ -744,6 +754,9 @@ final class ChatTextInputPanelDictation {
 
         // Debug builds: a launch-environment clip and candidate list can stand in for the microphone and the languages.
         let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages))
+        session.languageConfirmed = { [weak panel] language in
+            panel?.recordDictationLanguage(language)
+        }
         let current = Session(session: session, recorder: recordingTap.recorder, composition: composition)
         self.current = current
         self.bind(session, to: current)

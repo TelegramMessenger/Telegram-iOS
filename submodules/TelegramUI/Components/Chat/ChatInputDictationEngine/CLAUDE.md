@@ -130,6 +130,14 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
   or file** (the user, 2026-11-24/25: "It is important that we pass only one language to tinyasr"; a session in
   `en,ru` decoded each and kept the surest, and sometimes lost one language's text, in tinyasr 3 and 6 alike;
   `SpeechRoutingTests.testEveryRouteHasOneLanguage`). The guide passes a pack's candidates together; we don't.
+  - **The remembered start** (the user, 2026-11-25: "use that as the first language until tinylid is sure, if the
+    keyboard is not up"): with the keyboard down the language tinylid was last sure of starts the dictation; with it
+    up the keyboard's language leads (`ChatInputDictationLanguages.candidates(keyboardIsUp:)`). On a remembered start
+    only a sure verdict moves the dictation: tinylid's `other` stands for the remembered language (not the keyboard's
+    fallback) and the stop's unsure verdict keeps it (`DictationCoordinator.isOnRememberedStart`;
+    `testARememberedStartStaysUntilTinylidIsSure`). The language is saved as soon as tinylid is sure of it (the
+    session's `languageConfirmed`), not only when the text is sent or kept: an English device's first keyboard no
+    longer starts every Russian dictation after a cancelled one.
   - The starting route (`startingRoute(remembered:)`, the guide of 2026-11-24, §7.1): the remembered language (the
     last tinylid was sure of in the person's speech; no candidate) through `route(for:)` when a pack writes it; else
     the first candidate a pack writes, alone, on the pack the guide's score picks (`1000 × quality + 10 × other
