@@ -3761,8 +3761,17 @@ public final class ChatListNode: ListViewImpl {
                                 }
                             }
                         }
+                    } else if case let .peers(filter, _, _, _, _, _, _) = strongSelf.mode, filter.contains(.displayChatListRows), case .chatList = strongSelf.location {
+                        // A picker drawing the chat list's rows colours what is above its top row, under the header, as
+                        // the chat list does when that row is pinned (a chat it lists first is pinned only if it shows so).
+                        for entry in transition.chatListView.filteredEntries.reversed() {
+                            if case let .PeerEntry(peerEntry) = entry {
+                                pinnedOverscroll = peerEntry.threadInfo == nil && chatListPeerSelectionRowIsPinned(peerEntry)
+                                break
+                            }
+                        }
                     }
-                    
+
                     if pinnedOverscroll != (strongSelf.keepTopItemOverscrollBackground != nil) {
                         if pinnedOverscroll {
                             strongSelf.keepTopItemOverscrollBackground = ListViewKeepTopItemOverscrollBackground(color: strongSelf.theme.chatList.pinnedItemBackgroundColor, direction: true)
