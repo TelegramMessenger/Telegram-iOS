@@ -79,6 +79,9 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         public var isRemoteAudioMuted: Bool
         public var localVideo: VideoSource?
         public var remoteVideo: VideoSource?
+        /// The other party's video is on but paused on their side: its last frame stays, blurred, with "Video is
+        /// paused" over it.
+        public var isRemoteVideoPaused: Bool
         public var isRemoteBatteryLow: Bool
         public var isEnergySavingEnabled: Bool
         public var isConferencePossible: Bool
@@ -96,6 +99,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             isRemoteAudioMuted: Bool,
             localVideo: VideoSource?,
             remoteVideo: VideoSource?,
+            isRemoteVideoPaused: Bool,
             isRemoteBatteryLow: Bool,
             isEnergySavingEnabled: Bool,
             isConferencePossible: Bool,
@@ -112,6 +116,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             self.isRemoteAudioMuted = isRemoteAudioMuted
             self.localVideo = localVideo
             self.remoteVideo = remoteVideo
+            self.isRemoteVideoPaused = isRemoteVideoPaused
             self.isRemoteBatteryLow = isRemoteBatteryLow
             self.isEnergySavingEnabled = isEnergySavingEnabled
             self.isConferencePossible = isConferencePossible
@@ -150,6 +155,9 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 return false
             }
             if lhs.remoteVideo !== rhs.remoteVideo {
+                return false
+            }
+            if lhs.isRemoteVideoPaused != rhs.isRemoteVideoPaused {
                 return false
             }
             if lhs.isRemoteBatteryLow != rhs.isRemoteBatteryLow {
@@ -1214,6 +1222,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             if videoContainerView.video !== videoSource {
                 videoContainerView.video = videoSource
             }
+            let isVideoPaused = videoSource === self.activeRemoteVideoSource && params.state.isRemoteVideoPaused
             
             let videoContainerFrame = i == 0 ? expandedVideoFrame : screenVideoFrame
             let videoContainerTransition = transition
@@ -1225,7 +1234,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                     videoContainerView.blurredContainerLayer.position = self.avatarTransformLayer.position
                     videoContainerView.blurredContainerLayer.bounds = self.avatarTransformLayer.bounds
                     videoContainerView.blurredContainerLayer.opacity = 0.0
-                    videoContainerView.update(size: self.avatarTransformLayer.bounds.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: self.avatarLayer.params?.cornerRadius ?? 0.0, controlsHidden: currentAreControlsHidden, isMinimized: false, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, transition: .immediate)
+                    videoContainerView.update(size: self.avatarTransformLayer.bounds.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: self.avatarLayer.params?.cornerRadius ?? 0.0, controlsHidden: currentAreControlsHidden, isMinimized: false, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, isPaused: isVideoPaused, pausedTitle: params.state.strings.VoiceChat_VideoPaused, transition: .immediate)
                     ComponentTransition.immediate.setScale(view: videoContainerView, scale: self.currentAvatarAudioScale)
                     ComponentTransition.immediate.setScale(view: self.videoContainerBackgroundView, scale: self.currentAvatarAudioScale)
                 } else {
@@ -1235,7 +1244,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                     videoContainerView.blurredContainerLayer.position = videoContainerFrame.center
                     videoContainerView.blurredContainerLayer.bounds = CGRect(origin: CGPoint(), size: videoContainerFrame.size)
                     videoContainerView.blurredContainerLayer.opacity = 0.0
-                    videoContainerView.update(size: self.avatarTransformLayer.bounds.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: i != 0, isAnimatedOut: i != 0, isMinimizedCentered: isMinimizedVideoCentered, transition: .immediate)
+                    videoContainerView.update(size: self.avatarTransformLayer.bounds.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: i != 0, isAnimatedOut: i != 0, isMinimizedCentered: isMinimizedVideoCentered, isPaused: isVideoPaused, pausedTitle: params.state.strings.VoiceChat_VideoPaused, transition: .immediate)
                 }
             }
             
@@ -1245,7 +1254,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             videoContainerTransition.setPosition(layer: videoContainerView.blurredContainerLayer, position: videoContainerFrame.center)
             videoContainerTransition.setBounds(layer: videoContainerView.blurredContainerLayer, bounds: CGRect(origin: CGPoint(), size: videoContainerFrame.size))
             videoContainerTransition.setScale(layer: videoContainerView.blurredContainerLayer, scale: 1.0)
-            videoContainerView.update(size: videoContainerFrame.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: i != 0, isAnimatedOut: false, isMinimizedCentered: isMinimizedVideoCentered, transition: videoContainerTransition)
+            videoContainerView.update(size: videoContainerFrame.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: i != 0, isAnimatedOut: false, isMinimizedCentered: isMinimizedVideoCentered, isPaused: isVideoPaused, pausedTitle: params.state.strings.VoiceChat_VideoPaused, transition: videoContainerTransition)
             
             let alphaTransition: ComponentTransition
             switch transition.animation {
@@ -1281,7 +1290,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 if self.videoContainerViews.count == 1 || (i == 0 && !havePrimaryVideo) {
                     let alphaTransition: ComponentTransition = genericAlphaTransition
                     
-                    videoContainerView.update(size: avatarFrame.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: avatarCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: false, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, transition: transition)
+                    videoContainerView.update(size: avatarFrame.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: avatarCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: false, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, isPaused: videoContainerView.isPaused, pausedTitle: params.state.strings.VoiceChat_VideoPaused, transition: transition)
                     transition.setPosition(layer: videoContainerView.blurredContainerLayer, position: avatarFrame.center)
                     transition.setBounds(layer: videoContainerView.blurredContainerLayer, bounds: CGRect(origin: CGPoint(), size: avatarFrame.size))
                     transition.setAlpha(layer: videoContainerView.blurredContainerLayer, alpha: 0.0)
@@ -1320,7 +1329,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                     })
                     alphaTransition.setAlpha(layer: videoContainerView.blurredContainerLayer, alpha: 0.0)
                     
-                    videoContainerView.update(size: params.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: true, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, transition: transition)
+                    videoContainerView.update(size: params.size, insets: minimizedVideoInsets, interfaceOrientation: params.interfaceOrientation, deviceOrientation: params.deviceOrientation, cornerRadius: params.screenCornerRadius, controlsHidden: currentAreControlsHidden, isMinimized: true, isAnimatedOut: true, isMinimizedCentered: isMinimizedVideoCentered, isPaused: videoContainerView.isPaused, pausedTitle: params.state.strings.VoiceChat_VideoPaused, transition: transition)
                 }
             }
         }

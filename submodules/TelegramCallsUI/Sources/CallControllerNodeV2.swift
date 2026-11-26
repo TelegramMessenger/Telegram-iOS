@@ -222,6 +222,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteAudioMuted: false,
             localVideo: nil,
             remoteVideo: nil,
+            isRemoteVideoPaused: false,
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
@@ -684,6 +685,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
+            callScreenState.isRemoteVideoPaused = self.remoteVideo != nil && callState.remoteVideoState.isPaused
             callScreenState.localVideo = self.localVideo
             
             switch callState.remoteBatteryLevel {
