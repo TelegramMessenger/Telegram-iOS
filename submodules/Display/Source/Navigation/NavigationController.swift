@@ -1644,6 +1644,15 @@ open class NavigationController: UINavigationController, ContainableController, 
         }
     }
 
+    /// A screen expanding out of another as a card, or closing back into it, is running in the root stack: its views stay
+    /// where they are, so a screen moving away meanwhile would leave them behind.
+    public var isRunningExpansionTransition: Bool {
+        if let rootContainer = self.rootContainer, case let .flat(container) = rootContainer {
+            return container.isRunningExpansionTransition
+        }
+        return false
+    }
+
     public func beginVerticalExpansionPop(from controller: ViewController, anchor: CGPoint) -> Bool {
         guard let rootContainer = self.rootContainer, case let .flat(container) = rootContainer, container.controllers.last === controller else {
             return false

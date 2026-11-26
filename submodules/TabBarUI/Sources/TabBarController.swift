@@ -528,6 +528,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         guard self.takesSwipesBetweenTabs else {
             return []
         }
+        // Not while a screen closes back into the tab as a card (the QR code into Settings): the card and what the tab
+        // lent it stay where they are and would end over the next tab. A slide's bar is handed over instead
+        // (`beginTabSwipe`).
+        if let navigationController = self.navigationController as? NavigationController, navigationController.isRunningExpansionTransition {
+            return []
+        }
         guard let currentController = self.currentController, currentController.isNodeLoaded, currentController.toolbar == nil else {
             return []
         }
@@ -916,7 +922,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
                 continue
             }
             let controller = self.controllers[index]
-            if controller.isNodeLoaded {
+            if controller.isNodeLoaded || !controller.preloadsAsTabNeighbour {
                 continue
             }
             // Only its layout, which loads it. One tab per pass: loading takes a while on the main thread.

@@ -71,7 +71,7 @@ ChatListControllerImpl (CLC)                     ViewController; owns two ChatLi
     │       └ ChatListNode: ListViewImpl (CLN)   the list; rows are ChatListItem (CLI) and a few auxiliary items
     ├ inlineStackContainerNode                   a forum opened inline beside the collapsed main list (section 14.1)
     ├ SearchDisplayController + ChatListSearchContainerNode (when searching)
-    └ toolbar (selection actions)
+    └ toolbar (selection actions), story camera pan host
 ```
 
 - **`ChatListLocationContext`** (`CLC:7070-8007`, private) holds per-location header state: title (network status,
@@ -455,20 +455,26 @@ The header follows the list through one call, `ChatListNavigationBar.View.applyS
   other page is scrolled to match the header's fold (`adjustScrollOffsetForNavigation`, `scrollToNavigationBarOffset`), so
   switching never moves the header. Selection and edit state are mirrored to all pages.
 - **Recognizer**: an `InteractiveTransitionGestureRecognizer` (`CLCN:559-615`), never simultaneous, and every other pan
-  (the list's scroll, a row's reveal) waits for it to fail. Allowed directions at touch-down: none with one folder; root
-  only; none when the list is pulled past the strip or its header is not at rest; disabled in edit mode. Where the list
-  is a tab and the tab bar takes swipes (`TabBarController.takesSwipesBetweenTabs`: compact width, the horizontal bar),
-  the swipe away from the other folders at the first and the last folder is the tab bar's swipe between tabs, which
-  takes every swipe without folders (`ChatListControllerNode.tabBarSwipeAllowedDirections`); elsewhere the pager keeps
-  it and rubber-bands. It fails at once on movement towards a disallowed side or when vertical movement dominates (2 pt).
+  (the list's scroll, a row's reveal) waits for it to fail. Allowed directions at touch-down: none unless there is more
+  than one folder or story posting is available (and no call); root only; none when the list is pulled past the strip;
+  while the list is moving only towards the next folder; one folder → only from the left edge (the camera); disabled in
+  edit mode. It fails at once on movement towards a disallowed side or when vertical movement dominates (2 pt).
+  **Where the list is a tab and the tab bar takes swipes** (`TabBarController.takesSwipesBetweenTabs`: compact width,
+  the horizontal bar), the swipe away from the other folders at the first and the last folder is the tab bar's swipe
+  between tabs, and so is every swipe without folders (`ChatListControllerNode.tabBarSwipeAllowedDirections`); the
+  pager then has none with one folder and no rightward direction at the first folder, so it never opens the camera
+  there. Elsewhere (regular width, iPhone Duo's vertical bar, a list that is no tab) the rules above stand.
 - **Who wins a horizontal swipe** (derived from code):
 
 | Folders | Start | Row | Winner |
 |---|---|---|---|
-| more than one | middle of the screen | closed | pager (at the first folder rightward and at the last leftward: the tab bar, where it takes swipes) |
+| more than one | middle of the screen | closed | pager |
 | more than one | left or right edge zone (width/6, 22–80 pt) | closed | the row's swipe |
 | any | anywhere | already open | the row |
-| one | middle | closed | the tab bar (where it takes swipes), else the row |
+| first folder, posting available | middle, rightward | closed | pager → story camera; in a tab that takes swipes, the tab bar → the previous tab |
+| one | left edge, rightward | — | story camera; in a tab that takes swipes, the row's swipe |
+| one | middle | — | the row; in a tab that takes swipes, the tab bar |
+| last folder | middle, leftward | closed | pager (rubber band); in a tab that takes swipes, the tab bar → the next tab |
 
   On pushed lists (archive, forums) the navigation back swipe applies instead: from anywhere over rows without leading
   options, only from the 16 pt edge over rows with them, never over an open row.
@@ -476,8 +482,9 @@ The header follows the list through one call, `ChatListNavigationBar.View.applyS
   (`start + (1 - 1/(o·0.4/600 + 1))·600`). Past the non-premium folder limit the swipe cancels and the premium limit screen
   opens. Release: any velocity above 10 pt/s in the direction of travel decides, else half the width; settle 0.45 s spring;
   a swipe can interrupt a settle mid-flight. A folder switch dismisses all undo toasts.
-- **Story camera**: no swipe opens it any more (the tab bar's swipe between tabs took the first folder's rightward
-  swipe); it opens from the strip's own item and its pull.
+- **Story camera**: a rightward swipe on the first folder opens the camera interactively
+  (`storyCameraPanGestureChanged/Ended`, `CLC:6655-6703`), flying the result into the strip; with an active live stream a
+  30 pt swipe offers to continue the stream instead.
 
 ---
 

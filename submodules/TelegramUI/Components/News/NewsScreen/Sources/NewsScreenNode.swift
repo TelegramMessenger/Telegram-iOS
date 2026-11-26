@@ -758,9 +758,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// search open, during a tab's shutter, a pinch or the pager's own drag. The pager's settle after a release does not
     /// hold it back: the pager leaves that way already, and a refusal would leave the swipe to nobody. Content with
     /// horizontal drags of its own keeps them, as it does from the pager (`centerDirectionsYieldToHorizontalGestures`): a
-    /// gallery that scrolls sideways, a message widget's slider, a playing round video. The edge zones, where a row
-    /// reveals its actions, are the tab bar's recognizer's own (`newsPagerRevealZoneWidth` is the same width), so a
-    /// swipe from a For you row's left edge stays the row's Interesting.
+    /// gallery that scrolls sideways, a message widget's slider, a playing round video. A swipe from a For you row's edge
+    /// zones stays the row's (Interesting), measured in the row as the row measures them (`newsRowRevealAllowed`): the
+    /// tab bar's recognizer leaves zones of the same width, but from the screen's edges, and the rows end at the list's
+    /// side safe insets, so in landscape the two differ.
     func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
         guard !self.isSearchActive, self.tappedSegment == nil, !self.isPinching, !self.isPagerDragging, self.pagerFraction == 0.0 else {
             return []
@@ -769,7 +770,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return []
         }
         let activeList = self.activeList
-        if activeList.hasHorizontalScrollingRow(at: activeList.convert(point, from: self.view)) {
+        let pointInList = activeList.convert(point, from: self.view)
+        if activeList.hasHorizontalScrollingRow(at: pointInList) {
+            return []
+        }
+        if self.selectedSegment == 0, activeList.hasSwipeableRow(at: pointInList), newsRowRevealAllowed(touchX: pointInList.x - activeList.insets.left, width: activeList.bounds.width - activeList.insets.left - activeList.insets.right) {
             return []
         }
         // The post rows clear the reveal control's flag (`NewsPostRevealView`), so what still sets it is content of

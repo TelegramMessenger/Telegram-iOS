@@ -6415,7 +6415,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         return self.chatListDisplayNode.tabBarSwipeAllowedDirections(at: point)
     }
-
+    
     private var playedSignUpCompletedAnimation = false
     public func playSignUpCompletedAnimation() {
         guard !self.playedSignUpCompletedAnimation else {
@@ -6607,6 +6607,70 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         
         let contextController = makeContextController(presentationData: presentationData, source: .reference(AdsInfoContextReferenceContentSource(controller: controller, sourceView: referenceView, insets: .zero, contentInsets: .zero)), items: .single(ContextController.Items(content: .list(actions))), gesture: nil)
         controller.presentInGlobalOverlay(contextController)
+    }
+    
+    private var storyCameraTransitionInCoordinator: StoryCameraTransitionInCoordinator?
+    var hasStoryCameraTransition: Bool {
+        return self.storyCameraTransitionInCoordinator != nil
+    }
+    func storyCameraPanGestureChanged(transitionFraction: CGFloat) {
+        guard let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else {
+            return
+        }
+            
+        let coordinator: StoryCameraTransitionInCoordinator?
+        if let current = self.storyCameraTransitionInCoordinator {
+            coordinator = current
+        } else {
+            coordinator = rootController.openStoryCamera(mode: .photo, customTarget: nil, resumeLiveStream: false, transitionIn: nil, transitionedIn: {}, transitionOut: { [weak self] target, _ in
+                guard let self, let target else {
+                    return nil
+                }
+                if let componentView = self.chatListHeaderView() {
+                    let peerId: EnginePeer.Id?
+                    switch target {
+                    case .myStories:
+                        peerId = self.context.account.peerId
+                    case let .peer(id):
+                        peerId = id
+                    case .botPreview:
+                        peerId = nil
+                    }
+                    
+                    if let peerId, let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                        return StoryCameraTransitionOut(
+                            destinationView: transitionView,
+                            destinationRect: transitionView.bounds,
+                            destinationCornerRadius: transitionView.bounds.height * 0.5
+                        )
+                    }
+                }
+                return nil
+            })
+            self.storyCameraTransitionInCoordinator = coordinator
+        }
+        coordinator?.updateTransitionProgress(transitionFraction)
+    }
+    
+    func storyCameraPanGestureEnded(transitionFraction: CGFloat, velocity: CGFloat) {
+        if let coordinator = self.storyCameraTransitionInCoordinator {
+            coordinator.completeWithTransitionProgressAndVelocity(transitionFraction, velocity)
+            self.storyCameraTransitionInCoordinator = nil
+        }
+    }
+    
+    var isStoryPostingAvailable: Bool {
+        guard !self.context.isFrozen else {
+            return false
+        }
+        switch self.storyPostingAvailability {
+        case .enabled:
+            return true
+        case .premium:
+            return self.isPremium
+        case .disabled:
+            return false
+        }
     }
 }
 

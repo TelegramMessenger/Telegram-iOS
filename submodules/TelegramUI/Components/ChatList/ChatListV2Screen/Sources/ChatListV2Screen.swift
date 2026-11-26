@@ -87,6 +87,8 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     // Stories (`ChatListV2ScreenStories.swift`).
     var storyPostingAvailability: StoriesConfiguration.PostingAvailability = .disabled
+    /// The story camera following the pager's drag (`storyCameraPanGestureChanged`).
+    var storyCameraTransitionInCoordinator: StoryCameraTransitionInCoordinator?
     var storyCameraTooltip: TooltipScreen?
     var currentTooltipUpdateTimer: Foundation.Timer?
     var displayedStoriesTooltip = false

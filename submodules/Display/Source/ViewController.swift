@@ -790,6 +790,13 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
         return [.leftCenter, .rightCenter]
     }
 
+    /// Whether the tab bar controller loads this tab ahead of time beside the selected one, for a swipe between tabs to
+    /// find it laid out. A tab whose loading starts work of its own (requests to the server) says no: a swipe to it
+    /// loads it then, as a tap does.
+    open var preloadsAsTabNeighbour: Bool {
+        return true
+    }
+
     public func updateTabBarSearchState(_ tabBarSearchState: TabBarSearchState?, transition: ContainedViewLayoutTransition) {
         if self.tabBarSearchState != tabBarSearchState {
             self.tabBarSearchState = tabBarSearchState

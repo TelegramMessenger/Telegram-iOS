@@ -54,46 +54,70 @@ public func chatListV2PageIds(order: [ChatListV2FolderId], selected: ChatListV2F
     return Array(order[max(0, index - 1) ... min(order.count - 1, index + 1)])
 }
 
-/// Which way a swipe may go (`InteractiveTransitionGestureRecognizerDirections`): the folder pager's, or the one the pager
-/// leaves to the tab bar's swipe between tabs.
+/// Which way the pager's swipe may go (`InteractiveTransitionGestureRecognizerDirections`).
 public enum ChatListV2PagerDirections: Equatable {
     case none
     /// Both ways from the middle (`[.leftCenter, .rightCenter]`).
     case both
-    /// Only with the finger moving left (`[.leftCenter]`): towards the next folder, or the next tab.
+    /// Only towards the next folder, the finger moving left (`[.leftCenter]`); for the tab bar's swipe, towards the
+    /// next tab.
     case towardsNext
-    /// Only with the finger moving right (`[.rightCenter]`): towards the previous folder, or the previous tab.
+    /// Only with the finger moving right (`[.rightCenter]`): towards the previous folder; for the tab bar's swipe,
+    /// towards the previous tab.
     case towardsPrevious
+    /// Only rightwards from the left edge, the story camera (`[.rightEdge]`).
+    case rightFromLeftEdge
 }
 
-/// The pager's directions at touch-down (CLCN:559-589): none with one folder, off the root list, in edit mode, or while
-/// the list is pulled past the strip. Where the list is a tab bar's tab (`leavesOutwardSwipesToTabs`) the swipe away from
-/// the other folders at the first and the last one is the tab bar's, between tabs (`chatListV2TabSwipeDirections`);
-/// anywhere else the pager keeps it and gives. The last folder is the last of the order: on the last one a free account
-/// may switch to, with locked ones after it, the swipe on stays the pager's, which shows the folders limit. The swipe
-/// that opened the story camera from the first folder went with the tabs' swipe, so one folder does not swipe.
-public func chatListV2PagerDirections(folderCount: Int, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, firstFolderSelected: Bool, lastFolderSelected: Bool, isEditing: Bool, leavesOutwardSwipesToTabs: Bool) -> ChatListV2PagerDirections {
-    if isEditing || !isRoot || folderCount <= 1 {
+/// The pager's directions at touch-down (CLCN:559-589): none unless there is more than one folder or story posting is
+/// available outside a call; root only; none while the list is pulled past the strip, or in edit mode; while the list
+/// moves, only towards the next folder from the first, and none with one folder; one folder swipes only from the left
+/// edge.
+///
+/// Where the list is a tab and the tab bar takes swipes (`leavesOutwardSwipesToTabs`), the swipe away from the other
+/// folders at the first and the last folder (`lastFolderSelected`) is the tab bar's swipe between tabs
+/// (`chatListV2TabSwipeDirections`), and so is every swipe with one folder: the story camera's swipe gives way to it
+/// (`chatListV2PagerOpensStoryCamera` needs a rightward direction, which the first folder no longer has). On the last
+/// folder a free account may switch to, with locked ones after it, the swipe on stays the pager's: it shows the folders
+/// limit (that folder is not the order's last).
+public func chatListV2PagerDirections(folderCount: Int, storyPostingAvailable: Bool, hasActiveCall: Bool, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, isListMoving: Bool, firstFolderSelected: Bool, isEditing: Bool, lastFolderSelected: Bool = false, leavesOutwardSwipesToTabs: Bool = false) -> ChatListV2PagerDirections {
+    if leavesOutwardSwipesToTabs {
+        if isEditing || !isRoot || folderCount <= 1 {
+            return .none
+        }
+        if case let .known(value) = offset, value < -storiesInset {
+            return .none
+        }
+        if firstFolderSelected {
+            return .towardsNext
+        } else if lastFolderSelected {
+            return .towardsPrevious
+        }
+        return .both
+    }
+    if isEditing || !isRoot {
+        return .none
+    }
+    if !(folderCount > 1 || (storyPostingAvailable && !hasActiveCall)) {
         return .none
     }
     if case let .known(value) = offset, value < -storiesInset {
         return .none
     }
-    if leavesOutwardSwipesToTabs {
-        if firstFolderSelected && lastFolderSelected {
+    if isListMoving {
+        if folderCount <= 1 {
             return .none
         } else if firstFolderSelected {
             return .towardsNext
-        } else if lastFolderSelected {
-            return .towardsPrevious
         }
     }
-    return .both
+    return folderCount > 1 ? .both : .rightFromLeftEdge
 }
 
-/// What the pager leaves to the tab bar's swipe between tabs (`ViewController.tabBarSwipeAllowedDirections`), under the
-/// pager's own conditions (the root list, not in edit mode, not pulled past the strip) and with the pager at rest: both
-/// ways with one folder, to the previous tab at the first folder and to the next one at the last, nothing in between.
+/// What the pager leaves to the tab bar's swipe between tabs (`ViewController.tabBarSwipeAllowedDirections`) where the
+/// list is a tab and the tab bar takes swipes, under the pager's own conditions (the root list, not in edit mode, not
+/// pulled past the strip) and with the pager's own drag over: both ways with one folder, to the previous tab at the
+/// first folder and to the next one at the last, nothing in between.
 public func chatListV2TabSwipeDirections(folderCount: Int, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, firstFolderSelected: Bool, lastFolderSelected: Bool, isEditing: Bool, isPagerMoving: Bool) -> ChatListV2PagerDirections {
     if isEditing || !isRoot || isPagerMoving {
         return .none
@@ -118,13 +142,22 @@ public func chatListV2PagerRubberBand(_ offset: CGFloat) -> CGFloat {
     return (1.0 - (1.0 / ((offset * coefficient / range) + 1.0))) * range
 }
 
-/// The pager's fraction for a drag (positive: the finger moved right, towards the previous folder): past the first or
-/// the last folder the pages give.
-public func chatListV2PagerFraction(translation: CGFloat, width: CGFloat, selectedIndex: Int, maxIndex: Int) -> CGFloat {
+/// Whether the pager's drag can open the story camera (CLCN:620-624): a compact screen on its first folder, a swipe that
+/// may go right, story posting available, no call.
+public func chatListV2PagerOpensStoryCamera(isCompact: Bool, firstFolderSelected: Bool, allowsRightward: Bool, storyPostingAvailable: Bool, hasActiveCall: Bool) -> Bool {
+    return isCompact && firstFolderSelected && allowsRightward && storyPostingAvailable && !hasActiveCall
+}
+
+/// The pager's fraction for a drag (positive: the finger moved right, towards the previous folder). With the story
+/// camera (`chatListV2PagerOpensStoryCamera`) a rightward drag on the first folder is the camera's: the pages stay.
+public func chatListV2PagerFraction(translation: CGFloat, width: CGFloat, selectedIndex: Int, maxIndex: Int, storyCamera: Bool = false) -> CGFloat {
     guard width > 0.0 else {
         return 0.0
     }
     if selectedIndex <= 0 && translation > 0.0 {
+        if storyCamera {
+            return 0.0
+        }
         return chatListV2PagerRubberBand(translation) / width
     }
     if selectedIndex >= maxIndex && translation < 0.0 {
