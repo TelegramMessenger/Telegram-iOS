@@ -315,7 +315,7 @@ public func buyStarGiftImpl(
                     showAttributes: showAttributes,
                     peer: peer,
                     animateBalanceOverlay: showAttributes,
-                    tonBalance: paysGramsFromWallet ? walletGramsBalance(context: context) : nil,
+                    tonBalance: paysGramsFromWallet ? giftGramsBalance(context: context) : nil,
                     tonPrice: tonPrice,
                     autoDismissOnCommit: false,
                     navigationController: controller.navigationController as? NavigationController,

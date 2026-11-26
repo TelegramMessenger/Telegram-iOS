@@ -31,14 +31,23 @@ func canPayStarsResaleWithWalletGrams(context: AccountContext, gift: StarGift.Un
     return true
 }
 
-/// The built-in wallet's balance in nanotons: what a Stars listing paid in Grams is paid from.
-func walletGramsBalance(context: AccountContext) -> Signal<Int64, NoError> {
-    guard let walletContext = context.walletContext else {
-        return .single(0)
+/// The Gram earnings available to withdraw, in nanotons, once they load: what can make up for a wallet that is short,
+/// as for an on-chain lot. nil when they did not load within 10 s.
+private func availableGramEarnings(context: AccountContext) -> Signal<Int64?, NoError> {
+    let earningsContext = context.engine.payments.peerStarsRevenueContext(peerId: context.account.peerId, ton: true)
+    return earningsContext.state
+    |> map { state -> Int64? in
+        // Keeps the earnings context, which loads the earnings, alive until they are here.
+        let _ = earningsContext
+        guard let stats = state.stats else {
+            return nil
+        }
+        let available = stats.balances.availableBalance
+        return available.currency == .ton ? max(0, available.amount.value) : 0
     }
-    return walletContext.state
-    |> map { $0.balance.currentValue ?? 0 }
-    |> distinctUntilChanged
+    |> filter { $0 != nil }
+    |> take(1)
+    |> timeout(10.0, queue: Queue.mainQueue(), alternate: .single(nil))
 }
 
 /// What paying a Stars resale listing from the wallet costs now, in nanotons: `payments.buyStarGiftOnchain` without
@@ -120,15 +129,26 @@ func offerStarsResaleWalletGramsPayment(
 
     updateProgress(true)
     let _ = (context.engine.payments.requestStarGiftOnchainSalePayload(slug: uniqueGift.slug, action: action(0))
-    |> deliverOnMainQueue).start(next: { quote in
+    |> mapToSignal { quote -> Signal<(StarGiftOnchainSalePayload, Bool), StarGiftOnchainSaleError> in
+        // Whether the wallet, with the Gram earnings it can be topped up from, covers the quote.
+        guard case let .telemint(telemint) = quote, let balance = context.walletContext?.stateValue.balance.currentValue, balance < telemint.amount else {
+            return .single((quote, true))
+        }
+        return availableGramEarnings(context: context)
+        |> map { earnings -> (StarGiftOnchainSalePayload, Bool) in
+            return (quote, balance + (earnings ?? 0) >= telemint.amount)
+        }
+        |> castError(StarGiftOnchainSaleError.self)
+    }
+    |> deliverOnMainQueue).start(next: { quote, isCovered in
         updateProgress(false)
         guard case let .telemint(quote) = quote, let controller = getController() else {
             return
         }
         let amount = quote.amount
-        if let buyStars, let balance = context.walletContext?.stateValue.balance.currentValue, balance < amount {
-            // Not enough Stars and not enough Grams in the wallet either: Stars are the only way, as without the
-            // wallet.
+        if let buyStars, !isCovered {
+            // Not enough Stars and not enough Grams in the wallet and the earnings either: Stars are the only way,
+            // as without the wallet.
             buyStars()
             return
         }
@@ -187,9 +207,21 @@ private func payStarsResaleWithWalletGrams(
         return
     }
     if let balance = walletContext.stateValue.balance.currentValue, balance < amount {
-        if let controller = getController() {
-            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: amount)), controller: controller)
-        }
+        // The wallet alone is short: the Gram earnings available to withdraw can make up the difference, moved to the
+        // wallet first as for an on-chain lot.
+        updateProgress(true)
+        let _ = (availableGramEarnings(context: context)
+        |> deliverOnMainQueue).start(next: { earnings in
+            updateProgress(false)
+            if let earnings, earnings > 0, balance + earnings >= amount {
+                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earnings, price: amount, getController: getController, updateProgress: updateProgress, completion: {
+                    updateProgress(false)
+                    payStarsResaleWithWalletGrams(context: context, uniqueGift: uniqueGift, amount: amount, action: action, getController: getController, updateProgress: updateProgress, presentError: presentError, requote: requote, completion: completion)
+                })
+            } else if let controller = getController() {
+                presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: amount)), controller: controller)
+            }
+        })
         return
     }
     updateProgress(true)

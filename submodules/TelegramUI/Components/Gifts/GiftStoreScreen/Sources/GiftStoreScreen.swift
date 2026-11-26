@@ -324,6 +324,20 @@ public final class GiftStoreContentComponent: Component {
                                                     subject: .uniqueGift(uniqueGift, component.peerId),
                                                     allSubjects: allSubjects,
                                                     index: index,
+                                                    allSubjectsUpdates: self.starGiftsContext.flatMap { starGiftsContext in
+                                                        starGiftsContext.state
+                                                        |> map { state -> [GiftViewScreen.Subject] in
+                                                            return state.gifts.compactMap { gift in
+                                                                if case let .unique(uniqueGift) = gift {
+                                                                    return .uniqueGift(uniqueGift, component.peerId)
+                                                                }
+                                                                return nil
+                                                            }
+                                                        }
+                                                    },
+                                                    loadMoreSubjects: { [weak self] in
+                                                        self?.starGiftsContext?.loadMore()
+                                                    },
                                                     buyGift: { slug, peerId, price, hideName, text, entities in
                                                         return self.starGiftsContext?.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities) ?? .complete()
                                                     },

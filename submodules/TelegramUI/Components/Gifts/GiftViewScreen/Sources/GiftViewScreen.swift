@@ -7377,6 +7377,15 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate private(set) var upgradableGifts: [ProfileGiftsContext.State.StarGift]?
     fileprivate var upgradedGiftReferences = Set<StarGiftReference>()
     private var upgradableDisposable: Disposable?
+    
+    /// The pages the pager swipes between, when opened from a list.
+    private var pagerItems: [GiftPagerComponent.Item] = []
+    private let pagerItemsIndex: Int
+    /// The opening list's later pages: appended to `pagerItems` as the list loads them.
+    private var allSubjectsDisposable: Disposable?
+    private let loadMoreSubjects: (() -> Void)?
+    /// Set once the pager shows the gifts left to upgrade instead of the opening list.
+    private var isShowingUpgradableGifts = false
     fileprivate var nextUpgradableGift: ProfileGiftsContext.State.StarGift? {
         if let upgradableGifts = self.upgradableGifts {
             return upgradableGifts.first(where: { gift in
@@ -7427,6 +7436,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         subject: GiftViewScreen.Subject,
         allSubjects: [GiftViewScreen.Subject]? = nil,
         index: Int? = nil,
+        allSubjectsUpdates: Signal<[GiftViewScreen.Subject], NoError>? = nil,
+        loadMoreSubjects: (() -> Void)? = nil,
         forceDark: Bool = false,
         profileGiftsContext: ProfileGiftsContext? = nil,
         updateSavedToProfile: ((StarGiftReference, Bool) -> Void)? = nil,
@@ -7469,18 +7480,14 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         
         var items: [GiftPagerComponent.Item] = [GiftPagerComponent.Item(id: 0, subject: subject)]
         if let allSubjects, !allSubjects.isEmpty {
-            items.removeAll()
-            for i in 0 ..< allSubjects.count {
-                var id: AnyHashable
-                if case let .profileGift(_, starGift) = allSubjects[i], let reference = starGift.reference {
-                    id = reference.stringValue
-                } else {
-                    id = i
-                }
-                items.append(GiftPagerComponent.Item(id: id, subject: allSubjects[i]))
-            }
+            items = GiftViewScreen.pagerItems(subjects: allSubjects)
         }
+        self.pagerItems = items
+        self.pagerItemsIndex = index ?? 0
+        self.loadMoreSubjects = allSubjectsUpdates != nil ? loadMoreSubjects : nil
+        
         var dismissTooltipsImpl: (() -> Void)?
+        var centeredIndexUpdatedImpl: ((Int) -> Void)?
         super.init(
             context: context,
             component: GiftPagerComponent(
@@ -7490,6 +7497,9 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                 itemSpacing: 10.0,
                 updated: { _, _ in
                     dismissTooltipsImpl?()
+                },
+                centeredIndexUpdated: { index in
+                    centeredIndexUpdatedImpl?(index)
                 }
             ),
             navigationBarAppearance: .none,
@@ -7498,6 +7508,16 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         )
         dismissTooltipsImpl = { [weak self] in
             self?.dismissAllTooltips()
+        }
+        centeredIndexUpdatedImpl = { [weak self] index in
+            self?.pagerCenteredIndexUpdated(index)
+        }
+        
+        if let allSubjectsUpdates, allSubjects != nil {
+            self.allSubjectsDisposable = (allSubjectsUpdates
+            |> deliverOnMainQueue).start(next: { [weak self] subjects in
+                self?.appendPagerSubjects(subjects)
+            })
         }
         
         self.navigationPresentation = .flatModal
@@ -7523,6 +7543,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     deinit {
         self.disposed()
         self.upgradableDisposable?.dispose()
+        self.allSubjectsDisposable?.dispose()
         self.performActionsAfterDismiss()
     }
     
@@ -7537,6 +7558,83 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     override public func dismiss(completion: (() -> Void)? = nil) {
         super.dismiss(completion: completion)
         self.performActionsAfterDismiss()
+    }
+    
+    private static func pagerItemId(subject: GiftViewScreen.Subject, index: Int) -> AnyHashable {
+        switch subject {
+        case let .profileGift(_, starGift):
+            if let reference = starGift.reference {
+                return reference.stringValue
+            }
+        case let .uniqueGift(gift, _):
+            return gift.slug
+        default:
+            break
+        }
+        return index
+    }
+    
+    private static func pagerItems(subjects: [GiftViewScreen.Subject]) -> [GiftPagerComponent.Item] {
+        var items: [GiftPagerComponent.Item] = []
+        for i in 0 ..< subjects.count {
+            items.append(GiftPagerComponent.Item(id: GiftViewScreen.pagerItemId(subject: subjects[i], index: i), subject: subjects[i]))
+        }
+        return items
+    }
+    
+    private func makePagerComponent(items: [GiftPagerComponent.Item], index: Int) -> GiftPagerComponent {
+        return GiftPagerComponent(
+            context: self.context,
+            items: items,
+            index: index,
+            itemSpacing: 10.0,
+            updated: { [weak self] _, _ in
+                self?.dismissAllTooltips()
+            },
+            centeredIndexUpdated: { [weak self] index in
+                self?.pagerCenteredIndexUpdated(index)
+            }
+        )
+    }
+    
+    /// Pages left before the end of the loaded list at which the next one is requested.
+    private static let loadMoreThreshold = 5
+    
+    private func pagerCenteredIndexUpdated(_ index: Int) {
+        guard let loadMoreSubjects = self.loadMoreSubjects, !self.isShowingUpgradableGifts else {
+            return
+        }
+        if index >= self.pagerItems.count - GiftViewScreen.loadMoreThreshold {
+            // Out of the pager's layout pass: a context may publish its loading state synchronously.
+            DispatchQueue.main.async {
+                loadMoreSubjects()
+            }
+        }
+    }
+    
+    /// Takes the opening list's newly loaded gifts. Only gifts the pager does not have are appended, at the end: the
+    /// pages already there stay as they are (a gift bought, sold or removed on its page keeps that page).
+    private func appendPagerSubjects(_ subjects: [GiftViewScreen.Subject]) {
+        guard !self.isShowingUpgradableGifts else {
+            return
+        }
+        let existingIds = Set(self.pagerItems.map(\.id))
+        var appended: [GiftPagerComponent.Item] = []
+        for (i, subject) in subjects.enumerated() {
+            let id = GiftViewScreen.pagerItemId(subject: subject, index: i)
+            if case .some = id.base as? Int {
+                // No stable id: such a list cannot be merged.
+                return
+            }
+            if !existingIds.contains(id) {
+                appended.append(GiftPagerComponent.Item(id: id, subject: subject))
+            }
+        }
+        guard !appended.isEmpty else {
+            return
+        }
+        self.pagerItems.append(contentsOf: appended)
+        self.updateComponent(component: AnyComponent(self.makePagerComponent(items: self.pagerItems, index: self.pagerItemsIndex)), transition: .immediate)
     }
     
     fileprivate func switchToNextUpgradable() {
@@ -7574,16 +7672,9 @@ public class GiftViewScreen: ViewControllerComponentContainer {
             items.append(GiftPagerComponent.Item(id: id, subject: .profileGift(peerId, gift)))
         }
         
+        self.isShowingUpgradableGifts = true
         self.updateComponent(
-            component: AnyComponent(GiftPagerComponent(
-                context: self.context,
-                items: items,
-                index: 0,
-                itemSpacing: 10.0,
-                updated: { [weak self] _, _ in
-                    self?.dismissAllTooltips()
-                }
-            )),
+            component: AnyComponent(self.makePagerComponent(items: items, index: 0)),
             transition: .spring(duration: 0.3)
         )
     }

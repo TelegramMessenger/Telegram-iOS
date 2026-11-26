@@ -833,7 +833,7 @@ func onchainSalePayAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
 /// Moves the Gram earnings available to withdraw (`amount`, in nanotons) to the built-in wallet, as Gram Earnings'
 /// Withdraw does, once the user agrees to use them for an on-chain purchase of `price`. `completion` runs once the
 /// wallet's balance covers the price.
-private func useGramEarningsForOnchainPurchase(
+func useGramEarningsForOnchainPurchase(
     context: AccountContext,
     walletContext: WalletContext,
     amount: Int64,
