@@ -783,6 +783,13 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
     open func tabBarItemSwipeAction(direction: TabBarItemSwipeDirection) {
     }
 
+    /// The directions a horizontal swipe that starts at `point` (in this controller's view) may switch tabs in, when the
+    /// controller is a tab of the tab bar controller: `.rightCenter` is the finger moving right (to the previous tab),
+    /// `.leftCenter` the finger moving left (to the next tab). Empty refuses the swipe.
+    open func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        return [.leftCenter, .rightCenter]
+    }
+
     public func updateTabBarSearchState(_ tabBarSearchState: TabBarSearchState?, transition: ContainedViewLayoutTransition) {
         if self.tabBarSearchState != tabBarSearchState {
             self.tabBarSearchState = tabBarSearchState

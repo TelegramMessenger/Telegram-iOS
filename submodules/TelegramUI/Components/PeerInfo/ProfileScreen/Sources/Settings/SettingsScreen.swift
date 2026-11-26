@@ -545,6 +545,17 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.search?.deactivate()
     }
 
+    /// Over the expanded photo a horizontal swipe pages between the photos (`beginsPhotoPan`): it does not switch tabs.
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if let core = self.pageView?.core, core.isPhotoExpanded, !core.photoView.isHidden {
+            let photoRect = CGRect(origin: CGPoint(), size: CGSize(width: core.photoView.width, height: core.photoView.width))
+            if photoRect.contains(self.view.convert(point, to: core.photoView)) {
+                return []
+            }
+        }
+        return super.tabBarSwipeAllowedDirections(at: point)
+    }
+
     /// Today's `dismissAllTooltips`: the toasts in the window and on the screen commit and leave.
     func dismissAllTooltips() {
         self.window?.forEachController({ controller in

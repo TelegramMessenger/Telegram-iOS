@@ -60,24 +60,18 @@ final class ChatListV2FoldersTests: XCTestCase {
 
     // MARK: - Directions (CLCN:559-589)
 
-    private func directions(folderCount: Int = 3, storyPosting: Bool = false, call: Bool = false, isRoot: Bool = true, offset: ChatListV2ScrollOffset = .known(54.0), storiesInset: CGFloat = 0.0, moving: Bool = false, firstSelected: Bool = false, editing: Bool = false) -> ChatListV2PagerDirections {
-        return chatListV2PagerDirections(folderCount: folderCount, storyPostingAvailable: storyPosting, hasActiveCall: call, isRoot: isRoot, offset: offset, storiesInset: storiesInset, isListMoving: moving, firstFolderSelected: firstSelected, isEditing: editing)
+    private func directions(folderCount: Int = 3, isRoot: Bool = true, offset: ChatListV2ScrollOffset = .known(54.0), storiesInset: CGFloat = 0.0, firstSelected: Bool = false, lastSelected: Bool = false, editing: Bool = false, isTab: Bool = true) -> ChatListV2PagerDirections {
+        return chatListV2PagerDirections(folderCount: folderCount, isRoot: isRoot, offset: offset, storiesInset: storiesInset, firstFolderSelected: firstSelected, lastFolderSelected: lastSelected, isEditing: editing, leavesOutwardSwipesToTabs: isTab)
     }
 
     func testSeveralFoldersSwipeBothWays() {
         XCTAssertEqual(self.directions(), .both)
     }
 
-    func testOneFolderWithoutStoryPostingDoesNotSwipe() {
-        XCTAssertEqual(self.directions(folderCount: 1), .none)
-    }
-
-    func testOneFolderWithStoryPostingSwipesFromTheLeftEdgeOnly() {
-        XCTAssertEqual(self.directions(folderCount: 1, storyPosting: true), .rightFromLeftEdge)
-    }
-
-    func testOneFolderDuringACallDoesNotSwipe() {
-        XCTAssertEqual(self.directions(folderCount: 1, storyPosting: true, call: true), .none)
+    /// The swipe that opened the story camera is gone: with one folder every swipe is the tab bar's.
+    func testOneFolderDoesNotSwipe() {
+        XCTAssertEqual(self.directions(folderCount: 1, firstSelected: true, lastSelected: true), .none)
+        XCTAssertEqual(self.directions(folderCount: 1, firstSelected: true, lastSelected: true, isTab: false), .none)
     }
 
     func testAPushedListDoesNotSwipe() {
@@ -89,45 +83,72 @@ final class ChatListV2FoldersTests: XCTestCase {
         XCTAssertEqual(self.directions(offset: .known(-96.0), storiesInset: 96.0), .both)
     }
 
-    func testAMovingListOnTheFirstFolderSwipesOnlyTowardsTheNext() {
-        XCTAssertEqual(self.directions(moving: true, firstSelected: true), .towardsNext)
-    }
-
-    func testAMovingListElsewhereSwipesBothWays() {
-        XCTAssertEqual(self.directions(moving: true, firstSelected: false), .both)
-    }
-
-    func testAMovingListWithOneFolderDoesNotSwipe() {
-        XCTAssertEqual(self.directions(folderCount: 1, storyPosting: true, moving: true), .none)
-    }
-
     func testEditModeDoesNotSwipe() {
         XCTAssertEqual(self.directions(editing: true), .none)
     }
 
-    // MARK: - The story camera (CLCN:617-669)
-
-    private func opensCamera(compact: Bool = true, firstSelected: Bool = true, rightward: Bool = true, storyPosting: Bool = true, call: Bool = false) -> Bool {
-        return chatListV2PagerOpensStoryCamera(isCompact: compact, firstFolderSelected: firstSelected, allowsRightward: rightward, storyPostingAvailable: storyPosting, hasActiveCall: call)
+    /// A tab's first and last folder leave the swipe away from the other folders to the tab bar.
+    func testATabsOuterFoldersSwipeOnlyTowardsTheOtherFolders() {
+        XCTAssertEqual(self.directions(firstSelected: true), .towardsNext)
+        XCTAssertEqual(self.directions(lastSelected: true), .towardsPrevious)
     }
 
-    func testTheFirstFolderOpensTheStoryCamera() {
-        XCTAssertTrue(self.opensCamera())
+    /// A list that is no tab keeps the outward swipes, and gives.
+    func testAListThatIsNoTabSwipesBothWaysOnItsOuterFolders() {
+        XCTAssertEqual(self.directions(firstSelected: true, isTab: false), .both)
+        XCTAssertEqual(self.directions(lastSelected: true, isTab: false), .both)
     }
 
-    func testTheStoryCameraNeedsEveryCondition() {
-        XCTAssertFalse(self.opensCamera(compact: false), "a regular-width screen")
-        XCTAssertFalse(self.opensCamera(firstSelected: false), "another folder")
-        XCTAssertFalse(self.opensCamera(rightward: false), "a list moving: only towards the next folder")
-        XCTAssertFalse(self.opensCamera(storyPosting: false))
-        XCTAssertFalse(self.opensCamera(call: true))
+    // MARK: - What the pager leaves to the tab bar's swipe
+
+    private func tabSwipe(folderCount: Int = 3, isRoot: Bool = true, offset: ChatListV2ScrollOffset = .known(54.0), storiesInset: CGFloat = 0.0, firstSelected: Bool = false, lastSelected: Bool = false, editing: Bool = false, pagerMoving: Bool = false) -> ChatListV2PagerDirections {
+        return chatListV2TabSwipeDirections(folderCount: folderCount, isRoot: isRoot, offset: offset, storiesInset: storiesInset, firstFolderSelected: firstSelected, lastFolderSelected: lastSelected, isEditing: editing, isPagerMoving: pagerMoving)
     }
 
-    /// The camera takes a rightward drag on the first folder: the pages stay instead of banding.
-    func testWithTheStoryCameraTheFirstFolderDoesNotMoveRightward() {
-        XCTAssertEqual(chatListV2PagerFraction(translation: 100.0, width: 400.0, selectedIndex: 0, maxIndex: 2, storyCamera: true), 0.0)
-        XCTAssertEqual(chatListV2PagerFraction(translation: -100.0, width: 400.0, selectedIndex: 0, maxIndex: 2, storyCamera: true), -0.25)
-        XCTAssertGreaterThan(chatListV2PagerFraction(translation: 100.0, width: 400.0, selectedIndex: 0, maxIndex: 2, storyCamera: false), 0.0)
+    func testWithoutFoldersTheTabsSwipeBothWays() {
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, firstSelected: true, lastSelected: true), .both)
+    }
+
+    func testTheTabsSwipeOnlyAwayFromTheOtherFolders() {
+        XCTAssertEqual(self.tabSwipe(firstSelected: true), .towardsPrevious)
+        XCTAssertEqual(self.tabSwipe(lastSelected: true), .towardsNext)
+        XCTAssertEqual(self.tabSwipe(), .none, "a folder in the middle")
+    }
+
+    /// Every swipe is one recognizer's: where the pager swipes a way, the tabs do not, and the other way round.
+    func testThePagerAndTheTabsNeverShareADirection() {
+        for folderCount in 1 ... 3 {
+            for (firstSelected, lastSelected) in [(true, false), (false, true), (false, false), (true, true)] {
+                if folderCount == 1 && !(firstSelected && lastSelected) {
+                    continue
+                }
+                if folderCount > 1 && firstSelected && lastSelected {
+                    continue
+                }
+                let pager = self.directions(folderCount: folderCount, firstSelected: firstSelected, lastSelected: lastSelected)
+                let tabs = self.tabSwipe(folderCount: folderCount, firstSelected: firstSelected, lastSelected: lastSelected)
+                for direction in [ChatListV2PagerDirections.towardsNext, .towardsPrevious] {
+                    let pagerTakes = pager == .both || pager == direction
+                    let tabsTake = tabs == .both || tabs == direction
+                    XCTAssertTrue(pagerTakes != tabsTake, "folders \(folderCount), first \(firstSelected), last \(lastSelected), \(direction)")
+                }
+            }
+        }
+    }
+
+    func testTheTabsDoNotSwipeOffThePlainRootList() {
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, isRoot: false), .none)
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, editing: true), .none)
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, pagerMoving: true), .none)
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, offset: .known(-97.0), storiesInset: 96.0), .none)
+        XCTAssertEqual(self.tabSwipe(folderCount: 1, offset: .known(-96.0), storiesInset: 96.0), .both)
+    }
+
+    /// Past the first folder the pages give (the list is no tab, or the swipe began on another folder).
+    func testTheFirstFolderGivesRightward() {
+        XCTAssertGreaterThan(chatListV2PagerFraction(translation: 100.0, width: 400.0, selectedIndex: 0, maxIndex: 2), 0.0)
+        XCTAssertLessThan(chatListV2PagerFraction(translation: 100.0, width: 400.0, selectedIndex: 0, maxIndex: 2), 0.25)
+        XCTAssertEqual(chatListV2PagerFraction(translation: -100.0, width: 400.0, selectedIndex: 0, maxIndex: 2), -0.25)
     }
 
     // MARK: - Drag and release

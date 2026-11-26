@@ -518,7 +518,6 @@ extension ChatListV2Screen {
         }
     }
 
-
     func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
@@ -729,47 +728,6 @@ extension ChatListV2Screen {
                     crossfadeStoryPeers: true
                 )))
             }
-        }
-    }
-
-    // The first folder's rightward drag opens the story camera and the camera follows the finger (CLC:6656-6703).
-
-    var hasStoryCameraTransition: Bool {
-        return self.storyCameraTransitionInCoordinator != nil
-    }
-
-    func storyCameraPanGestureChanged(transitionFraction: CGFloat) {
-        guard let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else {
-            return
-        }
-        let coordinator: StoryCameraTransitionInCoordinator?
-        if let current = self.storyCameraTransitionInCoordinator {
-            coordinator = current
-        } else {
-            coordinator = rootController.openStoryCamera(mode: .photo, customTarget: nil, resumeLiveStream: false, transitionIn: nil, transitionedIn: {}, transitionOut: self.storyCameraTransitionOut())
-            self.storyCameraTransitionInCoordinator = coordinator
-        }
-        coordinator?.updateTransitionProgress(transitionFraction)
-    }
-
-    func storyCameraPanGestureEnded(transitionFraction: CGFloat, velocity: CGFloat) {
-        if let coordinator = self.storyCameraTransitionInCoordinator {
-            coordinator.completeWithTransitionProgressAndVelocity(transitionFraction, velocity)
-            self.storyCameraTransitionInCoordinator = nil
-        }
-    }
-
-    var isStoryPostingAvailable: Bool {
-        guard !self.context.isFrozen else {
-            return false
-        }
-        switch self.storyPostingAvailability {
-        case .enabled:
-            return true
-        case .premium:
-            return self.isPremium
-        case .disabled:
-            return false
         }
     }
 

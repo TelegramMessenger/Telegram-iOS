@@ -750,6 +750,43 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return otherGestureRecognizer is UIPanGestureRecognizer
     }
 
+    // MARK: The tab bar's swipe between tabs
+
+    /// What the pager leaves to the tab bar's swipe between tabs, for a touch at `point` in this node: the way the page
+    /// on screen never pages, rightward on For you (to the previous tab) and leftward on Added (to the next one), as the
+    /// chat list's first and last folder leave theirs. Only on the lists, not on the header over them; not with the
+    /// search open, during a tab's shutter, a pinch or the pager's own drag. The pager's settle after a release does not
+    /// hold it back: the pager leaves that way already, and a refusal would leave the swipe to nobody. Content with
+    /// horizontal drags of its own keeps them, as it does from the pager (`centerDirectionsYieldToHorizontalGestures`): a
+    /// gallery that scrolls sideways, a message widget's slider, a playing round video. The edge zones, where a row
+    /// reveals its actions, are the tab bar's recognizer's own (`newsPagerRevealZoneWidth` is the same width), so a
+    /// swipe from a For you row's left edge stays the row's Interesting.
+    func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard !self.isSearchActive, self.tappedSegment == nil, !self.isPinching, !self.isPagerDragging, self.pagerFraction == 0.0 else {
+            return []
+        }
+        guard let hitView = self.view.hitTest(point, with: nil), hitView.isDescendant(of: self.listsContainerNode.view) else {
+            return []
+        }
+        let activeList = self.activeList
+        if activeList.hasHorizontalScrollingRow(at: activeList.convert(point, from: self.view)) {
+            return []
+        }
+        // The post rows clear the reveal control's flag (`NewsPostRevealView`), so what still sets it is content of
+        // their own.
+        var current: UIView? = hitView
+        while let view = current, view !== self.listsContainerNode.view {
+            if view.disablesInteractiveTransitionGestureRecognizer {
+                return []
+            }
+            if let test = view.interactiveTransitionGestureRecognizerTest, test(self.view.convert(point, to: view)) {
+                return []
+            }
+            current = view.superview
+        }
+        return self.selectedSegment == 0 ? .rightCenter : .leftCenter
+    }
+
     // MARK: Pinch (Compact ↔ Expanded)
 
     @objc private func pinchGesture(_ recognizer: UIPinchGestureRecognizer) {

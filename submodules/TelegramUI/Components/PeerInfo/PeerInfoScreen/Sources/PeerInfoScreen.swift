@@ -7463,6 +7463,18 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         self.controllerNode.deactivateSearch()
     }
     
+    /// Over the expanded photo a horizontal swipe pages between the photos: it does not switch tabs (the Settings
+    /// tab).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if self.isNodeLoaded, self.controllerNode.headerNode.isAvatarExpanded {
+            let listView = self.controllerNode.headerNode.avatarListNode.listContainerNode.view
+            if listView.bounds.contains(self.view.convert(point, to: listView)) {
+                return []
+            }
+        }
+        return super.tabBarSwipeAllowedDirections(at: point)
+    }
+    
     public func toggleStorySelection(ids: [Int32], isSelected: Bool) {
         self.controllerNode.toggleStorySelection(ids: ids, isSelected: isSelected)
     }

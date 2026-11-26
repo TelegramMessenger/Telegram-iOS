@@ -557,35 +557,24 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         self.applyItemNodeAsCurrent(id: .all, itemNode: itemNode)
         
         let panRecognizer = InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.panGesture(_:)), allowedDirections: { [weak self] _ in
-            guard let self, self.availableFilters.count > 1 || (self.controller?.isStoryPostingAvailable == true && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)) else {
+            guard let self, self.availableFilters.count > 1, self.canBeginHorizontalSwipe else {
                 return []
             }
-            guard case .chatList(.root) = self.location else {
-                return []
-            }
-            switch self.currentItemNode.visibleContentOffset() {
-            case let .known(value):
-                if value < -self.currentItemNode.tempTopInset {
-                    return []
+            // The swipe away from the other folders at the first and the last one is the tab bar's, between tabs
+            // (`tabBarSwipeAllowedDirections`), where this list is a tab and the bar takes swipes in this layout (not in
+            // regular width or with iPhone Duo's vertical bar). Anywhere else the pager keeps it and gives: in a
+            // picker's folders (Forward, a sheet) the swipe would otherwise reach the sheet's dismissal, and where the
+            // bar takes no swipes it would open the row's actions.
+            var directions: InteractiveTransitionGestureRecognizerDirections = [.leftCenter, .rightCenter]
+            if let tabBarController = self.controller?.parent as? TabBarController, tabBarController.takesSwipesBetweenTabs {
+                if self.availableFilters.first?.id == self.selectedId {
+                    directions.remove(.rightCenter)
                 }
-            case .none, .unknown:
-                break
-            }
-            if !self.currentItemNode.isNavigationInAFinalState {
-                return []
-            }
-            if self.currentItemNode.isDragging || self.currentItemNode.isDeceleratingAfterTracking {
-                if self.availableFilters.count <= 1 {
-                    return []
-                } else if self.availableFilters.first?.id == self.selectedId {
-                    return [.leftCenter]
+                if self.availableFilters.last?.id == self.selectedId {
+                    directions.remove(.leftCenter)
                 }
             }
-            if self.availableFilters.count > 1 {
-                return [.leftCenter, .rightCenter]
-            } else {
-                return [.rightEdge]
-            }
+            return directions
         }, edgeWidth: .widthMultiplier(factor: 1.0 / 6.0, min: 22.0, max: 80.0))
         panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
         panRecognizer.delaysTouchesBegan = false
@@ -614,16 +603,50 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         return false
     }
     
+    /// Whether a horizontal swipe over the lists may begin now, between folders or between tabs: on the root list, with
+    /// the list not pulled below its top and its header at rest.
+    private var canBeginHorizontalSwipe: Bool {
+        guard case .chatList(.root) = self.location else {
+            return false
+        }
+        switch self.currentItemNode.visibleContentOffset() {
+        case let .known(value):
+            if value < -self.currentItemNode.tempTopInset {
+                return false
+            }
+        case .none, .unknown:
+            break
+        }
+        if !self.currentItemNode.isNavigationInAFinalState {
+            return false
+        }
+        return true
+    }
+    
+    /// The directions the folder pager leaves to the tab bar's swipe between tabs: both without folders, the finger
+    /// moving right (`.rightCenter`) at the first folder and moving left (`.leftCenter`) at the last one. At the last
+    /// folder a free account may switch to, with locked ones after it, the swipe left stays the pager's: it shows the
+    /// folders limit.
+    var tabBarSwipeAllowedDirections: InteractiveTransitionGestureRecognizerDirections {
+        if !self.transitionFraction.isZero || self.isSwitchingCurrentItemFilterByDragging || !self.canBeginHorizontalSwipe {
+            return []
+        }
+        if self.availableFilters.count <= 1 {
+            return [.leftCenter, .rightCenter]
+        }
+        var directions: InteractiveTransitionGestureRecognizerDirections = []
+        if self.availableFilters.first?.id == self.selectedId {
+            directions.insert(.rightCenter)
+        }
+        if self.availableFilters.last?.id == self.selectedId {
+            directions.insert(.leftCenter)
+        }
+        return directions
+    }
+    
     @objc private func panGesture(_ recognizer: InteractiveTransitionGestureRecognizer) {
         let filtersLimit = self.filtersLimit.flatMap({ $0 + 1 }) ?? Int32(self.availableFilters.count)
         let maxFilterIndex = min(Int(filtersLimit), self.availableFilters.count) - 1
-
-        let canOpenStoryCamera = self.validLayout?.0.metrics.widthClass == .compact
-            && self.availableFilters.first?.id == self.selectedId
-            && !recognizer.currentAllowedDirections.intersection(.right).isEmpty
-            && self.controller?.isStoryPostingAvailable == true
-            && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)
-        let hasLiveStream = canOpenStoryCamera && self.controller?.chatListHeaderView()?.storyPeerListView()?.isLiveStreaming == true
         
         switch recognizer.state {
         case .began:
@@ -631,16 +654,6 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
             
             self.transitionFractionOffset = 0.0
             if let (layout, navigationBarHeight, visualNavigationHeight, originalNavigationHeight, cleanNavigationBarHeight, insets, isReorderingFilters, isEditing, inlineNavigationLocation, inlineNavigationTransitionFraction, storiesInset) = self.validLayout, let itemNode = self.itemNodes[self.selectedId] {
-                if canOpenStoryCamera, !hasLiveStream, self.transitionFraction.isZero,
-                    (itemNode.layer.presentation()?.frame.minX ?? itemNode.frame.minX).isZero {
-                    let translation = recognizer.translation(in: self.view)
-                    if translation.x > 0.0 || (translation.x.isZero && recognizer.velocity(in: self.view).x > 0.0) {
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: translation.x / layout.size.width)
-                        if self.controller?.hasStoryCameraTransition == true {
-                            return
-                        }
-                    }
-                }
                 for (id, itemNode) in self.itemNodes {
                     if id != selectedId {
                         itemNode.emptyNode?.restartAnimation()
@@ -677,34 +690,9 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                     return bandingStart + (1.0 - (1.0 / ((bandedOffset * coefficient / range) + 1.0))) * range
                 }
                 
-                if canOpenStoryCamera {
-                    if hasLiveStream {
-                        if translation.x >= 30.0 {
-                            self.panRecognizer?.cancel()
-                            
-                            self.controller?.displayContinueLiveStream()
-                        }
-                        return
-                    }
-                    
-                    let cameraIsAlreadyOpened = self.controller?.hasStoryCameraTransition ?? false
-                    if selectedIndex <= 0 && translation.x > 0.0 {
-                        transitionFraction = 0.0
-                        self.transitionFractionOffset = 0.0
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: translation.x / layout.size.width)
-                    } else if translation.x <= 0.0 && cameraIsAlreadyOpened {
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: 0.0)
-                    }
-                    
-                    if cameraIsAlreadyOpened || (self.controller?.hasStoryCameraTransition == true && self.transitionFraction.isZero && self.transitionFractionOffset.isZero && !self.isSwitchingCurrentItemFilterByDragging) {
-                        transitionFraction = 0.0
-                        return
-                    }
-                } else {
-                    if selectedIndex <= 0 && translation.x > 0.0 {
-                        let overscroll = translation.x
-                        transitionFraction = rubberBandingOffset(offset: overscroll, bandingStart: 0.0) / layout.size.width
-                    }
+                if selectedIndex <= 0 && translation.x > 0.0 {
+                    let overscroll = translation.x
+                    transitionFraction = rubberBandingOffset(offset: overscroll, bandingStart: 0.0) / layout.size.width
                 }
                 
                 if selectedIndex >= maxFilterIndex && translation.x < 0.0 {
@@ -766,22 +754,6 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                     }
                 }
                 
-                let hasStoryCameraTransition = self.controller?.hasStoryCameraTransition ?? false
-                if hasStoryCameraTransition {
-                    if !self.transitionFraction.isZero || !self.transitionFractionOffset.isZero {
-                        self.transitionFraction = 0.0
-                        self.transitionFractionOffset = 0.0
-                        self.update(layout: layout, navigationBarHeight: navigationBarHeight, visualNavigationHeight: visualNavigationHeight, originalNavigationHeight: originalNavigationHeight, cleanNavigationBarHeight: cleanNavigationBarHeight, insets: insets, isReorderingFilters: isReorderingFilters, isEditing: isEditing, inlineNavigationLocation: inlineNavigationLocation, inlineNavigationTransitionFraction: inlineNavigationTransitionFraction, storiesInset: storiesInset, transition: .immediate)
-                    }
-                    let cancelled = recognizer.state == .cancelled
-                    self.controller?.storyCameraPanGestureEnded(transitionFraction: cancelled ? 0.0 : translation.x / layout.size.width, velocity: cancelled ? 0.0 : velocity.x)
-                    if self.isSwitchingCurrentItemFilterByDragging {
-                        self.isSwitchingCurrentItemFilterByDragging = false
-                        self.currentItemFilterUpdated?(self.currentItemFilter, self.transitionFraction, .immediate, false)
-                        self.pinnedHeaderDisplayFractionUpdated?(.immediate)
-                    }
-                    return
-                }
                 var applyNodeAsCurrent: ChatListFilterTabEntryId?
                 
                 if let directionIsToRight = directionIsToRight {
@@ -1501,6 +1473,22 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         default:
             break
         }
+    }
+    
+    /// The directions the tab bar's swipe between tabs may take from a touch at `point` (in this node's view): none
+    /// unless the list is in its plain state (no search, no editing or folder reordering, no inline list pushed) and
+    /// the touch lands on the lists, not on the header over them; then what the folder pager leaves.
+    func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if self.isReorderingFilters || self.isEditing || self.inlineStackContainerNode != nil || self.searchDisplayController != nil {
+            return []
+        }
+        if self.mainContainerNode.currentItemNode.currentState.editing {
+            return []
+        }
+        guard let hitView = self.view.hitTest(point, with: nil), hitView.isDescendant(of: self.mainContainerNode.view) else {
+            return []
+        }
+        return self.mainContainerNode.tabBarSwipeAllowedDirections
     }
     
     func updatePresentationData(_ presentationData: PresentationData) {

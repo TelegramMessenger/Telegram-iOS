@@ -36,6 +36,15 @@ public final class NewsScreen: ViewController {
         return self.displayNode as! NewsScreenNode
     }
 
+    /// The tab bar's swipe between tabs takes the horizontal swipes the pager between For you and Added leaves
+    /// (`NewsScreenNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded else {
+            return []
+        }
+        return self.newsNode.tabBarSwipeAllowedDirections(at: self.view.convert(point, to: self.newsNode.view))
+    }
+
     public init(context: AccountContext) {
         self.context = context
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }

@@ -87,8 +87,6 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     // Stories (`ChatListV2ScreenStories.swift`).
     var storyPostingAvailability: StoriesConfiguration.PostingAvailability = .disabled
-    /// The story camera following the pager's drag (`storyCameraPanGestureChanged`).
-    var storyCameraTransitionInCoordinator: StoryCameraTransitionInCoordinator?
     var storyCameraTooltip: TooltipScreen?
     var currentTooltipUpdateTimer: Foundation.Timer?
     var displayedStoriesTooltip = false
@@ -139,6 +137,17 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     /// A tap on the disabled tab bar (folder reorder, edit mode) ends it, as Done does.
     override public func tabBarDisabledAction() {
         self.donePressed()
+    }
+
+    /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
+    /// plain state, as on the old screen (`ChatListControllerImpl.tabBarSwipeAllowedDirections`): both ways without
+    /// folders, to the previous tab at the first folder and to the next one at the last.
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        // Not while the folders are reordered (Reorder Tabs), as the old screen's `isReorderingFilters`.
+        guard self.isNodeLoaded, case .chatList(.root) = self.location, !self.previewing, !self.isSideList, !self.isSearchActive, !self.isReorderingFolders, let componentView = self.componentView else {
+            return []
+        }
+        return componentView.tabBarSwipeAllowedDirections(at: self.view.convert(point, to: componentView))
     }
 
     /// The Chats tab icon's long-press menu, ChatListUI's, as on the old screen: Edit Folders, All Chats while a folder is

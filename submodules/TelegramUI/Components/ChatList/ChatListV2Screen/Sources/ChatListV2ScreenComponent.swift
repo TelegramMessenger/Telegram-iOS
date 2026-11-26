@@ -969,15 +969,21 @@ final class ChatListV2ScreenComponent: Component {
             }
             let directions = chatListV2PagerDirections(
                 folderCount: order.count,
-                storyPostingAvailable: (self.environment?.controller() as? ChatListV2Screen)?.isStoryPostingAvailable ?? false,
-                hasActiveCall: component.context.sharedContext.callManager?.hasActiveCall ?? false,
                 isRoot: isRoot,
                 offset: page.listView.offset,
                 storiesInset: page.listView.storiesInset,
-                isListMoving: page.listView.isMoving,
                 firstFolderSelected: order.first == component.shared.selectedFolder,
-                isEditing: page.data.interactionHost.currentState.editing
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                isEditing: page.data.interactionHost.currentState.editing,
+                // The tab bar's swipe between tabs takes the outward swipes only where this list is its tab and the bar
+                // takes swipes in this layout (not in regular width or with iPhone Duo's vertical bar): otherwise
+                // nothing would, and the row under the finger would open its actions.
+                leavesOutwardSwipesToTabs: (self.environment?.controller()?.parent as? TabBarController)?.takesSwipesBetweenTabs ?? false
             )
+            return ChatListV2ScreenComponent.View.recognizerDirections(directions)
+        }
+
+        private static func recognizerDirections(_ directions: ChatListV2PagerDirections) -> InteractiveTransitionGestureRecognizerDirections {
             switch directions {
             case .none:
                 return []
@@ -985,9 +991,43 @@ final class ChatListV2ScreenComponent: Component {
                 return [.leftCenter, .rightCenter]
             case .towardsNext:
                 return [.leftCenter]
-            case .rightFromLeftEdge:
-                return [.rightEdge]
+            case .towardsPrevious:
+                return [.rightCenter]
             }
+        }
+
+        /// What the folder pager leaves to the tab bar's swipe between tabs, for a touch at `point` in this view
+        /// (`ChatListV2Screen.tabBarSwipeAllowedDirections`, as `ChatListControllerNode.tabBarSwipeAllowedDirections`):
+        /// only on the lists, not on the header over them nor on a forum list sliding out over them, with no forum list
+        /// in and no search; then `chatListV2TabSwipeDirections`. The pager's settle after a release, a tab tap's
+        /// switch and a switch waiting for its rows do not hold it back, as on the old screen: the pager then leaves
+        /// the outward swipes already, and a refusal here would leave them to the row under the finger.
+        func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+            guard let component = self.component, let page = self.page, self.inlinePage == nil, self.activeSearch == nil else {
+                return []
+            }
+            guard let hitView = self.hitTest(point, with: nil), hitView.isDescendant(of: self.pagesContainer) else {
+                return []
+            }
+            let order = component.shared.folders?.order ?? [.all]
+            let isRoot: Bool
+            if case .chatList(.root) = component.location {
+                isRoot = true
+            } else {
+                isRoot = false
+            }
+            // The pager's own drag: no new touch begins a swipe then.
+            let isPagerMoving = self.isPagerDragging || !self.pagerFraction.isZero
+            return ChatListV2ScreenComponent.View.recognizerDirections(chatListV2TabSwipeDirections(
+                folderCount: order.count,
+                isRoot: isRoot,
+                offset: page.listView.offset,
+                storiesInset: page.listView.storiesInset,
+                firstFolderSelected: order.first == component.shared.selectedFolder,
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                isEditing: page.data.interactionHost.currentState.editing,
+                isPagerMoving: isPagerMoving
+            ))
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1006,35 +1046,17 @@ final class ChatListV2ScreenComponent: Component {
             guard let component = self.component, let (size, insets) = self.layoutState, let screen = self.environment?.controller() as? ChatListV2Screen else {
                 return
             }
-            // One folder, and the story camera: the pager's drag is only the camera's.
             let folders = component.shared.folders
             let order = folders?.order ?? [.all]
             guard let selectedIndex = order.firstIndex(of: component.shared.selectedFolder) else {
                 return
             }
             let maxIndex = folders?.maxIndex ?? 0
-            let canOpenStoryCamera = chatListV2PagerOpensStoryCamera(
-                isCompact: self.environment?.metrics.widthClass == .compact,
-                firstFolderSelected: order.first == component.shared.selectedFolder,
-                allowsRightward: !recognizer.currentAllowedDirections.intersection(.right).isEmpty,
-                storyPostingAvailable: screen.isStoryPostingAvailable,
-                hasActiveCall: component.context.sharedContext.callManager?.hasActiveCall ?? false
-            )
-            let hasLiveStream = canOpenStoryCamera && screen.chatListHeaderView()?.storyPeerListView()?.isLiveStreaming == true
             switch recognizer.state {
             case .began:
                 screen.dismissAllUndoControllers()
                 self.pagerFractionOffset = 0.0
                 let presentedFraction = self.page?.layer.presentation().flatMap { $0.frame.minX / size.width } ?? 0.0
-                if canOpenStoryCamera, !hasLiveStream, self.pagerFraction.isZero, abs(presentedFraction) <= 0.001 {
-                    let translation = recognizer.translation(in: self)
-                    if translation.x > 0.0 || (translation.x.isZero && recognizer.velocity(in: self).x > 0.0) {
-                        screen.storyCameraPanGestureChanged(transitionFraction: translation.x / size.width)
-                        if screen.hasStoryCameraTransition {
-                            return
-                        }
-                    }
-                }
                 if abs(presentedFraction) > 0.001 {
                     // A swipe caught a settling switch: it goes on from where the pages are.
                     self.pagerFractionOffset = presentedFraction
@@ -1057,26 +1079,7 @@ final class ChatListV2ScreenComponent: Component {
                 }
                 #endif
                 let translation = recognizer.translation(in: self).x
-                if canOpenStoryCamera {
-                    if hasLiveStream {
-                        if translation >= 30.0 {
-                            recognizer.cancel()
-                            screen.displayContinueLiveStream()
-                        }
-                        return
-                    }
-                    let cameraIsAlreadyOpened = screen.hasStoryCameraTransition
-                    if selectedIndex <= 0 && translation > 0.0 {
-                        self.pagerFractionOffset = 0.0
-                        screen.storyCameraPanGestureChanged(transitionFraction: translation / size.width)
-                    } else if translation <= 0.0 && cameraIsAlreadyOpened {
-                        screen.storyCameraPanGestureChanged(transitionFraction: 0.0)
-                    }
-                    if cameraIsAlreadyOpened || (screen.hasStoryCameraTransition && self.pagerFraction.isZero && self.pagerFractionOffset.isZero && !self.isPagerDragging) {
-                        return
-                    }
-                }
-                var fraction = chatListV2PagerFraction(translation: translation, width: size.width, selectedIndex: selectedIndex, maxIndex: maxIndex, storyCamera: canOpenStoryCamera)
+                var fraction = chatListV2PagerFraction(translation: translation, width: size.width, selectedIndex: selectedIndex, maxIndex: maxIndex)
                 var transition: ComponentTransition = .immediate
                 if selectedIndex >= maxIndex && translation < 0.0, let limit = folders?.limit, selectedIndex >= Int(limit) - 1 {
                     // Past a non-premium account's last folder: the premium limit screen instead.
@@ -1096,23 +1099,6 @@ final class ChatListV2ScreenComponent: Component {
             case .ended, .cancelled:
                 let translation = recognizer.translation(in: self).x
                 let velocity = recognizer.velocity(in: self).x
-                if screen.hasStoryCameraTransition {
-                    // The camera finishes opening or closes from where the finger left it; the pages come back.
-                    let wasDragging = self.isPagerDragging
-                    self.isPagerDragging = false
-                    if !self.pagerFraction.isZero || !self.pagerFractionOffset.isZero {
-                        self.pagerFraction = 0.0
-                        self.pagerFractionOffset = 0.0
-                        self.layoutPages(size: size, insets: insets, transition: .immediate)
-                    }
-                    let cancelled = recognizer.state == .cancelled
-                    screen.storyCameraPanGestureEnded(transitionFraction: cancelled ? 0.0 : translation / size.width, velocity: cancelled ? 0.0 : velocity)
-                    if wasDragging {
-                        self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: 0.0, isDragging: false, transition: .immediate)
-                        self.pinnedFractionMaybeChanged(transition: .immediate)
-                    }
-                    return
-                }
                 let index = chatListV2PagerReleaseIndex(translation: translation, velocity: velocity, width: size.width, selectedIndex: selectedIndex, maxIndex: maxIndex)
                 self.isPagerDragging = false
                 if index != selectedIndex, index < order.count {
