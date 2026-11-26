@@ -165,6 +165,24 @@ public struct ChatInputDictationLanguages: Equatable {
         return ChatInputDictationLanguages(locales: Array(locales), currentKeyboard: currentKeyboard, keyboards: keyboards, remembered: rememberedLabel)
     }
 
+    /// The languages a close language without a keyboard folds onto (`SpeechRouting.closeFolds`, the user, 2026-11-26):
+    /// the keyboard up, then every enabled keyboard (all of them, not the candidates' first `maximumCount`), past emoji
+    /// and dictation, as tinylid labels, once each, only those in `written` (a pack writes them: a fold onto a language
+    /// nothing writes would route nowhere).
+    public static func keyboardLanguages(currentKeyboard: String?, keyboards: [String], written: Set<String>) -> [String] {
+        var result: [String] = []
+        for identifier in [currentKeyboard].compactMap({ $0 }) + keyboards {
+            guard !identifier.isEmpty, identifier != "emoji", identifier != "dictation" else {
+                continue
+            }
+            let label = DictationLanguageLabel.label(forIdentifier: identifier)
+            if written.contains(label) && !result.contains(label) {
+                result.append(label)
+            }
+        }
+        return result
+    }
+
     /// Whether dictation is offered: the app's language or one of the keyboards' is transcribed (someone using the app
     /// in Uzbek, which nothing transcribes, can still dictate in Russian).
     public static func isOffered(appLanguage: String, keyboards: @autoclosure () -> [String], transcribedLanguages: [String]) -> Bool {

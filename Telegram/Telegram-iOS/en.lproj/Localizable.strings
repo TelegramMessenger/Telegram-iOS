@@ -17489,6 +17489,7 @@ Error: %8$@";
 "Chat.Dictation.ConvertToText" = "Convert to Text";
 "Chat.Dictation.Listening" = "Listening…";
 "Chat.Dictation.Downloading" = "Downloading… %@";
+"Chat.Dictation.DownloadingModels" = "Downloading models… %@";
 "Chat.Dictation.Stop" = "Stop Dictation";
 "Chat.Dictation.ErrorSpeechDenied" = "Allow Speech Recognition for Telegram in Settings to dictate.";
 "Chat.Dictation.ErrorUnavailable" = "Dictation is not available for this language right now.";

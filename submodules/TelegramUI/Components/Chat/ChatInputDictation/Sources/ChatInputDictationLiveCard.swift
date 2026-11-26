@@ -1107,6 +1107,19 @@ public final class ChatInputDictationLiveCard: UIView {
         self.recordMorePinnedX = nil
     }
 
+    /// Where the voice draft's send once stands over the card (the user, 2026-11-26): over record more in its row,
+    /// centred on it, as far above it as record more is above the field's glass. In this view; nil before the card has
+    /// its send column.
+    public func sendOnceFrame(size: CGSize) -> CGRect? {
+        guard let center = self.recordMoreRowCenter else {
+            return nil
+        }
+        let recordMoreHeight = self.recordMoreButton.bounds.height > 0.0 ? self.recordMoreButton.bounds.height : ChatInputDictationLiveCard.controlHeight
+        let recordMoreTop = center.y - recordMoreHeight * 0.5
+        let gap = self.fieldView.frame.minY - (center.y + recordMoreHeight * 0.5)
+        return CGRect(x: center.x - size.width * 0.5, y: recordMoreTop - gap - size.height, width: size.width, height: size.height)
+    }
+
     /// Where record more is in its row (at the end of Enhance's), over the field as it is laid out.
     private var recordMoreRowCenter: CGPoint? {
         guard let sendColumnFrame = self.sendColumnFrame else {

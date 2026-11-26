@@ -34,7 +34,7 @@ final class DictationReplayTests: XCTestCase {
 
     /// `system`: what a system recognizer would take (none runs in a test: such a route fails as unavailable).
     /// `otherFallback`: what tinylid's `other` counts for (the session's keyboard or system language).
-    private func dictate(_ samples: [Float], candidates: [String], system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = []) -> Outcome {
+    private func dictate(_ samples: [Float], candidates: [String], system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil) -> Outcome {
         let queue = DispatchQueue(label: "DictationReplayTests")
         let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
         let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
@@ -42,7 +42,7 @@ final class DictationReplayTests: XCTestCase {
         if let noAnswerTimeout {
             configuration.noAnswerTimeout = noAnswerTimeout
         }
-        let coordinator = DictationCoordinator(configuration: configuration, identifier: TinyLIDIdentifier(store: store), makeRecognizer: { route, callbacks, _, completion in
+        let coordinator = DictationCoordinator(configuration: configuration, identifier: TinyLIDIdentifier(store: store, restrictedTo: restrictedTo), makeRecognizer: { route, callbacks, _, completion in
             guard case let .pack(pack, languages) = route else {
                 completion(.failure(.unavailable))
                 return {}
@@ -138,6 +138,20 @@ final class DictationReplayTests: XCTestCase {
         print("TEXT ru: \(text)")
         XCTAssertGreaterThanOrEqual(text.split(separator: " ").count, 5, text)
         XCTAssertGreaterThanOrEqual(DictationReplayTests.share(text, DictationReplayTests.isCyrillic), 0.8, text)
+    }
+
+    /// Ukrainian speech, keyboards en and ru, Auto-Detect: Ukrainian is left out of tinylid's list (close to Russian, both
+    /// on en-ru-uk), so it is written in Russian (the user, 2026-11-26).
+    func testUkrainianWithARussianKeyboardIsWrittenInRussian() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: [], candidates: ["en", "ru"], systemLanguages: [], siblingRule: true)
+        let folds = routing.closeFolds(keyboardLanguages: ["en", "ru"], closeLanguage: lid.closeLanguage(of:among:))
+        XCTAssertEqual(folds["uk"], "ru", "\(folds)")
+        let outcome = self.dictate(TestResources.clip("uk.wav"), candidates: ["en", "ru"], restrictedTo: routing.identifiableLanguages(folding: folds))
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.confirmed, ["ru"], "\(outcome.logs)")
+        XCTAssertEqual(outcome.routes.last, .pack(TestResources.pack("en-ru-uk"), languages: ["ru"]), "\(outcome.routes)")
+        print("TEXT uk as ru: \(outcome.text ?? "")")
     }
 
     /// Arabic, a candidate with a system route the engine still supports: Arabic's system route is taken. No system
