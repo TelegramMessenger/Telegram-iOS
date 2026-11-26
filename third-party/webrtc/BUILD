@@ -1,6 +1,7 @@
 
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
@@ -2928,8 +2929,6 @@ platform_shared_flags = [
     "-DDYNAMIC_ANNOTATIONS_ENABLED=0",
     "-DWEBRTC_ENABLE_PROTOBUF=0",
     "-DWEBRTC_NON_STATIC_TRACE_EVENT_HANDLERS=0",
-    "-DWEBRTC_OPUS_USE_CODEC_PLC",
-    "-DWEBRTC_OPUS_SUPPORT_DRED",
     # No Rust in our build: the corruption detection extension's C++ path.
     "-DWEBRTC_WITHOUT_RUST",
 ]
@@ -3447,6 +3446,65 @@ objc_library(
         "//third-party/webrtc/absl",
     ],
     visibility = ["//visibility:public"],
+)
+
+# The Opus DRED test signal, shared with tgcalls' group_opus_dred_test.
+exports_files(["tests/OpusDredTestSignal.h"])
+
+# Host tests of the Opus DRED patch (TGCALLS PATCH: Opus DRED; docs/superpowers/specs/2026-11-26-opus-dred-group-calls-design.md).
+opus_dred_test_copts = [
+    "-w",
+    "-include", "stdint.h",
+    "-Ithird-party/webrtc/webrtc/",
+    "-Ithird-party/webrtc/absl",
+] + arch_specific_cflags + optimization_flags
+
+# libopus is built without its neural weights: the tests load the blob from OPUS_DNN_WEIGHTS
+# (opus_dred_test::DnnWeights).
+opus_dred_test_data = ["//third-party/opus:opus_dnn_weights"]
+opus_dred_test_env = {"OPUS_DNN_WEIGHTS": "$(rootpath //third-party/opus:opus_dnn_weights)"}
+
+cc_test(
+    name = "opus_dred_encoder_test",
+    srcs = ["tests/OpusDredEncoderTest.cpp", "tests/OpusDredTestSignal.h"],
+    copts = opus_dred_test_copts,
+    cxxopts = ["-std=c++20"],
+    data = opus_dred_test_data,
+    env = opus_dred_test_env,
+    deps = [":webrtc"],
+)
+
+cc_test(
+    name = "opus_dred_decoder_test",
+    srcs = ["tests/OpusDredDecoderTest.cpp", "tests/OpusDredTestSignal.h"],
+    copts = opus_dred_test_copts,
+    cxxopts = ["-std=c++20"],
+    data = opus_dred_test_data,
+    env = opus_dred_test_env,
+    deps = [":webrtc"],
+)
+
+cc_test(
+    name = "neteq_dred_test",
+    srcs = ["tests/NetEqDredTest.cpp", "tests/OpusDredTestSignal.h"],
+    copts = opus_dred_test_copts,
+    cxxopts = ["-std=c++20"],
+    data = opus_dred_test_data,
+    env = opus_dred_test_env,
+    deps = [":webrtc"],
+)
+
+# The report the owner read before group senders switched DRED on (plan Task 5):
+# ./build-input/bazel-9.2.0-darwin-arm64 run //third-party/webrtc:opus_dred_quality -- --input <s16le mono 48 kHz>
+#   --out-dir <dir> --seed 1
+cc_binary(
+    name = "opus_dred_quality",
+    srcs = ["tests/OpusDredQualityTool.cpp", "tests/OpusDredTestSignal.h"],
+    copts = opus_dred_test_copts,
+    cxxopts = ["-std=c++20"],
+    data = opus_dred_test_data,
+    env = opus_dred_test_env,
+    deps = [":webrtc"],
 )
 
 # Host regression test for NetEq's Normal (CVE-2026-9119); the test's header says how to run it under ASan.

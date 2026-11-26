@@ -73,6 +73,12 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// A group call's in-app screen share may send its top simulcast layer in AV1 when the SFU lists AV1 (the custom
     /// engine; GroupInstanceDescriptor::allowAv1ScreencastSending).
     public var groupCallAv1ScreenSharing: Bool
+    /// Debug Settings ▸ "Group calls: DRED loss": the Opus DRED loss figure group calls send with, replacing the
+    /// server's `group_call_dred_loss` (0: no DRED); nil: the server's (TelegramCallsUI `GroupCallDredSettings`).
+    public var groupCallDredLossOverride: Int32?
+    /// Debug Settings ▸ "Calls: DRED": Opus DRED in 1:1 calls on (true) or off (false) whatever the server's
+    /// `audio_dred` says; nil: the server's (TelegramCallsUI `CallDredSettings`).
+    public var callDredOverride: Bool?
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
@@ -174,6 +180,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
             callVideoDebugControls: false,
             groupCallScreenShareAsCamera: false,
             groupCallAv1ScreenSharing: false,
+            groupCallDredLossOverride: nil,
+            callDredOverride: nil,
             allowWebViewInspection: false,
             disableReloginTokens: false,
             dynamicStreaming: false,
@@ -249,6 +257,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         callVideoDebugControls: Bool,
         groupCallScreenShareAsCamera: Bool,
         groupCallAv1ScreenSharing: Bool,
+        groupCallDredLossOverride: Int32?,
+        callDredOverride: Bool?,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
@@ -324,6 +334,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.callVideoDebugControls = callVideoDebugControls
         self.groupCallScreenShareAsCamera = groupCallScreenShareAsCamera
         self.groupCallAv1ScreenSharing = groupCallAv1ScreenSharing
+        self.groupCallDredLossOverride = groupCallDredLossOverride
+        self.callDredOverride = callDredOverride
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
@@ -403,6 +415,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
         self.groupCallScreenShareAsCamera = try container.decodeIfPresent(Bool.self, forKey: "groupCallScreenShareAsCamera") ?? false
         self.groupCallAv1ScreenSharing = try container.decodeIfPresent(Bool.self, forKey: "groupCallAv1ScreenSharing") ?? false
+        self.groupCallDredLossOverride = try container.decodeIfPresent(Int32.self, forKey: "groupCallDredLossOverride")
+        self.callDredOverride = try container.decodeIfPresent(Bool.self, forKey: "callDredOverride")
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
@@ -485,6 +499,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
         try container.encode(self.groupCallScreenShareAsCamera, forKey: "groupCallScreenShareAsCamera")
         try container.encode(self.groupCallAv1ScreenSharing, forKey: "groupCallAv1ScreenSharing")
+        try container.encodeIfPresent(self.groupCallDredLossOverride, forKey: "groupCallDredLossOverride")
+        try container.encodeIfPresent(self.callDredOverride, forKey: "callDredOverride")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")

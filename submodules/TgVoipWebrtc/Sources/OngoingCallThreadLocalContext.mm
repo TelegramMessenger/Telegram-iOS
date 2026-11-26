@@ -1789,6 +1789,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 
 - (instancetype _Nonnull)initWithVersion:(NSString * _Nonnull)version
                         customParameters:(NSString * _Nullable)customParameters
+                          opusDnnWeights:(NSData * _Nullable)opusDnnWeights
                                    queue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
                                    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
                              networkType:(OngoingCallNetworkTypeWebrtc)networkType dataSaving:(OngoingCallDataSavingWebrtc)dataSaving
@@ -2086,7 +2087,10 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
                     return nullptr;
                 }
             },
-            .directConnectionChannel = directConnectionChannel
+            .directConnectionChannel = directConnectionChannel,
+            .opusDnnWeights = opusDnnWeights.length == 0 ? nullptr : std::make_shared<const std::vector<uint8_t>>(
+                static_cast<const uint8_t *>(opusDnnWeights.bytes),
+                static_cast<const uint8_t *>(opusDnnWeights.bytes) + opusDnnWeights.length)
         });
         if (!_tgVoip) {
             // No engine is registered for this version (one this build does not advertise, a legacy one say): the
@@ -2540,6 +2544,9 @@ private:
     videoCapturer:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer
     requestMediaChannelDescriptions:(id<OngoingGroupCallMediaChannelDescriptionTask> _Nonnull (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull, void (^ _Nonnull)(NSArray<OngoingGroupCallMediaChannelDescription *> * _Nonnull)))requestMediaChannelDescriptions
     outgoingAudioBitrateKbit:(int32_t)outgoingAudioBitrateKbit
+    dredFixedPacketLossPercent:(int32_t)dredFixedPacketLossPercent
+    dredReceiveEnabled:(bool)dredReceiveEnabled
+    opusDnnWeights:(NSData * _Nullable)opusDnnWeights
     videoContentType:(OngoingGroupCallVideoContentType)videoContentType
     enableNoiseSuppression:(bool)enableNoiseSuppression
     disableAudioInput:(bool)disableAudioInput
@@ -2701,6 +2708,12 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
             .initialOutputDeviceId = outputDeviceId.UTF8String,
             .videoCapture = [_videoCapturer getInterface],
             .outgoingAudioBitrateKbit = outgoingAudioBitrateKbit,
+            .dredFixedPacketLossPercent = dredFixedPacketLossPercent,
+            .dredReceiveEnabled = dredReceiveEnabled,
+            // Copied once per call: libopus reads the models in place for the call's encoders and decoders.
+            .opusDnnWeights = opusDnnWeights.length == 0 ? nullptr : std::make_shared<const std::vector<uint8_t>>(
+                static_cast<const uint8_t *>(opusDnnWeights.bytes),
+                static_cast<const uint8_t *>(opusDnnWeights.bytes) + opusDnnWeights.length),
             .disableOutgoingAudioProcessing = disableOutgoingAudioProcessing,
             .disableAudioInput = disableAudioInput,
             .ios_enableSystemMute = enableSystemMute,

@@ -711,6 +711,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     private var audioSessionControl: ManagedAudioSessionControl?
+
+    // Opus DRED's weights (OpusDredWeightsLoader): settled when cached, when downloaded, or 4 s after the call
+    // started without them (it then has no DRED; the download goes on for the next call). The engine is created only
+    // once they are settled: a join that comes earlier waits (`dredWeightsJoinPending`).
+    private var dredWeightsSettled = false
+    private var dredWeights: Data?
+    private var dredWeightsDisposable: Disposable?
+    private var dredWeightsJoinPending = false
     private var audioSessionDisposable: Disposable?
     // An RTMP stream (the sheet's cached call, a story's kind), known at init: it gets the stream player.
     private var isRtmpStream = false
@@ -1174,6 +1182,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             })
         }
         
+        self.startSettlingDredWeights()
+
         if let _ = self.initialCall {
             self.requestCall(movingFromBroadcastToRtc: false)
             if GroupCallMediaPath.joinsWithoutAudioSession(isRtmp: self.isRtmpStream) {
@@ -1256,6 +1266,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     deinit {
         assert(Queue.mainQueue().isCurrent())
 
+        self.dredWeightsDisposable?.dispose()
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
         self.summaryStateDisposable?.dispose()
@@ -1720,6 +1731,55 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }))
     }
     
+    /// The DRED settings for this call's engine: the server's values, the killswitch, and a test override.
+    private func resolvedDredSettings() -> (settings: GroupCallDredSettings, lossOverride: Int32?) {
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
+        let lossOverride = GroupCallDredSettings.lossOverride(
+            environment: ProcessInfo.processInfo.environment,
+            debugSetting: self.accountContext.sharedContext.immediateExperimentalUISettings.groupCallDredLossOverride
+        )
+        let settings = GroupCallDredSettings.resolve(
+            lossValue: appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey],
+            receiveKillswitchValue: appConfiguration.data?[GroupCallDredSettings.receiveKillswitchAppConfigurationKey],
+            debugLossOverride: lossOverride
+        )
+        return (settings, lossOverride)
+    }
+
+    /// Settles the DRED weights for this call (`dredWeightsSettled`): at once when they are cached, when DRED is off
+    /// both ways, or for an RTMP stream (no engine); else when the download ends or after 4 s, whichever is first.
+    private func startSettlingDredWeights() {
+        let needsEngine: Bool
+        if case .streamPlayer = GroupCallMediaPath.choose(isRtmp: self.isRtmpStream) {
+            needsEngine = false
+        } else {
+            needsEngine = true
+        }
+        let loader = OpusDredWeightsLoader.shared
+        if !needsEngine || !self.resolvedDredSettings().settings.needsWeights {
+            self.dredWeightsSettled = true
+            return
+        }
+        if let cached = loader.cachedWeights() {
+            self.dredWeights = cached
+            self.dredWeightsSettled = true
+            return
+        }
+        Logger.shared.log("GroupCall", "Opus DRED weights: not cached, downloading (the call waits at most 4 s)")
+        self.dredWeightsDisposable = (loader.weightsForCallStart(timeout: 4.0, fetch: OpusDredWeightsLoader.channelPostFetch(engine: self.accountContext.engine))
+        |> deliverOnMainQueue).start(next: { [weak self] weights in
+            guard let self, !self.dredWeightsSettled else {
+                return
+            }
+            self.dredWeights = weights
+            self.dredWeightsSettled = true
+            Logger.shared.log("GroupCall", weights != nil ? "Opus DRED weights: the call starts with them" : "Opus DRED weights: not here (failed, refused or over 4 s), the call starts without DRED")
+            if self.dredWeightsJoinPending {
+                self.updateSessionState(internalState: self.internalState, audioSessionControl: self.audioSessionControl)
+            }
+        })
+    }
+
     private func updateSessionState(internalState: InternalState, audioSessionControl: ManagedAudioSessionControl?) {
         let previousControl = self.audioSessionControl
         self.audioSessionControl = audioSessionControl
@@ -1799,7 +1859,19 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         if self.leaving {
             shouldJoin = false
         }
-        
+
+        // Opus DRED's weights: the engine is created only once they are settled (startSettlingDredWeights, at most
+        // 4 s). A join that came earlier is pending, and runs here when they settle.
+        if self.dredWeightsJoinPending, self.dredWeightsSettled, activeCallInfo != nil, self.genericCallContext == nil, !self.leaving {
+            shouldJoin = true
+        }
+        if shouldJoin, activeCallInfo != nil, self.genericCallContext == nil, !self.dredWeightsSettled {
+            self.dredWeightsJoinPending = true
+            shouldJoin = false
+        } else if shouldJoin {
+            self.dredWeightsJoinPending = false
+        }
+
         if shouldJoin, let callInfo = activeCallInfo {
             let genericCallContext: CurrentImpl
             if let current = self.genericCallContext {
@@ -1833,7 +1905,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     if let data = appConfiguration.data, let value = data["voice_chat_send_bitrate"] as? Double {
                         outgoingAudioBitrateKbit = Int32(value)
                     }
-                    
+                    let (dredSettings, dredLossOverride) = self.resolvedDredSettings()
+                    Logger.shared.log("GroupCall", "Opus DRED: send \(dredSettings.fixedPacketLossPercent > 0 ? "\(dredSettings.fixedPacketLossPercent)%" : "off"), receive \(dredSettings.receiveEnabled ? "on" : "off") (server group_call_dred_loss: \(appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey].flatMap { "\($0)" } ?? "absent"), test override: \(dredLossOverride.flatMap { "\($0)" } ?? "none"), weights: \(self.dredWeights.flatMap { "\($0.count) bytes" } ?? "none"))")
+
                     let contextAudioSessionActive: Signal<Bool, NoError>
                     if self.sharedAudioContext != nil {
                         contextAudioSessionActive = .single(true)
@@ -1916,7 +1990,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                             }
                             self.onMutedSpeechActivityDetected?(value)
                         }
-                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true))
+                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true, dredFixedPacketLossPercent: dredSettings.fixedPacketLossPercent, dredReceiveEnabled: dredSettings.receiveEnabled, opusDnnWeights: self.dredWeights))
                     
                     let isEffectivelyMuted: Bool
                     switch self.isMutedValue {

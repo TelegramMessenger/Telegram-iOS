@@ -780,6 +780,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case callVideoDebugControls(Bool)
     case groupCallScreenShareAsCamera(Bool)
     case groupCallAv1ScreenSharing(Bool)
+    case groupCallDredLoss(Int32?)
+    case callDred(Bool?)
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
@@ -823,7 +825,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .testPasscodeMigration, .concurrentAudioSession:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .groupCallDredLoss, .callDred, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
@@ -970,6 +972,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             // Appended right after `groupCallScreenShareAsCamera` (115); 116 to 120 are taken (two equal ids crash the
             // list's merge).
             return 121
+        case .groupCallDredLoss:
+            // Appended right after `groupCallAv1ScreenSharing` (121).
+            return 122
+        case .callDred:
+            // Appended right after `groupCallDredLoss` (122).
+            return 123
         case .playerV2:
             return 63
         case .devRequests:
@@ -2024,6 +2032,67 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .groupCallDredLoss(value):
+            // Like TG_GROUP_CALL_DRED_LOSS (TelegramCallsUI GroupCallDredSettings): the loss figure group calls send
+            // Opus DRED with, in place of the server's group_call_dred_loss.
+            func title(_ value: Int32?) -> String {
+                guard let value else {
+                    return "Server"
+                }
+                return value == 0 ? "Off" : "\(value)%"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: DRED loss", label: title(value), sectionId: self.section, style: .blocks, action: {
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                var actions: [AlertScreen.Action] = []
+                // With in-band FEC off, DRED's share of the bitrate grows with the figure up to 25% and no further
+                // (libopus compute_dred_bitrate); above it only the main codec's loss hardening changes.
+                for option: Int32? in [nil, 0, 5, 10, 15, 20, 25] {
+                    actions.append(.init(title: title(option), action: {
+                        let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
+                            var settings = settings
+                            settings.groupCallDredLossOverride = option
+                            return settings
+                        }).start()
+                    }))
+                }
+                actions.append(.init(title: presentationData.strings.Common_Cancel))
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "The loss figure the next group call sends Opus DRED with (1 s of DRED at 40 kbit/s, no in-band FEC), in place of the server's group_call_dred_loss. Off sends none. Receiving is unchanged.",
+                    actions: actions,
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
+            })
+        case let .callDred(value):
+            // Opus DRED in 1:1 calls (TelegramCallsUI CallDredSettings), in place of the server's audio_dred.
+            func title(_ value: Bool?) -> String {
+                guard let value else {
+                    return "Server"
+                }
+                return value ? "On" : "Off"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Calls: DRED", label: title(value), sectionId: self.section, style: .blocks, action: {
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                var actions: [AlertScreen.Action] = []
+                for option: Bool? in [nil, true, false] {
+                    actions.append(.init(title: title(option), action: {
+                        let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
+                            var settings = settings
+                            settings.callDredOverride = option
+                            return settings
+                        }).start()
+                    }))
+                }
+                actions.append(.init(title: presentationData.strings.Common_Cancel))
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "Opus DRED in the next 1:1 call (call versions 10.0.0 and 11.0.0), in place of the server's audio_dred: the amount follows the loss the other side reports, at 48–64 kbit/s. Both sides decide for themselves.",
+                    actions: actions,
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
+            })
         case let .playerV2(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "PlayerV2", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -2553,10 +2622,13 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.speechModels)
         entries.append(.concurrentAudioSession(experimentalSettings.concurrentAudioSession))
         entries.append(.deleteLocalTranscriptions)
-        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115 and 121 are the highest.
+        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115, 121, 122 and 123 are the
+        // highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
         entries.append(.groupCallAv1ScreenSharing(experimentalSettings.groupCallAv1ScreenSharing))
+        entries.append(.groupCallDredLoss(experimentalSettings.groupCallDredLossOverride))
+        entries.append(.callDred(experimentalSettings.callDredOverride))
 
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)
