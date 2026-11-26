@@ -177,10 +177,7 @@ public func buyStarGiftForSelf(
                 purpose: .starGift(peerId: peerId, requiredStars: finalPrice),
                 targetPeerId: nil,
                 customTheme: nil,
-                completion: { [weak starsContext] stars in
-                    guard let starsContext else {
-                        return
-                    }
+                completion: { stars in
                     starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
                     let _ = (starsContext.onUpdate
                     |> take(1)
