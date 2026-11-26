@@ -6,7 +6,7 @@ import TelegramApi
 @testable import TelegramCore
 
 /// The launch lead (launch sync time, Part 3): a network created to await one tells its main session so, and marks the
-/// account's first sync request of the process (`Network.takeLaunchLead`): the launch's getDifference on both paths,
+/// account's first sync request of the process (`request(…, asLaunchLead: true)`, the network's `launchLeadAvailable`): the launch's getDifference on both paths,
 /// a first launch's batch on the core path (folders included), the old path's getState with no inner state. Nothing
 /// later, nothing on a network that does not await one.
 final class LaunchLeadMarkingTests: StateSyncTestCase {

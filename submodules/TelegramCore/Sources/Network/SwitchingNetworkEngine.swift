@@ -200,6 +200,11 @@ private final class SwitchingCore {
             return
         }
         let previousGeneration = generation - 1
+        // Told to await the lead before it is published: a request another thread adds once it is current must not
+        // reach it ahead of the lead.
+        if self.state.pointee.awaitsLaunchLead {
+            replacement.awaitLaunchLead()
+        }
         self.state.pointee.generation = generation
         self.state.pointee.current = replacement
         self.state.pointee.currentService = replacement.requestService
@@ -209,12 +214,8 @@ private final class SwitchingCore {
         let dropObservers = self.state.pointee.dropObservers
         let isPaused = self.state.pointee.isPaused
         let isOnline = self.state.pointee.isOnline
-        let awaitsLaunchLead = self.state.pointee.awaitsLaunchLead
         self.lock.unlock()
 
-        if awaitsLaunchLead {
-            replacement.awaitLaunchLead()
-        }
         self.delegateBox?.setGeneration(generation)
         for sink in sinks {
             replacement.addUpdateSink(sink)

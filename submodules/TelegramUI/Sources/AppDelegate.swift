@@ -1291,10 +1291,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             let publishedWakeupAccounts: Signal<(primary: Account?, accounts: [(AccountRecordId, Account)]), NoError> = sharedContext.activeAccountContexts
             |> map { ($0.0?.account, $0.1.map { ($0.0, $0.1.account) }) }
             let launchPrimaryWakeupAccounts: Signal<(primary: Account?, accounts: [(AccountRecordId, Account)]), NoError> = sharedContext.launchPrimaryAccountContext
-            |> filter { $0 != nil }
-            |> map { context -> (primary: Account?, accounts: [(AccountRecordId, Account)]) in
-                let account = context!.account
-                return (account, [(account.id, account)])
+            |> mapToSignal { context -> Signal<(primary: Account?, accounts: [(AccountRecordId, Account)]), NoError> in
+                guard let account = context?.account else {
+                    return .complete()
+                }
+                return .single((account, [(account.id, account)]))
             }
             let wakeupManager = SharedWakeupManager(beginBackgroundTask: { name, expiration in
                 let id = application.beginBackgroundTask(withName: name, expirationHandler: expiration)

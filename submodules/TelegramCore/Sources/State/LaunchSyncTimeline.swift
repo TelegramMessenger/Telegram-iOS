@@ -44,6 +44,9 @@ struct LaunchSyncPoll: Equatable {
 /// the process started (`+<ms>`) and the process start (`p=`, milliseconds since 1970), so the lines of one launch are
 /// found again across log files.
 struct LaunchSyncTimelineRecord {
+    /// The latest entries each list keeps: the record lives as long as the process, a catch-up adding a few.
+    static let keptEntries = 32
+
     let label: String
     let processStart: Double
 
@@ -58,6 +61,8 @@ struct LaunchSyncTimelineRecord {
     private var requestsBeforeTitle = 0
     private var methodsBeforeTitle: [String: Int] = [:]
     private var pollsBeforeTitle = 0
+    /// Polls numbered so far (the lines number every one; `polls` keeps the latest).
+    private var pollCount = 0
 
     init(label: String, processStart: Double) {
         self.label = label
@@ -91,11 +96,20 @@ struct LaunchSyncTimelineRecord {
 
     /// A poll started: its line, numbered from 1.
     mutating func notePollQueued(at time: Double) -> String {
-        self.polls.append(LaunchSyncPoll(queued: time, answered: nil))
+        LaunchSyncTimelineRecord.append(LaunchSyncPoll(queued: time, answered: nil), to: &self.polls)
+        self.pollCount += 1
         if !self.titleCleared {
             self.pollsBeforeTitle += 1
         }
-        return self.line("poll \(self.polls.count) queued", at: time)
+        return self.line("poll \(self.pollCount) queued", at: time)
+    }
+
+    /// Appends `value`, keeping the latest `keptEntries`.
+    private static func append<T>(_ value: T, to list: inout [T]) {
+        list.append(value)
+        if list.count > LaunchSyncTimelineRecord.keptEntries {
+            list.removeFirst(list.count - LaunchSyncTimelineRecord.keptEntries)
+        }
     }
 
     /// The latest poll's first answer or error: its line, nil when it already has one.
@@ -104,7 +118,7 @@ struct LaunchSyncTimelineRecord {
             return nil
         }
         self.polls[self.polls.count - 1].answered = time
-        return self.line("poll \(self.polls.count) answered", at: time)
+        return self.line("poll \(self.pollCount) answered", at: time)
     }
 
     /// The title's state (`Account.networkState`'s case): its line when it changed, nil when it did not.
@@ -112,7 +126,7 @@ struct LaunchSyncTimelineRecord {
         if self.networkStates.last == state {
             return nil
         }
-        self.networkStates.append(state)
+        LaunchSyncTimelineRecord.append(state, to: &self.networkStates)
         return self.line("state \(state)", at: time)
     }
 
@@ -121,12 +135,12 @@ struct LaunchSyncTimelineRecord {
         if self.chatListUpdating.last == on {
             return nil
         }
-        self.chatListUpdating.append(on)
+        LaunchSyncTimelineRecord.append(on, to: &self.chatListUpdating)
         return self.line("chatListUpdating \(on ? "on" : "off")", at: time)
     }
 
     mutating func noteChainStart(_ cause: LaunchSyncChainCause, at time: Double) -> String {
-        self.chainStarts.append(cause)
+        LaunchSyncTimelineRecord.append(cause, to: &self.chainStarts)
         return self.line("chainStart \(cause.rawValue)", at: time)
     }
 

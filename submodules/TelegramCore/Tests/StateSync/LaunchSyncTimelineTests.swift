@@ -83,6 +83,44 @@ final class LaunchSyncTimelineTests: XCTestCase {
         XCTAssertEqual(record.summaryLine(), "7156 summary path=- polls=0 requestsBeforeTitle=- methods= marks=networkCreated:+1772,primaryReady:+1805,accountsPublished:+2130,masterAlways:+2134,titleCleared:+2852 p=1000000")
     }
 
+    /// The record lives as long as the process: its lists keep the latest entries only (`keptEntries`), while the lines
+    /// keep numbering every poll.
+    func testTheListsStayBoundedOverALongProcess() {
+        var record = LaunchSyncTimelineRecord(label: "7156", processStart: 1000.0)
+        var last: String?
+        for index in 0 ..< 200 {
+            let time = 1001.0 + Double(index)
+            last = record.notePollQueued(at: time)
+            _ = record.notePollAnswered(at: time + 0.1)
+            _ = record.noteNetworkState(index % 2 == 0 ? "updating" : "online", at: time)
+            _ = record.noteChatListUpdating(index % 2 == 0, at: time)
+            _ = record.noteChainStart(.sessionReset, at: time)
+        }
+        XCTAssertEqual(last, "7156 poll 200 queued +200000 p=1000000")
+        XCTAssertLessThanOrEqual(record.polls.count, LaunchSyncTimelineRecord.keptEntries)
+        XCTAssertLessThanOrEqual(record.networkStates.count, LaunchSyncTimelineRecord.keptEntries)
+        XCTAssertLessThanOrEqual(record.chatListUpdating.count, LaunchSyncTimelineRecord.keptEntries)
+        XCTAssertLessThanOrEqual(record.chainStarts.count, LaunchSyncTimelineRecord.keptEntries)
+        XCTAssertEqual(record.notePollAnswered(at: 1300.0), nil, "the latest poll was answered")
+        XCTAssertEqual(record.notePollQueued(at: 1301.0), "7156 poll 201 queued +301000 p=1000000")
+    }
+
+    /// The timeline marks the title cleared at the first `online` only: a later `online`, after the title came back,
+    /// marks nothing again (one `titleCleared` line, one summary).
+    func testTheTitleClearsAtTheFirstOnlineOnly() {
+        Logger.setSharedLogger(StateSyncFixture.logger)
+        let timeline = LaunchSyncTimeline(label: "7156")
+        timeline.noteNetworkState("updating")
+        timeline.noteNetworkState("online")
+        let first = timeline.record.marks[.titleCleared]
+        XCTAssertNotNil(first)
+        Thread.sleep(forTimeInterval: 0.01)
+        timeline.noteNetworkState("updating")
+        timeline.noteNetworkState("online")
+        XCTAssertEqual(timeline.record.marks[.titleCleared], first)
+        XCTAssertEqual(timeline.record.networkStates, ["updating", "online", "updating", "online"])
+    }
+
     func testTheProcessStartIsThisProcesss() {
         let now = Date().timeIntervalSince1970
         let start = launchSyncProcessStartTime()

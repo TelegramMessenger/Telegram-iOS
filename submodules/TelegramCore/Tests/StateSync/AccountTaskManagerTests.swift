@@ -94,9 +94,7 @@ final class AccountTaskManagerTests: StateSyncTestCase {
         Thread.sleep(forTimeInterval: 1.0)
         self.managerQueueRoundTrip()
 
-        for name in [saveGif, sendScheduledMessages, updateNotifySettings, readHistory] {
-            XCTAssertEqual(self.count(name), 0, "\(name) sent before the launch: \(self.server.requestNames)")
-        }
+        XCTAssertEqual(self.server.requestNames, [], "sent before the launch")
     }
 
     /// Edits stored before the launch go out during its catch-up, before the getDifference is answered.

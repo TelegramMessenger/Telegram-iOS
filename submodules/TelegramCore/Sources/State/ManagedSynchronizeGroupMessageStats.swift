@@ -54,7 +54,6 @@ func managedSynchronizeGroupMessageStats(network: Network, postbox: Postbox, sta
 private func groupMessageStatsRefreshFeed(postbox: Postbox, stateManager: AccountStateManager) -> Signal<Void, NoError> {
     return Signal { _ in
         let known = Atomic<Set<PeerGroupAndNamespace>>(value: Set())
-        let settles = DisposableSet()
         let disposable = postbox.combinedView(keys: [.synchronizeGroupMessageStats]).start(next: { views in
             let view = views.views[.synchronizeGroupMessageStats] as? SynchronizeGroupMessageStatsView
             let groups = view?.groupsAndNamespaces ?? Set()
@@ -65,7 +64,8 @@ private func groupMessageStatsRefreshFeed(postbox: Postbox, stateManager: Accoun
             if added.isEmpty {
                 return
             }
-            settles.add((postbox.transaction { transaction -> Bool in
+            // A short transaction, kept by nothing: it ends by itself.
+            let _ = (postbox.transaction { transaction -> Bool in
                 var needsRequest = false
                 for group in added {
                     if synchronizeGroupMessageStatsLocally(transaction: transaction, groupId: group.groupId, namespace: group.namespace) {
@@ -77,11 +77,10 @@ private func groupMessageStatsRefreshFeed(postbox: Postbox, stateManager: Accoun
                 if needsRequest {
                     stateManager.refreshDue(.archiveStats)
                 }
-            }))
+            })
         })
         return ActionDisposable {
             disposable.dispose()
-            settles.dispose()
         }
     }
 }

@@ -99,7 +99,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let forum = self.seedForum(800)
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(forum, .mention), [15, 17])
         self.seedKnownMembers(self.key(forum, 3, .mention), [15, 17])
 
@@ -121,7 +121,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
             let _ = transaction.addMessages([message], location: .Random)
         }
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(channel, .reaction), [15, 16])
         self.seedKnownMembers(self.key(channel, .pollVote), [15, 16])
 
@@ -142,7 +142,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(channel, .reaction), [])
         let users = [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")]
 
@@ -161,7 +161,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(channel, .pollVote), [])
 
         self.push([self.pollUpdate(channelId: self.channelId, msgId: 25, unreadVotes: true)])
@@ -199,7 +199,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.storeOwnReacted(channel, 25)
         self.storeOwnReacted(channel, 26)
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(channel, .reaction), [])
         self.fixture.transaction { transaction -> Void in
             transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: self.messageId(channel, 25), action: ReadReactionAction())
@@ -322,7 +322,7 @@ final class MessageCounterEventsTests: StateSyncTestCase {
             let _ = transaction.addMessages([read], location: .Random)
         }
         self.launchIdle()
-        // The keys are confirmed during the session: a launch forgets every channel key.
+        // The keys are confirmed during the session, after the launch, as a confirmation on screen would set them.
         self.seedKnownMembers(self.key(forum, .mention), [])
         self.seedKnownMembers(self.key(forum, 3, .mention), [])
         self.seedKnownMembers(self.key(forum, 4, .mention), [])

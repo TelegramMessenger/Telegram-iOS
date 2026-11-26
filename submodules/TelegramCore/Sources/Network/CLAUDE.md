@@ -80,8 +80,8 @@ None of this shows up as a build error:
 
 - **An authorized main-app account's network sends its first sync request alone.** `initializedNetwork(…,
   awaitsLaunchLead:)` (true only for the authorized, non-supplementary account network, never in an extension) tells
-  the main session `awaitLaunchLead()` right after making it, and `Network.takeLaunchLead()` is true exactly once: the
-  request that takes it at its start (`request(…, asLaunchLead: true)`; `requestDifference` on both paths, the old
+  the main session `awaitLaunchLead()` right after making it, and the network's `launchLeadAvailable` is taken exactly
+  once: the request that swaps it at its start (`request(…, asLaunchLead: true)`; `requestDifference` on both paths, the old
   path's fresh-login `getState`, a first launch's batch for all four of its requests) carries
   `NetworkEngineRequestOptions.isLaunchLead`. The Rust engine holds everything else on that connection until the
   lead's first answer (its gate and proof: `submodules/MTProtoRustEngine/CLAUDE.md`); MtProtoKit ignores both.

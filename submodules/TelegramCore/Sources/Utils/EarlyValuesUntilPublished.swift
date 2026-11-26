@@ -11,21 +11,30 @@ public func earlyValuesUntilPublished<T>(early: Signal<T, NoError>, published: S
         let lock = NSRecursiveLock()
         var didPublish = false
         let disposables = DisposableSet()
+        // No early value counts once one is published: the early source is no longer listened to.
+        let earlyDisposable = MetaDisposable()
+        disposables.add(earlyDisposable)
         disposables.add(published.start(next: { value in
             lock.lock()
             didPublish = true
             subscriber.putNext(value)
             lock.unlock()
+            earlyDisposable.dispose()
         }, completed: {
             subscriber.putCompletion()
         }))
-        disposables.add(early.start(next: { value in
-            lock.lock()
-            if !didPublish {
-                subscriber.putNext(value)
-            }
-            lock.unlock()
-        }))
+        lock.lock()
+        let published = didPublish
+        lock.unlock()
+        if !published {
+            earlyDisposable.set(early.start(next: { value in
+                lock.lock()
+                if !didPublish {
+                    subscriber.putNext(value)
+                }
+                lock.unlock()
+            }))
+        }
         return disposables
     }
 }

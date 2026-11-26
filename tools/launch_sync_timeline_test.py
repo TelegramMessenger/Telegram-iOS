@@ -87,6 +87,31 @@ class LaunchSyncTimelineTests(unittest.TestCase):
         self.assertIsNone(numbers['titleCleared'])
         self.assertIn('incomplete', lst.report(launches))
 
+    def test_a_title_after_the_window_is_incomplete(self):
+        lines = log('state updating +500', 'poll 1 queued +1040', 'poll 1 answered +2170', 'titleCleared +16000',
+                    'state online +16000')
+        launches = lst.parse_lines(lines)
+        self.assertTrue(lst.launch_numbers(launches[('7156', P)], window_ms=15000)['incomplete'])
+        self.assertNotIn('median', lst.report(launches, window_ms=15000))
+
+    def test_an_unparsable_line_is_skipped(self):
+        lines = ONE_LAUNCH + log('poll x queued +1', 'summary marks=postboxOpened', 'state online +abc') + \
+            ['[LaunchSync] 2026-11-23 10:00:00.000 7156 titleCleared +1 p=notanumber']
+        launches = lst.parse_lines(lines)
+        self.assertEqual(lst.launch_numbers(launches[('7156', P)])['titleCleared'], 2190)
+
+    def test_each_row_has_its_polls(self):
+        lines = ONE_LAUNCH + log('chainStart sessionReset +2300', 'poll 2 queued +2300', 'poll 2 answered +2600')
+        row = lst.report(lst.parse_lines(lines)).splitlines()[0]
+        self.assertIn(' polls=2', row)
+
+    def test_skip_first_leaves_out_the_first_process(self):
+        launches = lst.parse_lines(ONE_LAUNCH + log(*[line.split(' p=')[0].split('7156 ', 1)[1] for line in ONE_LAUNCH],
+                                                    p=P + 30000))
+        kept = lst.skip_first(launches)
+        self.assertEqual(sorted(p for _, p in kept), [P + 30000])
+        self.assertEqual(len(lst.skip_first({})), 0)
+
     def test_a_launch_split_over_two_files(self):
         with tempfile.TemporaryDirectory() as directory:
             first = os.path.join(directory, 'log-a.txt')

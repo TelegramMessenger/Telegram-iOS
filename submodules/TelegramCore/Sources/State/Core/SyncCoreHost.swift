@@ -103,8 +103,8 @@ final class SyncCoreHost {
     /// What a refresh still runs after its outcome (an entry's downloads), by its token: removed when it ends, disposed
     /// by `tearDown()`. Not in flight: the machine's slot is free and the host settled without it.
     private var refreshTails: [UInt64: MetaDisposable] = [:]
-    /// Each timer with its wall-clock deadline and its length: one that passed while the app was away fires at the
-    /// foreground.
+    /// Each timer with its wall-clock deadline and its length: at the foreground one that passed fires, the others run
+    /// on to their deadline.
     private var refreshTimers: [UInt64: (timer: SignalKitTimer, deadline: Double, seconds: Double)] = [:]
     /// The leases that passed while the network was not connected, with their length: armed again, whole, at the
     /// connection (`refreshTimerFired`).
@@ -609,10 +609,16 @@ final class SyncCoreHost {
                 self.feedRefreshHold()
             }
             let now = SyncCoreHost.refreshClock()
-            for (n, entry) in self.refreshTimers.sorted(by: { $0.key < $1.key }) where entry.deadline <= now {
+            for (n, entry) in self.refreshTimers.sorted(by: { $0.key < $1.key }) {
                 entry.timer.invalidate()
                 self.refreshTimers.removeValue(forKey: n)
-                self.refreshTimerFired(n, seconds: entry.seconds)
+                if entry.deadline <= now {
+                    self.refreshTimerFired(n, seconds: entry.seconds)
+                } else {
+                    // An uptime timer does not count the time the device slept: what is left runs to the wall-clock
+                    // deadline, or a period could stretch toward twice its length.
+                    self.armRefreshTimer(n, after: entry.deadline - now, length: entry.seconds)
+                }
             }
         }
     }
@@ -1395,19 +1401,22 @@ final class SyncCoreHost {
             Logger.shared.log("State", "SyncCoreHost: refresh \(entry)")
             self.impl?.syncCoreRefreshSend(self, token: token, entry: entry, sendsHash: sendsHash)
         case let .startTimer(token, millis):
-            self.armRefreshTimer(token.n, seconds: Double(millis) / 1000.0 * SyncCoreHost.refreshTimeScale)
+            let seconds = Double(millis) / 1000.0 * SyncCoreHost.refreshTimeScale
+            self.armRefreshTimer(token.n, after: seconds, length: seconds)
         }
     }
 
-    private func armRefreshTimer(_ n: UInt64, seconds: Double) {
-        let timer = SignalKitTimer(timeout: seconds, repeat: false, completion: { [weak self] in
+    /// Arms timer `n` to fire `delay` seconds from now; `length` is its whole length (a lease parked offline is armed
+    /// again for it).
+    private func armRefreshTimer(_ n: UInt64, after delay: Double, length: Double) {
+        let timer = SignalKitTimer(timeout: delay, repeat: false, completion: { [weak self] in
             guard let self else {
                 return
             }
             self.refreshTimers.removeValue(forKey: n)
-            self.refreshTimerFired(n, seconds: seconds)
+            self.refreshTimerFired(n, seconds: length)
         }, queue: self.queue)
-        self.refreshTimers[n] = (timer, SyncCoreHost.refreshClock() + seconds, seconds)
+        self.refreshTimers[n] = (timer, SyncCoreHost.refreshClock() + delay, length)
         timer.start()
     }
 
@@ -1415,9 +1424,13 @@ final class SyncCoreHost {
     /// counts only connected time: while the network is not connected nothing new could go out (an expiry would only
     /// queue requests behind the reconnect's poll), so it is kept and armed again, whole, at the connection.
     private func refreshTimerFired(_ n: UInt64, seconds: Double) {
-        if !self.isNetworkConnected && self.refreshInFlight[n] != nil {
-            self.parkedLeases[n] = seconds
-            return
+        if self.refreshInFlight[n] != nil {
+            if !self.isNetworkConnected {
+                Logger.shared.log("State", "SyncCoreHost: refresh lease \(n) passed offline; armed again at the connection")
+                self.parkedLeases[n] = seconds
+                return
+            }
+            Logger.shared.log("State", "SyncCoreHost: refresh lease \(n) passed; its request runs on outside the cap")
         }
         self.feedRefresh(.timerFired(token: SyncCoreToken(n: n)))
     }
@@ -1822,6 +1835,9 @@ final class SyncCoreHost {
             if self.isNetworkConnected {
                 self.armPriorityTimer(n: token.n, millis: millis)
             } else {
+                // The priority machine runs one cap timer at a time (a new one only after the last fired or a release
+                // cleared it), so one slot is enough.
+                assert(self.deferredCapTimer == nil, "a second cap timer while one waits for the connection")
                 self.deferredCapTimer = (token.n, millis)
             }
         }
@@ -1850,7 +1866,7 @@ final class SyncCoreHost {
             let parked = self.parkedLeases
             self.parkedLeases.removeAll()
             for (n, seconds) in parked.sorted(by: { $0.key < $1.key }) where self.refreshInFlight[n] != nil && !self.isTornDown {
-                self.armRefreshTimer(n, seconds: seconds)
+                self.armRefreshTimer(n, after: seconds, length: seconds)
             }
         }
     }

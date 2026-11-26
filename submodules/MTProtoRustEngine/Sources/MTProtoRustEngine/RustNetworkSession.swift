@@ -786,12 +786,12 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             self.updateContextInitializationHash(nil)
         case .updatesReset:
             // A session change names the engine ids of the requests the new session will answer; the sink gets their
-            // requests' ids (an id no longer pending here is dropped).
+            // requests' ids (an id no longer pending here, or cancelled, is dropped).
             let valid: NetworkSessionResetValidRequests
             if let engineIds = rustEngineUpdatesResetPendingIds(flags: event.flags, payload: event.payload) {
                 var ids = Set<NetworkRequestId>()
                 for engineId in engineIds {
-                    if let pending = self.pendingById[engineId] {
+                    if let pending = self.pendingById[engineId], !pending.isCancelled {
                         ids.insert(pending.request.metadata.requestId)
                     }
                 }

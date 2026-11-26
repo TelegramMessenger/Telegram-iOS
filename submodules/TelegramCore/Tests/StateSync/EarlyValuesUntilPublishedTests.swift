@@ -66,4 +66,48 @@ final class EarlyValuesUntilPublishedTests: XCTestCase {
         recorder.published.putNext(3)
         XCTAssertEqual(recorder.values, [1, 2, 3])
     }
+
+    /// The app's sources replay their current value on subscribe (Promise-backed): the published one is subscribed
+    /// first, so with both already set only the published value comes.
+    func testWithReplayingSourcesThePublishedValueWins() {
+        let early = Promise<Int>(1)
+        let published = Promise<Int>(10)
+        var values: [Int] = []
+        let disposable = earlyValuesUntilPublished(early: early.get(), published: published.get()).start(next: { values.append($0) })
+        early.set(.single(2))
+        published.set(.single(11))
+        disposable.dispose()
+        XCTAssertEqual(values, [10, 11])
+    }
+
+    /// The published source's completion completes the result; the early one's does not.
+    func testOnlyThePublishedCompletionCompletes() {
+        var completed = false
+        let early = ValuePipe<Int>()
+        let publishedPipe = ValuePipe<Int>()
+        let disposable = earlyValuesUntilPublished(early: early.signal() |> take(1), published: publishedPipe.signal() |> take(1)).start(completed: {
+            completed = true
+        })
+        early.putNext(1)
+        XCTAssertFalse(completed, "the early source completed")
+        publishedPipe.putNext(10)
+        XCTAssertTrue(completed)
+        disposable.dispose()
+    }
+
+    /// Once a published value came, the early source is no longer listened to.
+    func testTheEarlySubscriptionEndsAtThePublishedValue() {
+        var earlyDisposed = false
+        let early = Signal<Int, NoError> { _ in
+            return ActionDisposable {
+                earlyDisposed = true
+            }
+        }
+        let publishedPipe = ValuePipe<Int>()
+        let disposable = earlyValuesUntilPublished(early: early, published: publishedPipe.signal()).start()
+        XCTAssertFalse(earlyDisposed)
+        publishedPipe.putNext(10)
+        XCTAssertTrue(earlyDisposed, "the early source stays subscribed after the published value")
+        disposable.dispose()
+    }
 }

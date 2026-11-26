@@ -6,8 +6,9 @@ The refresh machine's boundary (launch sync time, Part 4; `docs/superpowers/spec
 answer the host stores (a list, a configuration, a schedule), refreshed at the launch, on its rule's period or the
 executor's schedule, on a change push, a session reset (for an entry whose change push carries no pts, which a lost
 session loses), or a named state event. Every entry is background: held while any catch-up runs (the priority machine's
-hold, fed as `held`), at most `cap` in flight within their lease (a request out for `leaseMillis` frees its slot and runs
-on: Part 4e), one per entry; a failure retries after `Account.retryDelay`, never giving up. Part 4a's five entries, one per rule shape, and Part 4b's: every other pull sync of the launch batch.
+hold, fed as `held`), at most `cap` in flight within their lease (a request out for `leaseMillis` frees its slot and
+runs on: Part 4e), one per entry; a failure retries after `Account.retryDelay`, never giving up. Part 4a's five entries,
+one per rule shape, and Part 4b's: every other pull sync of the launch batch.
 -/
 
 namespace SyncCore.Refresh

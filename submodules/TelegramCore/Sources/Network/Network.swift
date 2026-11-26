@@ -974,15 +974,10 @@ public final class Network: NSObject {
     /// The account's launch timeline (`LaunchSyncTimeline`): the main app's account networks only.
     let launchTimeline: LaunchSyncTimeline?
     /// The launch lead (launch sync time, Part 3): true on a network whose main session awaits one, until the first
-    /// request asking to be it takes it (`takeLaunchLead`).
+    /// request asking to be it (`request(…, asLaunchLead: true)`, `requestFirstLaunchBatch`) takes it, swapping it when
+    /// the request starts, not when it is built: that request is the account's first sync request of the process, which
+    /// the main session sends alone.
     private let launchLeadAvailable: Atomic<Bool>
-
-    /// True exactly once on a network created to await a launch lead: the request that takes it is the account's first
-    /// sync request of the process, which the main session sends alone. Taken when a request starts, not when it is
-    /// built.
-    func takeLaunchLead() -> Bool {
-        return self.launchLeadAvailable.swap(false)
-    }
     private let webProxyLeaseToken = UUID()
     private let webProxyActive: ValuePromise<Bool>
     private let webProxyCarrierDemandDisposable = MetaDisposable()
@@ -1514,7 +1509,7 @@ public final class Network: NSObject {
     }
     
     /// `started` is called once with the request's id, when the request is handed to the gate. `asLaunchLead`: the
-    /// request is the launch lead if it is the first to ask (`takeLaunchLead`, at its start).
+    /// request is the launch lead if it is the first to ask (it takes `launchLeadAvailable` at its start).
     func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil, asLaunchLead: Bool = false, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<T, MTRpcError> {
         let requestService = self.requestService
         let requestGate = self.requestGate

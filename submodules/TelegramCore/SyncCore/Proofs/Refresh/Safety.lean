@@ -1,5 +1,6 @@
 import Proofs.Refresh.Machine
 import Model.RefreshWorld
+import Model.PriorityWorld
 import Proofs.World.Safety
 import Proofs.World.ChannelSafety
 import Proofs.ChatList.Link
@@ -123,10 +124,11 @@ theorem rx_extension_never_resets {w : RXWorld} (h : RXReachable w) :
     (∀ c, w.main.ext = some c → SyncCore.Account.ExtensionProofs.RF c) ∧ ∀ e ∈ w.main.extEffects, e.isReset = false :=
   Proofs.extension_never_resets (rx_main_reachable h)
 
-/-- The notification extension's moves leave the refresh world as it was: the extension runs no refresh. -/
-theorem ext_leaves_refresh (rx : RefreshWorld) (main : World) :
-    ∀ c ∈ [Choice.extLaunch, .extKill], rx.afterMain main c = rx := by
-  intro c hc; simp at hc; rcases hc with rfl | rfl <;> rfl
+/-- The notification extension's moves (every one: its launch and kill, its requests performed, answered or failed, its
+inputs delivered, its timers fired) leave the refresh world as it was: the extension runs no refresh. -/
+theorem ext_leaves_refresh (rx : RefreshWorld) (main : World) (c : Choice) (hc : c.isExt = true) :
+    rx.afterMain main c = rx := by
+  cases c <;> simp [Choice.isExt] at hc <;> rfl
 
 /-! ### What the refresh world's operations do -/
 

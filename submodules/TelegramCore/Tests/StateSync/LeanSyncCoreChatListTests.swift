@@ -44,7 +44,7 @@ final class LeanSyncCoreChatListTests: StateSyncTestCase {
         let channel = self.seedChannel(301, pts: 50, storedMessageId: 20)
         let key = MessageCounterKey(peerId: channel, threadId: nil, kind: .mention)
         self.launchIdle()
-        // The key's state is set during the session: a launch forgets every channel key.
+        // The key's state is set during the session, after the launch, as a confirmation on screen would set it.
         self.fixture.transaction { transaction -> Void in
             transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
             transaction.setUnstoredMessageCounterMembership(key, id: 15, isMember: true)

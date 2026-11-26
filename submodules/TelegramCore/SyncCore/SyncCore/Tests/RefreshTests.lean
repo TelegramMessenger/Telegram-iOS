@@ -161,6 +161,21 @@ def stuck := drainLeases 200 released
 #guard sends stuck == Entry.all
 #guard stuck.state.inFlight == 50 && stuck.state.active == 0
 
+-- aPeriodTimerDuringATriggersFetch: an entry sent by a trigger while its period's timer is pending; the timer fires while
+-- the request runs: it makes the entry due and sends nothing (one request per entry), and is not a lease (the request is
+-- not expired); after the answer the entry goes again for its due mark, with a new lease and a new period's timer.
+def runningOf (s : State) (e : Entry) : Token := ((entryOf s e).bind (·.inFlight)).getD ⟨0⟩
+def triggered := go quiet.state (.due .appConfiguration)
+#guard sends triggered == [.appConfiguration]
+#guard (timerOf triggered.state .appConfiguration).isSome
+def periodDuringFetch := go triggered.state (.timerFired ((timerOf triggered.state .appConfiguration).getD ⟨0⟩))
+#guard periodDuringFetch.effects == #[]
+#guard (entryOf periodDuringFetch.state .appConfiguration).map (fun e => (e.due, e.expired, e.timer.isNone)) ==
+  some (true, false, true)
+def againAfter := go periodDuringFetch.state (.answered (runningOf periodDuringFetch.state .appConfiguration) none)
+#guard sends againAfter == [.appConfiguration]
+#guard againAfter.effects.size == 3
+
 -- The rule table (the plan's): which entries a session reset makes due, which send a stored or computed hash, which keep
 -- no period.
 #guard Entry.all.length == 50

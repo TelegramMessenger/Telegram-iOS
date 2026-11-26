@@ -55,36 +55,48 @@ def _ms(token):
 
 
 def parse_lines(lines):
-    """Every launch the lines mention, by (label, p)."""
+    """Every launch the lines mention, by (label, p). A line that does not parse (a torn write, an older format) is
+    skipped, the rest of its launch kept."""
     launches = {}
     for raw in lines:
         match = LINE.match(raw.rstrip('\n'))
         if not match:
             continue
-        tokens = match.group(1).split(' ')
-        if len(tokens) < 3 or not tokens[-1].startswith('p='):
+        try:
+            _parse_line(match.group(1).split(' '), launches)
+        except (ValueError, IndexError):
             continue
-        label, p = tokens[0], int(tokens[-1][2:])
-        launch = launches.setdefault((label, p), Launch(label, p))
-        kind, rest = tokens[1], tokens[2:-1]
-        if kind == 'summary':
-            fields = dict(token.split('=', 1) for token in rest if '=' in token)
-            launch.summary = fields
-            for mark in filter(None, fields.get('marks', '').split(',')):
-                name, value = mark.split(':', 1)
-                launch.milestones.setdefault(name, int(value.lstrip('+')))
-        elif kind == 'poll' and len(rest) == 3:
-            index, what, at = int(rest[0]), rest[1], _ms(rest[2])
-            launch.polls.setdefault(index, {})[what] = at
-        elif kind == 'state' and len(rest) == 2:
-            launch.states.append((rest[0], _ms(rest[1])))
-        elif kind == 'chatListUpdating' and len(rest) == 2:
-            launch.chat_list_updating.append((rest[0] == 'on', _ms(rest[1])))
-        elif kind == 'chainStart' and len(rest) == 2:
-            launch.chain_starts.append((rest[0], _ms(rest[1])))
-        elif kind in MILESTONES and len(rest) == 1:
-            launch.milestones[kind] = _ms(rest[0])
     return launches
+
+
+def _parse_line(tokens, launches):
+    if len(tokens) < 3 or not tokens[-1].startswith('p='):
+        return
+    label, p = tokens[0], int(tokens[-1][2:])
+    kind, rest = tokens[1], tokens[2:-1]
+    # On a scratch launch first: a line that raises halfway (a summary's bad mark) leaves the real one untouched.
+    _apply_line(Launch(label, p), kind, rest)
+    _apply_line(launches.setdefault((label, p), Launch(label, p)), kind, rest)
+
+
+def _apply_line(launch, kind, rest):
+    if kind == 'summary':
+        fields = dict(token.split('=', 1) for token in rest if '=' in token)
+        launch.summary = fields
+        for mark in filter(None, fields.get('marks', '').split(',')):
+            name, value = mark.split(':', 1)
+            launch.milestones.setdefault(name, int(value.lstrip('+')))
+    elif kind == 'poll' and len(rest) == 3:
+        index, what, at = int(rest[0]), rest[1], _ms(rest[2])
+        launch.polls.setdefault(index, {})[what] = at
+    elif kind == 'state' and len(rest) == 2:
+        launch.states.append((rest[0], _ms(rest[1])))
+    elif kind == 'chatListUpdating' and len(rest) == 2:
+        launch.chat_list_updating.append((rest[0] == 'on', _ms(rest[1])))
+    elif kind == 'chainStart' and len(rest) == 2:
+        launch.chain_starts.append((rest[0], _ms(rest[1])))
+    elif kind in MILESTONES and len(rest) == 1:
+        launch.milestones[kind] = _ms(rest[0])
 
 
 def parse_files(paths):
@@ -123,7 +135,7 @@ def launch_numbers(launch, window_ms=15000):
     return {
         'label': launch.label,
         'p': launch.p,
-        'incomplete': m.get('titleCleared') is None,
+        'incomplete': m.get('titleCleared') is None or m['titleCleared'] > window_ms,
         'titleCleared': m.get('titleCleared'),
         'updatingMs': _time_in(launch.states, window_ms, lambda state: state == 'updating'),
         'notOnlineMs': _time_in(launch.states, window_ms, lambda state: state != 'online'),
@@ -133,6 +145,8 @@ def launch_numbers(launch, window_ms=15000):
         'masterAlways->connectionResumed': _diff(m.get('masterAlways'), m.get('connectionResumed')),
         'poll1Queued->connectionResumed': _diff(queued, m.get('connectionResumed')),
         'poll1Sent->poll1Answered': _diff(sent, answered),
+        'polls': len([poll for poll in polls if poll.get('queued') is not None and poll.get('answered') is not None
+                      and poll['queued'] <= window_ms]),
         'pollDurations': [poll['answered'] - poll['queued'] for poll in polls
                           if poll.get('queued') is not None and poll.get('answered') is not None
                           and poll['queued'] <= window_ms],
@@ -162,7 +176,7 @@ def report(launches, window_ms=15000):
     for key in sorted(launches, key=lambda key: (key[1], key[0])):
         numbers = launch_numbers(launches[key], window_ms)
         fields = ['%s=%s' % (name, _cell(numbers[name])) for name in
-                  MEDIAN_KEYS + ['pollDurations', 'chainStarts', 'path', 'requestsBeforeTitle', 'topMethods']]
+                  MEDIAN_KEYS + ['polls', 'pollDurations', 'chainStarts', 'path', 'requestsBeforeTitle', 'topMethods']]
         rows.append('%s p=%d%s %s' % (numbers['label'], numbers['p'], ' incomplete' if numbers['incomplete'] else '',
                                       ' '.join(fields)))
         if not numbers['incomplete']:
@@ -172,12 +186,20 @@ def report(launches, window_ms=15000):
         medians = []
         for name in MEDIAN_KEYS + ['polls']:
             if name == 'polls':
-                values = [len(numbers['pollDurations']) for numbers in complete]
+                values = [numbers['polls'] for numbers in complete]
             else:
                 values = [numbers[name] for numbers in complete if numbers[name] is not None]
             medians.append('%s=%s' % (name, statistics.median(values) if values else '-'))
         rows.append('median %s (%d launches) %s' % (label, len(complete), ' '.join(medians)))
     return '\n'.join(rows)
+
+
+def skip_first(launches):
+    """Without the first process's launches (the earliest p=): the first launch after an install is an outlier."""
+    if not launches:
+        return launches
+    first = min(p for _, p in launches)
+    return {key: launch for key, launch in launches.items() if key[1] != first}
 
 
 def _app_log_directory(udid):
@@ -190,7 +212,7 @@ def _app_log_directory(udid):
     raise SystemExit('no %s container on %s' % (GROUP, udid))
 
 
-def measure(udid, launches, wait, out, window_ms):
+def measure(udid, launches, wait, out, window_ms, skips_first=False):
     logs = _app_log_directory(udid)
     started = time.time()
     environment = dict(os.environ, SIMCTL_CHILD_TG_LAUNCH_SYNC_REQUESTS='1')
@@ -209,7 +231,7 @@ def measure(udid, launches, wait, out, window_ms):
             shutil.copy2(path, os.path.join(out, name))
             copied.append(os.path.join(out, name))
     parsed = {key: launch for key, launch in parse_files(copied).items() if key[1] >= int(started * 1000) - 5000}
-    return report(parsed, window_ms)
+    return report(skip_first(parsed) if skips_first else parsed, window_ms)
 
 
 def main(argv):
@@ -225,12 +247,14 @@ def main(argv):
     measure_parser.add_argument('--wait', type=float, default=20.0)
     measure_parser.add_argument('--out', required=True)
     measure_parser.add_argument('--window', type=int, default=15000)
+    measure_parser.add_argument('--skip-first', action='store_true', help='leave out the first launch (after an install)')
     arguments = parser.parse_args(argv)
     if arguments.command == 'report':
         launches = {key: launch for key, launch in parse_files(arguments.logs).items() if key[1] >= arguments.since}
         print(report(launches, arguments.window))
     else:
-        print(measure(arguments.udid, arguments.launches, arguments.wait, arguments.out, arguments.window))
+        print(measure(arguments.udid, arguments.launches, arguments.wait, arguments.out, arguments.window,
+                      arguments.skip_first))
 
 
 if __name__ == '__main__':

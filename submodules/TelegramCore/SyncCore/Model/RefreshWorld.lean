@@ -234,7 +234,8 @@ def RxChoice.stalls (rx : RefreshWorld) : RxChoice → Bool
     | _ => false
   | _ => false
 
-/-- A run of stall moves: nothing is answered or fails, nothing is triggered, nothing changes on the server, no hold. -/
+/-- A run of stall moves: nothing is answered or fails, nothing changes on the server, no hold. A fired timer taken
+may still make its entry due (a period's timer); a lease's makes nothing due, and the theorem takes leases only. -/
 inductive RXStallRun : RXWorld → RXWorld → Prop
   | refl (w : RXWorld) : RXStallRun w w
   | step (c : RxChoice) : c.stalls w.rx = true → w.next (.rx c) = some w₁ → RXStallRun w₁ w₂ → RXStallRun w w₂

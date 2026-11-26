@@ -672,7 +672,8 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   foreground) nothing the hold keeps could go, and a release would only queue it behind the poll. The tests shorten the
   cap (`SyncCoreHost.priorityCapMillis`; `LeanSyncCorePriorityTests`, `testTheCapWaitsForTheConnection`). The launch
   lead: an authorized main-app account's network tells its main session to send the account's first sync request of
-  the process alone (`Network.takeLaunchLead`, marked by `requestDifference` on both paths, by a first launch's batch,
+  the process alone (`request(…, asLaunchLead: true)` taking the network's `launchLeadAvailable`, marked by
+  `requestDifference` on both paths, by a first launch's batch,
   all four, and by the old path's fresh-login `getState`); the gate is the Rust engine's
   (`submodules/MTProtoRustEngine/CLAUDE.md`), so on that connection nothing else goes before the first answer
   (`LaunchLeadMarkingTests`). Catch-ups are
@@ -2105,7 +2106,9 @@ Each: the rule; why; where enforced; what pins it.
     runs against the pre-reset state and the follow-up precedes groups pushed meanwhile. Pinned:
     `testResetFollowUpRunsBeforeGroupsPushedDuringTheReset`.
 12. **Never give up on a transient error; back off where a loop is the risk.** A stopped sync leaves the account
-    silently stale (owner rule). Only definite answers end a retried request: AUTH_KEY_DUPLICATED on getDifference,
+    silently stale (owner rule). Only definite answers end a retried request: AUTH_KEY_DUPLICATED on getDifference
+    (a session reset that poll covered queued nothing since launch sync time Part 2, so the chain ends there with no
+    further poll: the key is dead; before, the reset's own poll asked once more),
     CHANNEL_PRIVATE and CHANNEL_INVALID on channel polls, a fill's definite
     answer (a `TL_` text or CHANNEL_PRIVATE under any code, any other 4xx but a flood wait), after which the fill closes
     nothing and is started again. A history fill's confirmation and the reset's `getDialogs` retry a definite answer

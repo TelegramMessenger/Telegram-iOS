@@ -208,7 +208,9 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.config, count: config + 1), "updateConfig in the difference")
     }
 
-    func testNoCatchUpHoldsNothing() throws {
+    /// Released and idle, a trigger goes out at once. (The host holds from the main app's first launch until a
+    /// priority release; every launch starts a chain, so there is no host that never holds.)
+    func testReleasedAndIdleATriggerGoesOutAtOnce() throws {
         try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
         self.launchRefreshed()
         // Released, idle: a trigger goes out at once.
@@ -269,6 +271,35 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.reactions, count: before + 1), "due at the foreground")
         XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.config, count: 2))
         XCTAssertEqual(self.count(LeanSyncCoreRefreshTests.topPeers), 1, "a launch-only entry has no timer")
+    }
+
+    /// A timer not yet due at the foreground runs on to its wall-clock deadline, not its uptime one: time asleep does not
+    /// count for an uptime timer, which would stretch a period toward twice its length.
+    func testATimerNotYetDueIsReArmedByItsDeadlineAtTheForeground() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let savedClock = SyncCoreHost.refreshClock
+        let savedCap = SyncCoreHost.priorityCapMillis
+        let savedScale = SyncCoreHost.refreshTimeScale
+        var now = CFAbsoluteTimeGetCurrent()
+        SyncCoreHost.refreshClock = { now }
+        SyncCoreHost.priorityCapMillis = 400
+        SyncCoreHost.refreshTimeScale = 0.002
+        self.addTeardownBlock {
+            SyncCoreHost.refreshClock = savedClock
+            SyncCoreHost.priorityCapMillis = savedCap
+            SyncCoreHost.refreshTimeScale = savedScale
+        }
+        self.launchRefreshed()
+        let before = self.count(LeanSyncCoreRefreshTests.reactions)
+
+        // The hourly timer is 7.2 s here. Away for 6.5 s of wall-clock time and almost no uptime: 0.7 s are left.
+        self.foreground.set(false)
+        self.managerQueueRoundTrip()
+        now += 6.5
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 2, seq: 10)))
+        self.foreground.set(true)
+
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.reactions, count: before + 1, timeout: 3.0), "the timer waited its whole uptime length")
     }
 
     // MARK: - Part 4b: every pull sync
@@ -473,6 +504,24 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(dialogs, count: before + 1), "sent at the release")
     }
 
+    /// A refused request (a definite answer) is an answer for the machine (`syncCoreRefreshInput`): the entry's period
+    /// runs on and it is not asked again before it, where a transient failure would be retried after the backoff.
+    func testARefusedEntryIsAnsweredNotRetried() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let reactions = LeanSyncCoreRefreshTests.reactions
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.stateManager.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: [.availableReactions]))
+        self.server.always(reactions, { _ in .error(code: 400, text: "TEST_REFUSED") })
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10)))
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(reactions))
+
+        // Account.retryDelay's first backoff is 200 ms: a failure would have gone again by now.
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertEqual(self.count(reactions), 1, "a refused entry was retried")
+    }
+
     // MARK: - Part 4e: the slot lease
 
     /// Requests that never end (the network layer retries a 500 or waits out a flood wait by itself) free their slots
@@ -504,6 +553,7 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         for name in stuck {
             XCTAssertEqual(self.count(name), 1, "\(name) sent again")
         }
+        XCTAssertEqual(self.server.cancelled, [], "an expired request was cancelled: it runs on")
     }
 
     /// Part 4e's review: a lease counts only connected time. Offline, the requests out cannot end and what an expiry
