@@ -298,8 +298,11 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 @property (nonatomic, copy) void (^ _Nullable signalBarsChanged)(int32_t);
 @property (nonatomic, copy) void (^ _Nullable audioLevelUpdated)(float);
 
+/// `opusDnnWeights`: libopus's neural weights for Opus DRED (call versions 10.0.0 and 11.0.0, which also read
+/// `audio_dred` from `customParameters`); nil: no DRED.
 - (instancetype _Nonnull)initWithVersion:(NSString * _Nonnull)version
                         customParameters:(NSString * _Nullable)customParameters
+                          opusDnnWeights:(NSData * _Nullable)opusDnnWeights
                                    queue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
                                    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
                              networkType:(OngoingCallNetworkTypeWebrtc)networkType dataSaving:(OngoingCallDataSavingWebrtc)dataSaving
@@ -462,6 +465,9 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
     videoCapturer:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer
     requestMediaChannelDescriptions:(id<OngoingGroupCallMediaChannelDescriptionTask> _Nonnull (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull, void (^ _Nonnull)(NSArray<OngoingGroupCallMediaChannelDescription *> * _Nonnull)))requestMediaChannelDescriptions
     outgoingAudioBitrateKbit:(int32_t)outgoingAudioBitrateKbit
+    dredFixedPacketLossPercent:(int32_t)dredFixedPacketLossPercent
+    dredReceiveEnabled:(bool)dredReceiveEnabled
+    opusDnnWeights:(NSData * _Nullable)opusDnnWeights
     videoContentType:(OngoingGroupCallVideoContentType)videoContentType
     enableNoiseSuppression:(bool)enableNoiseSuppression
     disableAudioInput:(bool)disableAudioInput

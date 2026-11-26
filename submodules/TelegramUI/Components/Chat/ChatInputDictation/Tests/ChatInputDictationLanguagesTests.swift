@@ -17,6 +17,15 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         XCTAssertEqual(ChatInputDictationLanguages.candidates(currentKeyboard: nil, keyboards: []).locales, [])
     }
 
+    /// The keyboard languages a close language folds onto (`SpeechRouting.closeFolds`, the user, 2026-11-26): the
+    /// keyboard up, then every enabled keyboard (not capped at the candidates' 4), as labels, once each, only those a
+    /// pack writes (a Belarusian keyboard can't take Ukrainian onto a language nothing writes).
+    func testTheKeyboardLanguagesAreAllKeyboardsAPackWrites() {
+        let languages = ChatInputDictationLanguages.keyboardLanguages(currentKeyboard: "ru-RU", keyboards: ["en-US", "emoji", "be-BY", "ru-RU", "es-ES", "fr-FR", "de-DE"], written: ["en", "ru", "uk", "es", "fr", "de"])
+        XCTAssertEqual(languages, ["ru", "en", "es", "fr", "de"])
+        XCTAssertEqual(ChatInputDictationLanguages.keyboardLanguages(currentKeyboard: nil, keyboards: ["dictation", ""], written: ["en"]), [])
+    }
+
     /// The user, 2026-11-25: the remembered language starts the dictation only when the keyboard isn't up; with it up,
     /// its language leads (the first candidate) and nothing is remembered for this one.
     func testTheRememberedLanguageLeadsOnlyWithTheKeyboardDown() {

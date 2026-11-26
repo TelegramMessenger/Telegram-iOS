@@ -22,6 +22,10 @@ public protocol TabBarController: ViewController {
     /// The vertical tab bar's frame in a side strip (iPhone Duo) for `layout`, whether or not the bar
     /// is hidden; nil for the horizontal bar.
     func verticalTabBarFrame(for layout: ContainerViewLayout) -> CGRect?
+    /// Whether a horizontal swipe on a tab may switch tabs in the current layout: a compact layout with the horizontal
+    /// bar shown and more than one tab. A tab that leaves swipes to the tab bar (a folder pager's outward swipe at its
+    /// first or last folder) does so only then: otherwise nothing would take them.
+    var takesSwipesBetweenTabs: Bool { get }
     
     func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition)
     func updateIsTabBarHidden(_ value: Bool, transition: ContainedViewLayoutTransition)

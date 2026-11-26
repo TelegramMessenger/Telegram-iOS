@@ -168,15 +168,38 @@ WR_TEST(testErrorKindsClone) {
              std::string("Error,true,string,42"));
 }
 
+namespace {
+
+/// The runtime's live names when the clone of testCloningInternsNoNames read its object's last key.
+size_t g_namesDuringClone = 0;
+
+wr::Local recordNamesDuringClone(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) {
+    g_namesDuringClone = wr::Runtime::from(ctx).atoms().count();
+    return ctx->undefined();
+}
+
+} // namespace
+
 // A clone's keys are the engine's, never names of the runtime's table (the M1 final review's I3): cloning a large array
-// or a many-keyed object under the strict 8 MiB heap neither stops nor leaves the table larger.
+// or a many-keyed object under the strict 8 MiB heap neither stops nor leaves the table larger. Each clone has the heap
+// to itself: its source and copy are gone before the next is made. Kept alive together, the two arrays and the object with
+// its copy came to 7.9 to 8.7 MB on QuickJS, which counts a large block at the system allocator's size, so what the
+// process had allocated before decided whether the object's step stopped for memory. With that room, names held for the
+// object's walk would fit the heap and be released before the count after it, so the table is also counted from the
+// object's last key, a getter the clone reads after every other key.
 WR_TEST(testCloningInternsNoNames) {
     wr_test::HostEnv env;
     env.runtime().setMemoryLimitForTesting(size_t(8) << 20);
+    env.ctx()->setGlobal("recordNames", env.ctx()->newFunction(recordNamesDuringClone, "recordNames", 0), false);
     const size_t names = env.runtime().atoms().count();
-    CHECK_EQ(env.eval("var a = new Array(100000).fill(0); var b = structuredClone(a); b.length + ':' + b[99999]"), std::string("100000:0"));
-    CHECK_EQ(env.eval("var o = {}; for (let i = 0; i < 20000; i++) o['k' + i] = i; var c = structuredClone(o); Object.keys(c).length + ':' + c.k19999"),
+    g_namesDuringClone = 0;
+    CHECK_EQ(env.eval("(() => { const a = new Array(100000).fill(0), b = structuredClone(a); return b.length + ':' + b[99999] })()"),
+             std::string("100000:0"));
+    CHECK_EQ(env.eval("(() => { const o = {}; for (let i = 0; i < 19999; i++) o['k' + i] = i;"
+                      " Object.defineProperty(o, 'k19999', { get() { recordNames(); return 19999 }, enumerable: true });"
+                      " const c = structuredClone(o); return Object.keys(c).length + ':' + c.k19999 })()"),
              std::string("20000:19999"));
     CHECK(env.runtime().stopReason() == wr::StopReason::None);
+    CHECK(g_namesDuringClone >= names && g_namesDuringClone < names + 16);
     CHECK(env.runtime().atoms().count() < names + 16);
 }

@@ -113,6 +113,9 @@
 - (void)updateOverlay;
 
 - (void)_commitLocked;
+// Locks as a drag to the lock does, also for the touch still down: its release then sends nothing (a drag to the lock
+// ends its touch; `_commitLocked` alone leaves it processed, so lifting the finger completed the recording).
+- (void)_commitLockedEndingTouch;
 
 - (void)setHidesPanelOnLock;
 - (UIView<TGModernConversationInputMicButtonLockPanelView> *)createLockPanelView;

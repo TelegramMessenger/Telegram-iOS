@@ -165,6 +165,16 @@ def resetPolled := withReset.state.step (.committed (t 5) (.applied (some 9) fal
 #guard resetPolled.effects == #[.status .catchingUp, .readPollInputs (t 6)]
 #guard ops resetPolled.state == [.fetchDifference #[], .dispatchEvents #[9]]
 
+-- coveredResetQueuesNoPoll (launch sync time, Part 2): a session reset pushed while the poll runs, which the engine says
+-- that poll will answer (its request is valid in the new session), adds no poll after the chain; an uncovered one does.
+-- The batch waits for the chain, then for its timer (`t 4`), then commits (`t 5`); its follow-up decides.
+def resetDuringPoll (g : UpdateGroup Nat) : Stepped Nat :=
+  (feed polling.state [.pushed #[g] 60, .answered (t 1) (.differenceEmpty 105 2 99), .committed (t 2) (.applied none false),
+    .chainEnded (t 3) false, .timerFired (t 4)]).state.step (.committed (t 5) (.applied none false))
+#guard (resetDuringPoll .coveredReset).effects == #[]
+#guard ops (resetDuringPoll .coveredReset).state == []
+#guard (resetDuringPoll .reset).effects == #[.status .catchingUp, .readPollInputs (t 6)]
+
 -- forcedPollQueuesTheBatchsEventsBehindIt: a channel answered CHANNEL_PRIVATE or a reference stage failed.
 def forced := batch11.state.step (.committed (t 5) (.applied (some 9) true))
 #guard forced.effects == #[.status .catchingUp, .readPollInputs (t 6)]

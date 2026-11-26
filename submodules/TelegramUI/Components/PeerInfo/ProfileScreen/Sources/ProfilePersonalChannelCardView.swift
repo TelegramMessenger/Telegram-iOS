@@ -24,6 +24,9 @@ final class ProfilePersonalChannelCardView: UIView, UIGestureRecognizerDelegate 
         /// The theme the row draws with (`profileCardTheme`).
         var rowTheme: PresentationTheme
         var colors: ProfileInfoCardView.Colors
+        /// The section title's colour (the title and the subscriber count), nil: the cards' label colour. White while the
+        /// card is the first under a coloured header, over its colours (the user, 2026-11-26).
+        var titleColor: UIColor? = nil
     }
 
     private static let titleFontSize: CGFloat = 13.0
@@ -123,15 +126,16 @@ final class ProfilePersonalChannelCardView: UIView, UIGestureRecognizerDelegate 
     func measure(content: Content, width: CGFloat, transition: ComponentTransition) -> CGFloat {
         self.content = content
         let colors = content.colors
+        let titleColor = content.titleColor ?? colors.label
         let font = Font.regular(ProfilePersonalChannelCardView.titleFontSize)
-        let titleText = NSAttributedString(string: content.title, attributes: [.font: font, .foregroundColor: colors.label])
-        let subscribersText = NSAttributedString(string: content.subscribers ?? "", attributes: [.font: font, .foregroundColor: colors.label])
+        let titleText = NSAttributedString(string: content.title, attributes: [.font: font, .foregroundColor: titleColor])
+        let subscribersText = NSAttributedString(string: content.subscribers ?? "", attributes: [.font: font, .foregroundColor: titleColor])
         let inset = ProfileInfoCardView.horizontalInset
         let subscribersSize = ProfileTintText.labelSize(subscribersText, width: width / 2.0)
         let titleWidth = max(1.0, width - inset * 2.0 - subscribersSize.width - 8.0)
         let titleSize = ProfileTintText.labelSize(titleText, width: titleWidth)
-        self.titleLabel.update(text: titleText, color: colors.label, transition: transition, maxWidth: titleWidth)
-        self.subscribersLabel.update(text: subscribersText, color: colors.label, transition: transition, maxWidth: width / 2.0)
+        self.titleLabel.update(text: titleText, color: titleColor, transition: transition, maxWidth: titleWidth)
+        self.subscribersLabel.update(text: subscribersText, color: titleColor, transition: transition, maxWidth: width / 2.0)
         let textHeight = ceil(max(titleSize.height, subscribersSize.height))
         // No title (a channel's direct messages card, slice 6d): the card alone.
         let hasTitle = !content.title.isEmpty || content.subscribers != nil

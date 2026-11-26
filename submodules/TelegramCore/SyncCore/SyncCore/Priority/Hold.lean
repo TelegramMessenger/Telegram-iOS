@@ -6,8 +6,8 @@ import SyncCore.Outbox.Step
 /-!
 The hold input of the domain machines (M7 plan decisions 2 and 6): each machine whose wants the priority machine holds
 steps with `held`, the host's word of whether `background` is held. A held machine does not take a `background` want
-(a history preload or revalidation, a read-state validation, a background outbox tag's entry): it changes nothing and
-asks nothing, and the host keeps the want and gives it again at the release, as it stands then (a want withdrawn
+(a history preload or revalidation, a read-state validation, an outbox pull or an entry of a tag held whole): it changes
+nothing and asks nothing, and the host keeps the want and gives it again at the release, as it stands then (a want withdrawn
 meanwhile is not given). Every other input, the requests and commits already running included, steps as before, so a
 held step's sends are a subset of the unheld step's and a request already running runs on. The channel machine's hold
 is the host's keeping of a reset's start off the first page (`holdsChannelEffect`): its context (`resetsSettled`, and
@@ -30,9 +30,9 @@ def readStateInputHeld : ReadState.Input H → Bool
   | .validate .. => true
   | _ => false
 
-/-- An entry of a background outbox tag (the pulls, the app log). -/
+/-- An outbox entry the hold keeps (`outboxEntryHeld`): a pull, or an entry of a tag held whole. -/
 def outboxInputHeld : Outbox.Input H → Bool
-  | .added e => outboxClass e.slot.tag == .background
+  | .added e pull => outboxEntryHeld e.slot.tag pull
   | _ => false
 
 end SyncCore.Priority

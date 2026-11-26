@@ -22,6 +22,7 @@ final class CallVersionsTests: XCTestCase {
         let context = OngoingCallThreadLocalContextWebrtc(
             version: "5.0.0",
             customParameters: nil,
+            opusDnnWeights: nil,
             queue: ContextQueueImpl(queue: Queue.mainQueue()),
             proxy: nil,
             networkType: .wifi,
@@ -79,6 +80,7 @@ final class CallVersionsTests: XCTestCase {
         return OngoingCallThreadLocalContextWebrtc(
             version: "5.0.0",
             customParameters: nil,
+            opusDnnWeights: nil,
             queue: ContextQueueImpl(queue: Queue.mainQueue()),
             proxy: nil,
             networkType: .wifi,

@@ -1192,6 +1192,11 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
     }
 
     // Tests.
+    /// A transition that expands a screen out of another, or closes it back into it, is running.
+    var isRunningExpansionTransition: Bool {
+        return self.state.transition?.coordinator.isExpansion ?? false
+    }
+
     var transitionCoordinatorForTesting: NavigationTransitionCoordinator? {
         return self.state.transition?.coordinator
     }

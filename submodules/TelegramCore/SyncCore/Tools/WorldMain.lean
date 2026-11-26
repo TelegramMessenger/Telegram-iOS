@@ -46,17 +46,21 @@ def main (args : List String) : IO UInt32 := do
   let mut ok := 0
   let mut reset := 0
   let mut rejected := 0
+  let mut covered := 0
   let mut failed := 0
   for seed in [first:last + 1] do
     let s := worldRun seed steps shape limits
     let resets := s.kindCounts.getD 13 0
     if resets > 0 then reset := reset + 1
     if s.rejections > 0 then rejected := rejected + 1
+    -- a session reset the running poll answers (`deliverCoveredReset`, kind 41)
+    if s.kindCounts.getD 41 0 > 0 then covered := covered + 1
     if s.agreedEveryStep && s.ptsNeverDecreased && s.synced && s.quiescentSteps ≤ s.bound then
       IO.println s!"WORLD seed={seed} result=ok quiescentSteps={s.quiescentSteps} bound={s.bound} resets={resets} rejections={s.rejections}"
       ok := ok + 1
     else
       IO.println s!"WORLD seed={seed} result=fail {repr s}"
       failed := failed + 1
-  IO.println s!"WORLD summary seeds: {last + 1 - first}, ok: {ok}, reset: {reset}, rejected: {rejected}"
+  IO.println
+    s!"WORLD summary seeds: {last + 1 - first}, ok: {ok}, reset: {reset}, rejected: {rejected}, coveredReset: {covered}"
   return if failed == 0 then 0 else 1

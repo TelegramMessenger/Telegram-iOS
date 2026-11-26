@@ -159,6 +159,10 @@ enum TruthStep: CustomStringConvertible {
     case savedReorderElsewhere(lost: Bool)
     case savedPinLocally(Int64)
     case savedReorderLocally
+    /// The refresh machine's entries (launch sync time, Part 4a; `TruthShape.refresh`): an entry changes on the server,
+    /// signalled to the running core-path app by its push (`updateAttachMenuBots`, `updateConfig`; the attach-menu bots and
+    /// the app configuration only) or not. A dropped push of one is a lost session: the server's session reset follows.
+    case refreshChange(TruthRefreshEntry, signalled: Bool)
 
     var description: String {
         switch self {
@@ -306,6 +310,8 @@ enum TruthStep: CustomStringConvertible {
             return "killDuringFollowUp"
         case .killAfterPinnedReorder:
             return "killAfterPinnedReorder"
+        case let .refreshChange(entry, signalled):
+            return "refreshChange(\(entry.rawValue)\(signalled ? ", signalled" : ""))"
         }
     }
 }
@@ -328,7 +334,7 @@ enum TruthStep: CustomStringConvertible {
 /// With `topicListSteps` (on unless `TRUTH_TOPIC_LIST=0`; M5c) and a shape with topic lists (`TruthShape.withTopicLists`)
 /// the topic lists' steps join before one step in five, from a stream of their own (`withTruthTopicListSteps`). A shape
 /// without forums or saved messages draws none, so its sessions are the ones they always were.
-func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn, counterSteps: Bool = truthCountersOn, viewSteps: Bool = truthHiddenGapOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
+func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn, counterSteps: Bool = truthCountersOn, viewSteps: Bool = truthHiddenGapOn, refreshSteps: Bool = truthRefreshOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
     var session = makeTruthSessionSteps(seed: seed, shape: shape)
     if historySteps {
         session.steps = withTruthHistorySteps(session.steps, seed: seed, shape: shape)
@@ -406,7 +412,42 @@ func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: 
         session.steps = withTruthViewSteps(session.steps, seed: seed, shape: shape)
         session.steps = withTruthThreadViewSteps(session.steps, seed: seed, shape: shape)
     }
+    // The refresh machine's entries (launch sync time, Part 4a) last of all, so every other stream draws over the steps it
+    // always did.
+    if refreshSteps {
+        session.steps = withTruthRefreshSteps(session.steps, seed: seed, shape: shape)
+    }
     return session
+}
+
+/// Whether sessions get the refresh machine's entries (launch sync time, Part 4a): the long runs' worlds take
+/// `TruthShape.withRefresh` and their sessions draw its steps only with `TRUTH_REFRESH=1` (off by default, so every seed
+/// keeps the session it had). The core-path app then runs its refresh machine; the old path's sessions run none of the
+/// loops, so there a change only moves the server's version.
+let truthRefreshOn: Bool = ProcessInfo.processInfo.environment["TRUTH_REFRESH"] == "1"
+
+/// `steps` with the refresh machine's entries' changes drawn from a stream of their own, in a shape with them: before one
+/// step in six, an entry's change on the server, signalled three times in four when the entry has a push. A shape
+/// without them draws none.
+private func withTruthRefreshSteps(_ steps: [TruthStep], seed: UInt64, shape: TruthShape) -> [TruthStep] {
+    guard shape.refresh else {
+        return steps
+    }
+    var random = TruthRandom(seed: seed ^ 0x2ef2e5)
+    func draw(_ count: Int) -> Int {
+        return Int(random.next() % UInt64(count))
+    }
+    let entries = TruthRefreshEntry.allCases
+    var result: [TruthStep] = []
+    for step in steps {
+        if draw(6) == 0 {
+            let entry = entries[draw(entries.count)]
+            let signalled = entry.pushes && draw(4) != 0
+            result.append(.refreshChange(entry, signalled: signalled))
+        }
+        result.append(step)
+    }
+    return result
 }
 
 /// Comment threads' views (rule 31 for `.external(.thread)` views), before one step in ten, from a stream of their own: a
@@ -1617,6 +1658,11 @@ struct TruthDiscrepancy: CustomStringConvertible, Equatable {
         /// A key whose known members outside its holes are not the world's unseen messages there (`ids`: the ids on
         /// one side only).
         case counterMembersWrong
+        /// The refresh machine's entries (launch sync time, Part 4a, core path), with the app at rest: an entry's stored
+        /// copy is older than the version its last trigger owed (`ids`: stored, owed; `note` the entry, the server's
+        /// version and where it was judged). A trigger owes the server's version as the app gets it: every launch (all
+        /// entries), a delivered session reset (the attach-menu bots), a delivered push of the entry.
+        case refreshStale
     }
 
     let kind: Kind
@@ -1664,7 +1710,8 @@ final class TruthSessionDriver {
         "messages.uninstallStickerSet", "messages.toggleStickerSets", "messages.reorderStickerSets",
         "messages.getCustomEmojiDocuments", "stories.getStoriesByID", "stories.getPeerStories", "stories.getPeerMaxIDs",
         "messages.readMessageContents", "channels.readMessageContents", "messages.readMentions", "messages.readReactions",
-        "messages.readPollVotes", "messages.getUnreadMentions", "messages.getUnreadReactions", "messages.getUnreadPollVotes"
+        "messages.readPollVotes", "messages.getUnreadMentions", "messages.getUnreadReactions", "messages.getUnreadPollVotes",
+        "messages.getAvailableReactions", "messages.getAttachMenuBots", "help.getAppConfig", "contacts.getTopPeers"
     ]
 
     let world: TruthWorld
@@ -1794,6 +1841,17 @@ final class TruthSessionDriver {
     }
     /// The next reply-target request is held (`killDuringFollowUp`), its answer never given.
     private var holdNextFollowUp = false
+    /// The refresh machine's entries (launch sync time, Part 4a, `TruthShape.refresh`, core path): the version each entry's
+    /// latest trigger owed (`judgeRefresh`); whether a refresh push was dropped in the delivery under way (its session
+    /// reset follows the delivery); the stale copies reported so far (each once).
+    private var refreshOwed: [TruthRefreshEntry: Int32] = [:]
+    private var refreshPushDropped = false
+    private var reportedRefresh = Set<String>()
+    /// What the session's refresh line counts (`refreshSummary`): the changes, the refresh pushes delivered and dropped,
+    /// the session resets the running app got (a dropped refresh push's, `serverTooLong`'s).
+    private var refreshCounts = (changes: 0, delivered: 0, dropped: 0, resets: 0)
+    /// The step `run` is performing (its log entry), for the refresh judgment's note.
+    private var currentStep = ""
     /// The reply-target requests the server refused with a definite answer (a channel the account had left): their
     /// sources, by chat. A definite answer ends a follow-up (the standing rule), so `compareReferences` does not count
     /// them.
@@ -1856,6 +1914,8 @@ final class TruthSessionDriver {
         self.network.shouldKeepConnection.set(.single(true))
         if let ptsTotalLimit {
             self.fixture.seedAppConfiguration(["pts_total_limit": Int(ptsTotalLimit)])
+            // The configuration seeded is the server's version 1: every one the server answers carries the same limit.
+            world.appConfigurationPtsTotalLimit = ptsTotalLimit
         }
         self.installAnswers()
         if !freshLogin {
@@ -2045,6 +2105,7 @@ final class TruthSessionDriver {
         for step in steps {
             // The step and the number of requests before it, to place it among the report's requests.
             self.log.append("\(step.description) @\(self.server.requests.count)")
+            self.currentStep = self.log.last ?? ""
             self.perform(step)
             self.sampleTopicReads(after: step.description)
             self.sampleReadMarks(after: step.description)
@@ -2389,8 +2450,11 @@ final class TruthSessionDriver {
             }
         case .serverTooLong:
             if self.isRunning {
+                // A `.reset` group: on the core path it makes the push-signalled refresh entries due.
+                self.oweRefreshAtSessionReset()
                 self.server.push(.updatesTooLong)
                 self.settle(after: "serverTooLong")
+                self.judgeRefresh(after: "serverTooLong")
             }
         case .goOffline:
             if self.isRunning {
@@ -2697,6 +2761,14 @@ final class TruthSessionDriver {
         case let .counterLocally(read):
             if self.isRunning {
                 self.counterLocally(read)
+            }
+        case let .refreshChange(entry, signalled):
+            // Pushed only to a core-path app running its refresh machine; on the old path the session runs none of the
+            // loops, so the change only moves the server's version.
+            let pushes = signalled && self.refreshRuns
+            self.refreshCounts.changes += 1
+            self.worldEvent { world in
+                return world.changeRefresh(entry, signalled: pushes)
             }
         case let .jumpToUnseen(chat, kind):
             if self.isRunning {
@@ -4434,6 +4506,12 @@ final class TruthSessionDriver {
                     }
                 }
             }
+            // The refresh machine's entries (launch sync time, Part 4a): a delivered push makes its entry due, owing the
+            // server's version as it is now.
+            if case let .refresh(entry)? = push.event {
+                self.refreshCounts.delivered += 1
+                self.oweRefresh(entry)
+            }
             self.server.push(push.updates)
         }
         var index = 0
@@ -4441,6 +4519,11 @@ final class TruthSessionDriver {
             let fault = faults.isEmpty ? nil : faults.removeFirst()
             switch fault {
             case .drop:
+                if case .refresh? = pushes[index].event {
+                    // A pts-less push lost is a lost session: the server's session reset follows the delivery.
+                    self.refreshPushDropped = true
+                    self.refreshCounts.dropped += 1
+                }
                 index += 1
             case .duplicate:
                 send(pushes[index])
@@ -4463,7 +4546,110 @@ final class TruthSessionDriver {
                 index += 1
             }
         }
+        if self.refreshPushDropped {
+            // The requests the server still holds stay valid in the new session, as an engine lists its pending ones. The
+            // reset reaches the core's host whatever the account machine does with the pushes, so what it owes is never
+            // excused.
+            self.refreshPushDropped = false
+            self.oweRefreshAtSessionReset()
+            self.server.pushSessionReset(pending: self.server.heldNames)
+        }
         self.settle(after: "deliverPushes")
+        self.judgeRefresh(after: "deliverPushes")
+    }
+
+    // MARK: - The refresh machine's entries (launch sync time, Part 4a)
+
+    /// Whether the running app runs the refresh machine the session scripts: a core-path app in a shape with the entries
+    /// (`launch()` hands it the executors' environment).
+    private var refreshRuns: Bool {
+        return self.isRunning && self.world.shape.refresh && self.fixture.stateManager?.usesLeanSyncCore == true
+    }
+
+    /// A trigger of `entry` the running app gets: it owes the server's version now.
+    private func oweRefresh(_ entry: TruthRefreshEntry) {
+        guard self.refreshRuns else {
+            return
+        }
+        self.withWorld {
+            self.refreshOwed[entry] = self.world.refreshVersion(entry)
+        }
+    }
+
+    /// A session reset (or `updatesTooLong`) the running app gets: the push-signalled entry (the attach-menu bots) is due.
+    /// The app configuration has no reset trigger: a lost `updateConfig` owes nothing until the next launch.
+    private func oweRefreshAtSessionReset() {
+        if self.refreshRuns {
+            self.refreshCounts.resets += 1
+        }
+        self.oweRefresh(.attachMenuBots)
+    }
+
+    /// The session's refresh line (a shape with the refresh entries only): what `refreshCounts` counts and the refresh
+    /// requests the app sent, so a run shows how often each trigger came.
+    var refreshSummary: String? {
+        guard self.world.shape.refresh else {
+            return nil
+        }
+        let names = ["messages.getAvailableReactions", "messages.getAttachMenuBots", "help.getAppConfig", "contacts.getTopPeers"]
+        let requests = self.server.requestNames.filter { names.contains($0) }.count
+        let counts = self.refreshCounts
+        return "changes=\(counts.changes) delivered=\(counts.delivered) dropped=\(counts.dropped) resets=\(counts.resets) requests=\(requests)"
+    }
+
+    /// Each entry's stored copy's version: the available reactions' and the app configuration's hash, the cached
+    /// attach-menu bots' hash (the item cache entry `cachedAttachMenuBots` reads); 0 for none. The recent inline bots keep
+    /// no version.
+    func storedRefreshVersions() -> [TruthRefreshEntry: Int64] {
+        return self.fixture.transaction { transaction -> [TruthRefreshEntry: Int64] in
+            let key = ValueBoxKey(length: 8)
+            key.setInt64(0, value: 0)
+            let bots = transaction.retrieveItemCacheEntry(id: ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.attachMenuBots, key: key))?.get(AttachMenuBots.self)
+            return [
+                .availableReactions: Int64(_internal_cachedAvailableReactions(transaction: transaction)?.hash ?? 0),
+                .attachMenuBots: bots?.hash ?? 0,
+                .appConfiguration: Int64(currentAppConfiguration(transaction: transaction).hash)
+            ]
+        } ?? [:]
+    }
+
+    /// The refresh judgment, with the running app at rest: each entry's stored copy is at least the version its latest
+    /// trigger owed (`refreshOwed`). A refresh still on its way is waited for, at most 15 s: past the priority machine's
+    /// 10 s cap (`SyncCoreHost.priorityCapMillis`), which bounds how long a catch-up holds it, and while a request is held
+    /// the settle does not wait for the core's work. Each stale copy is reported once.
+    ///
+    /// A refresh push delivered while the account waits out a pts gap is dropped with its group (Q5), but the host reads
+    /// the refresh triggers from every group it receives before that (`syncCoreRefreshTriggers`): no delivered push is
+    /// excused.
+    func judgeRefresh(after what: String) {
+        guard self.refreshRuns else {
+            return
+        }
+        let owed = self.withWorld { self.refreshOwed }
+        let judged: [TruthRefreshEntry] = [.availableReactions, .attachMenuBots, .appConfiguration]
+        let behind = { (stored: [TruthRefreshEntry: Int64], owed: [TruthRefreshEntry: Int32]) -> [TruthRefreshEntry] in
+            return judged.filter { entry in
+                guard let version = owed[entry] else {
+                    return false
+                }
+                return (stored[entry] ?? 0) < Int64(version)
+            }
+        }
+        var stored = self.storedRefreshVersions()
+        let deadline = Date().addingTimeInterval(15.0)
+        while !behind(stored, owed).isEmpty && Date() < deadline {
+            usleep(10_000)
+            self.server.flush()
+            stored = self.storedRefreshVersions()
+        }
+        for entry in behind(stored, owed) {
+            let version = owed[entry] ?? 0
+            let key = "\(entry.rawValue) \(version)"
+            if self.reportedRefresh.insert(key).inserted {
+                let server = self.withWorld { self.world.refreshVersion(entry) }
+                self.problems.append(TruthDiscrepancy(kind: .refreshStale, chat: nil, ids: [Int32(truncatingIfNeeded: stored[entry] ?? 0), version], note: "\(entry.rawValue) after \(what) in \(self.currentStep): stored \(stored[entry] ?? 0), owed \(version), server \(server)"))
+            }
+        }
     }
 
     /// The app is killed: its manager goes, and with it its update sink, so nothing reaches it until `launch`. A held
@@ -4472,6 +4658,8 @@ final class TruthSessionDriver {
         self.closeViews()
         self.releaseHeld()
         self.settle(after: "kill")
+        self.judgeRefresh(after: "kill")
+        self.refreshPushDropped = false
         self.server.dropUpdateSinks()
         self.topicListHoles?.dispose()
         self.topicListHoles = nil
@@ -4489,6 +4677,17 @@ final class TruthSessionDriver {
         let stateManager = self.fixture.makeStateManager(network: self.network, useLeanSyncCore: flipped ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore)
         // A new core: no entry is paused.
         self.pinnedFillEnded = [:]
+        if self.world.shape.refresh && stateManager.usesLeanSyncCore {
+            // As `AccountTaskManager` hands it over in the main app (launch sync time, Part 4a): the refresh machine's
+            // executors, transcription models off as in every test (`updateConfig` reaches the refresh machine where the host
+            // receives it). The launch makes every entry due: it owes each the server's version now.
+            stateManager.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: refreshPartFourAEntries))
+            self.withWorld {
+                for entry in TruthRefreshEntry.allCases {
+                    self.refreshOwed[entry] = self.world.refreshVersion(entry)
+                }
+            }
+        }
         stateManager.reset()
         if !self.world.topicLists.isEmpty || self.world.shape.readStates || self.world.shape.outbox || self.world.shape.folders || self.world.shape.stickers || self.world.shape.counters {
             let services = DisposableSet()
@@ -5141,7 +5340,7 @@ final class TruthSessionDriver {
                                 return reacted == chat
                             case let .pollVote(voted, _):
                                 return voted == chat
-                            case .chatFolders, .stickerSets, .story, .savedPinnedOrder:
+                            case .chatFolders, .stickerSets, .story, .savedPinnedOrder, .refresh:
                                 return false
                             }
                         }
@@ -5178,6 +5377,8 @@ final class TruthSessionDriver {
                             return "reaction \(id)"
                         case let .pollVote(_, id):
                             return "poll vote \(id)"
+                        case let .refresh(entry):
+                            return "refresh \(entry.rawValue)"
                         }
                     }
                     return "world \(chat): messages [\(messages)] cleared top \(self.world.clearedTop[chat].map { "\($0.id)" } ?? "none") log: \(entries.joined(separator: "; "))"
@@ -5249,6 +5450,7 @@ final class TruthSessionDriver {
     }
 
     func compare() -> [TruthDiscrepancy] {
+        self.judgeRefresh(after: "the comparison")
         var result = self.problems
         let refusedDeletions = self.withWorld { self.outboxRefusedDeletions() }
         for chat in self.world.chats() {
@@ -5960,8 +6162,9 @@ extension TruthLogEntry {
             chat = reacted
         case let .pollVote(voted, _):
             chat = voted
-        case .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder:
-            // The outbox's (M6b), the chat folders' (decision 4) and the sticker sets' (decision 6): the account's.
+        case .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .refresh:
+            // The outbox's (M6b), the chat folders' (decision 4), the sticker sets' (decision 6) and the refresh
+            // machine's entries' (launch sync time, Part 4a): the account's.
             return nil
         }
         if case let .channel(id) = chat {
@@ -6126,5 +6329,9 @@ func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
     case let .savedPinnedOrder(order):
         // Pinned saved chats (decision 7): `updatePinnedSavedDialogs`.
         return StateSyncApi.updates([.updatePinnedSavedDialogs(.init(flags: 1 << 0, order: order.map { .dialogPeer(.init(peer: .peerUser(.init(userId: $0)))) }))], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
+    case let .refresh(entry):
+        // The refresh machine's entries (launch sync time, Part 4a): `updateAttachMenuBots`, `updateConfig`, unsequenced.
+        let update: Api.Update = entry == .appConfiguration ? .updateConfig : .updateAttachMenuBots
+        return StateSyncApi.updates([update], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: 0)
     }
 }

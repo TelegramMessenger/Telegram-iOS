@@ -2397,6 +2397,13 @@ extension ChatControllerImpl {
                         callsPrivate = cachedData.callsPrivate
                         pinnedMessageId = cachedData.pinnedMessageId
                         voiceMessagesAvailable = cachedData.voiceMessagesAvailable
+                        #if DEBUG
+                        // Debug builds: every user's chat as one whose user doesn't accept voice messages, to try the
+                        // greyed mic's dictation (a long press) without such a contact.
+                        if ProcessInfo.processInfo.environment["TG_DEBUG_VOICE_MESSAGES_FORBIDDEN"] == "1" {
+                            voiceMessagesAvailable = false
+                        }
+                        #endif
                     } else if let cachedData = cachedData as? CachedGroupData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         if let activeCall = cachedData.activeCall {

@@ -7,7 +7,9 @@ enum UpdateGroup {
     case withQts(updates: [Api.Update], users: [Api.User], chats: [Api.Chat])
     case withSeq(updates: [Api.Update], seqRange: SequenceSpan, date: Int32, users: [Api.User], chats: [Api.Chat])
     case withDate(updates: [Api.Update], date: Int32, users: [Api.User], chats: [Api.Chat])
-    case reset
+    /// A session reset or `updatesTooLong`: updates may have been lost. Carries the requests the reset leaves valid
+    /// (`NetworkSessionResetValidRequests`; `.none` for `updatesTooLong`).
+    case reset(NetworkSessionResetValidRequests)
     case updatePts(pts: Int32, ptsCount: Int32)
     case updateChannelPts(channelId: Int64, pts: Int32, ptsCount: Int32)
     case ensurePeerHasLocalState(id: PeerId)

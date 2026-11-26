@@ -192,6 +192,11 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var statusBarHost: StatusBarHost?
     public let presentController: (ViewController) -> Void
     public var recordingDisabled: () -> Void = { }
+    /// Only dictation is recorded here: a chat whose user doesn't accept voice (or video) messages, where the composer
+    /// can dictate. The button looks enabled (the user, 2026-11-26: "keep the mic button in the 'enabled' state"); a press
+    /// held past the mode timeout records (pinned at once, its words written out for a text), and a tap calls
+    /// `recordingDisabled` (why no voice) instead of switching to video messages.
+    public var restrictsToDictation = false
     public var beginRecording: () -> Void = { }
     public var endRecording: (Bool) -> Void = { _ in }
     public var stopRecording: () -> Void = { }
@@ -652,7 +657,12 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             //print("\(CFAbsoluteTimeGetCurrent()) switch")
             modeTimeoutTimer.invalidate()
             self.modeTimeoutTimer = nil
-            self.switchMode()
+            if self.restrictsToDictation {
+                // A tap where only dictation records: why no voice, not video messages (refused as well).
+                self.recordingDisabled()
+            } else {
+                self.switchMode()
+            }
         }
         self.endRecording(true)
     }
@@ -747,6 +757,12 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     
     public func lock() {
         super._commitLocked()
+    }
+
+    /// Locks a recording whose press may still be down (a long press on the greyed mic in a chat that doesn't accept
+    /// voice): lifting the finger then neither sends nor stops it, as after a drag to the lock.
+    public func lockEndingTouch() {
+        super._commitLockedEndingTouch()
     }
     
     override public func animateIn() {

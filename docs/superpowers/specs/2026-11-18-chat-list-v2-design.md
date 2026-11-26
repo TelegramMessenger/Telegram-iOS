@@ -318,7 +318,10 @@ the reference describes (7), in three ways:
 - **Folder pager** (reference 8): an `InteractiveTransitionGestureRecognizer` with the same allowed-direction rules, the
   rows' reveal recognizers and the list pans waiting for it, the same rubber band, release rules and 0.45 s spring
   settle, interruptible settles, neighbour pages scrolled to the header's fold, the premium folder limit and the story
-  camera swipe. The tab strip follows the progress.
+  camera swipe. Where the list is a tab and the tab bar takes swipes (`TabBarController.takesSwipesBetweenTabs`), the
+  outward swipe at the first and the last folder is the tab bar's swipe between tabs (`chatListV2TabSwipeDirections`),
+  and so is every swipe with one folder: the story camera's swipe gives way to it there. The tab strip follows the
+  progress.
 - **Edit mode, selection, the two-finger selection pan with edge auto-scroll (`scroll(by:)`), the toolbar, folder
   reorder** (reference 10). **Pinned reorder** is built in v2: a drag from the handle lifts the row, other rows make room
   locally as it passes (an optimistic order applied in the pipeline), the edges auto-scroll, each accepted step writes the

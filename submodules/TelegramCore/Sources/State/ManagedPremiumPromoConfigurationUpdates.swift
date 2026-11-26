@@ -8,26 +8,38 @@ public func updatePremiumPromoConfigurationOnce(account: Account) -> Signal<Void
     return updatePremiumPromoConfigurationOnce(accountPeerId: account.peerId, postbox: account.postbox, network: account.network)
 }
 
-func updatePremiumPromoConfigurationOnce(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
-    return network.request(Api.functions.help.getPremiumPromo())
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.help.PremiumPromo?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<Void, NoError> in
-        guard let result = result else {
-            return .complete()
-        }
-        return postbox.transaction { transaction -> Void in
-            if case let .premiumPromo(premiumPromoData) = result {
-                let apiUsers = premiumPromoData.users
-                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: [], users: apiUsers)
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+/// One refresh of the premium promo (launch sync time, Part 4b): `help.getPremiumPromo`, its users and configuration
+/// stored, then the outcome; an error stores nothing.
+func synchronizePremiumPromoOnce(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.help.getPremiumPromo()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                if case let .premiumPromo(premiumPromoData) = result {
+                    let apiUsers = premiumPromoData.users
+                    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: [], users: apiUsers)
+                    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                }
+                
+                updatePremiumPromoConfiguration(transaction: transaction, { configuration -> PremiumPromoConfiguration in
+                    return PremiumPromoConfiguration(apiPremiumPromo: result)
+                })
+                return .answered(nextMillis: nil)
             }
-            
-            updatePremiumPromoConfiguration(transaction: transaction, { configuration -> PremiumPromoConfiguration in
-                return PremiumPromoConfiguration(apiPremiumPromo: result)
-            })
+        }
+    }
+}
+
+func updatePremiumPromoConfigurationOnce(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+    return synchronizePremiumPromoOnce(accountPeerId: accountPeerId, postbox: postbox, network: network)
+    |> mapToSignal { outcome -> Signal<Void, NoError> in
+        if case .answered = outcome {
+            return .single(Void())
+        } else {
+            return .complete()
         }
     }
 }

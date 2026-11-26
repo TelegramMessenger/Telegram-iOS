@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build opus 1.5.1 for Mac Catalyst (arm64-apple-ios15.0-macabi).
+# Build opus 1.6.1 for Mac Catalyst (arm64-apple-ios15.0-macabi).
 #
 # Adapted from third-party/opus/build-opus-bazel.sh (macos_arm64 branch) and the
 # //third-party/opus:opus_build genrule in third-party/opus/BUILD: same configure
@@ -15,7 +15,7 @@ set -eux
 REPO="${REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 LIB=opus
 PKG=third-party/opus
-TARBALL="$REPO/$PKG/opus-1.5.1.tar.gz"
+TARBALL="$REPO/$PKG/opus-1.6.1.tar.gz"
 
 WORK="$REPO/catalyst-build/native-work/$LIB"
 OUT="$REPO/catalyst-build/native/$PKG"          # mirrors bazel-bin/third-party/opus
@@ -25,7 +25,9 @@ TRIPLE="arm64-apple-ios15.0-macabi"
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 CC_BIN="$(xcrun --sdk macosx -f clang)"
 
-OPT_CFLAGS="-Os -g"
+# USE_WEIGHTS_FILE as in third-party/opus/build-opus-bazel.sh: no neural weights in the library; DRED loads them from
+# the :opus_dnn_weights blob.
+OPT_CFLAGS="-Os -g -DUSE_WEIGHTS_FILE"
 OPT_LDFLAGS=""
 
 rm -rf "$WORK"
@@ -39,13 +41,13 @@ OUTPUTDIR="$WORK/Public"
 mkdir -p "$SRCDIR" "$INTERDIR" "$OUTPUTDIR/include" "$OUTPUTDIR/lib"
 
 START=$(date +%s)
-tar zxf "$WORK/opus-1.5.1.tar.gz" -C "$SRCDIR"
+tar zxf "$WORK/opus-1.6.1.tar.gz" -C "$SRCDIR"
 cd "$SRCDIR"/opus-*
 
 EXTRA_CFLAGS="-arch arm64 --target=$TRIPLE"
 EXTRA_CONFIG="--host=arm-apple-darwin20"
 
-./configure --disable-shared --enable-static --with-pic --disable-extra-programs --disable-doc --disable-asm --enable-intrinsics ${EXTRA_CONFIG} \
+./configure --disable-shared --enable-static --with-pic --disable-extra-programs --disable-doc --disable-asm --enable-intrinsics --enable-dred ${EXTRA_CONFIG} \
   --prefix="${INTERDIR}" \
   CC="$CC_BIN" \
   LDFLAGS="${OPT_LDFLAGS} -fPIE --target=$TRIPLE -isysroot ${SDK_PATH} -L${OUTPUTDIR}/lib" \

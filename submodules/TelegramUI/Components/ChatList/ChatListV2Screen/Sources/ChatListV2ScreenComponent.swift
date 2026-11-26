@@ -976,8 +976,16 @@ final class ChatListV2ScreenComponent: Component {
                 storiesInset: page.listView.storiesInset,
                 isListMoving: page.listView.isMoving,
                 firstFolderSelected: order.first == component.shared.selectedFolder,
-                isEditing: page.data.interactionHost.currentState.editing
+                isEditing: page.data.interactionHost.currentState.editing,
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                // Where this list is a tab and the tab bar takes swipes in this layout (compact, the horizontal bar), the
+                // outward swipes are the tab bar's; anywhere else as before, the story camera included.
+                leavesOutwardSwipesToTabs: (self.environment?.controller()?.parent as? TabBarController)?.takesSwipesBetweenTabs ?? false
             )
+            return ChatListV2ScreenComponent.View.recognizerDirections(directions)
+        }
+
+        private static func recognizerDirections(_ directions: ChatListV2PagerDirections) -> InteractiveTransitionGestureRecognizerDirections {
             switch directions {
             case .none:
                 return []
@@ -985,10 +993,47 @@ final class ChatListV2ScreenComponent: Component {
                 return [.leftCenter, .rightCenter]
             case .towardsNext:
                 return [.leftCenter]
+            case .towardsPrevious:
+                return [.rightCenter]
             case .rightFromLeftEdge:
                 return [.rightEdge]
             }
         }
+
+        /// What the folder pager leaves to the tab bar's swipe between tabs, for a touch at `point` in this view
+        /// (`ChatListV2Screen.tabBarSwipeAllowedDirections`, as `ChatListControllerNode.tabBarSwipeAllowedDirections`):
+        /// only on the lists, not on the header over them nor on a forum list sliding out over them, with no forum list
+        /// in and no search; then `chatListV2TabSwipeDirections`. The pager's settle after a release, a tab tap's
+        /// switch and a switch waiting for its rows do not hold it back, as on the old screen: the pager then leaves
+        /// the outward swipes already, and a refusal here would leave them to the row under the finger.
+        func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+            guard let component = self.component, let page = self.page, self.inlinePage == nil, self.activeSearch == nil else {
+                return []
+            }
+            guard let hitView = self.hitTest(point, with: nil), hitView.isDescendant(of: self.pagesContainer) else {
+                return []
+            }
+            let order = component.shared.folders?.order ?? [.all]
+            let isRoot: Bool
+            if case .chatList(.root) = component.location {
+                isRoot = true
+            } else {
+                isRoot = false
+            }
+            // The pager's own drag: no new touch begins a swipe then.
+            let isPagerMoving = self.isPagerDragging || !self.pagerFraction.isZero
+            return ChatListV2ScreenComponent.View.recognizerDirections(chatListV2TabSwipeDirections(
+                folderCount: order.count,
+                isRoot: isRoot,
+                offset: page.listView.offset,
+                storiesInset: page.listView.storiesInset,
+                firstFolderSelected: order.first == component.shared.selectedFolder,
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                isEditing: page.data.interactionHost.currentState.editing,
+                isPagerMoving: isPagerMoving
+            ))
+        }
+
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             return false

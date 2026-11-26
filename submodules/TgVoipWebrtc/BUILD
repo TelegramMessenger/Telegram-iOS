@@ -246,6 +246,7 @@ sources = glob([
     "tgcalls/tgcalls/platform/darwin/TGCMIOCapturer.*",
     "tgcalls/tgcalls/platform/darwin/VideoCMIOCapture.*",
     "tgcalls/tgcalls/desktop_capturer/**",
+    "tgcalls/tgcalls/platform/darwin/iOS/CallPlayoutRecorderTest.cpp",
 ]) + [
     "tgcalls/tgcalls/AudioDeviceHelper.cpp",
     "tgcalls/tgcalls/ChannelManager.cpp",
@@ -273,6 +274,7 @@ sources = glob([
     "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",
     "tgcalls/tgcalls/group/GroupJoinPayloadInternal.cpp",
     "tgcalls/tgcalls/group/GroupNetworkManager.cpp",
+    "tgcalls/tgcalls/group/GroupOpusDred.cpp",
     "tgcalls/tgcalls/group/GroupReferenceFieldTrials.cpp",
     "tgcalls/tgcalls/group/GroupVideoPayloadTypes.cpp",
     "tgcalls/tgcalls/group/ScreencastSendParameters.cpp",
@@ -358,6 +360,8 @@ objc_library(
         "-DRTC_ENABLE_VP9",
         "-DTGVOIP_NAMESPACE=tgvoip_webrtc",
         "-DTGCALLS_ENABLE_AV1=1",
+        # Our WebRTC fork has Opus DRED (group/GroupOpusDred.h); builds of tgcalls against another WebRTC do not define it.
+        "-DTGCALLS_ENABLE_OPUS_DRED=1",
         "-std=c++20",
         "-w",
         #"-Werror",
@@ -475,6 +479,17 @@ cc_library(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+# The debug playout recording (TG_CALL_PLAYOUT_WAV=1, AudioDeviceIOS): its ring buffer and WAV writer.
+cc_test(
+    name = "call_playout_recorder_test",
+    srcs = [
+        "tgcalls/tgcalls/platform/darwin/iOS/CallPlayoutRecorder.cpp",
+        "tgcalls/tgcalls/platform/darwin/iOS/CallPlayoutRecorder.h",
+        "tgcalls/tgcalls/platform/darwin/iOS/CallPlayoutRecorderTest.cpp",
+    ],
+    copts = ["-std=c++20"],
+)
+
 # H.265 on WebRTC as the iOS app sends and receives it (VideoToolbox, h265_nalu_rewriter, WebRTC's RTP path and
 # H26xPacketBuffer), on the Mac: no H.265 coder exists in the CLI's fake platform.
 cc_test(
@@ -538,6 +553,37 @@ cc_test(
     copts = av1_test_copts,
     linkopts = av1_test_linkopts,
     deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "group_opus_dred_test",
+    srcs = [
+        "tgcalls/tgcalls/group/GroupOpusDredTest.cpp",
+        "//third-party/webrtc:tests/OpusDredTestSignal.h",
+    ],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    # libopus's weights blob, which the group engines take as GroupInstanceDescriptor::opusDnnWeights.
+    data = ["//third-party/opus:opus_dnn_weights"],
+    env = {"OPUS_DNN_WEIGHTS": "$(rootpath //third-party/opus:opus_dnn_weights)"},
+    deps = [":tgcalls_core"],
+)
+
+# The same test against GroupOpusDred.cpp compiled without TGCALLS_ENABLE_OPUS_DRED, as Telegram-Mac's Package.swift
+# and tdesktop (whose WebRTC has no DRED) compile it: the group engines then never ask for DRED.
+cc_test(
+    name = "group_opus_dred_unavailable_test",
+    srcs = [
+        "tgcalls/tgcalls/group/GroupOpusDred.cpp",
+        "tgcalls/tgcalls/group/GroupOpusDred.h",
+        "tgcalls/tgcalls/group/GroupOpusDredTest.cpp",
+        "//third-party/webrtc:tests/OpusDredTestSignal.h",
+    ],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    data = ["//third-party/opus:opus_dnn_weights"],
+    env = {"OPUS_DNN_WEIGHTS": "$(rootpath //third-party/opus:opus_dnn_weights)"},
+    deps = ["//third-party/webrtc"],
 )
 
 cc_test(
@@ -938,6 +984,7 @@ cc_library(
         "tgcalls/tgcalls/group/GroupFrameTransformer.cpp",
         "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",
         "tgcalls/tgcalls/group/GroupJoinPayloadInternal.cpp",
+        "tgcalls/tgcalls/group/GroupOpusDred.cpp",
         "tgcalls/tgcalls/group/GroupReferenceFieldTrials.cpp",
         "tgcalls/tgcalls/group/GroupVideoPayloadTypes.cpp",
         "tgcalls/tgcalls/group/ScreencastSendParameters.cpp",
@@ -986,6 +1033,7 @@ cc_library(
         # objc_library: customParameters come from the server.
         "-DTGCALLS_ALLOW_TEST_KNOBS=1",
         "-DTGCALLS_ENABLE_AV1=1",
+        "-DTGCALLS_ENABLE_OPUS_DRED=1",
         "-std=c++20",
         "-w",
     ] + select({

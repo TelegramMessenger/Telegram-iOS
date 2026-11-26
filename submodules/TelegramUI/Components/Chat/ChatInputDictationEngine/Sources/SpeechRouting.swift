@@ -138,6 +138,33 @@ public struct SpeechRouting {
         return result
     }
 
+    /// The user, 2026-11-26 (close languages only): under Auto-Detect, a language with no keyboard is left out of
+    /// tinylid's list when tinylid counts it as close to a keyboard language that a model writing it also writes
+    /// (`closeLanguage`: `TinyLIDModel.closeLanguage(of:among:)`, the model file's own groups). tinylid then gives its
+    /// probability to that keyboard language, so Ukrainian speech with a Russian keyboard and no Ukrainian one is written
+    /// in Russian (and Russian with only a Ukrainian keyboard in Ukrainian); Spanish with an English keyboard stays
+    /// Spanish, though en-es-it-pt writes English: not close. Each folded language → its keyboard language.
+    /// `keyboardLanguages`: the person's keyboards' languages a pack writes.
+    public func closeFolds(keyboardLanguages: [String], closeLanguage: (_ language: String, _ among: [String]) -> String?) -> [String: String] {
+        var folds: [String: String] = [:]
+        for language in self.identifiableLanguages where !keyboardLanguages.contains(language) {
+            let packs = self.packs.filter { self.written(by: $0).contains(language) }
+            let sisters = keyboardLanguages.filter { keyboard in
+                packs.contains(where: { self.written(by: $0).contains(keyboard) })
+            }
+            guard !sisters.isEmpty, let keyboard = closeLanguage(language, sisters), sisters.contains(keyboard) else {
+                continue
+            }
+            folds[language] = keyboard
+        }
+        return folds
+    }
+
+    /// `identifiableLanguages` without the languages `closeFolds` folds, in the same order.
+    public func identifiableLanguages(folding folds: [String: String]) -> [String] {
+        return self.identifiableLanguages.filter { folds[$0] == nil }
+    }
+
     /// `pack`'s quality for `language` (the guide's §3.3, from codes): its loaded file's codes once it was loaded (§3.1),
     /// else its record's (`qualities`), else 2 for a bare code its file's name spells (English on en-es-it-pt: the server
     /// lists English only on en-ru-uk; 0 there made English start on en-ru-uk whatever else the person types, the review

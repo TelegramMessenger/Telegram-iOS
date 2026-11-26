@@ -40,7 +40,6 @@ public final class PresentationCallImpl: PresentationCall {
     public let peer: EnginePeer?
     
     private let serializedData: String?
-    private let dataSaving: VoiceCallDataSaving
     private let proxyServer: ProxyServerSettings?
     private let auxiliaryServers: [OngoingCallContext.AuxiliaryServer]
     private let currentNetworkType: NetworkType
@@ -191,7 +190,6 @@ public final class PresentationCallImpl: PresentationCall {
         callSessionManager: CallSessionManager,
         callKitIntegration: CallKitIntegration?,
         serializedData: String?,
-        dataSaving: VoiceCallDataSaving,
         getDeviceAccessData: @escaping () -> (presentationData: PresentationData, present: (ViewController, Any?) -> Void, openSettings: () -> Void),
         initialState: CallSession?,
         internalId: CallSessionInternalId,
@@ -255,7 +253,6 @@ public final class PresentationCallImpl: PresentationCall {
         }
         
         self.serializedData = serializedData
-        self.dataSaving = dataSaving
         self.proxyServer = proxyServer
         self.currentNetworkType = currentNetworkType
         self.updatedNetworkType = updatedNetworkType
@@ -1257,7 +1254,21 @@ public final class PresentationCallImpl: PresentationCall {
                                 contextAudioSessionActive = self.audioSessionActive.get()
                             }
                             
-                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: dataSaving, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: customParameters, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
+                            // Opus DRED (CallDredSettings): the Debug override goes into the parameters the engine
+                            // reads; the weights only when cached (a 1:1 call never waits), else they are downloaded
+                            // for the next call. Read once: weights landing mid-call serve the next call.
+                            let dredOverride = self.context.sharedContext.immediateExperimentalUISettings.callDredOverride
+                            let contextCustomParameters = CallDredSettings.customParameters(customParameters, debugOverride: dredOverride)
+                            var opusDnnWeights: Data?
+                            if CallDredSettings.requested(customParameters: customParameters, debugOverride: dredOverride) {
+                                opusDnnWeights = OpusDredWeightsLoader.shared.cachedWeights()
+                                if opusDnnWeights == nil {
+                                    OpusDredWeightsLoader.shared.prefetch(fetch: OpusDredWeightsLoader.channelPostFetch(engine: self.context.engine))
+                                }
+                            }
+                            Logger.shared.log("PresentationCall", CallDredSettings.logLine(customParameters: customParameters, debugOverride: dredOverride, weightsSize: opusDnnWeights?.count))
+
+                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
                             self.ongoingContext = ongoingContext
                             ongoingContext.setIsMuted(self.isMutedValue)
                             if let requestedVideoAspect = self.requestedVideoAspect {

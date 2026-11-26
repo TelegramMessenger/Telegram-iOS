@@ -58,11 +58,16 @@ Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, n
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:broadcast_audio_core_test --test_output=all`
 (likewise `:mtproto_dtls_transport_test`, the AV1 ones `:svt_av1_encoder_test`, `:av1_round_trip_test`,
 `:av1_videotoolbox_decoder_test`, `:av1_platform_factories_test`, `:av1_send_codec_test`, `:av1_encoder_fallback_test`, the 1:1 call's
-`:video_stats_log_test`, the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group AV1's
+`:video_stats_log_test`, the debug playout recording's `:call_playout_recorder_test` (`TG_CALL_PLAYOUT_WAV=1`), the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group AV1's
 `:group_video_payload_types_test`, `:av1_top_stream_encoder_test`, `:av1_top_layer_factory_test`,
 `:group_av1_decision_test` and
 `//third-party/svt-av1:svt_av1_api_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
-`//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs). The
+`//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs; Opus
+DRED in group calls: `//third-party/opus:opus_dred_smoke_test`, `//third-party/webrtc:opus_dred_encoder_test`,
+`:opus_dred_decoder_test`, `:neteq_dred_test`, `//submodules/TgVoipWebrtc:group_opus_dred_test` (and
+`:group_opus_dred_unavailable_test`, the same against a build without DRED; libopus is built without its neural
+weights, which these read from the blob `//third-party/opus:opus_dnn_weights`), and the quality report
+`bazel run //third-party/webrtc:opus_dred_quality`, design `docs/superpowers/specs/2026-11-26-opus-dred-group-calls-design.md`). The
 tgcalls ones follow a plain `CHECK_TRUE` + `main()` pattern, are listed
 explicitly in `submodules/TgVoipWebrtc/BUILD` (group sources are not globbed), and must be added to the
 `exclude:` list in `tgcalls/Package.swift` so SwiftPM does not compile their `main()`. The first run compiles

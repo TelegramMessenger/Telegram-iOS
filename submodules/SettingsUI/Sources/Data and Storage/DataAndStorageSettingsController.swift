@@ -28,7 +28,6 @@ private final class DataAndStorageControllerArguments {
     let openProxy: () -> Void
     let openAutomaticDownloadConnectionType: (AutomaticDownloadConnectionType) -> Void
     let resetAutomaticDownload: () -> Void
-    let toggleVoiceUseLessData: (Bool) -> Void
     let openSaveIncoming: (AutomaticSaveIncomingPeerType) -> Void
     let toggleSaveEditedPhotos: (Bool) -> Void
     let togglePauseMusicOnRecording: (Bool) -> Void
@@ -44,7 +43,6 @@ private final class DataAndStorageControllerArguments {
         openProxy: @escaping () -> Void,
         openAutomaticDownloadConnectionType: @escaping (AutomaticDownloadConnectionType) -> Void,
         resetAutomaticDownload: @escaping () -> Void,
-        toggleVoiceUseLessData: @escaping (Bool) -> Void,
         openSaveIncoming: @escaping (AutomaticSaveIncomingPeerType) -> Void,
         toggleSaveEditedPhotos: @escaping (Bool) -> Void,
         togglePauseMusicOnRecording: @escaping (Bool) -> Void,
@@ -59,7 +57,6 @@ private final class DataAndStorageControllerArguments {
         self.openProxy = openProxy
         self.openAutomaticDownloadConnectionType = openAutomaticDownloadConnectionType
         self.resetAutomaticDownload = resetAutomaticDownload
-        self.toggleVoiceUseLessData = toggleVoiceUseLessData
         self.openSaveIncoming = openSaveIncoming
         self.toggleSaveEditedPhotos = toggleSaveEditedPhotos
         self.togglePauseMusicOnRecording = togglePauseMusicOnRecording
@@ -76,7 +73,6 @@ private enum DataAndStorageSection: Int32 {
     case autoDownload
     case autoSave
     case backgroundDownload
-    case voiceCalls
     case other
     case connection
     case sensitiveContent
@@ -90,8 +86,7 @@ public enum DataAndStorageEntryTag: ItemListItemTag, Equatable {
     case raiseToListen
     case autoSave(AutomaticSaveIncomingPeerType)
     case sensitiveContent
-    case useLessVoiceData
-    
+
     public func isEqual(to other: ItemListItemTag) -> Bool {
         if let other = other as? DataAndStorageEntryTag, self == other {
             return true
@@ -115,9 +110,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
     
     case downloadInBackground(PresentationTheme, String, Bool)
     case downloadInBackgroundInfo(PresentationTheme, String)
-    
-    case useLessVoiceData(PresentationTheme, String, Bool)
-    case useLessVoiceDataInfo(PresentationTheme, String)
+
     case otherHeader(PresentationTheme, String)
     case shareSheet(PresentationTheme, String)
     /// Speech to Text (the user, 2026-11-24: moved here from Language), with a NEW badge.
@@ -143,8 +136,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return DataAndStorageSection.autoSave.rawValue
             case .downloadInBackground, .downloadInBackgroundInfo:
                 return DataAndStorageSection.backgroundDownload.rawValue
-            case .useLessVoiceData, .useLessVoiceDataInfo:
-                return DataAndStorageSection.voiceCalls.rawValue
             case .otherHeader, .shareSheet, .speechToText, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
                 return DataAndStorageSection.other.rawValue
             case .sensitiveContent, .sensitiveContentInfo:
@@ -178,10 +169,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return 21
             case .downloadInBackgroundInfo:
                 return 22
-            case .useLessVoiceData:
-                return 23
-            case .useLessVoiceDataInfo:
-                return 24
             case .otherHeader:
                 return 29
             case .shareSheet:
@@ -259,18 +246,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 }
             case let .autoSaveInfo(text):
                 if case .autoSaveInfo(text) = rhs {
-                    return true
-                } else {
-                    return false
-                }
-            case let .useLessVoiceData(lhsTheme, lhsText, lhsValue):
-                if case let .useLessVoiceData(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
-                    return true
-                } else {
-                    return false
-                }
-            case let .useLessVoiceDataInfo(lhsTheme, lhsText):
-                if case let .useLessVoiceDataInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
                 } else {
                     return false
@@ -408,12 +383,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 })
             case let .autoSaveInfo(text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
-            case let .useLessVoiceData(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
-                    arguments.toggleVoiceUseLessData(value)
-                }, tag: DataAndStorageEntryTag.useLessVoiceData)
-            case let .useLessVoiceDataInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .otherHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .shareSheet(_, text):
@@ -471,33 +440,18 @@ private struct DataAndStorageData: Equatable {
     let autodownloadSettings: AutodownloadSettings
     let generatedMediaStoreSettings: GeneratedMediaStoreSettings
     let mediaInputSettings: MediaInputSettings
-    let voiceCallSettings: VoiceCallSettings
     let proxySettings: ProxySettings?
-    
-    init(automaticMediaDownloadSettings: MediaAutoDownloadSettings, autodownloadSettings: AutodownloadSettings, generatedMediaStoreSettings: GeneratedMediaStoreSettings, mediaInputSettings: MediaInputSettings, voiceCallSettings: VoiceCallSettings, proxySettings: ProxySettings?) {
+
+    init(automaticMediaDownloadSettings: MediaAutoDownloadSettings, autodownloadSettings: AutodownloadSettings, generatedMediaStoreSettings: GeneratedMediaStoreSettings, mediaInputSettings: MediaInputSettings, proxySettings: ProxySettings?) {
         self.automaticMediaDownloadSettings = automaticMediaDownloadSettings
         self.autodownloadSettings = autodownloadSettings
         self.generatedMediaStoreSettings = generatedMediaStoreSettings
         self.mediaInputSettings = mediaInputSettings
-        self.voiceCallSettings = voiceCallSettings
         self.proxySettings = proxySettings
     }
-    
-    static func ==(lhs: DataAndStorageData, rhs: DataAndStorageData) -> Bool {
-        return lhs.automaticMediaDownloadSettings == rhs.automaticMediaDownloadSettings && lhs.generatedMediaStoreSettings == rhs.generatedMediaStoreSettings && lhs.mediaInputSettings == rhs.mediaInputSettings && lhs.voiceCallSettings == rhs.voiceCallSettings && lhs.proxySettings == rhs.proxySettings
-    }
-}
 
-private func stringForUseLessDataSetting(_ dataSaving: VoiceCallDataSaving, strings: PresentationStrings) -> String {
-    switch dataSaving {
-        case .never:
-            return strings.CallSettings_Never
-        case .cellular:
-            return strings.CallSettings_OnMobile
-        case .always:
-            return strings.CallSettings_Always
-        case .default:
-            return ""
+    static func ==(lhs: DataAndStorageData, rhs: DataAndStorageData) -> Bool {
+        return lhs.automaticMediaDownloadSettings == rhs.automaticMediaDownloadSettings && lhs.generatedMediaStoreSettings == rhs.generatedMediaStoreSettings && lhs.mediaInputSettings == rhs.mediaInputSettings && lhs.proxySettings == rhs.proxySettings
     }
 }
 
@@ -650,12 +604,7 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
     entries.append(.autoSaveItem(index: 1, type: .groups, title: presentationData.strings.Notifications_GroupChats, label: groupsLabelAndValue.label, value: groupsLabelAndValue.value))
     entries.append(.autoSaveItem(index: 2, type: .channels, title: presentationData.strings.Notifications_Channels, label: channelsLabelAndValue.label, value: channelsLabelAndValue.value))
     entries.append(.autoSaveInfo(presentationData.strings.Settings_SaveToCameraRollInfo))
-    
-    
-    let dataSaving = effectiveDataSaving(for: data.voiceCallSettings, autodownloadSettings: data.autodownloadSettings)
-    entries.append(.useLessVoiceData(presentationData.theme, presentationData.strings.ChatSettings_UseLessDataForCalls, dataSaving != .never))
-    entries.append(.useLessVoiceDataInfo(presentationData.theme, presentationData.strings.CallSettings_UseLessDataLongDescription))
-    
+
     entries.append(.otherHeader(presentationData.theme, presentationData.strings.ChatSettings_Other))
     if #available(iOSApplicationExtension 13.2, iOS 13.2, *) {
         entries.append(.shareSheet(presentationData.theme, presentationData.strings.ChatSettings_IntentsSettings))
@@ -777,7 +726,7 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
     }
     
     let dataAndStorageDataPromise = Promise<DataAndStorageData>()
-    dataAndStorageDataPromise.set(context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings, ApplicationSpecificSharedDataKeys.generatedMediaStoreSettings, ApplicationSpecificSharedDataKeys.voiceCallSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, SharedDataKeys.proxySettings])
+    dataAndStorageDataPromise.set(context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings, ApplicationSpecificSharedDataKeys.generatedMediaStoreSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, SharedDataKeys.proxySettings])
     |> map { sharedData -> DataAndStorageData in
         var automaticMediaDownloadSettings: MediaAutoDownloadSettings
         if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
@@ -808,19 +757,12 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
             mediaInputSettings = MediaInputSettings.defaultSettings
         }
         
-        let voiceCallSettings: VoiceCallSettings
-        if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.voiceCallSettings]?.get(VoiceCallSettings.self) {
-            voiceCallSettings = value
-        } else {
-            voiceCallSettings = VoiceCallSettings.defaultSettings
-        }
-        
         var proxySettings: ProxySettings?
         if let value = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
             proxySettings = value
         }
         
-        return DataAndStorageData(automaticMediaDownloadSettings: automaticMediaDownloadSettings, autodownloadSettings: autodownloadSettings, generatedMediaStoreSettings: generatedMediaStoreSettings, mediaInputSettings: mediaInputSettings, voiceCallSettings: voiceCallSettings, proxySettings: proxySettings)
+        return DataAndStorageData(automaticMediaDownloadSettings: automaticMediaDownloadSettings, autodownloadSettings: autodownloadSettings, generatedMediaStoreSettings: generatedMediaStoreSettings, mediaInputSettings: mediaInputSettings, proxySettings: proxySettings)
     })
     
     let arguments = DataAndStorageControllerArguments(openStorageUsage: {
@@ -884,12 +826,6 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
             actionLayout: .vertical
         )
         presentControllerImpl?(alertController, nil)
-    }, toggleVoiceUseLessData: { value in
-        let _ = updateVoiceCallSettingsSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-            var current = current
-            current.dataSaving = value ? .always : .never
-            return current
-        }).start()
     }, openSaveIncoming: { type in
         pushControllerImpl?(saveIncomingMediaController(context: context, scope: .peerType(type)))
     }, toggleSaveEditedPhotos: { value in

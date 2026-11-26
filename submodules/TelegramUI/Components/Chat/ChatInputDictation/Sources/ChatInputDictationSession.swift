@@ -103,6 +103,14 @@ public final class ChatInputDictationSession {
     private var isCancelled = false
     private var didReportStart = false
 
+    /// The recording this session hears, for Debug Settings ▸ "Record Dictation Audio": the live card's sessions of one
+    /// recording share it (a language change, a resume after a pause), so they keep one slot.
+    public var archiveTake: String = UUID().uuidString
+    /// What this session hears and does while "Record Dictation Audio" is on (from `start()`); kept at its first end.
+    private var recording: ChatInputDictationAudioRecording?
+    /// The text as last shown, for a recording that ends without a finished transcript.
+    private var lastText: String = ""
+
     public init(audio: ChatInputDictationAudioSource, languages: ChatInputDictationLanguages) {
         self.audio = audio
         var labels: [String] = []
@@ -123,6 +131,7 @@ public final class ChatInputDictationSession {
     }
 
     deinit {
+        self.archiveRecording("ended without a stop or a cancel; the text so far: \(self.lastText)")
         self.audio.detach()
         self.coordinator?.cancel()
     }
@@ -130,6 +139,9 @@ public final class ChatInputDictationSession {
     /// The microphone is already in use by the recording; the audio kept so far is handed over once the coordinator is
     /// made (after tinylid and the VAD are in).
     public func start() {
+        if ChatInputDictationAudioArchive.shared.isEnabled {
+            self.recording = ChatInputDictationAudioRecording(header: self.recordingHeader())
+        }
         ChatInputDictationModels.dictationStarted()
         self.catalog = ChatInputDictationModels.catalog
         self.tinyASRLanguages = DictationDeviceCapability.supportsTinyASR ? self.catalog.packLanguages : []
@@ -165,16 +177,16 @@ public final class ChatInputDictationSession {
             self.modelRequests.removeAll(where: { $0 === holder.request })
             self.reportDownload(nil)
             guard success else {
-                dictationLog("tinylid or the VAD couldn't be downloaded")
+                self.log("tinylid or the VAD couldn't be downloaded")
                 self.fail(.unavailable)
                 return
             }
-            ChatInputDictationModels.store.languageIdentifier { [weak self] _ in
+            ChatInputDictationModels.store.languageIdentifier { [weak self] model in
                 Queue.mainQueue().async {
                     guard let self, !self.isCancelled, !self.isFinished else {
                         return
                     }
-                    self.begin()
+                    self.begin(tinylid: model)
                 }
             }
         })
@@ -219,6 +231,7 @@ public final class ChatInputDictationSession {
             return
         }
         self.isStopping = true
+        self.log("stop")
         self.levelUpdated?(0.0)
         if self.coordinator != nil {
             self.finishAudio()
@@ -233,6 +246,7 @@ public final class ChatInputDictationSession {
             return
         }
         self.isCancelled = true
+        self.archiveRecording("cancelled; the text so far: \(self.lastText)")
         self.releaseModelRequests()
         self.audio.detach()
         self.coordinator?.cancel()
@@ -254,7 +268,8 @@ public final class ChatInputDictationSession {
         return SpeechRouting(packs: packs, downloaded: downloaded, candidates: self.labels, systemLanguages: [], siblingRule: true, qualities: self.catalog.packQualities, fileLanguages: library.fileLanguages(of: packRecords))
     }
 
-    private func begin() {
+    /// `tinylid`: the loaded model (nil when it couldn't be loaded), for which languages are close.
+    private func begin(tinylid: TinyLIDModel?) {
         // The list once an hour at most before tinylid runs (the guide's §2.3; a picked language runs none, which costs
         // nothing here: the request is a no-op within the hour).
         ChatInputDictationModels.languageIdentifierWillRun()
@@ -282,12 +297,21 @@ public final class ChatInputDictationSession {
         case .none:
             identifier = nil
         case .any:
-            let languages = routing.identifiableLanguages
+            // The user, 2026-11-26 (close languages only): a language with no keyboard that tinylid counts as close to a
+            // keyboard language on a model writing both is left out, so its speech counts as that keyboard language
+            // (Ukrainian with a Russian keyboard is written in Russian; `SpeechRouting.closeFolds`); a remembered one
+            // starts in its keyboard language.
+            let keyboardLanguages = ChatInputDictationLanguages.keyboardLanguages(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, written: tinyASRLanguages)
+            let folds = tinylid.map { model in
+                routing.closeFolds(keyboardLanguages: keyboardLanguages, closeLanguage: model.closeLanguage(of:among:))
+            } ?? [:]
+            let languages = routing.identifiableLanguages(folding: folds)
             identifier = TinyLIDIdentifier(store: store, restrictedTo: languages)
-            dictationLog("tinylid restricted to \(languages)")
+            configuration.remembered = self.remembered.map { folds[$0] ?? $0 }
+            self.log("tinylid restricted to \(languages)\(folds.isEmpty ? "" : ", folded \(folds)")")
         case let .among(languages):
             identifier = TinyLIDIdentifier(store: store, restrictedTo: languages)
-            dictationLog("tinylid among \(languages)")
+            self.log("tinylid among \(languages)")
         }
         if identification == .any {
             // What tinylid's `other` counts for (the user's call, 2026-11-18): the keyboard up's language, else the first
@@ -295,9 +319,9 @@ public final class ChatInputDictationSession {
             let fallback = ChatInputDictationLanguages.otherFallback(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, systemLanguage: Locale.preferredLanguages.first, written: tinyASRLanguages)
             configuration.otherFallback = fallback?.label
             if let fallback {
-                dictationLog("other → \(fallback.label) (\(fallback.source.rawValue))")
+                self.log("other → \(fallback.label) (\(fallback.source.rawValue))")
             } else {
-                dictationLog("other → nothing (keyboard up \(self.currentKeyboard ?? "-"), first keyboard \(self.keyboards.first ?? "-"), system \(Locale.preferredLanguages.first ?? "-"))")
+                self.log("other → nothing (keyboard up \(self.currentKeyboard ?? "-"), first keyboard \(self.keyboards.first ?? "-"), system \(Locale.preferredLanguages.first ?? "-"))")
             }
         }
         let coordinator = DictationCoordinator(configuration: configuration, identifier: identifier, makeRecognizer: { [weak self] route, callbacks, downloading, completion in
@@ -340,8 +364,10 @@ public final class ChatInputDictationSession {
             }
             self.makeStandIn(language: language, callbacks: callbacks, completion: completion)
         }, queue: DispatchQueue.main)
+        let recording = self.recording
         coordinator.log = { line in
             dictationLog(line)
+            recording?.log(line)
         }
         coordinator.standInChanged = { [weak self] state in
             guard let self else {
@@ -354,6 +380,7 @@ public final class ChatInputDictationSession {
             guard let self, !self.isCancelled, !self.isFinished else {
                 return
             }
+            self.lastText = transcript.text
             self.transcriptUpdated?(self.inRecordingTime(transcript), replacesText)
         }
         coordinator.languageConfirmed = { [weak self] label in
@@ -385,6 +412,7 @@ public final class ChatInputDictationSession {
                 }
                 // Replayed audio (kept before the dictation) arrives faster than real time; the coordinator tells
                 // collapsed language checks from late ones by it.
+                self.recording?.append(samples, isLive: isLive)
                 self.coordinator?.append(samples, isLive: isLive)
                 if let level, !self.isStopping {
                     self.levelUpdated?(level)
@@ -422,10 +450,10 @@ public final class ChatInputDictationSession {
             self.localeByLabel[label] = ChatInputDictationLanguages.locale(forLabel: label, transcribed: self.transcribed, region: Locale.current.regionCode)
         }
         if case let .pack(pack, languages) = route {
-            dictationLog("route \(route.firstLanguage): tinyasr \(pack.name)")
+            self.log("route \(route.firstLanguage): tinyasr \(pack.name)")
             // The route's pack, downloaded first when it isn't on the device.
             guard let record = self.catalog.packs.first(where: { $0.pack == pack }) else {
-                dictationLog("tinyasr: no record for \(pack.name)")
+                self.log("tinyasr: no record for \(pack.name)")
                 completion(.failure(.unavailable))
                 return {}
             }
@@ -445,7 +473,7 @@ public final class ChatInputDictationSession {
                 self.modelRequests.removeAll(where: { $0 === holder.request })
                 self.reportDownload(nil)
                 guard success else {
-                    dictationLog("tinyasr: \(pack.name) couldn't be downloaded")
+                    self.log("tinyasr: \(pack.name) couldn't be downloaded")
                     completion(.failure(.unavailable))
                     return
                 }
@@ -467,7 +495,7 @@ public final class ChatInputDictationSession {
         }
         // A system route: never made (`routing()` has no system languages; on-device only). Apple's recognizers only
         // stand in while a pack downloads (`makeStandIn`).
-        dictationLog("no system recognizer: dictation is on-device only (\(route.firstLanguage))")
+        self.log("no system recognizer: dictation is on-device only (\(route.firstLanguage))")
         completion(.failure(.unavailable))
         return {}
     }
@@ -504,11 +532,46 @@ public final class ChatInputDictationSession {
         }
     }
 
+    /// A line of this session's: the debug console, and "Record Dictation Audio"'s note when it is on.
+    private func log(_ line: @autoclosure () -> String) {
+        let text = line()
+        dictationLog(text)
+        self.recording?.log(text)
+    }
+
+    /// What the session was given, at the top of "Record Dictation Audio"'s note.
+    private func recordingHeader() -> [String] {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "-"
+        let build = info?["CFBundleVersion"] as? String ?? "-"
+        let settings = ChatInputDictationModels.speechSettings
+        let variants = settings.variants.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+        let candidates = self.labels.map { "\($0) (\(self.localeByLabel[$0] ?? "-"))" }.joined(separator: ", ")
+        return [
+            "App \(version) (\(build))",
+            "Candidates: \(candidates); tinylid chooses: \(self.identifiesLanguage ? "yes" : "no (picked)")",
+            "Current keyboard: \(self.currentKeyboard ?? "-"); keyboards: \(self.keyboards.joined(separator: ", ")); remembered: \(self.remembered ?? "-"); system: \(Locale.preferredLanguages.first ?? "-")",
+            "Settings: Auto-Detect \(settings.autoDetect ? "on" : "off"); languages: \(settings.enabledLanguages.joined(separator: ", ")); variants: \(variants.isEmpty ? "-" : variants)"
+        ]
+    }
+
+    /// Debug Settings ▸ "Record Dictation Audio": what this session heard, kept at its first end (finished, failed,
+    /// cancelled or let go), as `archiveTake`'s.
+    private func archiveRecording(_ outcome: String) {
+        guard let recording = self.recording else {
+            return
+        }
+        self.recording = nil
+        recording.log("handed over from \(String(format: "%.2f", self.audio.handedOverStart)) s of the recording")
+        ChatInputDictationAudioArchive.shared.store(recording, outcome: outcome, take: self.archiveTake)
+    }
+
     private func complete(_ transcript: Transcript) {
         guard !self.isFinished, !self.isCancelled else {
             return
         }
         self.isFinished = true
+        self.archiveRecording("finished in \(self.coordinator?.language ?? "-"): \(transcript.text)")
         self.releaseModelRequests()
         self.audio.detach()
         self.completedLanguage = self.coordinator?.language
@@ -518,11 +581,12 @@ public final class ChatInputDictationSession {
     }
 
     private func fail(_ failure: Failure) {
-        dictationLog("failed: \(failure)")
+        self.log("failed: \(failure)")
         guard !self.isFinished, !self.isCancelled else {
             return
         }
         self.isFinished = true
+        self.archiveRecording("failed (\(failure)); the text so far: \(self.lastText)")
         self.releaseModelRequests()
         self.audio.detach()
         self.coordinator?.cancel()

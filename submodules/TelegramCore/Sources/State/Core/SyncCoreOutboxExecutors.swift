@@ -250,10 +250,12 @@ struct SyncCoreOutboxLogSlot: Hashable, CustomStringConvertible {
     }
 }
 
-/// A stored entry of an operation log as the feed gives it: its slot and its index in the peer's log.
+/// A stored entry of an operation log as the feed gives it: its slot, its index in the peer's log, and whether it is a
+/// pull (its runner's `isPull` of its contents; launch sync time, Part 4c), which the priority hold keeps.
 struct SyncCoreOutboxStoredEntry: Equatable {
     let slot: SyncCoreOutboxLogSlot
     let tagLocalIndex: Int32
+    var pull: Bool = false
 }
 
 /// Which of a want's stored entries a send builds its request from (each tag's rule, the addendum's table); the others
@@ -295,12 +297,16 @@ struct SyncCoreOutboxRunner {
     let pick: SyncCoreOutboxPick
     /// The thread an entry is of (its slot's), nil for the tags that do not key by thread.
     let threadId: (PostboxCoding) -> Int64?
+    /// Whether an entry is a pull (its adder's fetch of the server's copy, not a user's edit): the priority hold keeps a
+    /// pull while a catch-up runs (`syncCoreOutboxEntryHeld`). An entry whose contents do not say is an edit.
+    let isPull: (PostboxCoding) -> Bool
     /// The request for `entries` (the slot's, chosen by `pick`), sent once through the attempt.
     let run: (Transaction, [PeerMergedOperationLogEntry], SyncCoreOutboxCarried, SyncCoreOutboxAttempt) -> Signal<Void, NoError>
 
-    init(pick: SyncCoreOutboxPick, threadId: @escaping (PostboxCoding) -> Int64? = { _ in nil }, run: @escaping (Transaction, [PeerMergedOperationLogEntry], SyncCoreOutboxCarried, SyncCoreOutboxAttempt) -> Signal<Void, NoError>) {
+    init(pick: SyncCoreOutboxPick, threadId: @escaping (PostboxCoding) -> Int64? = { _ in nil }, isPull: @escaping (PostboxCoding) -> Bool = { _ in false }, run: @escaping (Transaction, [PeerMergedOperationLogEntry], SyncCoreOutboxCarried, SyncCoreOutboxAttempt) -> Signal<Void, NoError>) {
         self.pick = pick
         self.threadId = threadId
+        self.isPull = isPull
         self.run = run
     }
 }
@@ -323,6 +329,18 @@ final class SyncCoreOutboxRecord: CustomStringConvertible {
     }
 }
 
+/// The installed sticker tags: their runner merges against a settled base and waits for the account to be idle
+/// (`managedSynchronizeInstalledStickerPacksOperations`), so the host keeps their entries until then rather than let
+/// them hold the machine's slots (launch sync time, Part 4c).
+func syncCoreOutboxTagWaitsForIdle(_ tag: SyncCoreOutboxTag) -> Bool {
+    switch tag {
+    case .installedStickers, .installedMasks, .installedEmoji:
+        return true
+    default:
+        return false
+    }
+}
+
 /// The feed's window over a log: as many entries as the machine may want at once and more (the app log's flush counts
 /// 50); an entry beyond it is fed once those before it go.
 let syncCoreOutboxViewLimit = 100
@@ -336,7 +354,7 @@ func syncCoreOutboxLoop(postbox: Postbox, stateManager: AccountStateManager, tag
     return Signal { _ in
         let disposable = postbox.mergedOperationLogView(tag: tag.logTag, limit: syncCoreOutboxViewLimit).start(next: { view in
             let entries = view.entries.map { entry -> SyncCoreOutboxStoredEntry in
-                return SyncCoreOutboxStoredEntry(slot: SyncCoreOutboxLogSlot(tag: tag, peerId: entry.peerId, threadId: runner.threadId(entry.contents)), tagLocalIndex: entry.tagLocalIndex)
+                return SyncCoreOutboxStoredEntry(slot: SyncCoreOutboxLogSlot(tag: tag, peerId: entry.peerId, threadId: runner.threadId(entry.contents)), tagLocalIndex: entry.tagLocalIndex, pull: runner.isPull(entry.contents))
             }
             let flushNow = flush?(view.entries) ?? false
             onEntries?(view.entries)

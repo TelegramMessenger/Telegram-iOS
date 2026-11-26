@@ -29,7 +29,7 @@ This repo has been patched to support native macOS arm64 builds (`darwin_arm64` 
 
 ### The WebRTC fork
 
-`third-party/webrtc/webrtc` is branch `telegram-m159`: `google/branch-heads/8154` (M159) plus eight commits, each
+`third-party/webrtc/webrtc` is branch `telegram-m159`: `google/branch-heads/8154` (M159) plus nine commits, each
 marked `TGCALLS SEAM` or `TGCALLS PATCH` in the source. `git log --oneline google/branch-heads/8154..telegram-m159` lists
 them; when bumping WebRTC, carry each forward and drop one the moment upstream grows an equivalent.
 
@@ -43,6 +43,7 @@ them; when bumping WebRTC, carry each forward and drop one the moment upstream g
 | SEAMS `Options::external_transport_security`, `PeerConnectionObserver::OnUnDemuxableRtpPacket` | `api/peer_connection_interface.h`, `pc/peer_connection.cc` | mtproto on the PeerConnection engines (`InstanceV2ReferenceImpl`, `CallCoreHost`); `GroupInstanceReferenceImpl`'s late-speaker SSRC discovery |
 | SEAM: rollback releases an unnegotiated `sctp_mid` | `pc/peer_connection.{h,cc}`, `pc/peer_connection_internal.h`, `pc/sdp_offer_answer.cc` | every PeerConnection engine, no opt-in (below) |
 | SEAM `RTCConfiguration::disable_payload_type_demuxing` | `api/peer_connection_interface.{h,cc}`, `pc/sdp_offer_answer.cc` | `GroupInstanceReferenceImpl`: it signals every SSRC and discovers new ones from the dropped packets, so stock payload-type routing to the only receiving audio m-line must not create unsignaled streams |
+| Opus DRED (`TGCALLS PATCH: Opus DRED`) | `api/audio_codecs/audio_decoder.{h,cc}`, `api/audio_codecs/opus/{audio_encoder_opus_config,audio_decoder_opus_config}.h`, `api/audio_codecs/opus/audio_{encoder_opus_config,decoder_opus}.cc`, `modules/audio_coding/codecs/opus/`, `modules/audio_coding/neteq/{neteq_impl,packet_buffer}.{h,cc}` | group calls' DRED (telegram-ios `docs/superpowers/specs/2026-11-26-opus-dred-group-calls-design.md`): the encoder's `dred_duration_10ms` and `fixed_packet_loss_percent` (a loss figure RTCP cannot move); libopus is built without its neural weights, so both configs carry `dnn_weights` (the blob `//third-party/opus:opus_dnn_weights`, kept by each instance since libopus reads it in place): no weights, or a blob `WebRtcOpus_DnnWeightsAreWellFormed` refuses (libopus crashes on one that does not parse), means no DRED; behind the field trial `WebRTC-Audio-OpusDred` the decoder runs at complexity 5 and `ParsePayloadWithGap` adds 10 ms frames rebuilt from a packet's DRED over the gap NetEq measured from missing sequence numbers (played late), at priority `AudioDecoder::kDredPriority` (2), kept out of NetEq's arrival statistics and of its FEC counters (`secondary_*`, the packet buffer's discards). The gap is measured only after a newer sequence number: a sequence restart (older number, newer timestamp) is followed without a rebuild, nothing is rebuilt when the packet arrives over 1 s later after the newest one than their timestamps are apart (a stale tail after a stall; a mute shows in the timestamps, so a loss right after an unmute is rebuilt), and the rebuilt 10 ms frames take at most half of the packet buffer's free room, so DRED causes no flush. Opus concealment (`WebRTC-Audio-OpusGeneratePlc`) stops after 1 s of a gap. The trial is not in `experiments/field_trials.py` (its generator wants an upstream bug). Tests: `opus_dred_encoder_test`, `opus_dred_decoder_test`, `neteq_dred_test` (`third-party/webrtc/tests/`); tgcalls' side is `group/GroupOpusDred.h`, built with `TGCALLS_ENABLE_OPUS_DRED` (Bazel only: a tgcalls built against another WebRTC sends and receives no DRED), with the weights from `GroupInstanceDescriptor::opusDnnWeights` (none: no DRED). 1:1 calls (`InstanceV2ReferenceImpl`) use the same patch without a fixed loss figure (libopus's adaptive mode) and `Descriptor::opusDnnWeights`: "Field trials: the process-wide string, and who reads it" below |
 
 Upstream already has what the M123 fork patched for: H.265 (packetizer, depacketizer, bitstream parser; tgcalls keeps
 its own VideoToolbox H.265 coders, which have no upstream ObjC counterpart), `PeerConnectionDependencies::
@@ -782,8 +783,8 @@ that answer itself, so the Opus `ptime` written there is the frame duration we s
 encoder used WebRTC's 20 ms default: ~50 packets/s, three times the iOS CustomImpl (which requests
 120 but is clamped to 60 because this build no longer defines `WEBRTC_OPUS_SUPPORT_120MS_PTIME` —
 active from 2021-06 until the 2024-03-15 Opus 1.5.1 upgrade commented it out, for no stated reason
-and in exchange for `WEBRTC_OPUS_SUPPORT_DRED`/`WEBRTC_OPUS_USE_CODEC_PLC`, which no source consumes
-and whose libopus is built without `--enable-dred`) and six times Android and desktop, whose builds
+and in exchange for `WEBRTC_OPUS_SUPPORT_DRED`/`WEBRTC_OPUS_USE_CODEC_PLC`, which no source consumed;
+the Opus DRED patch removed both on 2026-11-26 and builds libopus 1.6.1 with `--enable-dred`) and six times Android and desktop, whose builds
 keep the define and really send 120 ms frames. The answer now carries `ptime=60; maxptime=120`,
 standard RFC 7587 SDP that a server-produced answer can take over verbatim. 60 rather than 120: it
 is what iOS custom participants have shipped since 2024, needs no build flag, and keeps small
@@ -998,7 +999,8 @@ The iOS in-app capture's share connection runs on this engine when the call's ma
   video channel's `cricket::MediaConfig`), and `GroupReferenceFieldTrials` answers `iosScreencastFieldTrial`'s
   `WebRTC-Bwe-ProbingConfiguration` (`skip_if_est_larger_than_fraction_of_max:0.9`) for this factory only. Those
   field trials answer nothing else: never the process-wide trial string, which the custom group engine of a ReplayKit
-  share started mid-call and the 1:1 engines rewrite (`group_reference_field_trials_test`). Logged as
+  share started mid-call and the 1:1 engines other than `InstanceV2ReferenceImpl` rewrite
+  (`group_reference_field_trials_test`). Logged as
   `GroupRef: in-app screen capture, periodic bandwidth probing on …`. Why, and what it costs:
   `submodules/TelegramCallsUI/CLAUDE.md`, "Periodic bandwidth probes"; pinned against WebRTC's `ProbeController` by
   `//submodules/TgVoipWebrtc:screencast_probing_test` (a misspelled trial is otherwise ignored silently).
@@ -1132,6 +1134,52 @@ the device. A wrapper around a child must leave the child's transport list on `R
 before it is destroyed (webrtc's `ADMWrapper` never unregisters itself, and the shared device keeps pulling);
 `BroadcastAudioChildModule` (`Sources/BroadcastAudioChildModule.h`) does. The core and its rules:
 `BroadcastAudio/CLAUDE.md`.
+
+## Field trials: the process-wide string, and who reads it
+
+M159's WebRTC reads field trials only through each object's `Environment`; the process-wide string
+(`webrtc::DeprecatedGlobalFieldTrials`) is the fallback of an `Environment` created without trials of its own, and it is
+looked up at every read, not copied when an object is made. So an engine that sets it changes every running call whose
+objects read it, from then on.
+
+- **`InstanceV2ReferenceImpl` (10.0.0, 11.0.0) runs on its own trials** (`CreateP2PFieldTrials`, tgcalls
+  `group/GroupOpusDred.h`: Opus DRED's two receive trials when the call has DRED, nothing else) in every `Environment`
+  it creates: the PeerConnection factory, the network manager, the port allocator and the signaling SCTP
+  (`SignalingSctpConnection::Options::fieldTrials`; null for the other engines, the process-wide string). It never
+  sets the process-wide string; until 2026-11-26 it set `WebRTC-Audio-iOS-Holding/Enabled/` there, replacing a running
+  custom-engine group call's trials (its 32/40 kbit/s audio allocation, DRED, `DiscardPacketsWithUnknownSsrc`).
+- `GroupInstanceReferenceImpl` runs on its own (`GroupReferenceFieldTrials`). `GroupInstanceCustomImpl`, `InstanceV2Impl`,
+  `InstanceV2CompatImpl` and `CallCoreHost` still set and read the process-wide string.
+- **The iOS audio device always restarts its audio unit when an interruption ends** (`tgcalls_audio_device_ios.mm`,
+  `HandleInterruptionEnd`), what `WebRTC-Audio-iOS-Holding` turned on. The device is shared by the calls and outlives
+  them, so it reads no call's trials; it read the process-wide string, which every 1:1 engine set and the custom group
+  engine's string lacks, so before 2026-11-26 whether it restarted depended on which call had started last.
+- **Opus DRED in 1:1 calls** (`InstanceV2ReferenceImpl` only; design telegram-ios
+  `docs/superpowers/specs/2026-11-26-opus-dred-p2p-calls-design.md`): `audio_dred` in the call's custom parameters
+  (default on) and usable `Descriptor::opusDnnWeights`. The encoders get 1 s of DRED and the weights only (libopus's
+  adaptive mode: DRED follows the loss WebRTC hears from the peer; FEC as negotiated), the audio sender's max bitrate
+  is 64000 and the call's trials add `WebRTC-Audio-Allocation/min:48kbps,max:64kbps/`, so the audio floats between 48
+  and 64 kbit/s with the bandwidth estimate (without DRED: 32 × 1024, which WebRTC's voice engine runs as a fixed
+  allocation, min = max). The decoders get the weights. Under random loss the loss-based estimator holds the estimate
+  at its floor, so the audio sits at 48 then (a device call at 17–24% loss: `Switch to HOLD. Bounded BWE: …`). Log:
+  `InstanceV2ReferenceImpl: Opus DRED on, weights 1998208 bytes, audio 48000-64000 bps (caller)`. CLI:
+  `tgcalls/tools/cli/CLAUDE.md`, "Opus DRED in 1:1 calls".
+
+## Recording what a call plays (debug builds)
+
+A debug build launched with `TG_CALL_PLAYOUT_WAV=1` writes everything `AudioDeviceIOS` plays, from each `StartPlayout`
+to its `StopPlayout`, to `Documents/call-playout-<yyyyMMdd-HHmmss>.wav` in the app's data container: 16-bit PCM at
+the playout rate, the final buffer of `OnGetPlayoutData` (after the shared device's mix, every call and participant
+after NetEq, tones included). On a simulator the container is a Mac directory (`xcrun simctl get_app_container <udid>
+ph.telegra.Telegraph data`); on a phone, `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer
+--domain-identifier ph.telegra.Telegraph --source Documents/<file> --destination <file>`. Launch: `SIMCTL_CHILD_TG_CALL_PLAYOUT_WAV=1 xcrun
+simctl launch …` or `devicectl device process launch -e '{"TG_CALL_PLAYOUT_WAV":"1"}' …`. The call log says
+`CallPlayoutRecorder: recording playout (…) to <path>` and, at the end, the seconds written and samples dropped.
+
+The audio thread only copies into a 10 s ring (`platform/darwin/iOS/CallPlayoutRecorder.{h,cpp}`: no lock, allocation
+or I/O there; what does not fit is dropped and counted); a writer thread drains it every 200 ms and rewrites the
+header, so a file stays playable if the app is killed. Release builds compile the switch out. Test:
+`//submodules/TgVoipWebrtc:call_playout_recorder_test` (host; the test file is excluded from the app's glob).
 
 ## Known Issues
 - `ThreadLocalObject::~ThreadLocalObject()` posts fire-and-forget cleanup tasks to the tgcalls media thread. If the process does orderly static destruction, the static thread pool may be torn down while these tasks are still executing, causing "pure virtual function called". The CLI tool uses `_exit()` to avoid this. This is not a problem in the real Telegram app.

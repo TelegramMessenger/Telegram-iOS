@@ -66,10 +66,17 @@ private func withTakenOperation(accountPeerId: PeerId, postbox: Postbox, peerId:
 }
 
 /// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, each in order
-/// (M6b; the adder keeps one `.sync` pending, which ends on a definite answer there, A3); otherwise each runs here.
+/// (M6b; the adder writes a `.sync` after every change and drops only a leading one, so several can be stored, each a
+/// pull the priority hold keeps, `isPull`, and each ends on a definite answer there, A3); otherwise each runs here.
 func managedSynchronizeSavedGifsOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     if let stateManager, stateManager.usesLeanSyncCore {
-        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .savedGifs, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .savedGifs, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+            // The `.sync` its adder writes after every change, and the launch's (launch sync time, Part 4c).
+            if let operation = contents as? SynchronizeSavedGifsOperation, case .sync = operation.content {
+                return true
+            }
+            return false
+        }, run: { transaction, entries, _, attempt in
             guard let entry = entries.first, let operation = entry.contents as? SynchronizeSavedGifsOperation else {
                 return .complete()
             }

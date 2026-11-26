@@ -8,7 +8,9 @@ SOURCE_CODE_ARCHIVE="$3"
 
 MINIOSVERSION="13.0"
 
-OPT_CFLAGS="-Os -g"
+# USE_WEIGHTS_FILE: no neural weights in the library (about 2 MB); DRED and the deep concealment load them from the
+# blob :opus_dnn_weights at run time (OPUS_SET_DNN_BLOB), and are off without it.
+OPT_CFLAGS="-Os -g -DUSE_WEIGHTS_FILE"
 OPT_LDFLAGS=""
 OPT_CONFIG_ARGS=""
 
@@ -38,6 +40,7 @@ if [ "${ARCH}" = "linux_x86_64" ] || [ "${ARCH}" = "linux_arm64" ]; then
     --disable-doc \
     --disable-asm \
     --enable-intrinsics \
+    --enable-dred \
     ${OPT_CONFIG_ARGS} \
     --prefix="${INTERDIR}" \
     CFLAGS="$CFLAGS ${OPT_CFLAGS} -fPIC" \
@@ -68,7 +71,7 @@ SDK_PATH="$(xcrun --sdk $PLATFORM --show-sdk-path 2>/dev/null)"
 
 mkdir -p "${INTERDIR}"
 
-./configure --disable-shared --enable-static --with-pic --disable-extra-programs --disable-doc --disable-asm --enable-intrinsics ${EXTRA_CONFIG} \
+./configure --disable-shared --enable-static --with-pic --disable-extra-programs --disable-doc --disable-asm --enable-intrinsics --enable-dred ${EXTRA_CONFIG} \
   --prefix="${INTERDIR}" \
   LDFLAGS="$LDFLAGS ${OPT_LDFLAGS} -fPIE -miphoneos-version-min=${MINIOSVERSION} -L${OUTPUTDIR}/lib" \
   CFLAGS="$CFLAGS ${EXTRA_CFLAGS} ${OPT_CFLAGS} -fPIE -miphoneos-version-min=${MINIOSVERSION} -I${OUTPUTDIR}/include -isysroot ${SDK_PATH}" \

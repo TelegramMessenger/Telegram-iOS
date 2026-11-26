@@ -108,6 +108,13 @@ enum TruthRequest: Equatable {
     /// Unread counters' fills (plan 3): `messages.getUnreadMentions`, `getUnreadReactions` (a saved peer is left out),
     /// `getUnreadPollVotes`, of a chat or a forum topic, paged as `getHistory`.
     case getUnread(kind: TruthCounterKind, peer: TruthPeer, topMsgId: Int32?, offsetId: Int32, addOffset: Int32, limit: Int32, maxId: Int32, minId: Int32)
+    /// The refresh machine's entries (launch sync time, Part 4a), each with the hash it asked with:
+    /// `messages.getAvailableReactions`, `messages.getAttachMenuBots`, `help.getAppConfig`, and `contacts.getTopPeers`
+    /// (its categories' flags; the app asks the inline bots').
+    case getAvailableReactions(hash: Int32)
+    case getAttachMenuBots(hash: Int64)
+    case getAppConfig(hash: Int32)
+    case getTopPeers(flags: Int32, hash: Int64)
     case other(name: String)
 }
 
@@ -163,6 +170,10 @@ private enum TruthTL {
     static let updateDialogFilter = Int32(bitPattern: 0x1ad4a04a)
     static let updateDialogFiltersOrder = Int32(bitPattern: 0xc563c1e4)
     static let getSuggestedDialogFilters = Int32(bitPattern: 0xa29cd42c)
+    static let getAvailableReactions = Int32(bitPattern: 0x18dea0ac)
+    static let getAttachMenuBots = Int32(bitPattern: 0x16fcc2cb)
+    static let getAppConfig = Int32(bitPattern: 0x61e3f854)
+    static let getTopPeers = Int32(bitPattern: 0x973478b6)
     static let getAllStickers = Int32(bitPattern: 0xb8a0a1a8)
     static let getEmojiStickers = Int32(bitPattern: 0xfbfca18f)
     static let getMaskStickers = Int32(bitPattern: 0x640f82b8)
@@ -641,6 +652,17 @@ private func decodeTruthRequestOrThrow(_ payload: Data) throws -> TruthRequest? 
         return .updateDialogFilter(id: id, folder: folder)
     case TruthTL.updateDialogFiltersOrder:
         return .updateDialogFiltersOrder(order: try reader.vector("order") { try reader.int32("id") })
+    case TruthTL.getAvailableReactions:
+        return .getAvailableReactions(hash: try reader.int32("hash"))
+    case TruthTL.getAttachMenuBots:
+        return .getAttachMenuBots(hash: try reader.int64("hash"))
+    case TruthTL.getAppConfig:
+        return .getAppConfig(hash: try reader.int32("hash"))
+    case TruthTL.getTopPeers:
+        let flags = try reader.int32("flags")
+        let _ = try reader.int32("offset")
+        let _ = try reader.int32("limit")
+        return .getTopPeers(flags: flags, hash: try reader.int64("hash"))
     case TruthTL.getAllStickers:
         let _ = try reader.int64("hash")
         return .getAllStickers

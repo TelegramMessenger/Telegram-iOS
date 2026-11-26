@@ -228,6 +228,17 @@
     }
 }
 
+- (NSArray *)pendingRequestMetadata
+{
+    NSMutableArray *result = [[NSMutableArray alloc] initWithCapacity:_requests.count];
+    for (MTRequest *request in _requests)
+    {
+        if (request.metadata != nil)
+            [result addObject:request.metadata];
+    }
+    return result;
+}
+
 - (void)_contextIsPasswordRequiredUpdated:(MTContext *)context datacenterId:(NSInteger)datacenterId
 {
     [_queue dispatchOnQueue:^

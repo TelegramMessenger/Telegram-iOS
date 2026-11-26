@@ -454,6 +454,8 @@ final class ReplayContext {
                             forgetMessageCounter(transaction: transaction, key: key, reason: .batchOrder)
                         }
                     }
+                case let .ForgetChannelMessageCounters(peerId):
+                    forgetChannelMessageCountersOnTooLong(transaction: transaction, channels: [peerId])
                 // Never reached: batchContentAndDeferStateOperations keeps the four state operations out of the content
                 // operations, and applyStateAdvance applies them. The cases keep the switch exhaustive.
                 case let .UpdateState(innerState):
@@ -548,7 +550,8 @@ final class ReplayContext {
                     self.applyUpdateMessageReactions(messageId, threadId, reactions)
                 case .UpdateAttachMenuBots:
                     // No replay effect: the operation exists as a batching barrier between AddMessages runs (see
-                    // batchContentAndDeferStateOperations).
+                    // batchContentAndDeferStateOperations). The core path's refresh machine takes the update where the
+                    // host receives it (`syncCoreRefreshTriggers`).
                     break
                 case let .UpdateAudioTranscription(messageId, id, isPending, text):
                     self.applyUpdateAudioTranscription(messageId, id, isPending, text)

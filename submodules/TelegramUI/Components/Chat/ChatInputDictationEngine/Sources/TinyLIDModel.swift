@@ -86,4 +86,16 @@ public final class TinyLIDModel {
         }
         return result
     }
+
+    /// The one of `languages` that tinylid counts `language` as when only they are listed (`restricted`, the model
+    /// file's close groups: Ukrainian with Russian listed): all of `language`'s probability lands on it. Nil when it
+    /// goes to `other` (none of them is close), when `language` is listed itself, or when the model has no class for it.
+    /// For `SpeechRouting.closeFolds` (the user, 2026-11-26).
+    public func closeLanguage(of language: String, among languages: [String]) -> String? {
+        guard !languages.contains(language), self.languages.contains(language) else {
+            return nil
+        }
+        let folded = self.restricted([language: 1.0], to: languages)
+        return languages.first(where: { (folded[$0] ?? 0.0) > 0.5 })
+    }
 }

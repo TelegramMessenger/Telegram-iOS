@@ -9,17 +9,36 @@ import MtProtoKit
 // thread only once it has an info, so such a topic stayed out of its forum's list until another message in it arrived or
 // the channel's topics were reset: the request gave up (M5c's truth sessions found it). They are kept, across launches,
 // in `PreferencesKeys.pendingForumThreadInfos`, and `managedForumThreadInfoRetries` asks again with the account's backoff
-// until each is answered: its info stored, or the server answering it deleted (nothing gives up, owner rule).
+// until each is answered: its info stored, or the server answering it deleted (nothing gives up, owner rule). A thread
+// queued to refresh (`refresh`: a record the account reset kept, whose read may be older than the server's, since a
+// topic's read carries no pts) is asked although it has an info, and the answer is written over it, a local read ahead of
+// it kept (`storeFetchedForumThreads`).
 
 /// The threads whose info is still to be asked for.
 struct PendingForumThreadInfos: Codable, Equatable {
     struct Item: Codable, Hashable {
         var peerId: Int64
         var threadId: Int64
+        /// Asked again although the thread has an info. An older build's entries have none: false.
+        var refresh: Bool
 
-        init(_ id: PeerAndBoundThreadId) {
+        init(_ id: PeerAndBoundThreadId, refresh: Bool = false) {
             self.peerId = id.peerId.toInt64()
             self.threadId = id.threadId
+            self.refresh = refresh
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case peerId
+            case threadId
+            case refresh
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.peerId = try container.decode(Int64.self, forKey: .peerId)
+            self.threadId = try container.decode(Int64.self, forKey: .threadId)
+            self.refresh = try container.decodeIfPresent(Bool.self, forKey: .refresh) ?? false
         }
 
         var id: PeerAndBoundThreadId {
@@ -50,19 +69,26 @@ func addPendingForumThreadInfos(postbox: Postbox, peerId: PeerId, threadIds: [In
 }
 
 /// The same inside a transaction: the first launch's write registers the topics its page did not resolve with the
-/// write (M8b).
-func addPendingForumThreadInfos(transaction: Transaction, peerId: PeerId, threadIds: [Int64]) {
+/// write (M8b), and the account reset the topics whose records it kept, to `refresh`.
+func addPendingForumThreadInfos(transaction: Transaction, peerId: PeerId, threadIds: [Int64], refresh: Bool = false) {
     updatePendingForumThreadInfos(transaction: transaction, { current in
         var result = current
         for threadId in threadIds {
-            let item = PendingForumThreadInfos.Item(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
-            if !result.contains(item) {
-                result.append(item)
+            let id = PeerAndBoundThreadId(peerId: peerId, threadId: threadId)
+            if let index = result.firstIndex(where: { $0.id == id }) {
+                if refresh && !result[index].refresh {
+                    result[index].refresh = true
+                }
+            } else {
+                result.append(PendingForumThreadInfos.Item(id, refresh: refresh))
             }
         }
         return result
     })
 }
+
+/// The most threads of one peer asked in one request; the rest wait for the next round.
+private let forumThreadInfoRetryBatchLimit = 100
 
 /// The wait before the pending infos are asked again after the `failures`-th failure in a row: 200 ms per failure, at
 /// most 5 s (the account machine's `retryDelay`).
@@ -87,10 +113,13 @@ private func retryForumThreadInfos(accountPeerId: PeerId, postbox: Postbox, netw
                 // it): kept, and asked again after the backoff.
                 keptUnstored = true
                 continue
-            } else if !peerCanHaveForumThreads(peer) || transaction.getMessageHistoryThreadInfo(peerId: id.peerId, threadId: id.threadId) != nil {
+            } else if !peerCanHaveForumThreads(peer) || (!item.refresh && transaction.getMessageHistoryThreadInfo(peerId: id.peerId, threadId: id.threadId) != nil) {
                 settled.append(item)
             } else if peer.flatMap(apiInputPeer) == nil {
                 // Not nameable now (the peer may come back with an access hash): kept.
+                continue
+            } else if requests[id.peerId, default: []].count >= forumThreadInfoRetryBatchLimit {
+                // Asked in the next round, which the answered ones leaving the pending set starts.
                 continue
             } else {
                 requests[id.peerId, default: []].append(id.threadId)
@@ -140,15 +169,16 @@ private func retryForumThreadInfos(accountPeerId: PeerId, postbox: Postbox, netw
             return postbox.transaction { transaction -> Bool in
                 let answered = results.compactMap { $0 }
                 storeFetchedForumThreads(transaction: transaction, accountPeerId: accountPeerId, results: answered.map { ($0.0, $0.2) })
-                var done = Set(settled)
+                // By thread, whether asked to refresh or not.
+                var done = Set(settled.map(\.id))
                 for (peer, threadIds, _) in answered {
                     for threadId in threadIds {
-                        done.insert(PendingForumThreadInfos.Item(PeerAndBoundThreadId(peerId: peer.id, threadId: threadId)))
+                        done.insert(PeerAndBoundThreadId(peerId: peer.id, threadId: threadId))
                     }
                 }
                 if !done.isEmpty {
                     updatePendingForumThreadInfos(transaction: transaction, { current in
-                        return current.filter { !done.contains($0) }
+                        return current.filter { !done.contains($0.id) }
                     })
                 }
                 return answered.count == results.count && !keptUnstored

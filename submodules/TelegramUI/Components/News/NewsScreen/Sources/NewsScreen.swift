@@ -36,6 +36,15 @@ public final class NewsScreen: ViewController {
         return self.displayNode as! NewsScreenNode
     }
 
+    /// The tab bar's swipe between tabs takes the horizontal swipes the pager between For you and Added leaves
+    /// (`NewsScreenNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded else {
+            return []
+        }
+        return self.newsNode.tabBarSwipeAllowedDirections(at: self.view.convert(point, to: self.newsNode.view))
+    }
+
     public init(context: AccountContext) {
         self.context = context
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -112,14 +121,44 @@ public final class NewsScreen: ViewController {
         self.newsNode.containerLayoutUpdated(layout, navigationBarHeight: self.cleanNavigationHeight, transition: transition)
     }
 
+    /// Loading News starts its feeds (`NewsScreenNode.init`): the tab bar does not load it ahead of a swipe, which loads it
+    /// once it reaches it, as a tap does.
+    override public var preloadsAsTabNeighbour: Bool {
+        return false
+    }
+
+    /// In the window (between viewDidAppear and viewDidDisappear).
+    private var isAppeared = false
+    /// The node was told it appeared (`didAppear`), and is told once it disappears.
+    private var nodeAppeared = false
+
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        self.newsNode.didAppear()
+        self.isAppeared = true
+        self.appearNodeIfShown()
     }
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        self.newsNode.didDisappear()
+        self.isAppeared = false
+        if self.nodeAppeared {
+            self.nodeAppeared = false
+            self.newsNode.didDisappear()
+        }
+    }
+
+    /// News shows as itself once it is the selected tab. Beside the selected tab, as a swipe between tabs brings it in,
+    /// it appears at the swipe's start while still mostly off screen: its reads, open refresh and feed events wait for
+    /// the swipe to commit to it (`inFocusUpdated`), and a swipe that only peeks at it never starts them.
+    private func appearNodeIfShown() {
+        guard self.isAppeared, !self.nodeAppeared, self.isNodeLoaded else {
+            return
+        }
+        if let tabBarController = self.parent as? TabBarController, tabBarController.currentController !== self {
+            return
+        }
+        self.nodeAppeared = true
+        self.newsNode.didAppear()
     }
 
     /// News is no longer the selected tab (`TabBarControllerImpl` takes it out): a timed action ends now.
@@ -134,6 +173,8 @@ public final class NewsScreen: ViewController {
     override public func inFocusUpdated(isInFocus: Bool) {
         super.inFocusUpdated(isInFocus: isInFocus)
         if self.isNodeLoaded {
+            // A swipe between tabs that committed to News makes it the selected tab here.
+            self.appearNodeIfShown()
             self.newsNode.setCovered(!isInFocus)
         }
     }

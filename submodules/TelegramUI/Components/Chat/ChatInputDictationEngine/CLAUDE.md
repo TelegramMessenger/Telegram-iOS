@@ -198,7 +198,11 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
    guide's §7.2, since 2026-11-25) to the candidates and every language a pack writes
    (`SpeechRouting.identifiableLanguages`): speech in a language no pack writes lands on its closest one that a pack
    does (the guide's example: Ukrainian with only Russian usable counts as Russian), else on `other`, whose fallback
-   then applies. With Auto-Detect off
+   then applies. Less, since 2026-11-26 (the user; close languages only): a language with no keyboard that tinylid
+   counts as close to a keyboard language on a model writing both is left out (`SpeechRouting.closeFolds`,
+   `TinyLIDModel.closeLanguage`: the model file's own groups), so Ukrainian speech with a Russian keyboard and no
+   Ukrainian one is written in Russian, and a remembered Ukrainian starts in Russian; Spanish with an English keyboard
+   stays Spanish (not close). Spec `docs/superpowers/specs/2026-11-26-dictation-close-keyboard-languages-design.md`. With Auto-Detect off
    and several languages checked, tinylid runs too, restricted to them (`TinyLIDIdentifier(store:restrictedTo:)`,
    `tinylid_restrict`; `ChatInputDictationLanguages.identification`): one language per session means something must
    choose among them. One language checked, or a language picked from the card: no tinylid.
@@ -497,7 +501,18 @@ their expanded state each, unwatched), only made anew when next opened.
   the review less its one uncontended lock a step.
 - Debug builds: `TG_DICTATION_REPLAY_CLIP` (a 16 kHz WAV played as the microphone) and `TG_DICTATION_CANDIDATES`
   (`de-DE,ru-RU`) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
-  "Input V3" off), where dictation is off by design.
+  "Input V3" off), where dictation is off by design. `TG_DEBUG_VOICE_MESSAGES_FORBIDDEN=1` makes every user's chat one
+  that doesn't accept voice messages, for the greyed mic's long press (a pinned recording whose text goes into the field;
+  spec `docs/superpowers/specs/2026-11-26-dictation-in-voice-forbidden-chats-design.md`); with the replay clip it runs
+  in Saved Messages on a simulator (axe for the long press: the mic has no tappable element there).
+- Any build, a dictation from a phone: Debug Settings ▸ "Record Dictation Audio (Last 3)" keeps the full audio of the
+  last 3 dictations into the text field (`ChatInputDictationAudioArchive`, the user, 2026-11-26), as `Tests/Clips` are
+  (16 kHz mono 16-bit WAV: what the recognizer was handed, exactly), each with a note: what the session was given
+  (candidates, keyboards, remembered language, settings), every line of its log with the audio heard by then, and how it
+  ended. "Send Dictation Audio" zips them to a chat. A clip replays through `TG_DICTATION_REPLAY_CLIP` or a
+  `DictationReplayTests` case. The live card's sessions of one recording (a language change, a resume after a pause)
+  keep one slot, each session's WAV and note in it: a later session hears what the tap still keeps (the last 150 s, cut
+  by a trim), not always all an earlier one heard. Off, nothing more is kept and what was kept stays, to be sent.
 
 ## Tunables
 

@@ -33,12 +33,14 @@ def Rng.below (r : Rng) (n : Nat) : Drawn :=
 
 /-- The first enabled quiescent step, in the order: the views' unwatching (a watched channel polls for ever), perform,
 deliver, answer, fire, the account reset's answer and write, a first launch's, the extension's running poll, the channel
-machine's work, push, session reset, launch; last, opening a channel that is behind. -/
+machine's work, push, session reset (a plain one, enabled wherever a covered one is), launch; last, opening a channel
+that is behind. -/
 def World.quiescentChoice? (w : World) : Option Choice :=
   [Choice.unwatch 0, .perform 0, .deliver 0, .answer 0, .fire 0, .answerAccountReset 0, .commitAccountReset 0,
     .answerFirstPages 0, .commitFirstLaunch 0, .extPerform 0,
     .extDeliver 0, .extAnswer 0, .extFire 0, .chPerform 0, .chDeliver 0, .chAnswer 0, .chFire 0, .deliverPush 0,
-    .chDeliverPush 0, .deliverReset, .launch].find? (fun c => (w.next c).isSome) |>.orElse fun _ =>
+    .chDeliverPush 0, .deliverReset, .deliverCoveredReset, .launch].find? (fun c => (w.next c).isSome)
+    |>.orElse fun _ =>
     (w.server.shape.channels.map Choice.openChannel).find? fun c => (w.next c).isSome
 
 def World.terminalB (w : World) : Bool := w.quiescentChoice?.isNone
@@ -72,7 +74,7 @@ def World.mutations (w : World) : List Mutation :=
 /-- How often each kind of transition is picked while enabled (`Choice.kind` order). -/
 def kindWeights : List Nat :=
   [25, 3, 4, 15, 5, 20, 10, 3, 20, 10, 1, 30, 10, 10, 3, 2, 15, 8, 2, 15, 8, 3, 2, 2, 1, 2,
-    2, 3, 15, 20, 10, 3, 20, 10, 3, 3, 1, 1, 2, 20, 10]
+    2, 3, 15, 20, 10, 3, 20, 10, 3, 3, 1, 1, 2, 20, 10, 10, 2]
 
 /-- How many choices of `kind` there are (0 when it is not enabled). -/
 def World.choicesOf (w : World) (kind : Nat) : Nat :=
@@ -109,6 +111,8 @@ def World.choicesOf (w : World) (kind : Nat) : Nat :=
   | 38 => if w.chan.core.isSome then (w.server.shape.channels.filter w.channelBehind).length else 0
   | 39 => w.firstLaunches.length
   | 40 => w.firstLaunchAnswers.length
+  | 41 => if w.coveredResetReady then 1 else 0
+  | 42 => 1
   | _ => if w.core.isSome then 1 else 0
 
 def choiceOf (w : World) (kind index : Nat) : Choice :=
@@ -153,6 +157,8 @@ def choiceOf (w : World) (kind index : Nat) : Choice :=
   | 38 => .openChannel ((w.server.shape.channels.filter w.channelBehind).getD index 0)
   | 39 => .answerFirstPages index
   | 40 => .commitFirstLaunch index
+  | 41 => .deliverCoveredReset
+  | 42 => .dropOther index
   | _ => .addPrebuilt
 
 /-- The kind whose weight range holds `target`, among the enabled kinds. -/

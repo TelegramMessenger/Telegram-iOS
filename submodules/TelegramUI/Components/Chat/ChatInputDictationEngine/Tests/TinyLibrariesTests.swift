@@ -307,6 +307,31 @@ final class TinyLibrariesTests: XCTestCase {
         }
     }
 
+    /// Close languages (the user, 2026-11-26: a language with no keyboard counts as its close keyboard language on the
+    /// same model): tinylid's own groups, through `tinylid_restrict` of all of one language's probability.
+    func testUkrainianIsCloseToRussian() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        XCTAssertEqual(lid.closeLanguage(of: "uk", among: ["en", "ru"]), "ru")
+    }
+
+    /// Spanish shares en-es-it-pt with English but isn't close to it: its probability goes to `other`.
+    func testSpanishIsCloseToNoneOfEnglish() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        XCTAssertNil(lid.closeLanguage(of: "es", among: ["en"]))
+    }
+
+    func testMalayIsCloseToIndonesian() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        XCTAssertEqual(lid.closeLanguage(of: "ms", among: ["id"]), "id")
+    }
+
+    /// A language already listed folds onto nothing, nor does one tinylid has no class for.
+    func testAListedLanguageOrAnUnknownOneIsNotFolded() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        XCTAssertNil(lid.closeLanguage(of: "ru", among: ["ru"]))
+        XCTAssertNil(lid.closeLanguage(of: "zz", among: ["ru"]))
+    }
+
     func testTruncatedModelIsRejectedNotFatal() throws {
         let bin = try Data(contentsOf: TestResources.tinylidModelURL)
         XCTAssertNil(TinyLIDModel(data: bin.prefix(1000)))

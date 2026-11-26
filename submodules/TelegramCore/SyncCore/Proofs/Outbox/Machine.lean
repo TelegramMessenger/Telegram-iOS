@@ -98,7 +98,7 @@ theorem onAnswer_noReject (s : State) (o : Op) (a : Answer H)
 /-- Every step's effects are free of `rejected` commits, unless its input is a definite answer. -/
 theorem ob_step_noReject (s : State) (x : Input H) (hx : x.definite = false) : (s.step x).noReject := by
   cases x with
-  | added e => exact onAdded_noReject s e
+  | added e _ => exact onAdded_noReject s e
   | removed k =>
     simp only [State.step, State.onRemoved]
     refine Stepped.noReject_andThen ?_ start_noReject
@@ -250,8 +250,8 @@ theorem Entry.within_merge_of_right {x v w : Entry} (h : x.within w = true) (hs 
 
 /-- A new entry leaves every entry the machine held held: coalescing never drops one (for a machine whose running
 operations have distinct tokens, as every one the host runs: `ObLOn.nodup`). -/
-theorem ob_added_covers (s : State) (hnd : (s.running.map (·.token)).Nodup) (e : Entry) {x : Entry}
-    (hx : s.covers x = true) : (s.step (.added e) : Stepped H).state.covers x = true := by
+theorem ob_added_covers (s : State) (hnd : (s.running.map (·.token)).Nodup) (e : Entry) {pull : Bool} {x : Entry}
+    (hx : s.covers x = true) : (s.step (.added e pull) : Stepped H).state.covers x = true := by
   rw [State.covers_iff] at hx ⊢
   simp only [State.step, State.onAdded]
   split
@@ -274,7 +274,7 @@ theorem ob_added_covers (s : State) (hnd : (s.running.map (·.token)).Nodup) (e 
     · exact enqueue_holds _ _ (Or.inl hx)
 
 /-- A new entry is held afterwards: the machine has a want or a running request carrying it. -/
-theorem ob_added_covers_new (s : State) (e : Entry) : (s.step (.added e) : Stepped H).state.covers e = true := by
+theorem ob_added_covers_new (s : State) (e : Entry) {pull : Bool} : (s.step (.added e pull) : Stepped H).state.covers e = true := by
   rw [State.covers_iff]
   simp only [State.step, State.onAdded]
   split
@@ -346,7 +346,7 @@ theorem advance_slots {s : State} (hs : s.slotsOk) (o : Op) : (s.advance o).slot
 theorem ob_step_slots (s : State) (hs : s.slotsOk) (x : Input H) : (s.step x).state.slotsOk := by
   have filt : ∀ (s1 : State), s1.running.Sublist s.running → s1.slotsOk := fun s1 h => slotsOk_sub hs h
   cases x with
-  | added e =>
+  | added e _ =>
     simp only [State.step, State.onAdded]
     split
     · exact hs

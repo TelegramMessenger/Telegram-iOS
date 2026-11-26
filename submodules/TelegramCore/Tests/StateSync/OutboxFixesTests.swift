@@ -1359,4 +1359,58 @@ final class OutboxFixesTests: StateSyncTestCase {
         XCTAssertNotNil(ended, "the batch never ended")
         XCTAssertEqual(self.count(name), 2, "the failed batch was not sent again: \(self.server.requestNames)")
     }
+
+    // MARK: - Launch sync time, Part 4c: a folder pull is marked in its stored entry
+
+    private func storedFolderKinds(_ transaction: Transaction) -> [Bool] {
+        var kinds: [Bool] = []
+        transaction.operationLogEnumerateEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeChatListFilters, { entry in
+            if let operation = entry.contents as? SynchronizeChatListFiltersOperation {
+                kinds.append(operation.isPull)
+            }
+            return true
+        })
+        return kinds
+    }
+
+    /// An edit's sync over a stored pull makes the one entry an edit; a pull over a stored edit leaves it an edit.
+    func testAFolderEditOverAPullIsAnEdit() {
+        let kinds = self.fixture.transaction { transaction -> [[Bool]] in
+            requestChatListFiltersSync(transaction: transaction, isPull: true)
+            let pull = self.storedFolderKinds(transaction)
+            requestChatListFiltersSync(transaction: transaction)
+            let edit = self.storedFolderKinds(transaction)
+            requestChatListFiltersSync(transaction: transaction, isPull: true)
+            return [pull, edit, self.storedFolderKinds(transaction)]
+        }
+        XCTAssertEqual(kinds, [[true], [false], [false]])
+    }
+
+    /// An edit's entry is encoded as before Part 4c (no `pl` key), so an older build reads both; an entry without the key
+    /// (every one an older build wrote) decodes as an edit.
+    func testAFolderOperationWithoutTheKeyDecodesAsAnEdit() {
+        let operations = self.fixture.transaction { transaction -> [SynchronizeChatListFiltersOperation] in
+            var result: [SynchronizeChatListFiltersOperation] = []
+            for isPull in [false, true] {
+                requestChatListFiltersSync(transaction: transaction, isPull: isPull)
+                transaction.operationLogEnumerateEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeChatListFilters, { entry in
+                    if let operation = entry.contents as? SynchronizeChatListFiltersOperation {
+                        result.append(operation)
+                    }
+                    return false
+                })
+                transaction.operationLogRemoveAllEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeChatListFilters)
+            }
+            return result
+        } ?? []
+        XCTAssertEqual(operations.count, 2)
+        for (operation, isPull) in zip(operations, [false, true]) {
+            let encoder = PostboxEncoder()
+            operation.encode(encoder)
+            let data = encoder.makeData()
+            let decoder = PostboxDecoder(buffer: MemoryBuffer(data: data))
+            XCTAssertEqual(decoder.decodeOptionalInt32ForKey("pl"), isPull ? 1 : nil, "the key only on a pull")
+            XCTAssertEqual(SynchronizeChatListFiltersOperation(decoder: PostboxDecoder(buffer: MemoryBuffer(data: data))).isPull, isPull)
+        }
+    }
 }

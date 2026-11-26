@@ -84,12 +84,13 @@ theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : 
   | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstPages i | extFail i
     | extFire i | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; rfl
+  | dropOther i => simp only [World.next, Option.some.injEq] at h; subst h; rfl
   | deliverPush i | deliver i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; rw [Proofs.feed_store]
     · cases h
-  | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
+  | deliverReset | deliverCoveredReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; rw [Proofs.feed_store]

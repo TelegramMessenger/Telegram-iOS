@@ -5,9 +5,12 @@ import Proofs.World.FirstLaunch
 barrier is queued, and the running head's token is carried by an item of its kind in the world and by none of another
 (`Waits`); a request asks from at most the stored pts, a commit result that applied left the store at or past the
 state the core takes; and every log entry above the stored pts is covered by the app's pending work (`Covered`: the
-core down, an owed reset, a push holding its group, or a queue entry that reaches it). The notification extension
-only raises the stored pts, so what it does never uncovers an entry. Every transition keeps `LInv` (`linv_step`), so
-a terminal world, where nothing is pending to cover an entry, is synced (`terminal_synced`). -/
+core down, an owed reset (for an entry at or below the latest drop's mark, which is all a drop can lose), a push
+holding its group, or a queue entry that reaches it). A poll whose request is still on its way covers every entry for
+now, and an answer to a request sent after the latest drop covers every entry the drop left owed (`dropCovers`), which
+is why a covered reset may stand in for the owed one while such a poll runs. The notification
+extension only raises the stored pts, so what it does never uncovers an entry. Every transition keeps `LInv`
+(`linv_step`), so a terminal world, where nothing is pending to cover an entry, is synced (`terminal_synced`). -/
 
 namespace Proofs
 
@@ -130,8 +133,9 @@ def EntryCovers (inbox : List (Input Unit)) (c : State Unit) (x : Entry Unit) (e
   | .processBatch _ _, some (.commit _ after) => after.batchCovers c.stored e
   | _, _ => False
 
+/-- An owed reset covers what a drop can have lost: an entry at or below the latest drop's mark. -/
 def Covered (w : World) (e : LogEntry) : Prop :=
-  w.core = none ∨ 0 < w.owedResets ∨ (∃ p ∈ w.pushes, e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
+  w.core = none ∨ (0 < w.owedResets ∧ e.pts ≤ w.dropMark) ∨ (∃ p ∈ w.pushes, e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
     ∃ c, w.core = some c ∧ ∃ x ∈ c.queue, EntryCovers w.inbox c x e
 
 /-! ### The invariant -/
@@ -272,8 +276,23 @@ structure LInv (w : World) : Prop where
   replyPos : ∀ P, ReplyPts w P → 1 ≤ P
   /-- So is a first launch's state's: getState answers the server's (M8a). -/
   firstPos : ∀ P, FirstSrc w P → 1 ≤ P
+  /-- The latest drop's mark is a pts the server had: its pts only rises. -/
+  dropLe : w.dropMark ≤ w.server.pts
+  /-- An answer to a request sent after the latest drop (its token at or above `dropToken`) was computed after the
+  drop, so it covers every entry the drop can have lost above the stored pts (launch sync time, Part 2). -/
+  dropCovers : ∀ t a, Input.answered t a ∈ w.inbox → w.dropToken ≤ t.n → ∀ e : LogEntry, w.store.pts < e.pts →
+    e.pts ≤ w.dropMark → AnswerCovers a e
 
 /-! ### Moves that leave the app's core as it is -/
+
+/-- Two reachable worlds whose servers have one account log have one account pts. -/
+theorem serverPts_eq {w w' : World} (inv : Inv w) (inv' : Inv w') (hs : w'.server.accountLog = w.server.accountLog) :
+    w'.server.pts = w.server.pts := by
+  obtain ⟨_, _, h⟩ := inv.shape
+  obtain ⟨_, _, h'⟩ := inv'.shape
+  have c' := log_chain h'
+  rw [hs] at c'
+  exact (LogChain.end_unique (log_chain h) c').symm
 
 /-- An inbox with no answer the other lacks: what an entry covered, it still covers. -/
 theorem entryCovers_answers {i i' : List (Input Unit)} (hi : ∀ t a, Input.answered t a ∈ i' → Input.answered t a ∈ i)
@@ -303,7 +322,8 @@ theorem linv_appSame {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core =
     (hs : w'.server.accountLog = w.server.accountLog) (hpts : w.store.pts ≤ w'.store.pts)
     (hp : ∀ p ∈ w.pushes, p ∈ w'.pushes) (ho : w.owedResets ≤ w'.owedResets)
     (hfl : w'.firstLaunches = w.firstLaunches) (hfa : w'.firstLaunchAnswers = w.firstLaunchAnswers)
-    (hS : w'.store.state.isSome = w.store.state.isSome) : LInv w' where
+    (hS : w'.store.state.isSome = w.store.state.isSome) (hdt : w'.dropToken = w.dropToken := by rfl)
+    (hdm : w'.dropMark = w.dropMark := by rfl) : LInv w' where
   inv := inv'
   ptsPos h := Nat.le_trans (L.ptsPos (hS ▸ h)) hpts
   core c h := lcore_congr (L.core c (hc ▸ h)) (by simp only [World.items, he, hr, hi, ht, hrs, has, hfl, hfa]) he hi
@@ -311,12 +331,15 @@ theorem linv_appSame {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core =
   covered e he' hlt := by
     rcases L.covered e (hs ▸ he') (by omega) with h | h | ⟨q, hq, h⟩ | ⟨c, hcore, x, hx, h⟩
     · exact .inl (hc.trans h)
-    · exact .inr (.inl (by omega))
+    · exact .inr (.inl ⟨by omega, by rw [hdm]; exact h.2⟩)
     · exact .inr (.inr (.inl ⟨q, hp q hq, h⟩))
     · exact .inr (.inr (.inr ⟨c, hc.trans hcore, x, hx, hi ▸ h⟩))
   noAuthDup t a h := L.noAuthDup t a (hi ▸ h)
   replyPos P h := L.replyPos P (by unfold ReplyPts at h ⊢; rw [hc, he, hi, hrs, has] at h; exact h)
   firstPos P h := L.firstPos P (by unfold FirstSrc at h ⊢; rw [hc, he, hi, hfl, hfa] at h; exact h)
+  dropLe := by rw [hdm, serverPts_eq L.inv inv' hs]; exact L.dropLe
+  dropCovers t a h ht e hlt hle :=
+    L.dropCovers t a (hi ▸ h) (hdt ▸ ht) e (Nat.lt_of_le_of_lt hpts hlt) (hdm ▸ hle)
 
 theorem linv_initial {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
     (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :
@@ -328,6 +351,8 @@ theorem linv_initial {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
   noAuthDup t a h := by simp [World.initial] at h
   replyPos P h := by simp [ReplyPts, World.initial] at h
   firstPos P h := by simp [FirstSrc, World.initial] at h
+  dropLe := Nat.zero_le _
+  dropCovers t a h := by simp [World.initial] at h
 
 /-- A fresh login's world (M8a): no state, no core, nothing on its way. -/
 theorem linv_fresh {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
@@ -340,6 +365,8 @@ theorem linv_fresh {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
   noAuthDup t a h := by simp [World.fresh, World.initial] at h
   replyPos P h := by simp [ReplyPts, World.fresh, World.initial] at h
   firstPos P h := by simp [FirstSrc, World.fresh, World.initial] at h
+  dropLe := Nat.zero_le _
+  dropCovers t a h := by simp [World.fresh, World.initial] at h
 
 theorem linv_kill {w : World} (L : LInv w) (inv' : Inv w.killed) : LInv w.killed where
   inv := inv'
@@ -349,6 +376,8 @@ theorem linv_kill {w : World} (L : LInv w) (inv' : Inv w.killed) : LInv w.killed
   noAuthDup t a h := by simp [World.killed] at h
   replyPos P h := by simp [ReplyPts, World.killed] at h
   firstPos P h := by simp [FirstSrc, World.killed] at h
+  dropLe := Nat.zero_le _
+  dropCovers t a h := by simp [World.killed] at h
 
 theorem Mutation.isChannel_of_channel?_some {m : Mutation} {c : Nat} (h : m.channel? = some c) :
     m.isChannel = true := by
@@ -399,7 +428,11 @@ theorem linv_mutate {w : World} (L : LInv w) (m : Mutation) : LInv (w.mutated m)
       · exact .inr (.inr (.inl ⟨#[e.group], List.mem_append_right _ (List.mem_map_of_mem he), .inl (by simp)⟩))
     noAuthDup := L.noAuthDup
     replyPos := L.replyPos
-    firstPos := L.firstPos }
+    firstPos := L.firstPos
+    dropLe := by
+      obtain ⟨_, _, h⟩ := L.inv.shape
+      exact Nat.le_trans L.dropLe (pts_le_of_extends h (.mutate m h) (extends_mutate h m))
+    dropCovers := L.dropCovers }
 
 /-! ### Items move between the world's lists -/
 
@@ -592,11 +625,14 @@ theorem linv_lists' {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = 
     (hcommitted : ∀ c, w.core = some c → ∀ t ev fp, Input.committed t (.applied ev fp) ∈ w'.inbox →
       ∀ after, c.running? = some (.commit t after) → ∀ s', after.stored c.stored = some s' → s'.pts ≤ w'.store.pts)
     (hans : ∀ t a, Input.answered t a ∈ w'.inbox → Input.answered t a ∈ w.inbox ∨
-      (a.isAuthKeyDuplicated = false ∧ ∀ c, w.core = some c → ∀ e ∈ w.server.accountLog, w'.store.pts < e.pts →
-        (∃ x ∈ c.queue, EntryCovers w.inbox c x e) → ∃ x ∈ c.queue, EntryCovers w'.inbox c x e))
+      (a.isAuthKeyDuplicated = false ∧
+        (w.dropToken ≤ t.n → ∀ e : LogEntry, w'.store.pts < e.pts → e.pts ≤ w.dropMark → AnswerCovers a e) ∧
+        ∀ c, w.core = some c → ∀ e ∈ w.server.accountLog, w'.store.pts < e.pts →
+          (∃ x ∈ c.queue, EntryCovers w.inbox c x e) → ∃ x ∈ c.queue, EntryCovers w'.inbox c x e))
     (hreply : ∀ P, ReplyPts w' P → ReplyPts w P ∨ 1 ≤ P) (hfirst : ∀ P, FirstSrc w' P → FirstSrc w P ∨ 1 ≤ P)
     (hpos : w'.store.state.isSome = true → 1 ≤ w'.store.pts)
-    (hnone : w'.store.state = none → w.store.state = none) : LInv w' where
+    (hnone : w'.store.state = none → w.store.state = none) (hdt : w'.dropToken = w.dropToken := by rfl)
+    (hdm : w'.dropMark = w.dropMark := by rfl) : LInv w' where
   inv := inv'
   ptsPos := hpos
   core c h := by
@@ -610,7 +646,7 @@ theorem linv_lists' {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = 
     have hlt0 : w.store.pts < e.pts := by omega
     rcases L.covered e (hs ▸ he') hlt0 with h | h | ⟨q, hq, h⟩ | ⟨c, hcore, x, hx, h⟩
     · exact .inl (hc.trans h)
-    · exact .inr (.inl (by rw [ho]; exact h))
+    · exact .inr (.inl ⟨by rw [ho]; exact h.1, by rw [hdm]; exact h.2⟩)
     · exact .inr (.inr (.inl ⟨q, hp ▸ hq, h⟩))
     · refine .inr (.inr (.inr ⟨c, hc.trans hcore, ?_⟩))
       by_cases hnew : ∀ t a, Input.answered t a ∈ w'.inbox → Input.answered t a ∈ w.inbox
@@ -619,7 +655,7 @@ theorem linv_lists' {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = 
           Classical.byContradiction fun hno => hnew fun t a hm =>
             Classical.byContradiction fun hn => hno ⟨t, a, hm, hn⟩
         obtain ⟨t, a, hm, hn⟩ := this
-        rcases hans t a hm with h' | ⟨_, hcov⟩
+        rcases hans t a hm with h' | ⟨_, _, hcov⟩
         · exact absurd h' hn
         · exact hcov c hcore e (hs ▸ he') hlt ⟨x, hx, h⟩
   noAuthDup t a h := by
@@ -628,6 +664,11 @@ theorem linv_lists' {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = 
     · exact h'
   replyPos P h := (hreply P h).elim (L.replyPos P) id
   firstPos P h := (hfirst P h).elim (L.firstPos P) id
+  dropLe := by rw [hdm, serverPts_eq L.inv inv' hs]; exact L.dropLe
+  dropCovers t a h ht e hlt hle := by
+    rcases hans t a h with h' | ⟨_, hd, _⟩
+    · exact L.dropCovers t a h' (hdt ▸ ht) e (Nat.lt_of_le_of_lt hpts hlt) (hdm ▸ hle)
+    · exact hd (hdt ▸ ht) e hlt (hdm ▸ hle)
 
 /-- A list move: the app's core, its plans and the stored pts as they were (or higher), the items the same, and no
 answer added but what `hans` says covers. -/
@@ -638,12 +679,15 @@ theorem linv_lists {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = w
     (hcommitted : ∀ c, w.core = some c → ∀ t ev fp, Input.committed t (.applied ev fp) ∈ w'.inbox →
       ∀ after, c.running? = some (.commit t after) → ∀ s', after.stored c.stored = some s' → s'.pts ≤ w'.store.pts)
     (hans : ∀ t a, Input.answered t a ∈ w'.inbox → Input.answered t a ∈ w.inbox ∨
-      (a.isAuthKeyDuplicated = false ∧ ∀ c, w.core = some c → ∀ e ∈ w.server.accountLog, w'.store.pts < e.pts →
-        (∃ x ∈ c.queue, EntryCovers w.inbox c x e) → ∃ x ∈ c.queue, EntryCovers w'.inbox c x e))
+      (a.isAuthKeyDuplicated = false ∧
+        (w.dropToken ≤ t.n → ∀ e : LogEntry, w'.store.pts < e.pts → e.pts ≤ w.dropMark → AnswerCovers a e) ∧
+        ∀ c, w.core = some c → ∀ e ∈ w.server.accountLog, w'.store.pts < e.pts →
+          (∃ x ∈ c.queue, EntryCovers w.inbox c x e) → ∃ x ∈ c.queue, EntryCovers w'.inbox c x e))
     (hreply : ∀ P, ReplyPts w' P → ReplyPts w P ∨ 1 ≤ P) (hfirst : ∀ P, FirstSrc w' P → FirstSrc w P ∨ 1 ≤ P)
-    (hS : w'.store.state.isSome = w.store.state.isSome) : LInv w' :=
+    (hS : w'.store.state.isSome = w.store.state.isSome) (hdt : w'.dropToken = w.dropToken := by rfl)
+    (hdm : w'.dropMark = w.dropMark := by rfl) : LInv w' :=
   linv_lists' L inv' hc hitems hs hpts hp ho heff hcommitted hans hreply hfirst
-    (fun h => Nat.le_trans (L.ptsPos (hS ▸ h)) hpts) (none_of_isSome_eq hS)
+    (fun h => Nat.le_trans (L.ptsPos (hS ▸ h)) hpts) (none_of_isSome_eq hS) hdt hdm
 
 theorem mem_append_one {α : Type} {l : List α} {x y : α} (h : x ∈ l ++ [y]) : x ∈ l ∨ x = y := by simpa using h
 
@@ -662,6 +706,15 @@ theorem performEffect_firstLaunchCommit_shape (w : World) (t b : Token) (st : Ac
   split
   · exact ⟨_, _, _, _, rfl, rfl⟩
   · exact ⟨_, _, _, _, (marks_setDelivered_listed _ _).1.log, rfl⟩
+
+/-- Performing an effect leaves the drop's ghosts. -/
+theorem performEffect_drops (w : World) (e : Effect Unit) :
+    (w.performEffect e).dropToken = w.dropToken ∧ (w.performEffect e).dropMark = w.dropMark := by
+  cases e
+  case firstLaunchCommit t b st =>
+    obtain ⟨_, _, _, _, _, h⟩ := performEffect_firstLaunchCommit_shape w t b st
+    rw [h]; exact ⟨rfl, rfl⟩
+  all_goals exact ⟨rfl, rfl⟩
 
 /-- The app performs an effect: its item moves, and a commit raises the stored pts or leaves it. -/
 theorem linv_perform {w : World} (L : LInv w) {i : Nat} {e : Effect Unit} (he : w.effects[i]? = some e)
@@ -688,7 +741,7 @@ theorem linv_perform {w : World} (L : LInv w) {i : Nat} {e : Effect Unit} (he : 
         (fun t st hm => (hI _ hm).elim .inl (fun hn => absurd rfl (hn.2 t _)))
         (fun t b st hm => hsub _ (hE ▸ hm)) (fun t st hm => .inl (hFL ▸ hm))
         (fun t st tops hm => (hFA t st tops hm).elim .inl (fun ⟨b, h⟩ => .inr ⟨b, h⟩)))
-      (by rw [hS])
+      (by rw [hS]) (performEffect_drops _ e).1 (performEffect_drops _ e).2
     · intro c hc' t ev fp hm after h s' hs'
       rcases hI _ hm with hm | ⟨hn, _⟩
       · rw [hst]; exact (L.core c hc').appliedLe t ev fp hm after h s' hs'
@@ -825,12 +878,11 @@ theorem linv_perform {w : World} (L : LInv w) {i : Nat} {e : Effect Unit} (he : 
       · exact .inl hm
       · cases hm
 
-/-- The server's answer to a getDifference from `b` reaches every entry above `b`, or the poll goes on. -/
-theorem answer_covers {shape : Shape} {s : Server} (h : ServerReachable shape s)
-    {limits : Limits} {b : AccountState} {l : Option Nat} {a : Answer Unit}
-    (hans : (s.difference limits b.pts l).toAnswer = some a) {e : LogEntry} (he : e ∈ s.accountLog)
+/-- The server's answer to a getDifference from `b` reaches every entry above `b` up to the server's pts, whatever
+the log holds by then, or the poll goes on. -/
+theorem answer_covers_upTo {s : Server} {limits : Limits} {b : AccountState} {l : Option Nat} {a : Answer Unit}
+    (hans : (s.difference limits b.pts l).toAnswer = some a) {e : LogEntry} (hle : e.pts ≤ s.pts)
     (hb : b.pts < e.pts) : AnswerCovers a e := by
-  have hle := ((log_chain h).bounds.2 e he).2
   unfold Server.difference at hans
   split at hans
   · omega
@@ -842,6 +894,31 @@ theorem answer_covers {shape : Shape} {s : Server} (h : ServerReachable shape s)
       · simp only [WireAnswer.toAnswer, accountUpdates_difference, Option.some.injEq] at hans; subst hans
         show e.pts ≤ s.state.pts
         exact hle
+
+/-- The server's answer to a getDifference from `b` reaches every entry above `b`, or the poll goes on. -/
+theorem answer_covers {shape : Shape} {s : Server} (h : ServerReachable shape s)
+    {limits : Limits} {b : AccountState} {l : Option Nat} {a : Answer Unit}
+    (hans : (s.difference limits b.pts l).toAnswer = some a) {e : LogEntry} (he : e ∈ s.accountLog)
+    (hb : b.pts < e.pts) : AnswerCovers a e :=
+  answer_covers_upTo hans ((log_chain h).bounds.2 e he).2 hb
+
+/-- A getDifference on its way is the running head's request, so it asks from at most the stored pts. -/
+theorem request_basisLe {w : World} (L : LInv w) {t : Token} {b : AccountState} {l : Option Nat}
+    (hmem : (t, Request.getDifference b l) ∈ w.requests) : b.pts ≤ w.store.pts := by
+  obtain ⟨c, hc⟩ : ∃ c, w.core = some c := by
+    cases hc : w.core with
+    | none => rw [(L.inv.app.idle hc).2.1] at hmem; cases hmem
+    | some c => exact ⟨c, rfl⟩
+  have lc := L.core c hc
+  obtain ⟨ρ, hrun, hρ⟩ := lc.items (t, .req) (mem_items.mpr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩))))
+  cases ρ with
+  | request t' r' f =>
+    simp only [Running.token, Running.cls, Prod.mk.injEq] at hρ
+    obtain ⟨rfl, -⟩ := hρ
+    have hr := (L.inv.app.inv c hc).requests t _ hmem r' f hrun
+    subst hr
+    exact lc.basisLe t b l f (.inl hrun)
+  | _ => simp [Running.cls] at hρ
 
 theorem toAnswer_auth {x : WireAnswer} {a : Answer Unit} (h : x.toAnswer = some a) : a.isAuthKeyDuplicated = false := by
   cases x <;> simp [WireAnswer.toAnswer] at h <;> subst h <;> rfl
@@ -954,7 +1031,17 @@ theorem linv_answer {w : World} (L : LInv w) {i : Nat} {t : Token} {r : Request}
     · exact .inl hm
     · simp only [Input.answered.injEq] at hm
       obtain ⟨rfl, rfl⟩ := hm
-      refine .inr ⟨hauth, fun c hc e he hlt ⟨x, hx, hcov⟩ => ⟨x, hx, entryCovers_addAnswer hcov ?_⟩⟩
+      refine .inr ⟨hauth, fun _ e hlt hle => ?_,
+        fun c hc e he hlt ⟨x, hx, hcov⟩ => ⟨x, hx, entryCovers_addAnswer hcov ?_⟩⟩
+      · -- computed now, after the drop: it reaches every entry up to the server's pts, the drop's mark among them
+        cases r with
+        | firstPage _ _ =>
+          unfold World.answerOf at hans
+          simp [Request.wire, Server.answer, WireAnswer.toAnswer] at hans
+          obtain ⟨_, rfl⟩ := hans; trivial
+        | getDifference b l =>
+          exact answer_covers_upTo (hdiff b l rfl) (Nat.le_trans hle L.dropLe)
+            (Nat.lt_of_le_of_lt (request_basisLe L hmem) hlt)
       intro ev r' f hxeq
       subst hxeq
       have lc := L.core c hc
@@ -1029,7 +1116,7 @@ theorem linv_fail {w : World} (L : LInv w) {i : Nat} {t : Token} {r : Request} (
     · exact .inl hm
     · simp only [Input.answered.injEq] at hm
       obtain ⟨rfl, rfl⟩ := hm
-      exact .inr ⟨rfl, fun c hc e he hlt ⟨x, hx, hcov⟩ =>
+      exact .inr ⟨rfl, fun _ _ _ _ => trivial, fun c hc e he hlt ⟨x, hx, hcov⟩ =>
         ⟨x, hx, entryCovers_addAnswer hcov (fun _ _ _ _ => trivial)⟩⟩
 
 theorem linv_fire {w : World} (L : LInv w) {i : Nat} {t : Token} (ht : w.timers[i]? = some t)
@@ -1072,16 +1159,36 @@ theorem linv_answerReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat} (
         · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .inr (List.mem_of_getElem? hx)))
     (fun P h => .inl h) rfl
 
-theorem linv_dropPush {w : World} (L : LInv w) {i : Nat}
-    (inv' : Inv { w with pushes := w.pushes.eraseIdx i, owedResets := w.owedResets + 1 }) :
-    LInv { w with pushes := w.pushes.eraseIdx i, owedResets := w.owedResets + 1 } where
+/-- A push dropped, the account's or a channel's: it owes a reset, which covers every entry (all at or below the
+server's pts, the drop's mark); every answer on its way is to a request sent before it (`freshInbox`). -/
+theorem linv_dropped {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = w.core)
+    (he : w'.effects = w.effects) (hr : w'.requests = w.requests) (hi : w'.inbox = w.inbox) (ht : w'.timers = w.timers)
+    (hrs : w'.accountResets = w.accountResets) (has : w'.accountResetAnswers = w.accountResetAnswers)
+    (hsv : w'.server = w.server) (hst : w'.store = w.store) (ho : w'.owedResets = w.owedResets + 1)
+    (hfl : w'.firstLaunches = w.firstLaunches) (hfa : w'.firstLaunchAnswers = w.firstLaunchAnswers)
+    (hdt : w'.dropToken = w.coreToken) (hdm : w'.dropMark = w.server.pts) : LInv w' where
   inv := inv'
-  ptsPos := L.ptsPos
-  core c h := lcore_congr (L.core c h) rfl rfl rfl (Nat.le_refl _) id
-  covered _ _ _ := .inr (.inl (Nat.succ_pos _))
-  noAuthDup := L.noAuthDup
-  replyPos := L.replyPos
-  firstPos := L.firstPos
+  ptsPos := by rw [hst]; exact L.ptsPos
+  core c h := lcore_congr (L.core c (hc ▸ h)) (by simp only [World.items, he, hr, hi, ht, hrs, has, hfl, hfa]) he hi
+    (by simp [hst]) (fun h => by rw [hst] at h; exact h)
+  covered e he' _ := by
+    obtain ⟨_, _, h⟩ := L.inv.shape
+    rw [hsv] at he'
+    exact .inr (.inl ⟨by omega, by rw [hdm]; exact ((log_chain h).bounds.2 e he').2⟩)
+  noAuthDup t a h := L.noAuthDup t a (hi ▸ h)
+  replyPos P h := L.replyPos P (by unfold ReplyPts at h ⊢; rw [hc, he, hi, hrs, has] at h; exact h)
+  firstPos P h := L.firstPos P (by unfold FirstSrc at h ⊢; rw [hc, he, hi, hfl, hfa] at h; exact h)
+  dropLe := by rw [hdm, hsv]; exact Nat.le_refl _
+  dropCovers t a h ht := by
+    exfalso
+    rw [hi] at h
+    rw [hdt] at ht
+    cases hcore : w.core with
+    | none => rw [(L.inv.app.idle hcore).2.2.1] at h; cases h
+    | some c =>
+      have := (L.inv.app.inv c hcore).freshInbox _ h t rfl
+      simp only [World.coreToken, hcore, Option.map_some, Option.getD_some] at ht
+      omega
 
 theorem cls_reset {ρ : Running Unit} (h : ρ.cls = .reset) :
     (∃ P, ρ = .reset ρ.token P) ∨ ∃ b st f, ρ = .firstLaunchCommit ρ.token b st f := by
@@ -1131,7 +1238,7 @@ theorem linv_commitReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat ×
     intro t h
     have := (item_cls lc hrun h).2
     rw [← hρ.2] at this; cases this
-  refine ⟨inv', fun _ => by show 1 ≤ S.pts; omega, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨inv', fun _ => by show 1 ≤ S.pts; omega, ?_, ?_, ?_, ?_, ?_, L.dropLe, ?_⟩
   · intro c' h
     have h' : w.core = some c' := h
     rw [hcore] at h'; cases h'
@@ -1187,6 +1294,12 @@ theorem linv_commitReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat ×
         · cases hm) (fun t b st hm => hm) (fun t st hm => .inl hm) (fun t st tops hm => .inl hm) with h | h
     · exact L.firstPos P h
     · exact h
+  · -- the head runs the reset: no request's answer is on its way
+    intro t a hm
+    rcases mem_append_one hm with hm | hm
+    · have := (item_cls lc hrun (mem_items.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hm, rfl⟩)))))).2
+      rw [← hρ.2] at this; cases this
+    · cases hm
 
 /-! ### The first launch's moves (M8a) -/
 
@@ -1235,7 +1348,7 @@ theorem linv_answerFirstPages {w : World} (L : LInv w) {i : Nat} {x : Token × A
       · exact .inl hm
       · simp only [Input.answered.injEq] at hm
         obtain ⟨rfl, rfl⟩ := hm
-        exact .inr ⟨rfl, fun c hc e he hlt ⟨y, hy, hcov⟩ =>
+        exact .inr ⟨rfl, fun _ _ _ _ => trivial, fun c hc e he hlt ⟨y, hy, hcov⟩ =>
           ⟨y, hy, entryCovers_addAnswer hcov (fun _ _ _ _ => trivial)⟩⟩)
     (fun P h => replyPts_lists P h rfl (fun t P h => h) (fun t' P h => by
         rcases mem_append_one h with h | h
@@ -1330,7 +1443,9 @@ theorem linv_ext {w w' : World} (L : LInv w) (inv' : Inv w') (hc : w'.core = w.c
     (hs : w'.server.accountLog = w.server.accountLog) (hpts : w.store.pts ≤ w'.store.pts) (hp : w'.pushes = w.pushes)
     (ho : w'.owedResets = w.owedResets) (hfl : w'.firstLaunches = w.firstLaunches)
     (hfa : w'.firstLaunchAnswers = w.firstLaunchAnswers)
-    (hS : w'.store.state.isSome = w.store.state.isSome) : LInv w' :=
+    (hS : w'.store.state.isSome = w.store.state.isSome) (hdt : w'.dropToken = w.dropToken := by rfl)
+    (hdm : w'.dropMark = w.dropMark := by rfl) : LInv w' :=
   linv_appSame L inv' hc he hr hi ht hrs has hs hpts (fun p h => hp ▸ h) (by rw [ho]; exact Nat.le_refl _) hfl hfa hS
+    hdt hdm
 
 end Proofs

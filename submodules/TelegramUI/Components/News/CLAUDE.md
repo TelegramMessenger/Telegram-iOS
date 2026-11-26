@@ -491,8 +491,14 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   `centerDirectionsYieldToHorizontalGestures`, which keeps the rule edge directions had. The row
   keeps the chat list's rule itself (`newsRowRevealAllowed`, in
   `gestureRecognizerShouldBegin`): a swipe from the middle of a row never reveals, so in For you a rightward middle
-  swipe does nothing (the chat list with folders at its first folder). The floating avatar sitting on a swiped row
-  slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over).
+  swipe is the tab bar's swipe to the previous tab, and on Added a leftward one its swipe to the next tab
+  (`NewsScreenNode.tabBarSwipeAllowedDirections`), as the chat list's first and last folders leave theirs; neither
+  begins over the header, the search, a pinch or content with horizontal drags of its own, and a For you row's edge
+  zones stay the row's, measured in the row (in landscape the tab bar's own edge zones, measured from the screen's
+  edges, are not the row's). The tab bar does not load News ahead of a swipe (`preloadsAsTabNeighbour`: its feeds
+  would start), and News shows as itself (reads, the open refresh, feed events) only once a swipe commits to it, not
+  while one peeks at it (`NewsScreen.appearNodeIfShown`). The floating avatar sitting on a swiped row slides with it
+  (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over).
 - **The header's edges end where the stuck floating avatars begin**, the folded header's bottom
   (`NewsHeaderGeometry.edgeEffectHeight`, the soft edge and the static gradient alike), as News search's edge ends
   where its results begin: an avatar stuck there is never under the blur or the gradient. The mockup ran them 28 and

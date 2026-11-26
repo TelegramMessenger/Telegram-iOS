@@ -268,19 +268,6 @@ private func ongoingNetworkTypeForTypeWebrtc(_ type: NetworkType) -> OngoingCall
     }
 }
 
-private func ongoingDataSavingForTypeWebrtc(_ type: VoiceCallDataSaving) -> OngoingCallDataSavingWebrtc {
-    switch type {
-        case .never:
-            return .never
-        case .cellular:
-            return .cellular
-        case .always:
-            return .always
-        default:
-            return .never
-    }
-}
-
 /// The call screen's video debug controls for the camera sender: the codec forced among the negotiated ones ("AV1",
 /// "H265", "H264", "VP9", "VP8"; nil: the engine's own choice) and the bitrate cap in kbps (0: the default). Only call
 /// versions 10.0.0 and 11.0.0 react.
@@ -993,7 +980,7 @@ public final class OngoingCallContext {
         return result
     }
 
-    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, dataSaving: VoiceCallDataSaving, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
+    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, opusDnnWeights: Data?, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
         let _ = setupLogs
         
         self.callId = callId
@@ -1146,10 +1133,12 @@ public final class OngoingCallContext {
                 let context = OngoingCallThreadLocalContextWebrtc(
                     version: version,
                     customParameters: customParameters,
+                    opusDnnWeights: opusDnnWeights,
                     queue: OngoingCallThreadLocalContextQueueImpl(queue: queue),
                     proxy: voipProxyServer,
                     networkType: ongoingNetworkTypeForTypeWebrtc(initialNetworkType),
-                    dataSaving: ongoingDataSavingForTypeWebrtc(dataSaving),
+                    // No engine reads tgcalls' Config::dataSaving (the "Use Less Data for Calls" setting is gone).
+                    dataSaving: .never,
                     derivedState: Data(),
                     key: key,
                     isOutgoing: isOutgoing,

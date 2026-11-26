@@ -47,6 +47,10 @@ protocol ProfilePageCoreHost: AnyObject {
     func pageCoreWillApplyScroll()
     /// The core asks for a layout (today's `state?.updated`).
     func pageCoreNeedsUpdate(transition: ComponentTransition)
+    /// The photo started to open or close (`animated`) or closed at once: the host's layout for it. By default an
+    /// immediate one (`pageCoreNeedsUpdate`); the profile runs its look switch where the photo opens into the standard
+    /// page, so the header turns to the look over the photo in one switch with the header colours' fade.
+    func pageCorePhotoNeedsUpdate(animated: Bool)
     /// The host view's bounds (where the expanded photo must fit).
     var pageCoreBoundsSize: CGSize { get }
     // Music, the avatar and stories (Task 9).
@@ -58,6 +62,12 @@ protocol ProfilePageCoreHost: AnyObject {
     func pageCoreUpdateIslandSource(look: ProfileLook, colors: [UIColor], locations: [CGFloat])
     /// The stories' state arrived: whether a relayout may run now (the profile's layout gate absorbs re-entry).
     func pageCoreShouldRelayOutNow() -> Bool
+}
+
+extension ProfilePageCoreHost {
+    func pageCorePhotoNeedsUpdate(animated: Bool) {
+        self.pageCoreNeedsUpdate(transition: .immediate)
+    }
 }
 
 /// A card whose background is sampled from the backdrop where it is on screen (`resampleCardBackgrounds`), through the

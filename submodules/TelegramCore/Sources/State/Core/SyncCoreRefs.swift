@@ -585,19 +585,25 @@ private func syncCoreRefsWrite(transaction: Transaction, accountPeerId: PeerId, 
         }
         return []
     case let .topics(results):
-        // Only infos still missing: one stored since (a newer copy) is kept.
+        // Only infos still missing: one stored since (a newer copy) is kept. A topic pending a refresh (a record the
+        // account reset kept, whose read may be older than the server's) takes the answer over its record, a local read
+        // ahead of it kept (`storeFetchedForumThreads`; `testAnAccountResetRefreshesTheTopicsOfAForumItKeeps`).
+        let refreshing = Set((transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self)?.items ?? []).filter(\.refresh).map(\.id))
         var fresh: [(Peer, FetchedForumThreads)?] = []
         for (peer, result) in results {
+            let takes = { (threadId: Int64) -> Bool in
+                return refreshing.contains(PeerAndBoundThreadId(peerId: peer.id, threadId: threadId)) || transaction.getMessageHistoryThreadInfo(peerId: peer.id, threadId: threadId) == nil
+            }
             let items = result.items.filter { item in
                 switch item {
                 case let .forum(topic):
                     if case let .forumTopic(data) = topic {
-                        return transaction.getMessageHistoryThreadInfo(peerId: peer.id, threadId: Int64(data.id)) == nil
+                        return takes(Int64(data.id))
                     }
                     return false
                 case let .savedDialog(dialog):
                     if case let .monoForumDialog(data) = dialog {
-                        return transaction.getMessageHistoryThreadInfo(peerId: peer.id, threadId: data.peer.peerId.toInt64()) == nil
+                        return takes(data.peer.peerId.toInt64())
                     }
                     return false
                 }
@@ -614,10 +620,11 @@ private func syncCoreRefsWrite(transaction: Transaction, accountPeerId: PeerId, 
 /// The settled items leave their entry, their skeletons are released and their sources redrawn (found or not).
 private func syncCoreRefsSettle(transaction: Transaction, slot: SyncCoreRefsSlot, settled: [SyncCoreRefsWork], skeletons: SyncCoreRefsSkeletons) {
     if slot.kind == syncCoreRefsTopicKind {
-        let done = Set(settled.map { PendingForumThreadInfos.Item(PeerAndBoundThreadId(peerId: PeerId(slot.peer), threadId: $0.identity.target)) })
+        // By thread, whether pending a refresh or not.
+        let done = Set(settled.map { PeerAndBoundThreadId(peerId: PeerId(slot.peer), threadId: $0.identity.target) })
         transaction.updatePreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos, { entry in
             let current = entry?.get(PendingForumThreadInfos.self)?.items ?? []
-            let updated = current.filter { !done.contains($0) }
+            let updated = current.filter { !done.contains($0.id) }
             if updated == current {
                 return entry
             }

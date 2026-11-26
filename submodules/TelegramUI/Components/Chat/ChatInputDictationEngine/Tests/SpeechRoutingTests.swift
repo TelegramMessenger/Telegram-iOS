@@ -160,6 +160,47 @@ final class SpeechRoutingTests: XCTestCase {
         XCTAssertEqual(self.routing(candidates: [], packs: []).identifiableLanguages, [])
     }
 
+    /// tinylid's close groups, as far as these tests need them: Ukrainian and Russian.
+    private static func close(_ language: String, among languages: [String]) -> String? {
+        guard let sister = ["uk": "ru", "ru": "uk"][language], languages.contains(sister) else {
+            return nil
+        }
+        return sister
+    }
+
+    /// The user, 2026-11-26: Ukrainian with a Russian keyboard and no Ukrainian one is left out of tinylid's list (it
+    /// counts as Russian); Spanish, on a model with English but not close to it, stays.
+    func testUkrainianFoldsOntoARussianKeyboard() {
+        let routing = self.routing(candidates: ["en", "ru"])
+        let folds = routing.closeFolds(keyboardLanguages: ["en", "ru"], closeLanguage: SpeechRoutingTests.close)
+        XCTAssertEqual(folds, ["uk": "ru"])
+        XCTAssertEqual(routing.identifiableLanguages(folding: folds), ["en", "ru", "es", "it", "pt", "uz"])
+    }
+
+    /// The rule is the same both ways: with only a Ukrainian keyboard, Russian counts as Ukrainian.
+    func testRussianFoldsOntoAUkrainianKeyboard() {
+        let routing = self.routing(candidates: ["uk"])
+        XCTAssertEqual(routing.closeFolds(keyboardLanguages: ["uk"], closeLanguage: SpeechRoutingTests.close), ["ru": "uk"])
+    }
+
+    func testBothKeyboardsFoldNothing() {
+        let routing = self.routing(candidates: ["ru", "uk"])
+        XCTAssertEqual(routing.closeFolds(keyboardLanguages: ["ru", "uk"], closeLanguage: SpeechRoutingTests.close), [:])
+    }
+
+    /// Only a language on a model that writes a keyboard language is asked about: with an English keyboard, those of
+    /// en-ru-uk and en-es-it-pt, not Uzbek (uz-v3 doesn't write English here).
+    func testALanguageNotSharingAPackIsNotAskedAbout() {
+        var asked: [String] = []
+        let folds = self.routing(candidates: ["en"]).closeFolds(keyboardLanguages: ["en"], closeLanguage: { language, among in
+            asked.append(language)
+            XCTAssertEqual(among, ["en"])
+            return nil
+        })
+        XCTAssertEqual(folds, [:])
+        XCTAssertEqual(asked, ["ru", "uk", "es", "it", "pt"])
+    }
+
     /// The guide's §3.1: once a model is loaded, its file's own languages win over its record's. The Uzbek model writes
     /// English, which its record ("uz") and its name ("uz-v3") don't say: on it, English is a language of its own (no
     /// download of en-ru-uk), and a file without a language its record lists no longer gets it.

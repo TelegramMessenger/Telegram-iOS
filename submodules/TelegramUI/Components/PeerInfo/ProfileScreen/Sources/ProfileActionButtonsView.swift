@@ -18,19 +18,25 @@ final class ProfileActionButtonsView: UIView {
         let source: ContextControllerSourceView
         let container: GlassBackgroundContainerView
         let glass: GlassBackgroundView
-        let iconView: UIImageView
+        /// The static icons, drawn white and tinted, so a colour change animates (`ProfileTintImageView`).
+        let iconView: ProfileTintImageView
+        var iconImageName: String?
         var animatedIcon: ComponentView<Empty>?
-        let label: UILabel
+        let label: ProfileTintText
         var kind: ProfileButtonKind?
         var iconColor: UIColor?
+        /// The glass's tint: the one asked for, and the one shown, which differs while `glassFade` steps toward it.
+        var glassTint: GlassBackgroundView.TintColor?
+        var shownGlassTint: GlassBackgroundView.TintColor?
+        var glassFade: ProfileGlassFade?
 
         init() {
             self.source = ContextControllerSourceView()
             self.container = GlassBackgroundContainerView()
             self.glass = GlassBackgroundView()
-            self.iconView = UIImageView()
-            self.label = UILabel()
-            self.label.textAlignment = .center
+            self.iconView = ProfileTintImageView()
+            self.iconView.centersImage = true
+            self.label = ProfileTintText()
             self.container.contentView.addSubview(self.glass)
             self.glass.contentView.addSubview(self.iconView)
             self.source.addSubview(self.container)
@@ -125,13 +131,13 @@ final class ProfileActionButtonsView: UIView {
             transition.setFrame(view: button.container, frame: circleFrame)
             button.container.update(size: frame.size, isDark: isDark, transition: transition)
             transition.setFrame(view: button.glass, frame: CGRect(origin: CGPoint(), size: frame.size))
-            button.glass.update(size: frame.size, cornerRadius: frame.height / 2.0, isDark: isDark, tintColor: tintColor, transition: transition)
+            self.updateGlass(button: button, size: frame.size, tint: tintColor, isDark: isDark, transition: transition)
 
             if button.kind != kind || button.iconColor != ink {
                 let plays = profileButtonIconPlays(from: button.kind, to: kind)
                 button.kind = kind
                 button.iconColor = ink
-                self.updateIcon(button: button, kind: kind, color: ink, plays: plays)
+                self.updateIcon(button: button, kind: kind, color: ink, plays: plays, transition: transition)
             }
             let iconFrame = CGRect(origin: CGPoint(x: floor((frame.width - ProfileActionButtonsView.iconBoxSize.width) / 2.0), y: floor((frame.height - ProfileActionButtonsView.iconBoxSize.height) / 2.0)), size: ProfileActionButtonsView.iconBoxSize)
             button.iconView.frame = iconFrame
@@ -139,13 +145,15 @@ final class ProfileActionButtonsView: UIView {
                 animatedIconView.frame = iconFrame
             }
 
-            button.label.attributedText = NSAttributedString(string: ProfileActionButtonsView.title(kind: kind, strings: strings).lowercased(), attributes: [
+            // The label's colour animates as a property (`ProfileTintText`): the look switch changes the ink while the
+            // buttons show (the header's colour leaving under the collapse, the photo opening).
+            let labelText = NSAttributedString(string: ProfileActionButtonsView.title(kind: kind, strings: strings).lowercased(), attributes: [
                 .font: Font.regular(11.0),
                 .foregroundColor: ink
             ])
-            let labelSize = button.label.sizeThatFits(CGSize(width: columnWidth, height: 100.0))
-            let labelWidth = min(columnWidth, ceil(labelSize.width))
-            transition.setFrame(view: button.label, frame: CGRect(x: frame.midX - labelWidth / 2.0, y: labelCenterY - ceil(labelSize.height) / 2.0, width: labelWidth, height: ceil(labelSize.height)).offsetBy(dx: -columnFrame.minX, dy: -columnFrame.minY))
+            button.label.update(text: labelText, color: ink, transition: transition, maxWidth: columnWidth, alignment: .center)
+            let labelSize = ProfileTintText.labelSize(labelText, width: columnWidth)
+            transition.setFrame(view: button.label, frame: CGRect(x: frame.midX - labelSize.width / 2.0, y: labelCenterY - labelSize.height / 2.0, width: labelSize.width, height: labelSize.height).offsetBy(dx: -columnFrame.minX, dy: -columnFrame.minY))
 
             button.source.isGestureEnabled = ProfileActionButtonsView.hasMenuOnLongPress(kind)
             button.source.accessibilityLabel = ProfileActionButtonsView.title(kind: kind, strings: strings)
@@ -196,8 +204,37 @@ final class ProfileActionButtonsView: UIView {
         }
     }
 
+    /// The glass's tint. UIKit's glass shows an animated tint change at once (`ProfileGlassFade`), so on the native glass an
+    /// animated change is stepped by hand from the tint shown, as the tab strip's; the size follows the layout's transition.
+    private func updateGlass(button: ButtonView, size: CGSize, tint: GlassBackgroundView.TintColor, isDark: Bool, transition: ComponentTransition) {
+        let cornerRadius = size.height / 2.0
+        if button.glassTint != tint {
+            let from = button.shownGlassTint
+            button.glassTint = tint
+            button.glassFade?.cancel()
+            button.glassFade = nil
+            if let from, case let .curve(duration, _) = transition.animation, profileGlassIsNative() {
+                button.glassFade = ProfileGlassFade(duration: duration, step: { [weak button] fraction in
+                    guard let button else {
+                        return
+                    }
+                    let shown = GlassBackgroundView.TintColor.blended(from: from, to: tint, fraction: fraction, isDark: isDark)
+                    button.shownGlassTint = shown
+                    button.glass.update(size: button.glass.bounds.size, cornerRadius: button.glass.bounds.height / 2.0, isDark: isDark, tintColor: shown, transition: .immediate)
+                }, completion: { [weak button] in
+                    button?.glassFade = nil
+                })
+            } else {
+                button.shownGlassTint = tint
+            }
+        }
+        // While a fade runs, the tint it shows: the layout's transition moves only the size.
+        button.glass.update(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: button.shownGlassTint ?? tint, transition: transition)
+    }
+
     /// `plays`: the animated icon plays once from its start (`profileButtonIconPlays`); otherwise it shows its last frame.
-    private func updateIcon(button: ButtonView, kind: ProfileButtonKind, color: UIColor, plays: Bool) {
+    /// `transition` animates a colour change.
+    private func updateIcon(button: ButtonView, kind: ProfileButtonKind, color: UIColor, plays: Bool, transition: ComponentTransition) {
         let imageName: String?
         let animationName: String?
         switch kind {
@@ -236,19 +273,27 @@ final class ProfileActionButtonsView: UIView {
             animationName = "anim_profilemore"
         }
 
-        if let imageName {
+        if let imageName, let image = ProfileActionButtonsView.whiteIcon(name: imageName) {
             button.iconView.isHidden = false
-            button.iconView.image = generateTintedImage(image: UIImage(bundleImageName: imageName), color: color)
-            button.iconView.contentMode = .center
+            // A new icon takes its colour at once; the same icon's colour animates.
+            let iconTransition: ComponentTransition = button.iconImageName == imageName ? transition : .immediate
+            button.iconImageName = imageName
+            button.iconView.update(image: image, color: color, overlay: nil, transition: iconTransition)
         } else {
             button.iconView.isHidden = true
-            button.iconView.image = nil
+            button.iconImageName = nil
         }
 
         if let animationName {
             let animatedIcon: ComponentView<Empty>
             if let current = button.animatedIcon {
                 animatedIcon = current
+                // The colour animates on the view's layer (its multiply colour, from the colour shown), before the
+                // update below sets the same colour at once: the Lottie view's own animated tint change showed the new
+                // colour at once (recorded, 2026-11-26). A new view takes its first colour at once.
+                if let view = animatedIcon.view {
+                    transition.setTintColor(layer: view.layer, color: color)
+                }
             } else {
                 animatedIcon = ComponentView()
                 button.animatedIcon = animatedIcon
@@ -275,6 +320,20 @@ final class ProfileActionButtonsView: UIView {
             animatedIcon.view?.removeFromSuperview()
             button.animatedIcon = nil
         }
+    }
+
+    private static var whiteIcons: [String: UIImage] = [:]
+
+    /// A bundle icon drawn white, to be tinted (`ProfileTintImageView`).
+    private static func whiteIcon(name: String) -> UIImage? {
+        if let image = ProfileActionButtonsView.whiteIcons[name] {
+            return image
+        }
+        guard let image = generateTintedImage(image: UIImage(bundleImageName: name), color: .white) else {
+            return nil
+        }
+        ProfileActionButtonsView.whiteIcons[name] = image
+        return image
     }
 
     private static func title(kind: ProfileButtonKind, strings: PresentationStrings) -> String {

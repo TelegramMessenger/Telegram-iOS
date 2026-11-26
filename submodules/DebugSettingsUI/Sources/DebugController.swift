@@ -780,6 +780,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case callVideoDebugControls(Bool)
     case groupCallScreenShareAsCamera(Bool)
     case groupCallAv1ScreenSharing(Bool)
+    case groupCallDredLoss(Int32?)
+    case callDred(Bool?)
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
@@ -788,6 +790,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case enableLocalTranslation(Bool)
     case speechModels
     case deleteLocalTranscriptions
+    case recordDictationAudio(Bool)
+    case sendDictationAudio(Int)
     case disableVideoAspectScaling(Bool)
     case enableNetworkFramework(Bool)
     case enableNetworkExperiments(Bool)
@@ -823,7 +827,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .testPasscodeMigration, .concurrentAudioSession:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .groupCallDredLoss, .callDred, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .recordDictationAudio, .sendDictationAudio, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
@@ -970,6 +974,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             // Appended right after `groupCallScreenShareAsCamera` (115); 116 to 120 are taken (two equal ids crash the
             // list's merge).
             return 121
+        case .groupCallDredLoss:
+            // Appended right after `groupCallAv1ScreenSharing` (121).
+            return 122
+        case .callDred:
+            // Appended right after `groupCallDredLoss` (122).
+            return 123
         case .playerV2:
             return 63
         case .devRequests:
@@ -1043,6 +1053,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .deleteLocalTranscriptions:
             // After `concurrentAudioSession`; see the ordering note above.
             return 98
+        case .recordDictationAudio:
+            // After `deleteLocalTranscriptions`; see the ordering note above.
+            return 99
+        case .sendDictationAudio:
+            // After `recordDictationAudio`; see the ordering note above.
+            return 100
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -2024,6 +2040,67 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .groupCallDredLoss(value):
+            // Like TG_GROUP_CALL_DRED_LOSS (TelegramCallsUI GroupCallDredSettings): the loss figure group calls send
+            // Opus DRED with, in place of the server's group_call_dred_loss.
+            func title(_ value: Int32?) -> String {
+                guard let value else {
+                    return "Server"
+                }
+                return value == 0 ? "Off" : "\(value)%"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: DRED loss", label: title(value), sectionId: self.section, style: .blocks, action: {
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                var actions: [AlertScreen.Action] = []
+                // With in-band FEC off, DRED's share of the bitrate grows with the figure up to 25% and no further
+                // (libopus compute_dred_bitrate); above it only the main codec's loss hardening changes.
+                for option: Int32? in [nil, 0, 5, 10, 15, 20, 25] {
+                    actions.append(.init(title: title(option), action: {
+                        let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
+                            var settings = settings
+                            settings.groupCallDredLossOverride = option
+                            return settings
+                        }).start()
+                    }))
+                }
+                actions.append(.init(title: presentationData.strings.Common_Cancel))
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "The loss figure the next group call sends Opus DRED with (1 s of DRED at 40 kbit/s, no in-band FEC), in place of the server's group_call_dred_loss. Off sends none. Receiving is unchanged.",
+                    actions: actions,
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
+            })
+        case let .callDred(value):
+            // Opus DRED in 1:1 calls (TelegramCallsUI CallDredSettings), in place of the server's audio_dred.
+            func title(_ value: Bool?) -> String {
+                guard let value else {
+                    return "Server"
+                }
+                return value ? "On" : "Off"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Calls: DRED", label: title(value), sectionId: self.section, style: .blocks, action: {
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                var actions: [AlertScreen.Action] = []
+                for option: Bool? in [nil, true, false] {
+                    actions.append(.init(title: title(option), action: {
+                        let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
+                            var settings = settings
+                            settings.callDredOverride = option
+                            return settings
+                        }).start()
+                    }))
+                }
+                actions.append(.init(title: presentationData.strings.Common_Cancel))
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "Opus DRED in the next 1:1 call (call versions 10.0.0 and 11.0.0), in place of the server's audio_dred: the amount follows the loss the other side reports, at 48–64 kbit/s. Both sides decide for themselves.",
+                    actions: actions,
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
+            })
         case let .playerV2(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "PlayerV2", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -2106,6 +2183,43 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                         TextAlertAction(type: .defaultAction, title: "OK", action: {})
                     ]), nil)
                 })
+            })
+        case let .recordDictationAudio(value):
+            // The full audio of the last 3 dictations into the text field, rotating, each with a note of what the session
+            // did (the user, 2026-11-26): `ChatInputDictationAudioArchive`. Off, nothing more is kept; what was kept stays.
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Record Dictation Audio (Last 3)", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                ChatInputDictationAudioArchive.shared.isEnabled = value
+            })
+        case let .sendDictationAudio(count):
+            // The kept dictations (WAVs and notes) in one zip, sent to a chat as the logs are.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Send Dictation Audio (\(count))", kind: count == 0 ? .disabled : .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard count != 0, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp else {
+                    return
+                }
+                let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
+                controller.peerSelected = { [weak controller] peer, _ in
+                    let peerId = peer.id
+                    controller?.dismiss()
+                    ChatInputDictationAudioArchive.shared.withRecordings { urls in
+                        // On the archive's queue: no dictation is written or rotated out while they are zipped.
+                        let zipPath = NSTemporaryDirectory() + "Dictation-Audio-\(UUID().uuidString).zip"
+                        defer {
+                            try? FileManager.default.removeItem(atPath: zipPath)
+                        }
+                        guard !urls.isEmpty, SSZipArchive.createZipFile(atPath: zipPath, withFilesAtPaths: urls.map(\.path)), let data = try? Data(contentsOf: URL(fileURLWithPath: zipPath)) else {
+                            return
+                        }
+                        Queue.mainQueue().async {
+                            let id = Int64.random(in: Int64.min ... Int64.max)
+                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(data.count), isSecretRelated: false)
+                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: data)
+                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: Int64(data.count), attributes: [.FileName(fileName: "Dictation-Audio-iOS.zip")], alternativeRepresentations: [])
+                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
+                        }
+                    }
+                }
+                arguments.pushController(controller)
             })
         case let .disableVideoAspectScaling(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Video Cropping Optimization", value: !value, sectionId: self.section, style: .blocks, updated: { value in
@@ -2397,7 +2511,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     }
 }
 
-private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings) -> [DebugControllerEntry] {
+private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings, dictationAudio: ChatInputDictationAudioArchive.State) -> [DebugControllerEntry] {
     var entries: [DebugControllerEntry] = [.versionInfo(presentationData.theme)]
 
     let isMainApp = sharedContext.applicationBindings.isMainApp
@@ -2553,10 +2667,15 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.speechModels)
         entries.append(.concurrentAudioSession(experimentalSettings.concurrentAudioSession))
         entries.append(.deleteLocalTranscriptions)
-        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115 and 121 are the highest.
+        entries.append(.recordDictationAudio(dictationAudio.isEnabled))
+        entries.append(.sendDictationAudio(dictationAudio.count))
+        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115, 121, 122 and 123 are the
+        // highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
         entries.append(.groupCallAv1ScreenSharing(experimentalSettings.groupCallAv1ScreenSharing))
+        entries.append(.groupCallDredLoss(experimentalSettings.groupCallDredLossOverride))
+        entries.append(.callDred(experimentalSettings.callDredOverride))
 
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)
@@ -2634,8 +2753,8 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         preferencesSignal = .single((nil, nil))
     }
     
-    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings, SharedDataKeys.leanSyncCoreSettings])), preferencesSignal)
-    |> map { presentationData, sharedData, preferences -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings, SharedDataKeys.leanSyncCoreSettings])), preferencesSignal, ChatInputDictationAudioArchive.shared.state)
+    |> map { presentationData, sharedData, preferences, dictationAudio -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let loggingSettings: LoggingSettings
         if let value = sharedData.entries[SharedDataKeys.loggingSettings]?.get(LoggingSettings.self) {
             loggingSettings = value
@@ -2670,7 +2789,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Debug Settings"), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings), style: .blocks)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings, dictationAudio: dictationAudio), style: .blocks)
         
         return (controllerState, (listState, arguments))
     }
