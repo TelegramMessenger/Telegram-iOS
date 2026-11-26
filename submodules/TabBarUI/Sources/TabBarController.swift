@@ -199,6 +199,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     private var didAppear: Bool = false
     private var neighbourPreloadGeneration: Int = 0
     
+    /// The server's killswitch for swipes between tabs (`ios_killswitch_disable_tab_swipe`, wired by
+    /// `TelegramRootController`), asked again at every use. While it answers true the tab bar takes no swipe
+    /// (`takesSwipesBetweenTabs` is false, so the chat lists' folder pagers keep their outward swipes and the story
+    /// camera's, as before the swipe) and loads no tab ahead of time beside the selected one.
+    public var swipesBetweenTabsDisabled: () -> Bool = { false }
+    
     private var theme: PresentationTheme
     private var strings: PresentationStrings
     
@@ -504,6 +510,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     // MARK: - Swipe between tabs
     
     public var takesSwipesBetweenTabs: Bool {
+        if self.swipesBetweenTabsDisabled() {
+            return false
+        }
         guard let layout = self.validLayout, layout.metrics.widthClass == .compact else {
             return false
         }
@@ -925,7 +934,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     }
     
     private func preloadNeighbour() {
-        guard self.isNodeLoaded, self.tabSwipe == nil, let layout = self.validLayout, layout.metrics.widthClass == .compact, self.tabBarControllerNode.sidePlacement(for: layout) == nil else {
+        guard self.isNodeLoaded, self.tabSwipe == nil, !self.swipesBetweenTabsDisabled(), let layout = self.validLayout, layout.metrics.widthClass == .compact, self.tabBarControllerNode.sidePlacement(for: layout) == nil else {
             return
         }
         guard let currentController = self.currentController, let selectedIndex = self.controllers.firstIndex(where: { $0 === currentController }) else {

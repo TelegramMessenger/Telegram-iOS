@@ -463,7 +463,10 @@ The header follows the list through one call, `ChatListNavigationBar.View.applyS
   the horizontal bar), the swipe away from the other folders at the first and the last folder is the tab bar's swipe
   between tabs, and so is every swipe without folders (`ChatListControllerNode.tabBarSwipeAllowedDirections`); the
   pager then has none with one folder and no rightward direction at the first folder, so it never opens the camera
-  there. Elsewhere (regular width, iPhone Duo's vertical bar, a list that is no tab) the rules above stand.
+  there. Elsewhere (regular width, iPhone Duo's vertical bar, a list that is no tab) the rules above stand, and so
+  they do everywhere while the server's killswitch `ios_killswitch_disable_tab_swipe` is set (any value): the tab bar
+  then takes no swipe and loads no tab ahead of one (`TabBarControllerImpl.swipesBetweenTabsDisabled`, read at every
+  swipe).
 - **Who wins a horizontal swipe** (derived from code):
 
 | Folders | Start | Row | Winner |
