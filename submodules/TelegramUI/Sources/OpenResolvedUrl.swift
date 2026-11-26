@@ -1882,12 +1882,15 @@ func openResolvedUrlImpl(
                                 })
                                 navigationController?.pushViewController(controller)
                             } else {
-                                let controller = GiftSetupScreen(
+                                // A gift to oneself has no message to set up: straight to the bid.
+                                let controller = context.sharedContext.makeGiftAuctionBidScreen(
                                     context: context,
-                                    peerId: context.account.peerId,
-                                    subject: .starGift(gift, nil),
-                                    auctionAcquiredGifts: acquiredGifts,
-                                    completion: nil
+                                    toPeerId: context.account.peerId,
+                                    text: "",
+                                    entities: [],
+                                    hideName: true,
+                                    auctionContext: auctionContext,
+                                    acquiredGifts: acquiredGifts
                                 )
                                 navigationController?.pushViewController(controller)
                             }

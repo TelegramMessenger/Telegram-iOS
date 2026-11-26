@@ -1029,7 +1029,12 @@ private final class WidgetIntentHandler {
         // Read for every handler, not once per process: the app adds, removes and switches
         // accounts while the extension's process lives. It is a read of one file that touches
         // no shared state, so handlers made at the same time may each do it.
-        let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata")
+        // Nil (no account yet, or the file is still protected before the first unlock) is
+        // answered as no accounts.
+        guard let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata") else {
+            self.allAccounts.set(.single([]))
+            return
+        }
         
         var result: [(AccountRecordId, Int, PeerId, Bool)] = []
         for record in view.records {

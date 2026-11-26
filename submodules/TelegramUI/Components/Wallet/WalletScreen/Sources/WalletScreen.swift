@@ -2826,10 +2826,11 @@ private final class WalletScreenComponent: Component {
             ))
         }
 
-        /// The user's own gift on a standalone fixed sale: its NFT sits in the sale contract, and `wallet.getNfts` puts
-        /// such lots at the start of its first page with `my_sale` set on the gift and the current price.
+        /// The user's own gift on sale: its NFT sits in the sale contract, and `wallet.getNfts` puts such lots at the
+        /// start of its first page with the current price. Every gift in the wallet's list is the user's, so the price
+        /// alone marks a lot: the server does not always set `my_sale` on it (measured 2026-11-26).
         private static func myListedGift(_ collectible: WalletContext.Collectible) -> StarGift.UniqueGift? {
-            guard let gift = collectible.nft?.gift, gift.flags.contains(.isMySale) else {
+            guard let gift = collectible.nft?.gift, Self.listedPrice(gift) != nil else {
                 return nil
             }
             return gift
@@ -2871,11 +2872,11 @@ private final class WalletScreenComponent: Component {
             let currentIndex = items.firstIndex(where: { $0.nft?.gift?.slug == gift.slug })
             let previous = self.updatedGifts[gift.slug]
             if let previousGift = previous?.gift ?? currentIndex.flatMap({ items[$0].nft?.gift }) {
-                wasListed = previousGift.flags.contains(.isMySale)
+                wasListed = Self.listedPrice(previousGift) != nil
             } else {
                 wasListed = false
             }
-            let isListed = gift.flags.contains(.isMySale)
+            let isListed = Self.listedPrice(gift) != nil
             self.updatedGifts[gift.slug] = UpdatedGift(
                 gift: gift,
                 collectible: currentIndex.map { items[$0] } ?? previous?.collectible,
@@ -2946,7 +2947,7 @@ private final class WalletScreenComponent: Component {
                 return collectible
             }
             let updatedGift = updated.gift
-            if gift.flags.contains(.isMySale) == updatedGift.flags.contains(.isMySale) && Self.listedPrice(gift) == Self.listedPrice(updatedGift) {
+            if Self.listedPrice(gift) == Self.listedPrice(updatedGift) {
                 self.updatedGifts.removeValue(forKey: gift.slug)
                 return collectible
             }

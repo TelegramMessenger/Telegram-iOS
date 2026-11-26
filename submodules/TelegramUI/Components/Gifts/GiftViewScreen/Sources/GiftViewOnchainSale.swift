@@ -69,13 +69,14 @@ public func starGiftUnlistedLocally(context: AccountContext, gift: StarGift.Uniq
     return updatedGift
 }
 
-/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (`my_sale`),
+/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (a TON price),
 /// from outside the gift page (the wallet's collectible screen): the key check, the price screen, then the
 /// transaction. `completion` runs once the transaction is sent, with the gift as it is now (TON price, `my_sale`; or
 /// unlisted, when a re-pricing cancelled the old listing but could not list again), for the caller to show before the
 /// network confirms it.
 public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
-    let isListed = gift.flags.contains(.isMySale)
+    // A gift in the user's wallet with a TON price is their lot on sale; the server does not always set `my_sale` on it.
+    let isListed = gift.flags.contains(.isMySale) || gift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
         guard let controller = getController() else {
             return

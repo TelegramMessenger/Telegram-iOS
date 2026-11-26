@@ -462,6 +462,10 @@ final class GiftOptionsScreenComponent: Component {
                                         }
                                         
                                         let alertController = giftAuctionTransferController(context: context, fromPeer: fromPeer, toPeer: toPeer, commit: {
+                                            if component.peerId == context.account.peerId {
+                                                buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, controller: mainController)
+                                                return
+                                            }
                                             let controller = GiftSetupScreen(
                                                 context: context,
                                                 peerId: component.peerId,
@@ -496,6 +500,10 @@ final class GiftOptionsScreenComponent: Component {
                                                         navigationController.pushViewController(controller)
                                                     })
                                                     mainController?.push(controller)
+                                                } else if component.peerId == context.account.peerId {
+                                                    if let mainController {
+                                                        buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, auctionAcquiredGifts: acquiredGifts, controller: mainController)
+                                                    }
                                                 } else {
                                                     let controller = GiftSetupScreen(
                                                         context: context,
@@ -553,6 +561,10 @@ final class GiftOptionsScreenComponent: Component {
                                 }
                             }
                             
+                            if component.peerId == component.context.account.peerId {
+                                buyStarGiftForSelf(context: component.context, gift: gift, forceUnique: forceUnique, controller: mainController, completion: component.completion)
+                                return
+                            }
                             let giftController = GiftSetupScreen(
                                 context: component.context,
                                 peerId: component.peerId,

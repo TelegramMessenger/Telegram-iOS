@@ -2792,7 +2792,9 @@ private final class ProfileGiftsContextImpl {
     }
     
     func removeStarGifts(references: [StarGiftReference]) {
-        self.gifts.removeAll(where: { gift in
+        // A gift matches by its reference or, for a `.slug` reference, by its slug: the caller (crafting) may
+        // only know a gift by slug, or under another reference kind than the list's.
+        let matches: (ProfileGiftsContext.State.StarGift) -> Bool = { gift in
             if let reference = gift.reference, references.contains(reference) {
                 return true
             }
@@ -2802,32 +2804,29 @@ private final class ProfileGiftsContextImpl {
                 }
             }
             return false
-        })
+        }
+        // Both lists: with a filter or a sorting other than by date the screen shows `filteredGifts`.
+        let previousCount = self.gifts.count
+        self.gifts.removeAll(where: matches)
+        if let count = self.count {
+            self.count = max(Int32(self.gifts.count), count - Int32(previousCount - self.gifts.count))
+        }
+        let previousFilteredCount = self.filteredGifts.count
+        self.filteredGifts.removeAll(where: matches)
+        if let filteredCount = self.filteredCount {
+            self.filteredCount = max(Int32(self.filteredGifts.count), filteredCount - Int32(previousFilteredCount - self.filteredGifts.count))
+        }
         self.pushState()
         
         let peerId = self.peerId
         let collectionId = self.collectionId
         self.cacheDisposable.set(self.account.postbox.transaction { transaction in
-            var updatedGifts: [ProfileGiftsContext.State.StarGift] = []
-            var updatedCount: Int32 = 0
-            if let cachedGifts = transaction.retrieveItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId))?.get(CachedProfileGifts.self) {
-                updatedGifts = cachedGifts.gifts
-                updatedCount = cachedGifts.count
-            } else {
-                updatedGifts = []
+            guard let cachedGifts = transaction.retrieveItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId))?.get(CachedProfileGifts.self) else {
+                return
             }
-            updatedGifts.removeAll(where: { gift in
-                if let reference = gift.reference, references.contains(reference) {
-                    return true
-                }
-                for reference in references {
-                    if case let .slug(slug) = reference, case let .unique(uniqueGift) = gift.gift, uniqueGift.slug == slug {
-                        return true
-                    }
-                }
-                return false
-            })
-            updatedCount -= Int32(references.count)
+            var updatedGifts = cachedGifts.gifts
+            updatedGifts.removeAll(where: matches)
+            let updatedCount = max(Int32(updatedGifts.count), cachedGifts.count - Int32(cachedGifts.gifts.count - updatedGifts.count))
             if let entry = CodableEntry(CachedProfileGifts(gifts: updatedGifts, count: updatedCount, notificationsEnabled: nil)) {
                 transaction.putItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId), entry: entry)
             }
