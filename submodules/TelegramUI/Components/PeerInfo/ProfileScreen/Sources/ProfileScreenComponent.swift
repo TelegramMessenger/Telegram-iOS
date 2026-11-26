@@ -62,8 +62,10 @@ final class ProfileScreenComponent: Component {
     /// on the first frame. nil for a peer without a story list (anything but users and channels).
     let storyListContext: PeerExpiringStoryListContext?
     let storyState: PeerExpiringStoryListContext.State?
+    /// The initial data's mark files (`ProfileScreenInitialData.markFiles`): the header keeps them for its first layout.
+    let markFiles: [Int64: TelegramMediaFile]
 
-    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?) {
+    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:]) {
         self.context = context
         self.peerId = peerId
         self.isOpenedFromChat = isOpenedFromChat
@@ -76,6 +78,7 @@ final class ProfileScreenComponent: Component {
         self.translationSettings = translationSettings
         self.storyListContext = storyListContext
         self.storyState = storyState
+        self.markFiles = markFiles
     }
 
     static func ==(lhs: ProfileScreenComponent, rhs: ProfileScreenComponent) -> Bool {
@@ -113,6 +116,9 @@ final class ProfileScreenComponent: Component {
             return false
         }
         if lhs.storyState !== rhs.storyState {
+            return false
+        }
+        if Set(lhs.markFiles.keys) != Set(rhs.markFiles.keys) {
             return false
         }
         return true
@@ -1067,6 +1073,7 @@ final class ProfileScreenComponent: Component {
 
         private func layOutPage(component: ProfileScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
             self.component = component
+            self.core.headerView.markFiles.merge(component.markFiles, uniquingKeysWith: { _, new in new })
             self.core.context = component.context
             self.core.presentationData = component.presentationData
             self.core.peer = component.data?.peer
