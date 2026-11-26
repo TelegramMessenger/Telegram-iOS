@@ -20,7 +20,7 @@ import DeviceAccess
 import LibYuvBinding
 import TelegramUIPreferences
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -253,7 +253,11 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        // Its delegate is the node's (`gestureRecognizerShouldBegin` below): this node's view is not an `_ASDisplayView`,
+        // which would ask the node, so without a delegate nothing would.
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
 
         if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
             let videoDebugOverlay = CallVideoDebugOverlayView()
@@ -868,6 +872,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     }
     
     func expandFromPipIfPossible() {
+    }
+    
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
+            return false
+        }
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
     }
     
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
