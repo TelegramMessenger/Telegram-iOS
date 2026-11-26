@@ -2,6 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 import FlatBuffers
 import FlatSerialization
 
@@ -372,7 +373,8 @@ func _internal_setCachedAvailableReactions(transaction: Transaction, availableRe
     }
 }
 
-func managedSynchronizeAvailableReactions(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+/// The stars reaction's animation files bundled with the app, stored as the reaction's resources (once per launch).
+func storeBundledStarsReactionFiles(postbox: Postbox) {
     let starsReaction = sharedStarsReaction
     let mapping: [String: KeyPath<AvailableReactions.Reaction, TelegramMediaFile.Accessor>] = [
         "star_reaction_activate.tgs": \.activateAnimation,
@@ -397,74 +399,75 @@ func managedSynchronizeAvailableReactions(postbox: Postbox, network: Network) ->
             }
         }
     }
-    
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedAvailableReactions(postbox: postbox)
-        |> mapToSignal { current in
-            return (network.request(Api.functions.messages.getAvailableReactions(hash: current?.hash ?? 0))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.messages.AvailableReactions?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
-                        return .complete()
-                    }
-                    
-                    switch result {
-                    case let .availableReactions(availableReactionsData):
-                        let (hash, reactions) = (availableReactionsData.hash, availableReactionsData.reactions)
-                        let availableReactions = AvailableReactions(
-                            hash: hash,
-                            reactions: reactions.compactMap(AvailableReactions.Reaction.init(apiReaction:))
-                        )
-                        _internal_setCachedAvailableReactions(transaction: transaction, availableReactions: availableReactions)
-                    case .availableReactionsNotModified:
-                        break
-                    }
-                    
-                    var signals: [Signal<Never, NoError>] = []
-                    
-                    if let availableReactions = _internal_cachedAvailableReactions(transaction: transaction) {
-                        var resources: [MediaResource] = []
-                        
-                        for reaction in availableReactions.reactions {
-                            resources.append(reaction.staticIcon._parse().resource)
-                            resources.append(reaction.appearAnimation._parse().resource)
-                            resources.append(reaction.selectAnimation._parse().resource)
-                            resources.append(reaction.activateAnimation._parse().resource)
-                            resources.append(reaction.effectAnimation._parse().resource)
-                            if let centerAnimation = reaction.centerAnimation {
-                                resources.append(centerAnimation._parse().resource)
-                            }
-                            if let aroundAnimation = reaction.aroundAnimation {
-                                resources.append(aroundAnimation._parse().resource)
-                            }
-                        }
-                        
-                        for resource in resources {
-                            signals.append(
-                                fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: resource))
-                                |> ignoreValues
-                                |> `catch` { _ -> Signal<Never, NoError> in
-                                    return .complete()
-                                }
-                            )
-                        }
-                    }
-                    
-                    return combineLatest(signals)
-                    |> ignoreValues
-                }
-                |> switchToLatest
-            })
-        }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
+}
+
+/// One refresh of the available reactions: `messages.getAvailableReactions` (with the stored hash when `sendsHash`),
+/// stored, then every reaction's animation files fetched. The outcome comes once the answer is stored; the fetches go on
+/// in the same signal, which completes after them.
+func synchronizeAvailableReactionsOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedAvailableReactions(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.messages.AvailableReactions>, NoError> in
+        return refreshAnswer(network.request(Api.functions.messages.getAvailableReactions(hash: sendsHash ? (current?.hash ?? 0) : 0)))
     }
+    |> mapToSignal { result -> Signal<RefreshOutcome, NoError> in
+        let answer: Api.messages.AvailableReactions
+        switch result {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            answer = value
+        }
+        return postbox.transaction { transaction -> [MediaResource] in
+            switch answer {
+            case let .availableReactions(availableReactionsData):
+                let (hash, reactions) = (availableReactionsData.hash, availableReactionsData.reactions)
+                let availableReactions = AvailableReactions(
+                    hash: hash,
+                    reactions: reactions.compactMap(AvailableReactions.Reaction.init(apiReaction:))
+                )
+                _internal_setCachedAvailableReactions(transaction: transaction, availableReactions: availableReactions)
+            case .availableReactionsNotModified:
+                break
+            }
+            
+            var resources: [MediaResource] = []
+            if let availableReactions = _internal_cachedAvailableReactions(transaction: transaction) {
+                for reaction in availableReactions.reactions {
+                    resources.append(reaction.staticIcon._parse().resource)
+                    resources.append(reaction.appearAnimation._parse().resource)
+                    resources.append(reaction.selectAnimation._parse().resource)
+                    resources.append(reaction.activateAnimation._parse().resource)
+                    resources.append(reaction.effectAnimation._parse().resource)
+                    if let centerAnimation = reaction.centerAnimation {
+                        resources.append(centerAnimation._parse().resource)
+                    }
+                    if let aroundAnimation = reaction.aroundAnimation {
+                        resources.append(aroundAnimation._parse().resource)
+                    }
+                }
+            }
+            return resources
+        }
+        |> mapToSignal { resources -> Signal<RefreshOutcome, NoError> in
+            let fetches = combineLatest(resources.map { resource -> Signal<Never, NoError> in
+                return fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: resource))
+                |> ignoreValues
+                |> `catch` { _ -> Signal<Never, NoError> in
+                    return .complete()
+                }
+            })
+            |> ignoreValues
+            return .single(.answered(nextMillis: nil))
+            |> then(refreshQuiet(fetches))
+        }
+    }
+}
+
+func managedSynchronizeAvailableReactions(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    storeBundledStarsReactionFiles(postbox: postbox)
+    
+    let poll = synchronizeAvailableReactionsOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
     
     return (
     	poll

@@ -937,6 +937,8 @@ theorem lgs_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LGS w) (s : Ste
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl (fun _ _ h => h)
   | dropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl (fun _ _ h => h)
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h; subst h; exact same _ rfl (fun _ _ h => h)
   | deliverPush i =>
     simp only [World.next] at h; split at h
     · rename_i hcs
@@ -950,6 +952,14 @@ theorem lgs_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LGS w) (s : Ste
     · rename_i hcs
       have hcs' : w.core.isSome = true := by simp at hcs; exact hcs.1
       obtain ⟨c, hcore⟩ := Option.isSome_iff_exists.mp hcs'
+      simp only [Option.some.injEq] at h; subst h
+      exact lgs_feedOther L G hcore _ (notAddr _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
+        (by simp) (by simp)) _ _ _
+    · cases h
+  | deliverCoveredReset =>
+    simp only [World.next] at h; split at h
+    · rename_i hcs
+      obtain ⟨_, c, _, _, _, _, hcore, _, _⟩ := coveredResetReady_spec hcs
       simp only [Option.some.injEq] at h; subst h
       exact lgs_feedOther L G hcore _ (notAddr _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
         (by simp) (by simp)) _ _ _
@@ -3155,6 +3165,8 @@ theorem lrp_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LRP w) (s : Ste
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl (fun _ _ h => h)
   | dropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl (fun _ _ h => h)
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h; subst h; exact same _ rfl (fun _ _ h => h)
   | deliverPush i =>
     simp only [World.next] at h; split at h
     · rename_i hcs
@@ -3173,6 +3185,15 @@ theorem lrp_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LRP w) (s : Ste
       exact lrp_feedOther L G hcore _ (na _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
         (by simp) (by simp)) (fun gs src e => by
           simp only [Input.pushed.injEq] at e; obtain ⟨rfl, -⟩ := e; intro g hg; simp at hg; exact .inl hg) _ _ _
+    · cases h
+  | deliverCoveredReset =>
+    simp only [World.next] at h; split at h
+    · rename_i hcs
+      obtain ⟨_, c, _, _, _, _, hcore, _, _⟩ := coveredResetReady_spec hcs
+      simp only [Option.some.injEq] at h; subst h
+      exact lrp_feedOther L G hcore _ (na _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
+        (by simp) (by simp)) (fun gs src e => by
+          simp only [Input.pushed.injEq] at e; obtain ⟨rfl, -⟩ := e; intro g hg; simp at hg; exact .inr (.inl hg)) _ _ _
     · cases h
   | perform i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨e, he, rfl⟩ := h
@@ -4552,6 +4573,15 @@ theorem measure_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.qu
   · -- extFire
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨t, ht, rfl⟩ := hn
     exact measure_extFire L X ht
+  case deliverCoveredReset =>
+    -- priced as any push: the owed reset's cost covers the batch it adds
+    simp only [World.next] at hn; split at hn
+    · rename_i hcs
+      obtain ⟨hpos, c, _, _, _, _, hcore, _, _⟩ := coveredResetReady_spec hcs
+      simp only [Option.some.injEq] at hn; subst hn
+      exact measure_pushStep L hcore #[.coveredReset] (fun g hg => by simp at hg; exact .inr (.inl hg)) w.pushes
+        (w.owedResets - 1) (by omega)
+    · cases hn
   all_goals exact absurd hc (by simp)
 
 

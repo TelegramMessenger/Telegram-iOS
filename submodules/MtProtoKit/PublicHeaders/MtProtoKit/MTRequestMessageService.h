@@ -34,6 +34,13 @@
 
 - (void)requestCount:(void (^)(NSUInteger requestCount))completion;
 
+/// The `metadata` of every request the service still holds, in the order they were added: sent or not, its answer not
+/// processed yet (one refused with a wait, such as a flood wait, is still held). Called on the service's queue, the one
+/// its `MTProto` calls it on. On a session change (`mtProtoDidChangeSession:`, `mtProtoServerDidChangeSession:…`) each
+/// of them will be answered from the new session: the new session accepted it, the service sends it again, or it has
+/// not gone out yet. A request whose answer the service processed is no longer held.
+- (NSArray *)pendingRequestMetadata;
+
 /// Hands the requests over to another session (a live engine switch) without running any of them twice.
 /// From now on no request goes out under a new message id. A request that has none (never sent, or sent
 /// again after an answer it was retried for) leaves at once through `released`, on the service's queue,

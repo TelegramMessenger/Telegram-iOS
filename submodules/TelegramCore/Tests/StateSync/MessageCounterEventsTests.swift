@@ -37,6 +37,15 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         }
     }
 
+    /// Answers the channel requests a test held, after its assertions, so that nothing keeps the Postbox.
+    private func answerHeldChannelRequests() {
+        while self.server.release(Name.getChannelDifference, with: .result(StateSyncApi.channelDifferenceEmpty(pts: 50))) {
+        }
+        while self.server.release(Name.getPeerDialogs, with: .result(StateSyncApi.peerDialogs(state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)))) {
+        }
+        self.server.flush()
+    }
+
     private func push(_ updates: [Api.Update], users: [Api.User] = []) {
         self.server.push(StateSyncApi.updates(updates, users: users, date: self.baseDate + 10, seq: 0))
         self.drainOperationQueue()
@@ -89,9 +98,10 @@ final class MessageCounterEventsTests: StateSyncTestCase {
     func testAChannelReadOfAnUnstoredMentionCountsMinusOne() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let forum = self.seedForum(800)
+        self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
         self.seedKnownMembers(self.key(forum, .mention), [15, 17])
         self.seedKnownMembers(self.key(forum, 3, .mention), [15, 17])
-        self.launchIdle()
 
         self.push([self.channelReadContents(channelId: 800, topMsgId: 3, [15])])
 
@@ -110,9 +120,10 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.fixture.transaction { transaction -> Void in
             let _ = transaction.addMessages([message], location: .Random)
         }
+        self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
         self.seedKnownMembers(self.key(channel, .reaction), [15, 16])
         self.seedKnownMembers(self.key(channel, .pollVote), [15, 16])
-        self.launchIdle()
 
         self.push([self.channelReadContents(channelId: self.channelId, [15, 16])])
 
@@ -130,8 +141,9 @@ final class MessageCounterEventsTests: StateSyncTestCase {
     func testAReactionOnAnUnstoredOwnMessageCountsOne() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
-        self.seedKnownMembers(self.key(channel, .reaction), [])
         self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
+        self.seedKnownMembers(self.key(channel, .reaction), [])
         let users = [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")]
 
         self.push([self.reactions(channelId: self.channelId, msgId: 25, unread: true)], users: users)
@@ -148,8 +160,9 @@ final class MessageCounterEventsTests: StateSyncTestCase {
     func testAPollUpdateOfAnUnstoredMessageMovesVotes() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
-        self.seedKnownMembers(self.key(channel, .pollVote), [])
         self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
+        self.seedKnownMembers(self.key(channel, .pollVote), [])
 
         self.push([self.pollUpdate(channelId: self.channelId, msgId: 25, unreadVotes: true)])
         XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 1, knownMembers: 1, lowest: 25, confirmed: true))
@@ -185,11 +198,12 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
         self.storeOwnReacted(channel, 25)
         self.storeOwnReacted(channel, 26)
+        self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
         self.seedKnownMembers(self.key(channel, .reaction), [])
         self.fixture.transaction { transaction -> Void in
             transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: self.messageId(channel, 25), action: ReadReactionAction())
         }
-        self.launchIdle()
         let users = [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")]
 
         self.push([self.reactions(channelId: self.channelId, msgId: 26, unread: true)], users: users)
@@ -307,13 +321,14 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.fixture.transaction { transaction -> Void in
             let _ = transaction.addMessages([read], location: .Random)
         }
+        self.launchIdle()
+        // The keys are confirmed during the session: a launch forgets every channel key.
         self.seedKnownMembers(self.key(forum, .mention), [])
         self.seedKnownMembers(self.key(forum, 3, .mention), [])
         self.seedKnownMembers(self.key(forum, 4, .mention), [])
         self.fixture.transaction { transaction -> Void in
             transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: self.messageId(forum, 25), action: ConsumePersonalMessageAction())
         }
-        self.launchIdle()
 
         let copy = StoreMessage(id: self.messageId(forum, 25), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: 3, timestamp: self.baseDate, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: StateSyncFixture.userPeerId(self.reactorId), text: "mention", attributes: [ConsumablePersonalMentionMessageAttribute(consumed: false, pending: false)], media: [])
         self.fixture.transaction { transaction -> Void in
@@ -442,11 +457,10 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(key)?.knownMembers, 0)
     }
 
-    /// A new MTProto session (`networkSessionDidReset`, a `.reset` group): a channel's updates without a pts sent before it
-    /// may be lost, and a channel difference carries none of them, so every channel key is forgotten (reactions, votes and
-    /// mentions: a channel's read of contents moves all three); a private chat's stays (the account difference carries
-    /// its updates without a pts) (confirmed means exact, D4).
-    func testASessionResetForgetsAChannelsKeys() {
+    /// A new MTProto session (`networkSessionDidReset`, a `.reset` group) forgets no key (the owner, 2026-11-24: a
+    /// channel's keys are unconfirmed on its `updateChannelTooLong` instead, the server's word that its updates were not
+    /// all delivered): a channel's and a private chat's keys stay confirmed.
+    func testASessionResetKeepsTheChannelsKeys() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let user = self.seedUserChat(305)
         let channel = self.seedChannel(306, pts: 50, storedMessageId: nil)
@@ -458,11 +472,72 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         self.launchIdle()
 
         self.server.pushSessionReset()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference, count: 2), "the reset polls")
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.stats(channelKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+        XCTAssertEqual(self.stats(userKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+    }
+
+    /// An `updateChannelTooLong` is the server's word that the channel's updates were not all delivered, those without a
+    /// pts too (reactions, votes, reads of contents), so every key of that channel is forgotten (the owner, 2026-11-24),
+    /// in the difference's own write; another channel's and a private chat's stay confirmed (confirmed means exact).
+    func testAChannelTooLongInADifferenceUnconfirmsThatChannelsKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(305)
+        let channel = self.seedChannel(306, pts: 50, storedMessageId: nil)
+        let other = self.seedChannel(307, pts: 50, storedMessageId: nil)
+        let channelKey = self.key(channel, .reaction)
+        let channelMentions = self.key(channel, .mention)
+        let otherKey = self.key(other, .reaction)
+        let userKey = self.key(user, .reaction)
+        for key in [channelKey, channelMentions, otherKey, userKey] {
+            self.seedKnownMembers(key, [5])
+        }
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 306, pts: 60)],
+            chats: [StateSyncApi.broadcastChannel(id: 306, title: "C306")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        )))
+        // The channel's reset would write its counters again: held.
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.server.on(Name.getChannelDifference, .hold)
+        self.fixture.resetStateManager()
         self.drainOperationQueue()
 
         self.fixture.eventually { self.stats(channelKey)?.confirmed == false }
         XCTAssertEqual(self.stats(channelKey), MessageCounterStats(count: 1, knownMembers: 0, lowest: nil, confirmed: false))
+        XCTAssertEqual(self.stats(channelMentions)?.confirmed, false)
+        XCTAssertEqual(self.stats(otherKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
         XCTAssertEqual(self.stats(userKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+        self.answerHeldChannelRequests()
+    }
+
+    /// A pushed `updateChannelTooLong` forgets that channel's keys, its threads' too; another channel's stay confirmed.
+    func testAPushedChannelTooLongUnconfirmsThatChannelsKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let channel = self.seedChannel(306, pts: 50, storedMessageId: nil)
+        let other = self.seedChannel(307, pts: 50, storedMessageId: nil)
+        let channelKey = self.key(channel, .reaction)
+        let threadKey = self.key(channel, 7, .mention)
+        let otherKey = self.key(other, .reaction)
+        for key in [channelKey, threadKey, otherKey] {
+            self.seedKnownMembers(key, [5])
+        }
+        self.launchIdle()
+        // The channel's poll answers with nothing (the old path writes the push's batch with it); a reset would write its
+        // counters again: held.
+        self.server.on(Name.getChannelDifference, .result(StateSyncApi.channelDifferenceEmpty(pts: 50)))
+        self.server.on(Name.getPeerDialogs, .hold)
+
+        self.server.push(StateSyncApi.updates([StateSyncApi.updateChannelTooLong(channelId: 306, pts: nil)], date: self.baseDate + 10, seq: 0))
+        self.server.flush()
+
+        self.fixture.eventually { self.stats(channelKey)?.confirmed == false && self.stats(threadKey)?.confirmed == false }
+        XCTAssertEqual(self.stats(channelKey), MessageCounterStats(count: 1, knownMembers: 0, lowest: nil, confirmed: false))
+        XCTAssertEqual(self.stats(otherKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+        self.answerHeldChannelRequests()
     }
 
     /// After the window a change of the key is trusted again: a reaction delivered later than `messageCounterClearWindow`

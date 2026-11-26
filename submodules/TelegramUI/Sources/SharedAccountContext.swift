@@ -217,7 +217,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private var didPublishActiveAccounts = false
     private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
     /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
-    /// `activeAccountContexts` publishes it with all the others: the app's root and the Settings tab's avatar use it.
+    /// `activeAccountContexts` publishes it with all the others: the app's root, the Settings tab's avatar and the wakeup
+    /// manager (which keeps the primary's connection from here, `AppDelegate`) use it.
     /// `activeAccountContexts` still publishes every account at once, which its users that look an account up by id
     /// (incoming calls, notifications) rely on.
     public var launchPrimaryAccountContext: Signal<AccountContext?, NoError> {
@@ -939,11 +940,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 if case .primary = stage {
                     if let primary = self.activeAccountsValue!.primary {
+                        launchSyncMark(accountId: primary.account.id, .primaryReady)
                         self.launchPrimaryAccountContextPromise.set(.single(primary))
                     }
                     return
                 }
                 if hadUpdates || !self.didPublishActiveAccounts {
+                    if !self.didPublishActiveAccounts {
+                        for (id, _, _) in self.activeAccountsValue!.accounts {
+                            launchSyncMark(accountId: id, .accountsPublished)
+                        }
+                    }
                     self.didPublishActiveAccounts = true
                     self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })

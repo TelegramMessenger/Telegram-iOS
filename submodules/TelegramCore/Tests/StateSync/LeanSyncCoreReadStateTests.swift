@@ -302,4 +302,53 @@ final class LeanSyncCoreReadStateTests: StateSyncTestCase {
 
         XCTAssertEqual(self.sentMarks(readDiscussion), [20], "not pushed once with its mark: \(self.server.requestNames)")
     }
+
+    // MARK: - Launch sync time, Part 4d: what is stored before the launch
+
+    /// A launch whose getDifference the server holds, the manager made (and fed by the caller) before it.
+    private func launchHeldAfterFeeding() {
+        Thread.sleep(forTimeInterval: 0.3)
+        self.managerQueueRoundTrip()
+        self.server.on(Name.getDifference, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+    }
+
+    private func releaseCatchUp() {
+        XCTAssertTrue(self.server.release(Name.getDifference, with: .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10))))
+    }
+
+    /// A validation stored and fed before the core launched waits for the launch's catch-up to be released, as one fed
+    /// during it does: before the main app's first launch the hold counts as on.
+    func testAValidationStoredBeforeTheLaunchIsHeld() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        let peerId = self.chat(230, top: 3)
+        self.fixture.transaction { transaction -> Void in
+            transaction.setNeedsIncomingReadStateSynchronization(peerId)
+        }
+        self.server.always(getHistory, { _ in .result(StateSyncApi.messages([self.incomingMessage(3, from: 230, date: self.baseDate + 3)])) })
+        self.server.always(Name.getPeerDialogs, { _ in .result(StateSyncApi.peerDialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(230), topMessage: 3, readInboxMaxId: 1, unreadCount: 2)], state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10))) })
+        self.startManager()
+        self.launchHeldAfterFeeding()
+
+        XCTAssertFalse(self.server.waitForRequest(Name.getPeerDialogs, timeout: 1.0), "held at the start: \(self.server.requestNames)")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs), "sent at the release")
+    }
+
+    /// A read stored and fed before the core launched is an edit: it goes out during the launch's catch-up.
+    func testAPushStoredBeforeTheLaunchGoesOutDuringTheCatchUp() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        let peerId = self.chat(231, top: 3)
+        self.readLocally(peerId, 3)
+        self.server.always(readHistory, { _ in self.readHistoryAnswer() })
+        self.startManager()
+        self.launchHeldAfterFeeding()
+
+        XCTAssertTrue(self.server.waitForRequest(readHistory, timeout: 5.0), "pushed during the catch-up: \(self.server.requestNames)")
+        XCTAssertEqual(self.sentMarks(readHistory), [3])
+        self.releaseCatchUp()
+    }
 }

@@ -1332,12 +1332,14 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
   | mutate m => simp only [World.next, Option.some.injEq] at h; subst h; exact chInv_mutate inv cinv m
   | duplicatePush i | dropPush i | fail i | fire i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h; subst h; exact same _ rfl rfl rfl rfl
   | deliverPush i | deliver i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply chInv_feed; exact same _ rfl rfl rfl rfl
     · cases h
-  | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
+  | deliverReset | deliverCoveredReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; apply chInv_feed; exact same _ rfl rfl rfl rfl

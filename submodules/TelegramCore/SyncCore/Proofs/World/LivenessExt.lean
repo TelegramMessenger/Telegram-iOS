@@ -522,6 +522,8 @@ theorem lext_step {w w' : World} (inv : Inv w) (X : LExt w) (hsl : 0 < w.limits.
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl rfl
   | dropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl rfl
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h; subst h; exact same _ rfl rfl rfl rfl rfl
   | deliverPush i =>
     simp only [World.next] at h; split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; refine lext_feed X _ ⟨?_, ?_, ?_, ?_, ?_⟩ _ <;> rfl

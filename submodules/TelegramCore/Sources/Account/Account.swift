@@ -283,7 +283,7 @@ public class UnauthorizedAccount {
                 }
             }
             |> mapToSignal { localizationSettings, proxySettings, networkSettings, appConfiguration, networkEngine -> Signal<UnauthorizedAccount, NoError> in
-                return initializedNetwork(accountId: self.id, arguments: self.networkArguments, supplementary: false, datacenterId: Int(masterDatacenterId), keychain: keychain, basePath: self.basePath, testingEnvironment: self.testingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: false, appConfiguration: appConfiguration)
+                return initializedNetwork(accountId: self.id, arguments: self.networkArguments, supplementary: false, datacenterId: Int(masterDatacenterId), keychain: keychain, basePath: self.basePath, testingEnvironment: self.testingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: false, appConfiguration: appConfiguration, awaitsLaunchLead: false)
                 |> map { network in
                     let updated = UnauthorizedAccount(accountManager: accountManager, networkArguments: self.networkArguments, id: self.id, rootPath: self.rootPath, basePath: self.basePath, testingEnvironment: self.testingEnvironment, postbox: self.postbox, network: network)
                     updated.shouldBeServiceTaskMaster.set(self.shouldBeServiceTaskMaster.get())
@@ -332,6 +332,9 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
             case .error:
                 return .single(.upgrading(0.0))
             case let .postbox(postbox):
+                if LaunchSyncTimeline.applies(supplementary: supplementary) {
+                    LaunchSyncTimeline.forAccount(id: id.int64).mark(.postboxOpened)
+                }
                 return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs, LeanSyncCoreSwitchInputs) in
                     var localizationSettings: LocalizationSettings?
                     if !supplementary {
@@ -383,7 +386,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         if let accountState = accountState {
                             switch accountState {
                                 case let unauthorizedState as UnauthorizedAccountState:
-                                    return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(unauthorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig)
+                                    return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(unauthorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
                                         |> map { network -> AccountResult in
                                             return .unauthorized(UnauthorizedAccount(accountManager: accountManager, networkArguments: networkArguments, id: id, rootPath: rootPath, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, postbox: postbox, network: network, shouldKeepAutoConnection: shouldKeepAutoConnection))
                                         }
@@ -392,7 +395,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                                         return (transaction.getPeer(authorizedState.peerId) as? TelegramUser)?.phone
                                     }
                                     |> mapToSignal { phoneNumber in
-                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig)
+                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary)
                                         |> map { network -> AccountResult in
                                             return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, useLeanSyncCore: useLeanSyncCore))
                                         }
@@ -408,7 +411,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         let initialDatacenterId: Int = 2
                         #endif
                         
-                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: initialDatacenterId, keychain: keychain, basePath: path, testingEnvironment: beginWithTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig)
+                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: initialDatacenterId, keychain: keychain, basePath: path, testingEnvironment: beginWithTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
                         |> map { network -> AccountResult in
                             return .unauthorized(UnauthorizedAccount(accountManager: accountManager, networkArguments: networkArguments, id: id, rootPath: rootPath, basePath: path, testingEnvironment: beginWithTestingEnvironment, postbox: postbox, network: network, shouldKeepAutoConnection: shouldKeepAutoConnection))
                         }
@@ -1395,8 +1398,10 @@ public class Account {
             accountId: id,
             stateManager: self.stateManager,
             accountManager: accountManager,
-            networkArguments: networkArguments,
-            viewTracker: self.viewTracker,
+            appVersion: networkArguments.appVersion,
+            polledChannel: { [weak viewTracker = self.viewTracker] peerId in
+                return viewTracker?.polledChannel(peerId: peerId) ?? .complete()
+            },
             mediaReferenceRevalidationContext: self.mediaReferenceRevalidationContext,
             isMainApp: !supplementary,
             testingEnvironment: testingEnvironment
@@ -1476,8 +1481,25 @@ public class Account {
                     }
             }
         }
+        let launchTimeline = network.launchTimeline
         self.networkStateValue.set(networkStateSignal
-        |> distinctUntilChanged)
+        |> distinctUntilChanged
+        |> beforeNext { state -> Void in
+            // The chat list's title as it shows: every change, the first `online` clearing the launch's title.
+            guard let launchTimeline else {
+                return
+            }
+            switch state {
+            case .waitingForNetwork:
+                launchTimeline.noteNetworkState("waitingForNetwork")
+            case .connecting:
+                launchTimeline.noteNetworkState("connecting")
+            case .updating:
+                launchTimeline.noteNetworkState("updating")
+            case .online:
+                launchTimeline.noteNetworkState("online")
+            }
+        })
         
         self.networkTypeValue.set(currentNetworkType())
         let atomicCurrentNetworkType = self.atomicCurrentNetworkType
@@ -1497,6 +1519,12 @@ public class Account {
         
         let shouldBeMaster = combineLatest(self.shouldBeServiceTaskMaster.get(), postbox.isMasterClient())
         |> map { [weak self] shouldBeMaster, isMaster -> Bool in
+            if shouldBeMaster == .always {
+                launchTimeline?.mark(.masterAlways)
+            }
+            if isMaster {
+                launchTimeline?.mark(.masterClient)
+            }
             if shouldBeMaster == .always && !isMaster {
                 self?.postbox.becomeMasterClient()
             }
@@ -1924,7 +1952,8 @@ public func standaloneStateManager(
                                     networkEngine: networkEngine,
                                     phoneNumber: phoneNumber,
                                     useRequestTimeoutTimers: false,
-                                    appConfiguration: .defaultValue
+                                    appConfiguration: .defaultValue,
+                                    awaitsLaunchLead: false
                                 )
                                 |> map { [postbox] network -> AccountStateManager? in
                                     Logger.shared.log("StandaloneStateManager", "received network")

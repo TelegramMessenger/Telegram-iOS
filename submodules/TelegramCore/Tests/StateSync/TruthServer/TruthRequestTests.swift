@@ -25,6 +25,14 @@ final class TruthRequestTests: XCTestCase {
         XCTAssertEqual(self.decode("messages.readPollVotes", Api.functions.messages.readPollVotes(flags: 0, peer: .inputPeerUser(.init(userId: 201, accessHash: 1)), topMsgId: nil)), .readPollVotes(peer: .user(201), topMsgId: nil))
     }
 
+    /// The refresh machine's entries (launch sync time, Part 4a), each with the hash it asked with.
+    func testDecodesTheRefreshRequests() {
+        XCTAssertEqual(self.decode("messages.getAvailableReactions", Api.functions.messages.getAvailableReactions(hash: 7)), .getAvailableReactions(hash: 7))
+        XCTAssertEqual(self.decode("messages.getAttachMenuBots", Api.functions.messages.getAttachMenuBots(hash: 9)), .getAttachMenuBots(hash: 9))
+        XCTAssertEqual(self.decode("help.getAppConfig", Api.functions.help.getAppConfig(hash: 3)), .getAppConfig(hash: 3))
+        XCTAssertEqual(self.decode("contacts.getTopPeers", Api.functions.contacts.getTopPeers(flags: (1 << 2) | (1 << 17), offset: 0, limit: 24, hash: 0)), .getTopPeers(flags: (1 << 2) | (1 << 17), hash: 0))
+    }
+
     func testDecodesGetChannelDifference() {
         let request = Api.functions.updates.getChannelDifference(flags: 0, channel: .inputChannel(.init(channelId: 300, accessHash: 1)), filter: .channelMessagesFilterEmpty, pts: 40, limit: 100)
         XCTAssertEqual(self.decode("updates.getChannelDifference", request), .getChannelDifference(channelId: 300, pts: 40, limit: 100))

@@ -34,6 +34,8 @@ struct ScriptedRequest {
     let metadata: WrappedRequestMetadata
     /// The message ids its answer reports (`NetworkEngineResponseInfo`): the send that answered (its first send's,
     /// `firstMessageId`, unless it went out again) and the one that send's `invokeAfterMsg` named (0 for none).
+    /// Marked as the launch lead (`NetworkEngineRequestOptions.isLaunchLead`; launch sync time, Part 3).
+    var isLaunchLead: Bool = false
     var firstMessageId: Int64 = 0
     var answeredMessageId: Int64 = 0
     var chainedToMessageId: Int64 = 0
@@ -103,6 +105,9 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         }
 
         func setOnline(_ online: Bool) {
+        }
+
+        func awaitLaunchLead() {
         }
 
         func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
@@ -573,11 +578,26 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     }
 
     /// The session was reset on either side (`new_session_created`): `UpdateMessageService` turns it
-    /// into a `[.reset]` group.
-    func pushSessionReset() {
+    /// into a `[.reset]` group. `pending` names the held requests the new session answers: their ids go with the
+    /// reset, read when the reset is pushed, as an engine lists the requests it still holds.
+    func pushSessionReset(pending names: [String] = []) {
+        self.engineQueue.justDispatch {
+            var ids = Set<NetworkRequestId>()
+            for entry in self.held where names.contains(entry.name) {
+                ids.insert(entry.request.metadata.requestId)
+            }
+            let valid = NetworkSessionResetValidRequests(ids: ids)
+            for sink in self.currentSinks() {
+                sink.networkSessionDidReset(valid: valid)
+            }
+        }
+    }
+
+    /// A reset listing exactly `valid` (ids of requests the server no longer holds included).
+    func pushSessionReset(valid: NetworkSessionResetValidRequests) {
         self.engineQueue.justDispatch {
             for sink in self.currentSinks() {
-                sink.networkSessionDidReset()
+                sink.networkSessionDidReset(valid: valid)
             }
         }
     }
@@ -590,12 +610,22 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
 
     // MARK: - NetworkEngine
 
+    /// The next main session starts offline (launch sync time, Part 3: the priority cap waits for the connection);
+    /// otherwise it reports itself connected when made, as a live session does once it is up.
+    var startsOffline = false
+
+    /// The main session's connection as `Network.connectionStatus` reads it.
+    func setConnected(_ connected: Bool) {
+        self.reportConnectionState(NetworkEngineConnectionState(isNetworkAvailable: true, isConnected: connected, isUpdatingConnectionContext: false, isPerformingServiceTasks: false, proxyAddress: nil, proxyHasConnectionIssues: false))
+    }
+
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {
         switch role {
         case .main:
             self.condition.lock()
             self.delegate = delegate
             self.condition.unlock()
+            self.setConnected(!self.startsOffline)
             return self
         case .worker:
             return WorkerSession(datacenterId: datacenterId, server: self)
@@ -620,6 +650,21 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     func setOnline(_ online: Bool) {
         self.condition.lock()
         self.onlineValue = online
+        self.condition.unlock()
+    }
+
+    private var awaitedLaunchLeadValue = 0
+
+    /// How often the main session was told to await a launch lead (launch sync time, Part 3).
+    var awaitedLaunchLead: Int {
+        self.condition.lock()
+        defer { self.condition.unlock() }
+        return self.awaitedLaunchLeadValue
+    }
+
+    func awaitLaunchLead() {
+        self.condition.lock()
+        self.awaitedLaunchLeadValue += 1
         self.condition.unlock()
     }
 
@@ -653,6 +698,7 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         self.condition.lock()
         let index = self.log.count
         var logged = ScriptedRequest(index: index, name: name, payload: request.payload, metadata: request.metadata, sentAt: self.now)
+        logged.isLaunchLead = request.options.isLaunchLead
         logged.round = self.roundsReleasedValue + 1
         self.lastActivityAt = logged.sentAt
         self.log.append(logged)

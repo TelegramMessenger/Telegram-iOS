@@ -154,8 +154,8 @@ private func writeServerMessageCounter(transaction: Transaction, key: MessageCou
 enum MessageCounterForgetReason: String {
     /// A delete or read of contents by global id named a message not stored here: its chat is unknown.
     case unattributed
-    /// A new MTProto session: a channel's updates without a pts sent before it may be lost.
-    case sessionReset
+    /// An `updateChannelTooLong`: the server could not deliver all of the channel's updates, those without a pts too.
+    case channelTooLong
     /// A change of a key written from a channel's answer ahead of the store, before the store caught up with the answer:
     /// an update the answer already counted, or one without a pts of unknown age.
     case olderThanServerWrite
@@ -226,17 +226,20 @@ func forgetMessageCountersOfUnattributedIds(transaction: Transaction) {
     }
 }
 
-/// A new MTProto session (or `updatesTooLong`, the same `.reset`): a channel's updates without a pts sent before it may be
-/// lost, and a channel difference carries none of them, so every channel key is forgotten (a channel's read of contents
-/// moves all three kinds). A private chat's or basic group's are left: the account difference carries their updates
-/// without a pts (the owner, 2026-11-14) (confirmed means exact, D4).
-func forgetChannelMessageCountersAfterSessionReset(transaction: Transaction) {
-    let keys = transaction.getMessageCounterKeys(where: { $0.peerId.namespace == Namespaces.Peer.CloudChannel })
+/// An `updateChannelTooLong` for these channels (the owner, 2026-11-24): the server could not deliver all of a channel's
+/// updates, those without a pts (reactions, votes, reads of contents) too, and neither its difference nor its reset
+/// carries those, so every key of the channel, its threads' too, is forgotten (confirmed means exact). A session reset
+/// forgets nothing: a channel whose updates it lost is named too long.
+func forgetChannelMessageCountersOnTooLong(transaction: Transaction, channels: Set<PeerId>) {
+    if channels.isEmpty {
+        return
+    }
+    let keys = channels.sorted().flatMap { transaction.getMessageCounterKeys(peerId: $0) }
     for key in keys {
-        forgetMessageCounter(transaction: transaction, key: key, reason: .sessionReset, logged: false)
+        forgetMessageCounter(transaction: transaction, key: key, reason: .channelTooLong, logged: false)
     }
     if !keys.isEmpty {
-        Logger.shared.log("MessageCounterForget", "\(MessageCounterForgetReason.sessionReset.rawValue): \(keys.count) channel keys")
+        Logger.shared.log("MessageCounterForget", "\(MessageCounterForgetReason.channelTooLong.rawValue): \(keys.count) keys of \(channels.count) channels")
     }
 }
 

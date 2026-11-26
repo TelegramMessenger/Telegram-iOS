@@ -34,6 +34,21 @@ extension AppUpdateInfo {
     }
 }
 
+/// One refresh of the app update notice (launch sync time, Part 4b): `help.getAppUpdate`, the notice handed to `apply`
+/// (the account's event hub), then the outcome; an error applies nothing.
+func synchronizeAppUpdateInfoOnce(network: Network, apply: @escaping (AppUpdateInfo?) -> Void) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.help.getAppUpdate(source: "")))
+    |> map { answer -> RefreshOutcome in
+        switch answer {
+        case let .error(error):
+            return refreshOutcome(failure: error)
+        case let .value(result):
+            apply(AppUpdateInfo(apiAppUpdate: result))
+            return .answered(nextMillis: nil)
+        }
+    }
+}
+
 func managedAppUpdateInfo(network: Network, stateManager: AccountStateManager) -> Signal<Never, NoError> {
     let poll = network.request(Api.functions.help.getAppUpdate(source: ""))
     |> retryRequest

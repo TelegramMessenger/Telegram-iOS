@@ -1266,41 +1266,39 @@ func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIM
     }
 }
 
-func managedSynchronizeCloudAITextStyles(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedCloudAITextStyles(postbox: postbox)
-        |> mapToSignal { current in
-            return (network.request(Api.functions.aicompose.getTones(hash: current?.hash ?? 0))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.aicompose.Tones?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
-                        return .complete()
-                    }
-                    
-                    switch result {
-                    case let .tones(tones):
-                        _internal_setCachedCloudAITextStyles(transaction: transaction, styles: CachedCloudAITextStyles(
-                            items: tones.tones.map(TelegramComposeAIMessageMode.CloudStyle.init(apiTone:)),
-                            hash: tones.hash
-                        ))
-                    case .tonesNotModified:
-                        break
-                    }
-                    
-                    return .complete()
-                }
-                |> switchToLatest
-            })
-        }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
+/// One refresh of the cloud AI text styles (launch sync time, Part 4b): `aicompose.getTones` with the stored hash when
+/// `sendsHash`, the answer stored, then the outcome; an error stores nothing.
+func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedCloudAITextStyles(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.aicompose.Tones>, NoError> in
+        return refreshAnswer(network.request(Api.functions.aicompose.getTones(hash: sendsHash ? (current?.hash ?? 0) : 0)))
     }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.aicompose.Tones
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
+        }
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .tones(tones):
+                _internal_setCachedCloudAITextStyles(transaction: transaction, styles: CachedCloudAITextStyles(
+                    items: tones.tones.map(TelegramComposeAIMessageMode.CloudStyle.init(apiTone:)),
+                    hash: tones.hash
+                ))
+            case .tonesNotModified:
+                break
+            }
+            return .answered(nextMillis: nil)
+        }
+    }
+}
+
+func managedSynchronizeCloudAITextStyles(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    let poll = synchronizeCloudAITextStylesOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
     
     return (
         poll

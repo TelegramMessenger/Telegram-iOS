@@ -368,6 +368,11 @@ theorem acct_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quies
     · cases hn
   · -- extFire
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
+  case deliverCoveredReset =>
+    simp only [World.next] at hn; split at hn
+    · simp only [Option.some.injEq] at hn; subst hn
+      exact same (Nat.le_of_eq (latent_feed _ _ (fun _ _ h => by cases h) (fun _ h => by cases h)))
+    · cases hn
   all_goals exact absurd hc (by simp)
 
 /-- A world that differs from `w` in the server's channel part, the store's channel part and the channel machine only. -/

@@ -116,10 +116,10 @@ theorem ob_next_grows {w w' : OutboxWorld} {c : ObChoice} (h : w.next c = some w
     · split at h
       · cases h
       · cases h
-        obtain ⟨_, _, he, _⟩ := ob_feed_shape w (.added _)
+        obtain ⟨_, _, he, _⟩ := ob_feed_shape w (.added _ _)
         rw [he]; exact ObGrows.refl _
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h
     exact ⟨fun c h => h, fun c h => h, fun c h => List.mem_append_left _ h⟩
@@ -252,7 +252,7 @@ theorem ObInv.next {w w' : OutboxWorld} (hi : ObInv w) {c : ObChoice} (h : w.nex
       · cases h
       · cases h; exact hi.feed _ (by rw [hcore]; rfl)
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h
     refine { kept := fun c hch => ?_, stored := fun e he => ?_, records := hi.records, off := hi.off }
@@ -317,10 +317,10 @@ theorem ob_next_core_isSome {w w' : OutboxWorld} {c : ObChoice} (h : w.next c = 
     · split at h
       · cases h
       · cases h
-        obtain ⟨_, _, he, hs⟩ := ob_feed_shape w (.added _)
+        obtain ⟨_, _, he, hs⟩ := ob_feed_shape w (.added _ _)
         rw [he]; exact hs
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h; rfl
 
@@ -487,10 +487,10 @@ theorem ob_only_commits_remove {w w' : OutboxWorld} {c : ObChoice} (h : w.next c
     · split at h
       · cases h
       · cases h
-        obtain ⟨_, _, he, _⟩ := ob_feed_shape w (.added _)
+        obtain ⟨_, _, he, _⟩ := ob_feed_shape w (.added _ _)
         rw [he]; exact hx
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h; exact List.mem_append_left _ hx
 

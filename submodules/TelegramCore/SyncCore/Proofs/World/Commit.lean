@@ -228,7 +228,7 @@ theorem agreesAt_entryL {s : Server} (L : LawfulLog s)
         · exact absurd (creates_touches h') (by simp [ht'])
       exact ha.2 id hsome ⟨c, hc', createdBelow id c hc' hcr hle hne, hcr⟩
 
-/-- Genuine pushes: every group is an entry's push, or `.reset` (an owed session reset). -/
+/-- Genuine pushes: every group is an entry's push, or `.reset` or `.coveredReset` (an owed session reset). -/
 
 theorem agreesAt_entry {shape : Shape} {s : Server} (h : ServerReachable shape s)
     {store : Store} {v : Nat} {e : LogEntry} (ha : AgreesAt store v s) (he : e ∈ s.accountLog)
@@ -236,7 +236,7 @@ theorem agreesAt_entry {shape : Shape} {s : Server} (h : ServerReachable shape s
   agreesAt_entryL (lawful_of_reachable h) ha he hstart
 
 def Genuine (s : Server) (groups : Array (UpdateGroup Unit)) : Prop :=
-  ∀ g ∈ groups, g = .reset ∨ ∃ e ∈ s.accountLog, g = e.group
+  ∀ g ∈ groups, g = .reset ∨ g = .coveredReset ∨ ∃ e ∈ s.accountLog, g = e.group
 
 /-- A span from an entry of the log. -/
 def GenuineSpanned (s : Server) (x : Spanned Unit) : Prop :=
@@ -293,7 +293,7 @@ theorem foldl_runOk {shape : Shape} {s : Server} (h : ServerReachable shape s)
     exact ih (fun y hy => hl y (List.mem_cons_of_mem x hy)) _ (runOk_step h ok (hl x (List.mem_cons_self ..)))
 
 theorem genuine_group {s : Server} {groups : Array (UpdateGroup Unit)} (hg : Genuine s groups) {g : UpdateGroup Unit}
-    (hmem : g ∈ groups.toList) : g = .reset ∨ ∃ e ∈ s.accountLog, g = e.group :=
+    (hmem : g ∈ groups.toList) : g = .reset ∨ g = .coveredReset ∨ ∃ e ∈ s.accountLog, g = e.group :=
   hg g (by simpa using hmem)
 
 theorem ptsSpans_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg : Genuine s groups) :
@@ -301,7 +301,8 @@ theorem ptsSpans_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg : 
   intro x hx
   unfold ptsSpans at hx
   obtain ⟨g, hg', hxg⟩ := List.mem_flatMap.mp (List.mem_mergeSort.mp hx)
-  rcases genuine_group hg hg' with rfl | ⟨e, he, rfl⟩
+  rcases genuine_group hg hg' with rfl | rfl | ⟨e, he, rfl⟩
+  · simp [groupPtsSpans] at hxg
   · simp [groupPtsSpans] at hxg
   · simp only [LogEntry.group, groupPtsSpans, List.flatMap_cons, List.flatMap_nil,
       List.append_nil, spannedOf, LogEntry.update, List.mem_singleton] at hxg
@@ -314,7 +315,7 @@ theorem qtsSpans_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg : 
   rw [List.flatMap_eq_nil_iff.mpr]
   · simp
   · intro g hg'
-    rcases genuine_group hg hg' with rfl | ⟨e, _, rfl⟩ <;> rfl
+    rcases genuine_group hg hg' with rfl | rfl | ⟨e, _, rfl⟩ <;> rfl
 
 theorem containers_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg : Genuine s groups) :
     containers groups = [] := by
@@ -322,7 +323,7 @@ theorem containers_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg 
   rw [List.flatMap_eq_nil_iff.mpr]
   · simp
   · intro g hg'
-    rcases genuine_group hg hg' with rfl | ⟨e, _, rfl⟩ <;> rfl
+    rcases genuine_group hg hg' with rfl | rfl | ⟨e, _, rfl⟩ <;> rfl
 
 theorem datedGroups_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg : Genuine s groups) :
     datedGroups groups = [] := by
@@ -330,7 +331,7 @@ theorem datedGroups_genuine {s : Server} {groups : Array (UpdateGroup Unit)} (hg
   rw [List.flatMap_eq_nil_iff.mpr]
   · simp
   · intro g hg'
-    rcases genuine_group hg hg' with rfl | ⟨e, _, rfl⟩ <;> rfl
+    rcases genuine_group hg hg' with rfl | rfl | ⟨e, _, rfl⟩ <;> rfl
 
 /-- The pts fold of a batch from `st`. -/
 def ptsRun (st : AccountState) (groups : Array (UpdateGroup Unit)) : Run Unit :=

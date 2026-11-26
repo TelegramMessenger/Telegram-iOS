@@ -11,12 +11,13 @@ import SyncCore.Outbox.Host
 import SyncCore.Priority.Host
 import SyncCore.Refs.Host
 import SyncCore.Counters.Host
+import SyncCore.Refresh.Host
 
 /-! What crosses between Swift and the core: the account, channel, chat-list, history, topic-list, read-state and outbox
-machines at `H := Handle`, the priority machine (M7), the reference follow-ups' (M7b, `Refs`) and the unread counters'
-(`Counters`). The channel domain's types take a `Channel` prefix in Swift, the
+machines at `H := Handle`, the priority machine (M7), the reference follow-ups' (M7b, `Refs`), the unread counters'
+(`Counters`) and the refresh machine (`Refresh`, launch sync time Part 4). The channel domain's types take a `Channel` prefix in Swift, the
 chat list's `ChatList`, history's `History`, the topic lists' `TopicList`, the read state's `ReadState`, the outbox's
-`Outbox`, the priority machine's `Priority`, the counters' `Counters`
+`Outbox`, the priority machine's `Priority`, the counters' `Counters`, the refresh machine's `Refresh`
 (`namespacePrefixes` in the generator). A new type or function goes here;
 `Bindings/Main.lean` regenerates the Lean exports, the C wrappers and header, and the Swift wrappers on every build. -/
 
@@ -25,7 +26,7 @@ namespace Bindings
 def spec : BindingSpec := {
   imports := #[`SyncCore.Sequence, `SyncCore.Smoke, `SyncCore.Account.Host, `SyncCore.Channels.Host, `SyncCore.ChatList.Host,
     `SyncCore.History.Host, `SyncCore.TopicList.Host, `SyncCore.ReadState.Host, `SyncCore.Outbox.Host, `SyncCore.Priority.Host, `SyncCore.Refs.Host,
-    `SyncCore.Counters.Host]
+    `SyncCore.Counters.Host, `SyncCore.Refresh.Host]
   toLean := #[``SyncCore.Span, ``SyncCore.Account.Policy, ``SyncCore.Account.PolicyKind, ``SyncCore.AccountState, ``SyncCore.Token, ``SyncCore.UserId,
     ``SyncCore.ChatId, ``SyncCore.ChannelId, ``SyncCore.PeerId, ``SyncCore.MessageId, ``SyncCore.MessageRecord,
     ``SyncCore.UpdateKind, ``SyncCore.UpdateRecord, ``SyncCore.UpdateGroup, ``SyncCore.RequestError,
@@ -42,7 +43,7 @@ def spec : BindingSpec := {
     ``SyncCore.Outbox.Answer, ``SyncCore.Outbox.Input, ``SyncCore.Priority.Input, ``SyncCore.Refs.Kind,
     ``SyncCore.Refs.Key, ``SyncCore.Refs.Answer, ``SyncCore.Refs.CommitResult, ``SyncCore.Refs.Input,
     ``SyncCore.Counters.Kind, ``SyncCore.Counters.Key, ``SyncCore.Counters.Answer, ``SyncCore.Counters.CommitResult,
-    ``SyncCore.Counters.Input]
+    ``SyncCore.Counters.Input, ``SyncCore.Refresh.Entry, ``SyncCore.Refresh.Input]
   toSwift := #[``SyncCore.SpanClass, ``SyncCore.Account.Effect, ``SyncCore.Account.Request, ``SyncCore.Account.WritePlan,
     ``SyncCore.Account.PlanOrigin, ``SyncCore.StateGuard, ``SyncCore.SyncStatus, ``SyncCore.AccountState, ``SyncCore.Token,
     ``SyncCore.MessageRecord, ``SyncCore.UpdateRecord, ``SyncCore.UpdateKind, ``SyncCore.MessageId, ``SyncCore.PeerId,
@@ -58,10 +59,12 @@ def spec : BindingSpec := {
     ``SyncCore.Outbox.EntryKey, ``SyncCore.Outbox.Tag, ``SyncCore.Priority.Effect, ``SyncCore.Priority.Class,
     ``SyncCore.Priority.Status, ``SyncCore.Refs.Effect, ``SyncCore.Refs.Request, ``SyncCore.Refs.Plan,
     ``SyncCore.Refs.Key, ``SyncCore.Refs.Kind, ``SyncCore.Counters.Effect, ``SyncCore.Counters.Request,
-    ``SyncCore.Counters.Plan, ``SyncCore.Counters.Key, ``SyncCore.Counters.Kind]
+    ``SyncCore.Counters.Plan, ``SyncCore.Counters.Key, ``SyncCore.Counters.Kind, ``SyncCore.Refresh.Effect,
+    ``SyncCore.Refresh.Entry]
   opaqueRefs := #[``SyncCore.Account.State, ``SyncCore.Channels.State, ``SyncCore.ChatList.State,
     ``SyncCore.History.State, ``SyncCore.TopicList.State, ``SyncCore.ReadState.State, ``SyncCore.Outbox.State,
-    ``SyncCore.Priority.State, ``SyncCore.Refs.State, ``SyncCore.Counters.State]
+    ``SyncCore.Priority.State, ``SyncCore.Refs.State, ``SyncCore.Counters.State,
+    ``SyncCore.Refresh.State]
   handle := ``SyncCore.Handle
   typeArgument := ``SyncCore.Handle
   functions := #[
@@ -85,11 +88,13 @@ def spec : BindingSpec := {
     { name := ``SyncCore.Priority.Host.channelsPending },
     { name := ``SyncCore.Priority.Host.resetRead },
     { name := ``SyncCore.Priority.Host.historySourceHeld },
-    { name := ``SyncCore.Priority.Host.outboxTagHeld },
+    { name := ``SyncCore.Priority.Host.outboxEntryHeld },
     { name := ``SyncCore.Refs.Host.refsInitial },
     { name := ``SyncCore.Refs.Host.refsStep, labeled := false },
     { name := ``SyncCore.Counters.Host.countersInitial },
     { name := ``SyncCore.Counters.Host.countersStep, labeled := false },
+    { name := ``SyncCore.Refresh.Host.refreshInitial },
+    { name := ``SyncCore.Refresh.Host.refreshStep, labeled := false },
     { name := ``SyncCore.classify },
     { name := ``SyncCore.describe, labeled := false },
     { name := ``SyncCore.describeAll, labeled := false }

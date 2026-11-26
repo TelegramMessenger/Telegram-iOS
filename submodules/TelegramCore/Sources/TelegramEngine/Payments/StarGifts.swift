@@ -1520,38 +1520,42 @@ func _internal_cachedStarGifts(postbox: Postbox) -> Signal<StarGiftsList?, NoErr
     }
 }
 
-func _internal_keepCachedStarGiftsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
-    let updateSignal = _internal_cachedStarGifts(postbox: postbox)
+/// One refresh of the star gift catalogue (launch sync time, Part 4b): `payments.getStarGifts` with the stored hash when
+/// `sendsHash`, the answer's peers and list stored, then the outcome; an error stores nothing.
+func synchronizeStarGiftsOnce(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedStarGifts(postbox: postbox)
     |> take(1)
-    |> mapToSignal { list -> Signal<Never, NoError> in
-        return network.request(Api.functions.payments.getStarGifts(hash: list?.hashValue ?? 0))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.payments.StarGifts?, NoError> in
-            return .single(nil)
+    |> mapToSignal { list -> Signal<RefreshAnswer<Api.payments.StarGifts>, NoError> in
+        return refreshAnswer(network.request(Api.functions.payments.getStarGifts(hash: sendsHash ? (list?.hashValue ?? 0) : 0)))
+    }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.payments.StarGifts
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
         }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result else {
-                return .complete()
-            }
-            
-            return postbox.transaction { transaction in
-                switch result {
-                case let .starGifts(starGiftsData):
-                    let (hash, gifts, chats, users) = (starGiftsData.hash, starGiftsData.gifts, starGiftsData.chats, starGiftsData.users)
-                    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .starGifts(starGiftsData):
+                let (hash, gifts, chats, users) = (starGiftsData.hash, starGiftsData.gifts, starGiftsData.chats, starGiftsData.users)
+                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
 
-                    let starGiftsLists = StarGiftsList(items: gifts.compactMap { StarGift(apiStarGift: $0) }, hashValue: hash)
-                    transaction.setPreferencesEntry(key: PreferencesKeys.starGifts(), value: PreferencesEntry(starGiftsLists))
-                case .starGiftsNotModified:
-                    break
-                }
+                let starGiftsLists = StarGiftsList(items: gifts.compactMap { StarGift(apiStarGift: $0) }, hashValue: hash)
+                transaction.setPreferencesEntry(key: PreferencesKeys.starGifts(), value: PreferencesEntry(starGiftsLists))
+            case .starGiftsNotModified:
+                break
             }
-            |> ignoreValues
+            return .answered(nextMillis: nil)
         }
     }
-    
-    return updateSignal
+}
+
+func _internal_keepCachedStarGiftsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+    return synchronizeStarGiftsOnce(postbox: postbox, network: network, accountPeerId: accountPeerId, sendsHash: true)
+    |> ignoreValues
 }
 
 func managedStarGiftsUpdates(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {

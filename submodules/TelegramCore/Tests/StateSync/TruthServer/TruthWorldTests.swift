@@ -782,6 +782,75 @@ final class TruthWorldTests: XCTestCase {
         }
     }
 
+    /// The refresh machine's entries (launch sync time, Part 4a) off: every session and world is the one it was, with the
+    /// view steps and the counters on (as the long runs draw them); on, their steps are drawn over the others without
+    /// moving them, and the world starts as it did.
+    func testRefreshLeavesOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withCounters.withDifferenceCarries] {
+                let plain = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without the refresh entries drew their steps")
+                let with = makeTruthSession(seed: seed, shape: base.withRefresh, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                var index = 0
+                var drawnRefresh = 0
+                for step in with.steps {
+                    if index < plain.steps.count && step.description == plain.steps[index].description {
+                        index += 1
+                    } else if case .refreshChange = step {
+                        drawnRefresh += 1
+                    } else {
+                        XCTFail("seed \(seed): \(step) is no refresh step")
+                    }
+                }
+                XCTAssertEqual(index, plain.steps.count, "seed \(seed): the refresh steps moved the others")
+                XCTAssertGreaterThan(drawnRefresh, 0, "seed \(seed): no refresh step drawn")
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withRefresh)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.seq, new.seq)
+            }
+        }
+    }
+
+    /// The refresh machine's entries' answers: each hashed one carries the entry's version, not modified when asked with
+    /// it; a change moves the version and pushes only a signalled entry that has a push; the app configuration carries the
+    /// session's `pts_total_limit`.
+    func testRefreshAnswersCarryTheVersion() {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate, shape: TruthShape.small.withRefresh)
+        world.appConfigurationPtsTotalLimit = 25
+        guard case .availableReactionsNotModified? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNil(world.changeRefresh(.availableReactions, signalled: true), "the reactions have no push")
+        guard case let .availableReactions(reactions)? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("a changed list is answered")
+        }
+        XCTAssertEqual(reactions.hash, 2)
+        guard case let .attachMenuBots(bots)? = truthAnswer(.getAttachMenuBots(hash: 0), world: world, limits: TruthLimits()) as? Api.AttachMenuBots else {
+            return XCTFail("the bots are answered to hash 0")
+        }
+        XCTAssertEqual(bots.hash, 1)
+        guard case .refresh(.attachMenuBots)? = world.changeRefresh(.attachMenuBots, signalled: true)?.event else {
+            return XCTFail("a signalled change of the bots pushes")
+        }
+        XCTAssertNil(world.changeRefresh(.appConfiguration, signalled: false), "an unsignalled change pushes nothing")
+        guard case let .appConfig(config)? = truthAnswer(.getAppConfig(hash: 1), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("a changed configuration is answered")
+        }
+        XCTAssertEqual(config.hash, 2)
+        XCTAssertEqual(JSON(apiJson: config.config)?["pts_total_limit"] as? Double, 25.0)
+        guard case .appConfigNotModified? = truthAnswer(.getAppConfig(hash: 2), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNotNil(truthAnswer(.getTopPeers(flags: 1 << 2, hash: 0), world: world, limits: TruthLimits()) as? Api.contacts.TopPeers)
+    }
+
     /// Pinned saved chats (decision 7) off: every session and world is the one it was, with the other features on and off;
     /// on, its steps are drawn over the others without moving them.
     func testPinnedSavedLeavesOtherSeedsAsTheyWere() {

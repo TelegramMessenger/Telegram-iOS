@@ -250,6 +250,7 @@ theorem batchHeld_of_reachable {w : World} (h : Reachable w) : w.store.state = n
     | duplicatePush _ | dropPush _ | answerAccountReset _ | extFail _ | extFire _ | chDuplicatePush _
       | chDropPush _ | chFail _ | chFire _ =>
       simp only [World.next, Option.map_eq_some_iff] at hstep; obtain ⟨_, _, rfl⟩ := hstep; exact H
+    | dropOther _ => simp only [World.next, Option.some.injEq] at hstep; subst hstep; exact H
     | fail _ | fire _ =>
       simp only [World.next, Option.map_eq_some_iff] at hstep; obtain ⟨_, _, rfl⟩ := hstep
       exact batchHeld_sub H (fun t b st h => h) (answered_of_append (fun b st h => by cases h)) (fun p h => h)
@@ -302,7 +303,7 @@ theorem batchHeld_of_reachable {w : World} (h : Reachable w) : w.store.state = n
           | (intro b st h; exact mem_eraseIdx h)
           | (intro b st h; exact h ▸ List.mem_of_getElem? hinput)
       · cases hstep
-    | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
+    | deliverReset | deliverCoveredReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
       simp only [World.next] at hstep
       split at hstep
       · simp only [Option.some.injEq] at hstep; subst hstep

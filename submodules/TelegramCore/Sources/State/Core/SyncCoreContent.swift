@@ -129,8 +129,10 @@ func syncCoreIsChannelUpdate(_ update: Api.Update) -> Bool {
 
 /// The core's groups for a push: the pts and qts spans `ptsUpdates`/`qtsUpdates` read, a container's seq span and date,
 /// and each group's chats and users. `updateChannelPts` and `ensurePeerHasLocalState` cross only in the push's source;
-/// the channel machine's updates (`syncCoreIsChannelUpdate`) not at all (M3 Task 6).
-func syncCoreGroups(_ groups: [UpdateGroup]) -> [SyncCoreUpdateGroup] {
+/// the channel machine's updates (`syncCoreIsChannelUpdate`) not at all (M3 Task 6). A session reset whose valid
+/// requests hold `runningPoll` (the account's running getDifference) is `.coveredReset`: that poll's answer comes from
+/// the new session.
+func syncCoreGroups(_ groups: [UpdateGroup], runningPoll: NetworkRequestId? = nil) -> [SyncCoreUpdateGroup] {
     var result: [SyncCoreUpdateGroup] = []
     for group in groups {
         let group = group.withoutUpdates(where: syncCoreIsChannelUpdate)
@@ -147,8 +149,12 @@ func syncCoreGroups(_ groups: [UpdateGroup]) -> [SyncCoreUpdateGroup] {
         case let .withDate(updates, date, users, chats):
             result.append(.withDate(updates: updates.map { syncCoreRecord($0, span: nil) }, date: syncCoreField(date),
                 peers: SyncCorePeersBox(users: users, chats: chats)))
-        case .reset:
-            result.append(.reset)
+        case let .reset(valid):
+            if let runningPoll, valid.contains(runningPoll) {
+                result.append(.coveredReset)
+            } else {
+                result.append(.reset)
+            }
         case let .updatePts(pts, ptsCount):
             result.append(.updatePts(span: SyncCoreSpan(SequenceSpan(end: pts, count: ptsCount)),
                 peers: SyncCorePeersBox(users: [], chats: [])))

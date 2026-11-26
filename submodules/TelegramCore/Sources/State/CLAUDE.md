@@ -93,6 +93,24 @@ None of these shows up as a build error:
   `applyPeerDialogs`), so a change to it reaches both paths. Likewise the chat list (M4): `ManagedChatListHoles` hands
   its views' holes to the chat-list machine (`SyncCoreChatListExecutors.swift`) instead of `fetchChatListHole`; the
   page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
+- **On the core path every pull sync is the refresh machine's** (launch sync time, Parts 4a and 4b; `docs/state-sync.md`,
+  "The pull syncs are the refresh machine's"): the fifty pull syncs of `AccountTaskManager`'s first-idle batch leave it
+  in the main app, held while any catch-up runs, at most four in flight, retried until a definite answer. The edit tasks
+  and the Outbox's loops start at the account's launch on the core path (`AccountStateManager.hasLaunched`, Parts 4c and
+  4d; an account the app never launches, a duplicate it drops, starts none); before the main app's first launch the
+  host keeps an outbox pull and a read-state validation as the hold does (`backgroundHeld`); the priority hold keeps an outbox entry only when it is a pull or of a tag
+  held whole (`Priority.outboxEntryHeld`, the kind from the loop's `SyncCoreOutboxRunner.isPull`), so a user's edit goes
+  out during a catch-up and an entry whose contents do not say is an edit. Each pull's single pass
+  (`synchronize…Once`, reporting a `RefreshOutcome`, run by `syncCoreRefreshPass`) is shared by the old path's loop or
+  shares its store: a change to one changes both paths, and the old loop's quirks (an error that clears, a hash 0) are
+  kept on the old path only. The core runs them only once the main app's account hands over `SyncCoreRefreshEnvironment`
+  (`setRefreshEnvironment`), so a test that wants them asks for them, naming the entries it scripts (`entries`): an
+  unscripted request is never answered, and the settle check waits for it.
+- **The launch lead and the cap's start** (launch sync time, Part 3; `docs/state-sync.md`, the priority machine): the
+  account's first sync request of the process is the main session's launch lead (`requestDifference` and the old path's
+  fresh-login `getState` ask for it, `asLaunchLead: true`; a first launch's batch takes it for all four), which the Rust
+  engine sends alone; the priority cap's timer starts at the account's first connection after its hold began
+  (`SyncCoreHost.networkConnectedChanged`), not at the chain's start.
 - **Unread counters have an index of their own** (Postbox's `MessageCountersIndex`; `docs/state-sync.md`, "Unread
   counters"), which the UI reads; no message tag stands for them. Every place that writes a server count writes it
   through `writeServerMessageCounters`, which leaves alone a key with a local read the server has not acknowledged; an
@@ -104,9 +122,10 @@ None of these shows up as a build error:
 - **A confirmed counter means exact** (the owner: in sync, or re-synced where the client lacks the information; never
   "wrong by at most N"). A key whose count may take a change the client cannot place is forgotten
   (`forgetMessageCounter`: one hole to the top, the count kept, unconfirmed, asked again on screen), never left
-  confirmed: an unattributed delete or read by global id, a new session (channel keys), a channel answer ahead of the
-  store whose key moves before the store catches up, a move within 30 s of a clear, one batch giving a message's counter
-  state both ways, an account reset's answer older than what is stored (`MessageCounterForgetReason`; the map's
+  confirmed: an unattributed delete or read by global id, an `updateChannelTooLong` (that channel's keys; a session
+  reset forgets nothing), a channel answer ahead of the store whose key moves before the store catches up, a move
+  within 30 s of a clear, one batch giving a message's counter state both ways, an account reset's answer older than
+  what is stored (`MessageCounterForgetReason`; the map's
   "Unread counters"). A new writer of a channel's count passes
   the answer's pts (`aheadPts: messageCounterAheadPts(…)`), and a new path that drops or reorders updates without a pts
   forgets the keys they could move.

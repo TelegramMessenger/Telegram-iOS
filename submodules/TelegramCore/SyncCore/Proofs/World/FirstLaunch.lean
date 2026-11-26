@@ -189,6 +189,7 @@ theorem silent_step {w w' : World} (hs : Silent w) (hn : w.store.state = none) (
   | duplicatePush _ | dropPush _ | fail _ | fire _ | answerAccountReset _ | answerFirstPages _ | extFail _
     | extFire _ | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact hs
+  | dropOther _ => simp only [World.next, Option.some.injEq] at h; subst h; exact hs
   | answer _ =>
     simp only [World.next] at h
     split at h
@@ -204,7 +205,7 @@ theorem silent_step {w w' : World} (hs : Silent w) (hn : w.store.state = none) (
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply silent_feed; exact hs
     · cases h
-  | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
+  | deliverReset | deliverCoveredReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; apply silent_feed; exact hs

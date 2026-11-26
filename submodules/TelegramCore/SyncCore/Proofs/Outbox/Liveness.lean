@@ -47,10 +47,10 @@ theorem cycle_start_none (s : State) (e : Entry) (hw : s.wanted = [e]) (hb : s.b
   simp [State.start, hw, State.startAll, State.startOne, hn]
 
 /-- An idle machine takes a stored entry of a tag without a delay: its request goes out at once. -/
-theorem cycle_added (s : State) (e : Entry) (hr : s.running = []) (hw : s.wanted = [])
+theorem cycle_added (s : State) (e : Entry) {pull : Bool} (hr : s.running = []) (hw : s.wanted = [])
     (ht : ∀ y ∈ s.waiting, y.timer = none) (hd : ¬ 0 < e.rule.delay) :
-    (s.step (.added e) : Stepped H).state = ({ s with wanted := [e] } : State).started e ∧
-      (s.step (.added e) : Stepped H).effects = #[.send s.token e] := by
+    (s.step (.added e pull) : Stepped H).state = ({ s with wanted := [e] } : State).started e ∧
+      (s.step (.added e pull) : Stepped H).effects = #[.send s.token e] := by
   have hcov : s.covers e = false := by simp [State.covers, hr, hw]
   have hsup : s.superseded e = none := by simp [State.superseded, hr]
   have hen : (s.enqueue e : Stepped H) = Stepped.none { s with wanted := [e] } := by
@@ -67,10 +67,10 @@ def delayed (s : State) (e : Entry) : State :=
              s.waiting.filter (·.slot != e.slot) }
 
 /-- An idle machine takes a stored entry of a tag with a delay: its timer starts. -/
-theorem cycle_added_delay (s : State) (e : Entry) (hr : s.running = []) (hw : s.wanted = [])
+theorem cycle_added_delay (s : State) (e : Entry) {pull : Bool} (hr : s.running = []) (hw : s.wanted = [])
     (ht : ∀ y ∈ s.waiting, y.timer = none) (hd : 0 < e.rule.delay) :
-    (s.step (.added e) : Stepped H).state = delayed s e ∧
-      (s.step (.added e) : Stepped H).effects = #[.startTimer s.token e.rule.delay] := by
+    (s.step (.added e pull) : Stepped H).state = delayed s e ∧
+      (s.step (.added e pull) : Stepped H).effects = #[.startTimer s.token e.rule.delay] := by
   have hcov : s.covers e = false := by simp [State.covers, hr, hw]
   have hsup : s.superseded e = none := by simp [State.superseded, hr]
   have hb : s.backingOff e.slot = false := by
@@ -171,7 +171,7 @@ theorem ObKinds.next {w w' : OutboxWorld} (hk : ObKinds w) {c : ObChoice} (h : w
       · cases h
       · cases h; exact feed _ _ hk
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h; exact hk
 
@@ -645,11 +645,11 @@ theorem ob_synced_reachable {w : OWorld} (h : OReachable w) :
   · exact Or.inl h1
   · exact Or.inr h1
 
-/-- In particular, every slot of a tag outside the background has its newest local change reflected by the server
-or definitely rejected. -/
+/-- In particular, every slot of a tag outside the background has its newest local change (an edit, not a pull its
+adder wrote) reflected by the server or definitely rejected. -/
 theorem ob_synced_newest {w : OutboxWorld} (hs : OutboxSynced w) (c : ObEntry) (hc : c ∈ w.changes)
-    (hb : c.background = false) (_hnew : ∀ d ∈ w.changes, d.slot = c.slot → d.index ≤ c.index) :
+    (hb : c.background = false) (hp : c.pull = false) (_hnew : ∀ d ∈ w.changes, d.slot = c.slot → d.index ≤ c.index) :
     w.serverReflects c ∨ w.definitelyRejected c :=
-  hs.2 c (List.mem_filter.mpr ⟨hc, by simp [hb]⟩)
+  hs.2 c (List.mem_filter.mpr ⟨hc, by simp [hb, hp]⟩)
 
 end Model

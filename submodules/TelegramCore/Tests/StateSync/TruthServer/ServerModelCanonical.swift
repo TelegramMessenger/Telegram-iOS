@@ -368,6 +368,10 @@ func canonicalTruthEntry(_ entry: TruthLogEntry?) -> String {
         return "reaction \(chat.description) \(id)"
     case let .pollVote(chat, id):
         return "pollVote \(chat.description) \(id)"
+    case let .refresh(entry):
+        // The refresh machine's entries (launch sync time, Part 4a) are left out of the model diff: its shapes never set
+        // them.
+        return "refresh \(entry.rawValue)"
     }
 }
 
