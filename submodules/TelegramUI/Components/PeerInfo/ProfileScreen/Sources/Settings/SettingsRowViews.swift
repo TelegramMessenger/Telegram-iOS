@@ -301,7 +301,12 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
         f.hasPassport = settings.hasPassport
         f.hasWatchApp = settings.hasWatchApp
     }
-    f.newsFeedEnabled = isNewsFeedEnabled(appConfiguration: appConfiguration)
+    // Premium from the settings data's account peer, as `f.isPremium`: `context.isPremium` follows it later.
+    var isAccountPremium = context.isPremium
+    if case let .user(user) = data.peer {
+        isAccountPremium = user.isPremium
+    }
+    f.newsFeedEnabled = isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isAccountPremium)
     #if DEBUG
     // `SIMCTL_CHILD_TG_SETTINGS_V2_FAKE_ROWS=1`: a password check's notice and this account again as another account (its
     // actions only log), to see those rows on a simulator with one account and no suggestion.

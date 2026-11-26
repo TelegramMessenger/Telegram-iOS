@@ -184,10 +184,6 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYou = NewsForYouFeedBinding(context: context)
         self.added = NewsAddedFeedBinding(context: context)
         self.feedEvents = NewsFeedEvents(engine: context.engine)
-        // For you is the server's; without it the tab opens on Added, which is built on the device.
-        if !isNewsFeedServerAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }) {
-            self.selectedSegment = 1
-        }
 
         super.init()
 

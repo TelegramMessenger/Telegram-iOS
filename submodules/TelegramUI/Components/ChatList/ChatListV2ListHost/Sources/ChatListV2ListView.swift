@@ -360,6 +360,14 @@ public final class ChatListV2ListView: UIView {
         return CoreListScrollTarget(index: 0, direction: direction, pinsRow: false, resolve: { _, _ in pointOffset })
     }
 
+    /// Reports the offset as a pass does, without one: a host layout that changed nothing the list holds is not passed
+    /// on (`ChatListV2PageView`), but what follows the list's reports (the screen's header and its pinned tint) still
+    /// takes that layout's transition, as it did from the pass. Without it the header lost the animation of a forum
+    /// opening or closing inline: the forum's own first report, immediate, came first.
+    public func reportLayout(transition: CoreListTransition) {
+        self.reportPass(transition: transition)
+    }
+
     private func reportPass(transition: CoreListTransition) {
         self.updateTopFill(copiesSlide: true)
         self.onOffsetChanged?(self.settledOffset, transition)

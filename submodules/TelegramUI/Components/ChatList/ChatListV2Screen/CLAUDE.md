@@ -49,10 +49,10 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   screen then calls unchanged. The old screen's behaviour must not change.
 - **`CoreListItem` conformers are classes.**
 - **Never read `getAppConfigValue` per row**; read configuration once per update.
-- **A row reads state the entries do not carry** (the inline forum's highlight): bump the page's row revision
-  (`ChatListV2PageData`), which lays every row out again as ListView's `.ForceUpdate` did. The folders (their tags) and
-  Premium are such inputs on every update: their change lays every row out again (`ChatListV2RowRefresh`, the old
-  list's `forceAllUpdated`); a new input of `chatListNodeItems` that the entries do not carry joins them.
+- **A row reads state the entries do not carry.** The folders (their tags) and Premium are such inputs on every
+  update: their change lays every row out again (`ChatListV2RowRefresh`, the old list's `forceAllUpdated`); a new input
+  of `chatListNodeItems` that the entries do not carry joins them. State the rows read from the interaction while they
+  lay out (the inline forum) is laid out by the page at once instead (next rule).
 - **Rows take the left and right insets each on its own side** (`ChatListV2PageData.updateSideInsets`), as ListView
   passes them: iPhone Duo's side strip is on one side only (`docs/iphone-duo-layout.md`), and the larger inset on both
   sides narrowed the rows by the strip's width again on the other side.
@@ -60,6 +60,16 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   layout's, so re-running their lists' passes (`layoutPages`) changed nothing and cost 2.4 ms per frame on the simulator
   (median of 33 frames; 0.31 ms without, 2026-11-25), several times that on a phone. `.began` and the release lay them
   out as before.
+- **A page passes on only a layout that changes something** (`ChatListV2PageView.listedPass`): a layout with the size,
+  insets and update its list last had is not passed on, as ListView returns early from a transaction that changes
+  neither (LV:2009). Every pass diffs all the rows (`computeDiff`, `ChatListNodeEntry` equality), and the screen lays
+  every page out on each of its updates: on each frame of the inline forum's back swipe the root page's and the forum's
+  passes were half of the ~30 ms a frame took in a debug simulator build (2026-11-27, Time Profiler); without them a
+  frame is ~10 ms, nearly all the root rows' own relayout, which the old list does on every frame too (`.ForceUpdate`).
+  Anything new a pass must re-read joins the `listedPass` check, or it reaches the list only with the next update. A
+  skipped pass still reports the offset with the layout's transition (`ChatListV2ListView.reportLayout`): the header and
+  its pinned tint follow those reports, and without the root page's animated one a forum opening or closing inline cut
+  the header's crossfade short (the forum list's first report, immediate, came first).
 - **Neighbour pages** load once the screen has appeared and are matched to the header's fold while a swipe runs; only
   the current page has callbacks wired and is visible to VoiceOver.
 - **The chat side list** (`isSideList`) uses inline side-list rows, the "All Messages" row of Saved Messages and direct
@@ -94,6 +104,16 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   edit mode, pinned order, selection, the archive's and hidden topics' reveal, and the row a user action names
   (`setCurrentRemovingItemId`, bracketing the action's data change), with ListView's 0.4 s spring; data traffic applies
   at once. A new action that removes or inserts a row brackets its change the same way, or it will not animate.
+- **The inline forum lays the root's rows out in the turn that moves it** (`ChatListV2PageView.setInlineNavigationLocation`,
+  CLN:3903-3970): the location is written to the page's interaction, which the rows read while they lay out, and the
+  loaded rows lay themselves out again at once (`ListViewItemCoreListView.relayout`, ListView's synchronous
+  `.ForceUpdate`): immediately while a back swipe moves the forum, so they follow it frame by frame, and on ListView's
+  0.4 s spring when it opens, closes or settles, folding the avatars into the column and back (`.AnimateInsertion`).
+  Rows made later read the location as they are built. **Never through the page's data**: its updates land on a later
+  main-queue turn, so the rows trailed the forum (measured 2026-11-27: a pass 1.9 ms after each swipe step at the
+  median, up to 31.5 ms; in a 60 fps recording the column moved a frame after the forum in 14 of 47 steps, in 0 of 12
+  laid out at once), and one still on its way at a release laid them out closed before the release's animation could
+  run (they snapped).
 - **A running header recording is made again only when an update changed what the header draws**
   (`ChatListV2PassInputs`: the bar's component, its size, the stories' expansion). The chat list's data (folder counts,
   the chat-list state, stories) re-renders the screen several times a second on a busy account. Re-recording at every
@@ -125,7 +145,7 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
 - iOS (`Make.py test --target`): `//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`
   (offsets, scroll targets), `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (the header's recording, shared
   with News), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`
-  (hosted rows' taps and lifts).
+  (hosted rows' taps, lifts and `relayout`).
 - On a simulator, check v2 against the old screen side by side (Debug Settings ▸ "Chat list: legacy screen", relaunch)
   from recorded frames.
 

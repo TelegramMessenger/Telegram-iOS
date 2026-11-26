@@ -319,7 +319,9 @@ public final class AccountContextImpl: AccountContext {
     
     public let imageCache: AnyObject?
     
-    public init(sharedContext: SharedAccountContextImpl, account: Account, limitsConfiguration: LimitsConfiguration, contentSettings: ContentSettings, appConfiguration: AppConfiguration, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, temp: Bool = false)
+    /// `premium`, the stored account peer's Premium status and the user limits for it, seeds `isPremium` and `userLimits`
+    /// until the account peer's subscription delivers them; without it they start as a non-Premium account's defaults.
+    public init(sharedContext: SharedAccountContextImpl, account: Account, limitsConfiguration: LimitsConfiguration, contentSettings: ContentSettings, appConfiguration: AppConfiguration, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, premium: (isPremium: Bool, userLimits: EngineConfiguration.UserLimits)? = nil, temp: Bool = false)
     {
         self.sharedContextImpl = sharedContext
         self.account = account
@@ -327,10 +329,10 @@ public final class AccountContextImpl: AccountContext {
         
         self.imageCache = DirectMediaImageCache(account: account)
         
-        self.userLimits = EngineConfiguration.UserLimits(UserLimitsConfiguration.defaultValue)
+        self.userLimits = premium?.userLimits ?? EngineConfiguration.UserLimits(UserLimitsConfiguration.defaultValue)
         self.peerNameColors = PeerNameColors.with(availableReplyColors: availableReplyColors, availableProfileColors: availableProfileColors)
         self.audioTranscriptionTrial = AudioTranscription.TrialState.defaultValue
-        self.isPremium = false
+        self.isPremium = premium?.isPremium ?? false
         self.isFrozen = false
         
         self.downloadedMediaStoreManager = DownloadedMediaStoreManagerImpl(postbox: account.postbox, accountManager: sharedContext.accountManager)

@@ -906,7 +906,7 @@ final class ChatListV2ScreenComponent: Component {
                     highlighted = ChatListHighlightedLocation(location: .peer(id: peerId), progress: self.inlineFraction)
                 }
             }
-            self.page?.data.setInlineNavigationLocation(highlighted)
+            self.page?.setInlineNavigationLocation(highlighted, animated: !transition.animation.isImmediate)
             // The avatars column takes the pinned rows' colour as the forum slides in (CLCN:851-857).
             transition.setBackgroundColor(view: self.pagesContainer, color: environment.theme.chatList.backgroundColor.mixedWith(environment.theme.chatList.pinnedItemBackgroundColor, alpha: self.inlineFraction))
             self.applyHeaderOffset(transition: transition)

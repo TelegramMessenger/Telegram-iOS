@@ -150,7 +150,9 @@ private final class AccountUserInterfaceInUseContext {
     }
 }
 
-typealias AccountInitialData = (limitsConfiguration: LimitsConfiguration?, contentSettings: ContentSettings?, appConfiguration: AppConfiguration?, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions)
+/// `premium` is the stored account peer's Premium status with the user limits for it: the context starts with them, so a
+/// decision made as the account opens (the tab bar's News tab, for `news_feed = premium`) sees the account as it is.
+typealias AccountInitialData = (limitsConfiguration: LimitsConfiguration?, contentSettings: ContentSettings?, appConfiguration: AppConfiguration?, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, premium: (isPremium: Bool, userLimits: EngineConfiguration.UserLimits)?)
 
 private struct AccountAttributes: Equatable {
     let sortIndex: Int32
@@ -735,20 +737,31 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                         switch result {
                             case let .authorized(account):
                                 setupAccount(account, fetchCachedResourceRepresentation: fetchCachedResourceRepresentation, transformOutgoingMessageMedia: transformOutgoingMessageMedia)
-                                return TelegramEngine(account: account).data.get(
-                                    TelegramEngine.EngineData.Item.Configuration.Limits(),
-                                    TelegramEngine.EngineData.Item.Configuration.ContentSettings(),
-                                    TelegramEngine.EngineData.Item.Configuration.App(),
-                                    TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .replies),
-                                    TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .profile)
+                                let engine = TelegramEngine(account: account)
+                                return combineLatest(
+                                    engine.data.get(
+                                        TelegramEngine.EngineData.Item.Configuration.Limits(),
+                                        TelegramEngine.EngineData.Item.Configuration.ContentSettings(),
+                                        TelegramEngine.EngineData.Item.Configuration.App(),
+                                        TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .replies),
+                                        TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .profile)
+                                    ),
+                                    engine.data.get(
+                                        TelegramEngine.EngineData.Item.Peer.Peer(id: account.peerId),
+                                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
+                                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
+                                    )
                                 )
-                                |> map { limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors -> AddedAccountResult in
-                                    return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors))
+                                |> map { configuration, premiumData -> AddedAccountResult in
+                                    let (limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors) = configuration
+                                    let (accountPeer, userLimits, premiumUserLimits) = premiumData
+                                    let isPremium = accountPeer?.isPremium ?? false
+                                    return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors, (isPremium, isPremium ? premiumUserLimits : userLimits)))
                                 }
                             case let .upgrading(progress):
                                 return .single(.upgrading(progress))
                             default:
-                                return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []))))
+                                return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []), nil)))
                         }
                     }))
                 }
@@ -884,7 +897,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                                 assertionFailure()
                             }
 
-                            let context = AccountContextImpl(sharedContext: self, account: account, limitsConfiguration: accountRecord.3.limitsConfiguration ?? .defaultValue, contentSettings: accountRecord.3.contentSettings ?? .default, appConfiguration: accountRecord.3.appConfiguration ?? .defaultValue, availableReplyColors: accountRecord.3.availableReplyColors, availableProfileColors: accountRecord.3.availableProfileColors)
+                            let context = AccountContextImpl(sharedContext: self, account: account, limitsConfiguration: accountRecord.3.limitsConfiguration ?? .defaultValue, contentSettings: accountRecord.3.contentSettings ?? .default, appConfiguration: accountRecord.3.appConfiguration ?? .defaultValue, availableReplyColors: accountRecord.3.availableReplyColors, availableProfileColors: accountRecord.3.availableProfileColors, premium: accountRecord.3.premium)
 
                             self.activeAccountsValue!.accounts.append((account.id, context, accountRecord.2))
                             

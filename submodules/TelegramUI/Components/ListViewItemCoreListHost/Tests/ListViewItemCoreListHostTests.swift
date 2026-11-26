@@ -11,6 +11,8 @@ private final class RecordingNode: ListViewItemNode {
     var params: ListViewItemLayoutParams?
     var neighbors: ListViewItemNeighbors?
     var applyCount = 0
+    /// Whether the last `updateNode` the host made was animated (`ListViewItemUpdateAnimation.isAnimated`).
+    var lastUpdateAnimated: Bool?
     var selectsOnTap = true
     var tapCount = 0
     var selectCount = 0
@@ -71,6 +73,7 @@ private final class RecordingItem: ListViewItem {
         guard let node = node() as? RecordingNode else {
             return XCTFail("not the item's node")
         }
+        node.lastUpdateAnimated = animation.isAnimated
         completion(self.layout(params), { _ in self.apply(node, params, neighbors) })
     }
 
@@ -132,6 +135,33 @@ final class ListViewItemCoreListHostTests: XCTestCase {
         XCTAssertTrue(try self.node(view) === node, "the row built a new node")
         XCTAssertEqual(node.applyCount, 2)
         XCTAssertEqual(node.frame.height, 120.0)
+    }
+
+    /// `relayout` (the chat list's inline forum, state its rows read while they lay out): the same item laid out again in
+    /// the same node at once, its transition the item's update animation, the height unchanged.
+    func testRelayoutLaysTheSameItemOutAgainWithItsTransition() throws {
+        let view = self.row(RecordingItem(height: 75.0)).view()
+        _ = view.update(width: 300.0, transition: .immediate)
+        let node = try self.node(view)
+        let row = try XCTUnwrap(view as? ListViewItemCoreListView)
+
+        row.relayout(transition: .immediate)
+        XCTAssertEqual(node.applyCount, 2)
+        XCTAssertEqual(node.lastUpdateAnimated, false)
+
+        row.relayout(transition: CoreListTransition(animation: .curve(duration: 0.4, curve: .linear)))
+        XCTAssertEqual(node.applyCount, 3)
+        XCTAssertEqual(node.lastUpdateAnimated, true)
+        XCTAssertTrue(try self.node(view) === node, "the row built a new node")
+        XCTAssertEqual(node.frame, CGRect(x: 0.0, y: 0.0, width: 300.0, height: 75.0))
+    }
+
+    /// A row not laid out yet has nothing to lay out again; its first layout reads the state then.
+    func testRelayoutBeforeTheFirstLayoutDoesNothing() throws {
+        let view = self.row(RecordingItem(height: 75.0)).view()
+        let row = try XCTUnwrap(view as? ListViewItemCoreListView)
+        row.relayout(transition: .immediate)
+        XCTAssertNil(row.itemNode)
     }
 
     func testEqualityFollowsContentNeighboursAndInsets() {

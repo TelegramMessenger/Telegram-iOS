@@ -95,8 +95,8 @@ public extension TelegramEngine {
         }
 
         /// `requestsHeld`: no request leaves until the context's `releaseRequests()` (News loaded before it is shown).
-        public func addedFeedContext(filterId: Int32, source: AddedFeedSource, requestsHeld: Bool) -> AddedFeedContext {
-            return AddedFeedContext(account: self.account, filterId: filterId, source: source, requestsHeld: requestsHeld)
+        public func addedFeedContext(filterId: Int32, requestsHeld: Bool) -> AddedFeedContext {
+            return AddedFeedContext(account: self.account, filterId: filterId, requestsHeld: requestsHeld)
         }
 
         /// `requestsHeld`: no request leaves until the context's `releaseRequests()` (News loaded before it is shown).

@@ -133,8 +133,8 @@ None of this shows up as a build error:
 - **One gate per feature hides it in the app.** TelegramCore exports `newsFeedApiIsAvailable`,
   `agentApiIsAvailable` and `botProfileWidgetApiIsAvailable` (Swift defines are per module, so the app cannot test the
   conditions itself); `pageBlockGroupApiIsAvailable` is internal (only the tests read it).
-  `isNewsFeedEnabled` and `isNewsFeedServerAvailable` (NewsFeedSupport) are false while the first is: News is off for
-  every account, the device-built Added feed included (`submodules/TelegramUI/Components/News/CLAUDE.md`).
+  `isNewsFeedEnabled` (NewsFeedSupport) is false while the first is: News is off for every account
+  (`submodules/TelegramUI/Components/News/CLAUDE.md`).
   An agent bot's profile shows no provider rows while the second is false (`peerInfoScreenData` checks it beside
   `isAgentBotPeer`, which stays ungated: the agent chat's composer does not use the API). A bot's widget page shows
   only the debug page while the third is false (`ProfileScreen.updateWidgetPage`, the push's wait for its storage and

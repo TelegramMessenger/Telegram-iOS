@@ -7,13 +7,12 @@ run via `Make.py test --target`).
 
 ## News follows the feed API's switch
 
-`isNewsFeedEnabled` and `isNewsFeedServerAvailable` take `apiIsAvailable` (default `newsFeedApiIsAvailable`, which is
-TelegramCore's `TELEGRAM_NEWS_FEED_API`; `submodules/TelegramApi/CLAUDE.md`, "Parking an API") and are false while it
-is, before `dev` and `news_feed_enabled`. With the feed API parked the tab, the channel bar's News states and the
-title's mute badge are gone for every account, the device-built Added feed included, though it needs no feed API;
-`NewsScreen` is still created, like the hidden Calls tab, and never loads, so no feed context starts. The app's News
-code has no `#if`: it compiles and its tests run in either build; the parameter exists so the tests can pin the
-app-config rules as they apply with the API.
+`isNewsFeedEnabled` takes `apiIsAvailable` (default `newsFeedApiIsAvailable`, which is TelegramCore's
+`TELEGRAM_NEWS_FEED_API`; `submodules/TelegramApi/CLAUDE.md`, "Parking an API") and is false while it is, before
+`news_feed` and Premium. With the feed API parked the tab, the channel bar's News states and the title's mute badge are
+gone for every account; `NewsScreen` is still created, like the hidden Calls tab, and never loads, so no feed context
+starts. The app's News code has no `#if`: it compiles and its tests run in either build; the parameter exists so the
+tests can pin the app-config rule as it applies with the API.
 
 ## Compact / Expanded posts (2026-10-23; the header's switch 2026-11-24)
 
@@ -338,8 +337,7 @@ otherwise sit there with nothing loading.
 
 **A cached feed opens without an animation.** Neither list shows its skeleton before its stored posts are read (For
 you's `didLoadSnapshot`, `NewsForYouListStatus.awaitingSnapshot`; Added's `AddedFeedContext.State.didLoadSnapshot`,
-set by the server source once its cache entry is read, with or without a window, and by the device-built source with
-its first window, which is all on the device): the list is blank for that read, and the stored posts then appear as
+set once its cache entry is read, with or without a window): the list is blank for that read, and the stored posts then appear as
 they are. The skeleton's fade and the rows' cascade (`setShowsSkeleton`, which cascades only rows that replace a
 skeleton) are left to loads from the network: an empty cache, Reload Feed, Added's jump to the newest. For you's
 observer takes no state before its messages are loaded; Added's does, so a window whose messages are still loading
@@ -351,29 +349,31 @@ rather than after a blank one. Capped at 0.5 s (`timeout`): the tab bar's own wa
 preloaded beside the selected tab (below, "Pinch, row swipes, and what a mode switch animates") is ready before its
 tab is tapped.
 
-## The tab without the server's feed (2026-10-23)
+## Who gets News: `news_feed` and Premium (2026-11-26)
 
-`isNewsFeedEnabled` (the tab, Add to News) is `dev || news_feed_enabled` while the feed API is compiled in (its
-switch, above): dev accounts always, any other account
-only when the server sends the switch true or nonzero (missing means off). The server's feed is a separate question,
-`isNewsFeedServerAvailable`: `dev == 1`, unless the same switch is false or 0 (for dev it stays a kill switch). The server grants
-`dev` per authorization and only to sessions created by the official app: a build signed with a personal team
-and api_id never gets it, and the official api_id/api_hash in such a build is refused at login. So without
-`dev` the Added page runs on `AddedFeedSource.localChannels` (`LocalChannelsFeedContextImpl` in TelegramCore): the
-40 most recently active subscribed broadcast channels (main and archived chat lists), each one's latest 10 posts
-through a plain Postbox history view, merged newest first by `EngineFeedPosition` (off the main queue), live, and
-handed to the screen as its newest 100 (history updates merged at most every 0.4 s after the first window).
-**Never through `viewTracker`**: its history views poll each channel (`polledChannel`, a `getChannelDifference`
-every server timeout), 40 at once for every account that opened News. A Postbox view still fills its holes with
-`messages.getHistory`, and these channels' new posts arrive as the chat list's do. Each channel keeps its own view:
-a reorder of the chat list adds and drops channels, it never reopens the others. The merge stops at the frontier,
-the newest of the oldest posts loaded from each channel that has older ones left: below it a busier channel's posts
-are not loaded yet, and a quieter one's listed there would be out of order (Load older would insert rows above
-them, already counted read). Load older widens that window by 100 and, when the merged posts run short, asks every
-channel for 10 more, up to 60; nothing is ever "newer" than the live window, so Added's New posts pill never shows; the
-read mark is kept under its own cache key (`localChannelsFeedFilterId = -1`) and never sent to the server. The screen
-opens on Added in that case; For you stays the server's and shows its error row for accounts without the feed. The UI
-is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing else changes.
+The app config's `news_feed` (a string) says who may use the feed: `enabled` every account, `premium` accounts with
+Telegram Premium, `disabled` none (`newsFeedAccess`, NewsFeedSupport, tested). The server applies the same rule to every
+`feed.*` method: `PREMIUM_ACCOUNT_REQUIRED` for an account without Premium under `premium`, `ACCESS_DENIED` under
+`disabled`. Only those three strings count: a missing key, another type or an unknown string is no `news_feed`, and
+News is off. The old key, `news_feed_enabled` (a bool or a number), is not read, and neither is `dev`: a dev account
+gets News as any other.
+
+- **One gate** (`isNewsFeedEnabled`): the tab, Add to News, the channel bar's News states, the title's mute badge,
+  Settings' Contacts row, and both feeds, which are always the server's (For you from `feed.getForYou`, Added from
+  `feed.getFeed`). An account without Premium under `premium` gets no tab and no upsell. There is no News without the
+  server's feed: the Added page built on the device from the subscribed channels (`AddedFeedSource.localChannels`,
+  `LocalChannelsFeedContextImpl`, for dev accounts the server's feed was not offered to) was removed on 2026-11-26.
+- **Premium is read live.** The gate takes `isPremium`. The tab bar follows the account peer's Premium status with the
+  app config (`ApplicationContext.showNewsTabDisposable`), so the tab comes and goes with a subscription. Settings' rows
+  read it from their own data's account peer (`data.peer`), which rebuilds them: `context.isPremium` is set by a
+  subscription that also reads the user limits, so it lands after the tab bar's, and Contacts' row would stay out while
+  the tab bar had already swapped Contacts for News. **The tab bar is built with the account as stored**: it is decided
+  as `AuthorizedApplicationContext` starts, from `context.isPremium`, so `AccountContextImpl` starts with the stored
+  account peer's `isPremium` and the user limits for it (`AccountInitialData.premium`, read with the app config as the
+  account opens), not as a non-Premium account until its subscription delivers.
+- **Losing access mid-session.** The tab goes as soon as the app config or the Premium status says so. A request refused
+  before that (a config not yet refreshed) shows the feed's error row with Retry; neither feed context retries a failed
+  request by itself, and the list asks for more only when it arrives at its bottom edge or its posts grew.
 
 ## Spoilers: a tap reveals them (2026-11-25)
 
@@ -500,8 +500,7 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   edges, are not the row's). The tab bar loads News beside the selected tab ahead of a swipe, as it does any tab
   (`TabBarControllerImpl.preloadNeighbour`), so its rows are built before the swipe and not during it. Loading News
   sends nothing to the server: both feeds are created with their requests held (`requestsHeld`, TelegramCore's
-  `FeedRequestHold`; the device-built Added feed opens its channels' views tracking no holes, so none is filled with
-  `messages.getHistory`), and the first `NewsScreenNode.didAppear()` releases them, starts the interests refresh
+  `FeedRequestHold`), and the first `NewsScreenNode.didAppear()` releases them, starts the interests refresh
   (`refreshInterestCategories`) and resumes event reporting (`releaseRequestsIfNeeded`). The tab's menu (Mark All as
   Read, Reload Feed) releases them too, without counting as an open. News shows as itself (reads, the open refresh, feed
   events) only once a swipe commits to it, not while one peeks at it (`NewsScreen.appearNodeIfShown`). The floating
