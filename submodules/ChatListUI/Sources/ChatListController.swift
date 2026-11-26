@@ -6405,6 +6405,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     override public func tabBarDeactivateSearch() {
         self.deactivateSearch(animated: true)
     }
+
+    /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
+    /// plain state: both ways without folders, to the previous tab at the first folder and to the next one at the last
+    /// (`ChatListControllerNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded, case .chatList(.root) = self.location, !self.previewing, !self.isSideList, !self.isSearchActive else {
+            return []
+        }
+        return self.chatListDisplayNode.tabBarSwipeAllowedDirections(at: point)
+    }
     
     private var playedSignUpCompletedAnimation = false
     public func playSignUpCompletedAnimation() {
