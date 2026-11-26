@@ -316,17 +316,43 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.emojiStatusSelectionController?.dismiss()
     }
 
-    /// Today's (PIS:7111-7121): the tab left (removed from the tab bar), an expanded photo collapses 0.1 s later.
+    /// Settings left the tab bar while still on screen: its expanded photo collapses once it is off it (`viewDidDisappear`).
+    private var collapsesPhotoOnDisappear = false
+
+    /// Today's (PIS:7111-7121): the tab left (removed from the tab bar), an expanded photo collapses 0.1 s later. A swipe
+    /// between tabs takes Settings out of the tab bar when it commits and slides it out for 0.4 s more
+    /// (`TabBarControllerImpl.commitTabSwipe`): the photo then collapses once Settings is off the screen, not in view.
     override public func didMove(toParent viewController: UIViewController?) {
         super.didMove(toParent: viewController)
         if viewController == nil {
             Queue.mainQueue().after(0.1) { [weak self] in
-                guard let core = self?.pageView?.core, core.isPhotoExpanded else {
+                guard let self else {
                     return
                 }
-                core.collapsePhoto(animated: false)
+                if self.isViewLoaded, self.view.window != nil {
+                    self.collapsesPhotoOnDisappear = true
+                    return
+                }
+                self.collapseExpandedPhoto()
             }
         }
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if self.collapsesPhotoOnDisappear {
+            self.collapsesPhotoOnDisappear = false
+            if self.parent == nil {
+                self.collapseExpandedPhoto()
+            }
+        }
+    }
+
+    private func collapseExpandedPhoto() {
+        guard let core = self.pageView?.core, core.isPhotoExpanded else {
+            return
+        }
+        core.collapsePhoto(animated: false)
     }
 
     /// Today's: the pending toasts commit before anything is presented.

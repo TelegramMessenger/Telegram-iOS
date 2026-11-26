@@ -7166,6 +7166,9 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         }
     }
     
+    /// Settings left the tab bar while still on screen: its header collapses once it is off it (`viewDidDisappear`).
+    private var resetsHeaderExpansionOnDisappear = false
+    
     public override func didMove(toParent viewController: UIViewController?) {
         super.didMove(toParent: viewController)
         
@@ -7173,6 +7176,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             if viewController == nil {
                 self.movingInHierarchy = false
                 Queue.mainQueue().after(0.1) {
+                    // A swipe between tabs takes Settings out of the tab bar when it commits and slides it out for
+                    // 0.4 s more (`TabBarControllerImpl.commitTabSwipe`): collapsed now, the expanded photo would vanish
+                    // on screen. After a tap Settings is off the screen by now.
+                    if self.isViewLoaded, self.view.window != nil {
+                        self.resetsHeaderExpansionOnDisappear = true
+                        return
+                    }
                     self.controllerNode.resetHeaderExpansion()
                 }
             } else {
@@ -7199,6 +7209,17 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         self.dismissAllTooltips()
         
         super.present(controller, in: context, with: arguments, blockInteraction: blockInteraction, completion: completion)
+    }
+    
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        
+        if self.resetsHeaderExpansionOnDisappear {
+            self.resetsHeaderExpansionOnDisappear = false
+            if self.parent == nil {
+                self.controllerNode.resetHeaderExpansion()
+            }
+        }
     }
     
     override public func viewWillDisappear(_ animated: Bool) {

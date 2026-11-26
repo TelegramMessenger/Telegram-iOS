@@ -1064,6 +1064,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     // The tab on screen learns when another screen covers it (News ends its reads under the media viewer).
     override open func inFocusUpdated(isInFocus: Bool) {
         super.inFocusUpdated(isInFocus: isInFocus)
+        if !isInFocus {
+            // A sheet or a screen over the tab bar takes the focus (a modal sheet does before it slides up): no swipe
+            // between tabs goes on, or begins with a finger already down, behind it.
+            self.finishTabSwipeImmediately()
+            self.cancelTabSwipeRecognizer()
+        }
         self.currentController?.inFocusUpdated(isInFocus: isInFocus)
     }
         
