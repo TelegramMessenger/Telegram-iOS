@@ -347,7 +347,9 @@ keeps what the list shows (`lastRowsWereLoading`): falling through, a stored win
 load is still under way) and cascade. **`NewsScreen.ready` waits for that first content** of the page News opens on
 (`hasDecidedFirstContent`, latched in `NewsScreenNode.updateReady` after a list pass), as Contacts and Calls wait for
 theirs: the tab bar holds a tap on the News tab until it is ready, so a cached feed is there in News's first frame
-rather than after a blank one. Capped at 0.5 s (`timeout`): the tab bar's own wait has no limit.
+rather than after a blank one. Capped at 0.5 s (`timeout`): the tab bar's own wait has no limit. A News the tab bar
+preloaded beside the selected tab (below, "Pinch, row swipes, and what a mode switch animates") is ready before its
+tab is tapped.
 
 ## The tab without the server's feed (2026-10-23)
 
@@ -495,10 +497,16 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   (`NewsScreenNode.tabBarSwipeAllowedDirections`), as the chat list's first and last folders leave theirs; neither
   begins over the header, the search, a pinch or content with horizontal drags of its own, and a For you row's edge
   zones stay the row's, measured in the row (in landscape the tab bar's own edge zones, measured from the screen's
-  edges, are not the row's). The tab bar does not load News ahead of a swipe (`preloadsAsTabNeighbour`: its feeds
-  would start), and News shows as itself (reads, the open refresh, feed events) only once a swipe commits to it, not
-  while one peeks at it (`NewsScreen.appearNodeIfShown`). The floating avatar sitting on a swiped row slides with it
-  (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset by the row it is over).
+  edges, are not the row's). The tab bar loads News beside the selected tab ahead of a swipe, as it does any tab
+  (`TabBarControllerImpl.preloadNeighbour`), so its rows are built before the swipe and not during it. Loading News
+  sends nothing to the server: both feeds are created with their requests held (`requestsHeld`, TelegramCore's
+  `FeedRequestHold`; the device-built Added feed opens its channels' views tracking no holes, so none is filled with
+  `messages.getHistory`), and the first `NewsScreenNode.didAppear()` releases them, starts the interests refresh
+  (`refreshInterestCategories`) and resumes event reporting (`releaseRequestsIfNeeded`). The tab's menu (Mark All as
+  Read, Reload Feed) releases them too, without counting as an open. News shows as itself (reads, the open refresh, feed
+  events) only once a swipe commits to it, not while one peeks at it (`NewsScreen.appearNodeIfShown`). The floating
+  avatar sitting on a swiped row slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset
+  by the row it is over).
 - **The header's edges end where the stuck floating avatars begin**, the folded header's bottom
   (`NewsHeaderGeometry.edgeEffectHeight`, the soft edge and the static gradient alike), as News search's edge ends
   where its results begin: an avatar stuck there is never under the blur or the gradient. The mockup ran them 28 and

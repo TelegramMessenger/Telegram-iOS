@@ -56,6 +56,13 @@ final class FeedEntryGroupingTests: XCTestCase {
         XCTAssertNil(advancedFeedReadPosition(current: p200, candidate: p200))
     }
 
+    /// News opens right after it releases its held requests: the open's revalidation must not send a second first page
+    /// while the released initial load runs.
+    func testRevalidationWaitsForTheInitialLoad() {
+        XCTAssertEqual(addedFeedRevalidation(hasEntries: false, isLoadingInitial: true, hasNewer: false), .none)
+        XCTAssertEqual(addedFeedRevalidation(hasEntries: true, isLoadingInitial: true, hasNewer: false), .none)
+    }
+
     func testForYouBatchKeepsServerOrderAndJoinsAlbums() {
         let items = forYouItems(from: [.message(self.message(self.channelB, 5, date: 100)), .interests, .message(self.message(self.channelA, 10, date: 900, group: 3)), .message(self.message(self.channelA, 11, date: 900, group: 3))])
         XCTAssertEqual(items.map(forYouTestDescription), ["5", "interests", "10,11"])

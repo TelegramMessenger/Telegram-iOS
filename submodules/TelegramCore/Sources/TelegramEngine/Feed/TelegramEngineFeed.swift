@@ -94,16 +94,23 @@ public extension TelegramEngine {
 #endif
         }
 
-        public func addedFeedContext(filterId: Int32, source: AddedFeedSource) -> AddedFeedContext {
-            return AddedFeedContext(account: self.account, filterId: filterId, source: source)
+        /// `requestsHeld`: no request leaves until the context's `releaseRequests()` (News loaded before it is shown).
+        public func addedFeedContext(filterId: Int32, source: AddedFeedSource, requestsHeld: Bool) -> AddedFeedContext {
+            return AddedFeedContext(account: self.account, filterId: filterId, source: source, requestsHeld: requestsHeld)
         }
 
-        public func forYouFeedContext() -> ForYouFeedContext {
-            return ForYouFeedContext(account: self.account)
+        /// `requestsHeld`: no request leaves until the context's `releaseRequests()` (News loaded before it is shown).
+        public func forYouFeedContext(requestsHeld: Bool) -> ForYouFeedContext {
+            return ForYouFeedContext(account: self.account, requestsHeld: requestsHeld)
         }
 
+        /// The stored interests and their changes; `refreshInterestCategories()` fetches them from the server.
         public func interestCategories() -> Signal<EngineInterestCategories?, NoError> {
             return _internal_feedInterestCategories(account: self.account)
+        }
+
+        public func refreshInterestCategories() -> Signal<Never, NoError> {
+            return _internal_refreshFeedInterestCategories(account: self.account)
         }
 
         public func setInterestCategories(ids: [Int32]) -> Signal<Never, NoError> {

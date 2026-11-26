@@ -106,14 +106,17 @@ private final class ForYouFeedContextImpl {
     private let cacheDisposable = MetaDisposable()
     private let loadMoreDisposable = MetaDisposable()
     private let refreshDisposable = MetaDisposable()
+    /// News loaded before it is shown: no request leaves until `releaseRequests()`.
+    private let hold: FeedRequestHold
 
     var stateSignal: Signal<ForYouFeedContext.State, NoError> {
         return self.statePromise.get()
     }
 
-    init(queue: Queue, account: Account) {
+    init(queue: Queue, account: Account, requestsHeld: Bool) {
         self.queue = queue
         self.account = account
+        self.hold = FeedRequestHold(isHeld: requestsHeld)
         self.pushState()
 
         let entryId = forYouFeedCacheEntryId()
@@ -144,6 +147,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func loadMore() {
+        if self.hold.keepIfHeld({ [weak self] in self?.loadMore() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isLoadingMore, !self.state.isRefreshing, !self.state.isExhausted else {
             return
         }
@@ -172,6 +178,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func refresh() {
+        if self.hold.keepIfHeld({ [weak self] in self?.refresh() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isRefreshing else {
             return
         }
@@ -195,6 +204,10 @@ private final class ForYouFeedContextImpl {
             self.pushState()
             self.persist()
         }))
+    }
+
+    func releaseRequests() {
+        self.hold.release()
     }
 
     private func persist() {
@@ -236,11 +249,20 @@ public final class ForYouFeedContext {
         }
     }
 
-    init(account: Account) {
+    /// `requestsHeld`: the context reads what is stored but sends no request until `releaseRequests()` (News loaded
+    /// before it is shown); what it is asked for meanwhile runs then, in order.
+    init(account: Account, requestsHeld: Bool) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ForYouFeedContextImpl(queue: queue, account: account)
+            return ForYouFeedContextImpl(queue: queue, account: account, requestsHeld: requestsHeld)
         })
+    }
+
+    /// Ends the hold `requestsHeld` began. Later calls do nothing.
+    public func releaseRequests() {
+        self.impl.with { impl in
+            impl.releaseRequests()
+        }
     }
 
     public func loadMore() {

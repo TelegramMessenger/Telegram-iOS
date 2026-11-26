@@ -121,12 +121,6 @@ public final class NewsScreen: ViewController {
         self.newsNode.containerLayoutUpdated(layout, navigationBarHeight: self.cleanNavigationHeight, transition: transition)
     }
 
-    /// Loading News starts its feeds (`NewsScreenNode.init`): the tab bar does not load it ahead of a swipe, which loads it
-    /// once it reaches it, as a tap does.
-    override public var preloadsAsTabNeighbour: Bool {
-        return false
-    }
-
     /// In the window (between viewDidAppear and viewDidDisappear).
     private var isAppeared = false
     /// The node was told it appeared (`didAppear`), and is told once it disappears.

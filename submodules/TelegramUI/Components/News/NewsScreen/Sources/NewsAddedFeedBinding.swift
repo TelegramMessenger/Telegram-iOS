@@ -70,7 +70,8 @@ final class NewsAddedFeedBinding {
     init(context: AccountContext) {
         // Without the server's feed (not a dev account) the page is built on the device from the subscribed channels.
         let serverAvailable = isNewsFeedServerAvailable(appConfiguration: context.currentAppConfiguration.with { $0 })
-        self.feed = context.engine.feed.addedFeedContext(filterId: 0, source: serverAvailable ? .server : .localChannels)
+        // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
+        self.feed = context.engine.feed.addedFeedContext(filterId: 0, source: serverAvailable ? .server : .localChannels, requestsHeld: true)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -114,6 +115,11 @@ final class NewsAddedFeedBinding {
 
     deinit {
         self.stateDisposable?.dispose()
+    }
+
+    /// News is shown for the first time: the feed's held requests go out.
+    func releaseRequests() {
+        self.feed.releaseRequests()
     }
 
     /// Reload Feed: the skeleton stands in until the first page replaces the window; the list then opens where Added

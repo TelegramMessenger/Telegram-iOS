@@ -30,13 +30,15 @@ private final class LocalFeedChannel {
 /// channels (the chat list's, main and archived), merged by date, newest first. Each channel's history is a plain
 /// Postbox view: its holes are filled with `messages.getHistory`, but the channel is never polled (these are the
 /// chat list's channels, whose new posts arrive as the chat list's do), so 40 channels cost the server nothing
-/// while the feed is open. "Older" asks every channel for more of its posts; there is never anything "newer" than
+/// while the feed is open. Held (News loaded before it is shown), the views track no holes, so nothing is filled
+/// until `releaseRequests()` opens them again, tracking. "Older" asks every channel for more of its posts; there is never anything "newer" than
 /// the window, which is live.
 final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
     private let queue: Queue
     /// The chat lists' flattening and the posts' merge run here, off `queue` (the main queue).
     private let workQueue = Queue()
-    private let account: Account
+    private let postbox: Postbox
+    private let accountPeerId: PeerId
 
     private var state: AddedFeedContext.State
     private let statePromise = Promise<AddedFeedContext.State>()
@@ -52,6 +54,8 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
     private var hasReadState = false
     private var pendingReadPosition: EngineFeedPosition?
     private var readTimer: SwiftSignalKit.Timer?
+    /// The channels' views report their holes to the hole loader (`trackHoles`): not while the feed is held.
+    private var tracksHoles: Bool
 
     private let readStateDisposable = MetaDisposable()
     private let channelsDisposable = MetaDisposable()
@@ -61,15 +65,17 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
         return self.statePromise.get()
     }
 
-    init(queue: Queue, account: Account) {
+    init(queue: Queue, postbox: Postbox, accountPeerId: PeerId, requestsHeld: Bool) {
         self.queue = queue
-        self.account = account
+        self.postbox = postbox
+        self.accountPeerId = accountPeerId
+        self.tracksHoles = !requestsHeld
         self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil, didLoadSnapshot: false)
         self.pushState()
 
         // The read mark first: the first window opens at it.
         let readStateKey = PostboxViewKey.cachedItem(feedReadStateEntryId(filterId: localChannelsFeedFilterId))
-        self.readStateDisposable.set((account.postbox.combinedView(keys: [readStateKey])
+        self.readStateDisposable.set((postbox.combinedView(keys: [readStateKey])
         |> deliverOn(queue)).start(next: { [weak self] views in
             guard let self else {
                 return
@@ -103,11 +109,12 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
 
     /// The subscribed broadcast channels, most recently active first, from the main and archived chat lists.
     private func subscribeChannels() {
-        let account = self.account
+        let postbox = self.postbox
+        let accountPeerId = self.accountPeerId
         let summaryComponents = ChatListEntrySummaryComponents()
         let groupIds: [PeerGroupId] = [.root, Namespaces.PeerGroup.archive]
         let channels = combineLatest(queue: self.workQueue, groupIds.map { groupId -> Signal<[(ChatListIndex, PeerId)], NoError> in
-            return account.postbox.tailChatListView(groupId: groupId, filterPredicate: nil, count: 500, summaryComponents: summaryComponents, extractCachedData: nil, accountPeerId: account.peerId)
+            return postbox.tailChatListView(groupId: groupId, filterPredicate: nil, count: 500, summaryComponents: summaryComponents, extractCachedData: nil, accountPeerId: accountPeerId)
             |> map { view, _ -> [(ChatListIndex, PeerId)] in
                 var result: [(ChatListIndex, PeerId)] = []
                 for entry in view.entries {
@@ -160,7 +167,7 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
 
     /// A channel's latest `count` posts, newest last, and whether they reach its first post.
     private func channelPosts(peerId: PeerId, count: Int) -> Signal<([FeedPageMessage], Bool), NoError> {
-        return self.account.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: count, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [Namespaces.Message.Cloud], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: [])
+        return self.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: count, trackHoles: self.tracksHoles, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [Namespaces.Message.Cloud], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: [])
         |> map { view, _, _ -> ([FeedPageMessage], Bool) in
             var result: [FeedPageMessage] = []
             for entry in view.entries {
@@ -344,12 +351,24 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
         }
     }
 
+    /// The views fill their holes from now on: open ones are opened again, tracking them. Later calls do nothing.
+    func releaseRequests() {
+        if self.tracksHoles {
+            return
+        }
+        self.tracksHoles = true
+        // Before the read mark arrives no channel is followed yet: the first views open tracking.
+        if self.hasReadState {
+            self.updateChannelSubscriptions(resubscribe: true)
+        }
+    }
+
     private func commitRead() {
         guard let position = self.pendingReadPosition else {
             return
         }
         self.pendingReadPosition = nil
-        self.readWriteDisposable.set(self.account.postbox.transaction({ transaction -> Void in
+        self.readWriteDisposable.set(self.postbox.transaction({ transaction -> Void in
             applyFeedReadState(transaction: transaction, filterId: localChannelsFeedFilterId, maxPosition: position)
         }).start())
     }

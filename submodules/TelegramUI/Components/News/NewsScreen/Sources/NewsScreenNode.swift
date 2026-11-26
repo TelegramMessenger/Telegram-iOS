@@ -103,6 +103,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var skeletonRowLayoutCache: (width: CGFloat, theme: PresentationTheme, strings: PresentationStrings, layout: NewsSkeletonModelRow)?
     private var foregroundDisposable: Disposable?
     var isScreenVisible = false
+    /// The feeds' held requests went out (`didAppear`, the first time News is shown).
+    private var didReleaseRequests = false
     private var isInForeground = true
     /// Another screen is over News (the media viewer, the in-app browser): its reads end until it is back.
     private var isCovered = false
@@ -182,8 +184,6 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYou = NewsForYouFeedBinding(context: context)
         self.added = NewsAddedFeedBinding(context: context)
         self.feedEvents = NewsFeedEvents(engine: context.engine)
-        // Events a previous run left in the reporter's outbox go out now, not with the next action.
-        context.engine.feed.resumeEventReporting()
         // For you is the server's; without it the tab opens on Added, which is built on the device.
         if !isNewsFeedServerAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }) {
             self.selectedSegment = 1
@@ -931,7 +931,22 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
+    /// Loaded before it is shown (the tab bar preloads News beside the selected tab), News sent nothing so far: its
+    /// feeds held their requests. They go out once, when News is first shown or the user acts on it from its tab's
+    /// menu (Mark All as Read, Reload Feed), which does not count as opening it.
+    private func releaseRequestsIfNeeded() {
+        if self.didReleaseRequests {
+            return
+        }
+        self.didReleaseRequests = true
+        self.forYou.releaseRequests()
+        self.added.releaseRequests()
+        // Events a previous run left in the reporter's outbox go out now, not with the next action.
+        self.context.engine.feed.resumeEventReporting()
+    }
+
     func didAppear() {
+        self.releaseRequestsIfNeeded()
         self.isScreenVisible = true
         self.refreshController.isScreenVisible = true
         self.added.feed.revalidate()
@@ -967,11 +982,13 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
 
     func markAllAsRead() {
+        self.releaseRequestsIfNeeded()
         self.added.feed.markAllRead()
     }
 
     /// The current page reloads under its skeleton, from the top.
     func reloadFeed() {
+        self.releaseRequestsIfNeeded()
         self.activeList.scroll(toIndex: 0, pointOffset: 0.0, transition: .immediate)
         if self.selectedSegment == 0 {
             self.forYou.reloadFeed()

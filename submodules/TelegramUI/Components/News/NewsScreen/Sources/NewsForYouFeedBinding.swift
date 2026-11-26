@@ -19,6 +19,7 @@ final class NewsForYouFeedBinding {
     private var saveTimer: SwiftSignalKit.Timer?
     private var stateDisposable: Disposable?
     private var interestsDisposable: Disposable?
+    private let interestsRefreshDisposable = MetaDisposable()
     private let saveDisposable = MetaDisposable()
     private var reload = NewsReloadTracker()
     /// A pull to refresh in flight: the posts the feed held when it began, and whether its refresh was seen running.
@@ -53,7 +54,8 @@ final class NewsForYouFeedBinding {
 
     init(context: AccountContext) {
         self.context = context
-        self.feed = context.engine.feed.forYouFeedContext()
+        // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
+        self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -115,8 +117,15 @@ final class NewsForYouFeedBinding {
     deinit {
         self.stateDisposable?.dispose()
         self.interestsDisposable?.dispose()
+        self.interestsRefreshDisposable.dispose()
         self.saveDisposable.dispose()
         self.saveTimer?.invalidate()
+    }
+
+    /// News is shown for the first time: the feed's held requests go out, and the interests are fetched.
+    func releaseRequests() {
+        self.feed.releaseRequests()
+        self.interestsRefreshDisposable.set(self.context.engine.feed.refreshInterestCategories().start())
     }
 
     private var selectedInterestIds: Set<Int32> {
