@@ -455,12 +455,13 @@ struct ChatInputDictationLanguageMenuItem: Equatable {
     var isChecked: Bool
 }
 
-/// The live card's language menu: the dictation's candidates, then the language heard (tinylid can find one outside
-/// them) and the one picked, one row per language, only languages dictation writes (`transcribed`, when known). The
-/// check is on the language heard, else the one picked, else the first candidate.
-func chatInputDictationLanguageMenu(candidates: [String], picked: String?, heard: String?, transcribed: [String]) -> [ChatInputDictationLanguageMenuItem] {
+/// The live card's language menu: the dictation's candidates, the remembered language (it starts the dictation but is
+/// no candidate: once tinylid moves away it can be picked back, the review of phase 3), then the language heard (tinylid
+/// can find one outside them) and the one picked, one row per language, only languages dictation writes
+/// (`transcribed`, when known). The check is on the language heard, else the one picked, else the first candidate.
+func chatInputDictationLanguageMenu(candidates: [String], remembered: String? = nil, picked: String?, heard: String?, transcribed: [String]) -> [ChatInputDictationLanguageMenuItem] {
     var identifiers: [String] = []
-    for identifier in candidates + [heard, picked].compactMap({ $0 }) {
+    for identifier in candidates + [remembered, heard, picked].compactMap({ $0 }) {
         if !transcribed.isEmpty && !transcribed.contains(where: { ChatInputDictationLanguages.isSameLanguage($0, identifier) }) {
             continue
         }

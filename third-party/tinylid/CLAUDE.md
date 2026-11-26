@@ -6,11 +6,16 @@ and on-device message transcription use it to pick the language, and to correct 
 `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine` (`TinyLIDModel.swift` is the Swift side of
 `tinylid/include/tinylid.h`).
 
-- **Pinned:** `68b7c9df54c457ace0e001d5edc4e6729984affa` (2026-11-12): the **v12** model, byte for byte the
-  `tinylid.bin.gz` the server lists (`messages.getTranscriptionModels`). The library code didn't change from v7.
+- **Pinned:** `dc720ee` (2026-11-23, the guide of 2026-11-24): **59 languages and `other`** (60 classes; the guide
+  says 58), and **`tinylid_restrict`** (`TinyLIDModel.restricted(_:to:)`: a language outside the list given gives
+  its probability to its closest listed one, Ukrainian with only `ru` counting as Russian, else to `other`; for the
+  user's own speech only; `TinyLibrariesTests.testRestrictingFoldsUkrainianOntoRussian`). The model ships gzipped
+  (`tinylid/tinylid.bin.gz`, 3.87 MB; the tests unzip it, `TestResources.tinylidModelURL`). The classes now include
+  Polish and Arabic, which v12 heard as `other` (tests that assumed so were updated). Before: `68b7c9d` (2026-11-12),
+  v12, 15 languages and `other`; the history below is v12's.
 - **Build flags:** as `third-party/tinyasr` (its `CLAUDE.md` and `BUILD` explain them); features `std` + `c-api`.
-- **Model:** `tinylid/tinylid.bin` (4.43 MB, exposed as `:model` for the engine's host tests; no build embeds it, the
-  app downloads the server's copy). v12 has **15 languages and `other`**: de, en, es, fa, fr, it, ja, km, ko, pt, ru,
+- **Model (v12, until 2026-11-24):** `tinylid/tinylid.bin` (4.43 MB; now `tinylid.bin.gz`, exposed as `:model` for
+  the engine's host tests; no build embeds it, the app downloads the server's copy). v12 has **15 languages and `other`**: de, en, es, fa, fr, it, ja, km, ko, pt, ru,
   uk, uz, yue, zh. v7 (the pin before) had 125 and `nospeech`.
   - **`other`** is any language outside the 15. The dictation counts it as the first candidate tinylid has no class
     for (Arabic for en/ru/ar, `DictationLanguageChoice.effectiveScores`), and message transcription sends it to the

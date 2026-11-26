@@ -688,6 +688,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         self.actionsStackNode.usesClearGlass = items.usesClearGlass
         self.actionsStackNode.glassBlurRadius = items.glassBlurRadius
         self.actionsStackNode.minimumListWidth = items.minimumListWidth
+        self.actionsStackNode.listWidthIncrease = items.listWidthIncrease
         if case .twoLists = items.content {
             let stackItems = makeContextControllerActionsStackItem(items: items)
             self.actionsStackNode.replace(item: stackItems.first!, animated: animated)

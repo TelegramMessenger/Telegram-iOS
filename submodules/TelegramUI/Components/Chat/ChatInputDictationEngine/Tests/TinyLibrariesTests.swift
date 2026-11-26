@@ -9,11 +9,11 @@ final class TinyLibrariesTests: XCTestCase {
     }
 
     func testBothLibrariesLoadTheirModels() throws {
-        let lid = TinyLIDModel(data: try self.data(TestResources.tinylidModelPath))
+        let lid = TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL))
         XCTAssertNotNil(lid)
         XCTAssertTrue(lid?.languages.contains("ru") ?? false)
-        // v12: 15 languages and `other`, no silence class.
-        XCTAssertEqual(lid?.languages.count, 16)
+        // dc720ee: 59 languages and `other` (the guide of 2026-11-24 says 58), no silence class (v12 had 15).
+        XCTAssertEqual(lid?.languages.count, 60)
         XCTAssertTrue(lid?.languages.contains("other") ?? false)
         let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
         let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
@@ -31,6 +31,11 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertEqual(try self.models("uz").languages, ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"])
         XCTAssertEqual(try self.models("en-fa").languages, ["en", "fa"])
         XCTAssertEqual(try self.models("en-km").languages, ["en", "km"])
+        // tinyasr 6's new packs (the guide of 2026-11-24): not every one has English.
+        // Arabic and its dialects: a code each, sharing the acoustic model (the guide's §3.1 variants).
+        XCTAssertEqual(try self.models("ar").languages, ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"])
+        XCTAssertEqual(try self.models("id-ms").languages, ["id", "ms"])
+        XCTAssertEqual(try self.models("fr-de").languages, ["fr", "de"])
     }
 
     /// The dictation's "uz" runs in the script asked for (the person's keyboard), Latin otherwise, a stream and a file
@@ -60,10 +65,9 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertGreaterThan(cyrillicFileShare, latinFileShare + 0.5, "\(texts)")
     }
 
-    /// The five packs the server lists (2026-11-16), upstream tinyasr's own files.
+    /// The packs the server lists (version 6, 2026-11-24), upstream tinyasr's own files.
     func testEveryServerPackLoads() throws {
-        XCTAssertEqual(TinyASRLibrary.languages, ["en", "ru", "uk", "es", "it", "pt", "uz", "fa", "km"])
-        for name in TestResources.packNames {
+        for name in TestResources.packNames + ["ar", "id-ms", "fr-de"] {
             XCTAssertGreaterThan(try self.models(name).chunkMilliseconds, 0, name)
         }
     }
@@ -72,10 +76,10 @@ final class TinyLibrariesTests: XCTestCase {
         return TinyASRStream(models: models, languages: languages, startLanguage: languages[0], beam: 4)
     }
 
-    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 3 since upstream 5807974
-    /// (TZF3 files, which name their languages; it still reads version 2's), 2 from 1e71924.
-    func testVersionIsThree() {
-        XCTAssertEqual(TinyASRLibrary.version, 3)
+    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 6 since upstream 5ac356b
+    /// (TZF6, each language's writing rules; it still reads TZF1-5), 3 from 5807974, 2 from 1e71924.
+    func testVersionIsSix() {
+        XCTAssertEqual(TinyASRLibrary.version, 6)
     }
 
     /// The thread counts the app runs with: 2 (an iPhone's performance cores) and 6 (this Mac's), and 4. Also the old,
@@ -269,8 +273,42 @@ final class TinyLibrariesTests: XCTestCase {
         }
     }
 
+    /// `tinylid_restrict` (the guide's §6): Ukrainian speech with only Russian and English usable counts as Russian, and
+    /// what is left sums to 1 over the listed languages and `other`.
+    func testRestrictingFoldsUkrainianOntoRussian() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        let scores = lid.predict(TestResources.clip("uk.wav"), exact: false)
+        XCTAssertEqual(scores.max(by: { $0.value < $1.value })?.key, "uk", "\(scores)")
+        let restricted = lid.restricted(scores, to: ["ru", "en"])
+        XCTAssertEqual(restricted.max(by: { $0.value < $1.value })?.key, "ru", "\(restricted)")
+        XCTAssertEqual(restricted["uk"] ?? 0.0, 0.0, accuracy: 1e-6)
+        let total = (restricted["ru"] ?? 0.0) + (restricted["en"] ?? 0.0) + (restricted["other"] ?? 0.0)
+        XCTAssertEqual(total, 1.0, accuracy: 1e-3, "\(restricted)")
+    }
+
+    /// A code tinylid has no class for in the list (a pack's language it doesn't identify) doesn't undo the restriction:
+    /// the dictation passes every language a pack writes (`SpeechRouting.identifiableLanguages`) without asking which
+    /// the model knows.
+    func testRestrictingIgnoresACodeTinylidDoesntKnow() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        let scores = lid.predict(TestResources.clip("uk.wav"), exact: false)
+        let restricted = lid.restricted(scores, to: ["ru", "en", "zz"])
+        XCTAssertEqual(restricted.max(by: { $0.value < $1.value })?.key, "ru", "\(restricted)")
+        XCTAssertEqual(restricted["uk"] ?? 0.0, 0.0, accuracy: 1e-6)
+    }
+
+    /// No languages: the scores as they were (the library copies them).
+    func testRestrictingToNoLanguagesKeepsTheScores() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        let scores = lid.predict(TestResources.clip("uk.wav"), exact: false)
+        let restricted = lid.restricted(scores, to: [])
+        for (language, score) in scores {
+            XCTAssertEqual(restricted[language] ?? -1.0, score, accuracy: 1e-6, language)
+        }
+    }
+
     func testTruncatedModelIsRejectedNotFatal() throws {
-        let bin = try self.data(TestResources.tinylidModelPath)
+        let bin = try Data(contentsOf: TestResources.tinylidModelURL)
         XCTAssertNil(TinyLIDModel(data: bin.prefix(1000)))
         let tzf = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
         let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
@@ -281,7 +319,7 @@ final class TinyLibrariesTests: XCTestCase {
         let samples = TestResources.clip("ru.wav")
         XCTAssertGreaterThan(samples.count, 16000)
 
-        let lid = try XCTUnwrap(TinyLIDModel(data: try self.data(TestResources.tinylidModelPath)))
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
         let scores = lid.predict(samples, exact: false)
         XCTAssertGreaterThan(scores["ru"] ?? 0.0, scores["en"] ?? 0.0)
 
@@ -329,7 +367,7 @@ final class TinyLibrariesTests: XCTestCase {
         while long.count < 30 * 16000 {
             long += clip
         }
-        let lid = try XCTUnwrap(TinyLIDModel(data: try self.data(TestResources.tinylidModelPath)))
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
         for seconds in [2, 10, 30] {
             let window = Array(long.prefix(seconds * 16000))
             for exact in [false, true] {

@@ -61,41 +61,69 @@ public struct SpeechModelRecord: Codable, Hashable {
     }
 }
 
-/// What the server's records are: tinylid, Silero VAD, or a tinyasr pack writing the languages it lists. A pack in a
-/// language this build's tinyasr doesn't know is ignored (it couldn't read it). Values only.
+/// What the server's records are: tinylid, Silero VAD, or a tinyasr pack writing the languages it lists. The server
+/// lists only files this build's tinyasr reads (it is asked with `tinyasr_version()`), and a pack names its own
+/// languages, so a pack in any language is offered (the guide of 2026-11-24; a fixed list of languages kept version 6's
+/// Arabic, Indonesian-Malay and French-German out). Values only.
 public struct SpeechModelCatalog: Equatable {
     public static let languageIdentifierMarker = "tinylid"
     public static let voiceActivityMarker = "silero-vad"
 
     /// Every record, as the server listed them.
     public let records: [SpeechModelRecord]
-    public let knownPackLanguages: Set<String>
 
-    public init(records: [SpeechModelRecord], knownPackLanguages: Set<String> = TinyASRLibrary.languages) {
+    /// Downloaded packs the list doesn't name (the guide's §3.3): usable after the listed ones, unless superseded or an
+    /// older file of a listed line (which serves that line until its newest is in).
+    public let unlisted: [SpeechModelRecord]
+
+    public init(records: [SpeechModelRecord], unlisted: [SpeechModelRecord] = []) {
         self.records = records
-        self.knownPackLanguages = knownPackLanguages
+        self.unlisted = unlisted.filter { record in
+            record.pack != nil && !records.contains(where: { $0.documentId == record.documentId })
+        }
     }
 
     private var usable: [SpeechModelRecord] {
         return self.records
     }
 
+    /// tinylid: its newest listed record (two listed ones replaced each other's file, as Uzbek's v2 and v3 did; the
+    /// review of phase 2).
     public var languageIdentifier: SpeechModelRecord? {
-        return self.usable.first(where: { $0.isLanguageIdentifier })
+        return SpeechModelCatalog.newest(self.usable.filter { $0.isLanguageIdentifier })
     }
 
     public var voiceActivity: SpeechModelRecord? {
-        return self.usable.first(where: { $0.isVoiceActivity })
+        return SpeechModelCatalog.newest(self.usable.filter { $0.isVoiceActivity })
     }
 
-    /// The packs this build can use: every language known, one record a line, its newest version, in the server's
-    /// order. The server lists version 2's Uzbek record ("uz") beside version 3's ("uz-cyrl", "uz-latin-russian",
+    /// The highest version, the first listed among equals.
+    private static func newest(_ records: [SpeechModelRecord]) -> SpeechModelRecord? {
+        var result: SpeechModelRecord?
+        for record in records where result == nil || record.version > result!.version {
+            result = record
+        }
+        return result
+    }
+
+    /// The packs: one record a line, its newest version, in the server's order. The server lists version 2's Uzbek record ("uz") beside version 3's ("uz-cyrl", "uz-latin-russian",
     /// "uz-latn"; seen 2026-11-24), which is one line (`SpeechModelRecord.line`). An older file of the line still serves
     /// until the newest is in (`SpeechModelLibrary.localURL(for:)`).
+    ///
+    /// Unlisted downloaded models come after the listed ones and never displace them (§3.3; the review of phase 2): the
+    /// listed packs are settled first, then an unlisted one is added when no listed pack has its line (a withdrawn
+    /// Uzbek v3 doesn't hide a listed v2; its file serves the line until v2 is in) and the listed packs don't supersede
+    /// it.
     public var packs: [SpeechModelRecord] {
-        let known = self.usable.filter { record in
-            record.pack != nil && record.labels.allSatisfy { self.knownPackLanguages.contains($0) }
-        }
+        let listed = SpeechModelCatalog.settled(self.usable.filter { $0.pack != nil })
+        let listedLines = Set(listed.map(\.line))
+        let unlisted = SpeechModelCatalog.settled(self.unlisted.filter { $0.pack != nil && !listedLines.contains($0.line) })
+        return listed + unlisted.filter { !SpeechModelCatalog.isSuperseded($0, by: listed) }
+    }
+
+    /// One record a line, its newest; then superseded models go, one at a time in the given order, until none is left
+    /// (the guide's §3.3: the old `id` beside `id-ms`, an old en-ru-uz beside `uz` and en-ru-uk).
+    private static func settled(_ known: [SpeechModelRecord]) -> [SpeechModelRecord] {
         var newest: [String: SpeechModelRecord] = [:]
         for record in known {
             if let current = newest[record.line], current.version >= record.version {
@@ -103,7 +131,57 @@ public struct SpeechModelCatalog: Equatable {
             }
             newest[record.line] = record
         }
-        return known.filter { newest[$0.line]?.documentId == $0.documentId }
+        var result = known.filter { newest[$0.line]?.documentId == $0.documentId }
+        while let superseded = result.first(where: { record in
+            SpeechModelCatalog.isSuperseded(record, by: result.filter { $0.documentId != record.documentId })
+        }) {
+            result.removeAll(where: { $0.documentId == superseded.documentId })
+        }
+        return result
+    }
+
+    /// A model's quality for a language (the guide's §3.3): twice its codes for it, and one more when any of them has
+    /// subtags ("uz-Latn", "uz-Latin-Russian", "uz-Cyrl": 7; a bare "uz": 2). 0 when it doesn't write the language.
+    public static func quality(of record: SpeechModelRecord, for language: String) -> Int {
+        return SpeechModelCatalog.quality(codes: record.languages, for: language)
+    }
+
+    /// `quality(of:for:)` over a list of codes: a record's, or a loaded file's own (`SpeechRouting.fileLanguages`).
+    public static func quality(codes allCodes: [String], for language: String) -> Int {
+        let codes = allCodes.filter { TinyASRLanguageCodes.label(of: $0) == language }
+        guard !codes.isEmpty else {
+            return 0
+        }
+        let hasSubtags = codes.contains(where: { $0.contains("-") || $0.contains("_") })
+        return 2 * codes.count + (hasSubtags ? 1 : 0)
+    }
+
+    /// The guide's superseded model: every one of its languages offered at least as well by the others and one better,
+    /// or one other model holding all of its languages and more (`id-ms` beside `id`), each of them at least as well
+    /// (the guide's second case says nothing of quality; a bigger model writing a language worse doesn't take it).
+    static func isSuperseded(_ record: SpeechModelRecord, by others: [SpeechModelRecord]) -> Bool {
+        let languages = record.labels
+        guard !languages.isEmpty else {
+            return false
+        }
+        let holdsAllAndMore = others.contains(where: { other in
+            Set(other.labels).isStrictSuperset(of: Set(languages)) && languages.allSatisfy { SpeechModelCatalog.quality(of: other, for: $0) >= SpeechModelCatalog.quality(of: record, for: $0) }
+        })
+        if holdsAllAndMore {
+            return true
+        }
+        var oneBetter = false
+        for language in languages {
+            let own = SpeechModelCatalog.quality(of: record, for: language)
+            let best = others.map { SpeechModelCatalog.quality(of: $0, for: language) }.max() ?? 0
+            if best < own {
+                return false
+            }
+            if best > own {
+                oneBetter = true
+            }
+        }
+        return oneBetter
     }
 
     /// The languages tinyasr writes with these packs.
@@ -111,21 +189,50 @@ public struct SpeechModelCatalog: Equatable {
         return Set(self.packs.flatMap(\.labels))
     }
 
-    /// The languages of every pack this build knows: Apple's recognizers write none of them.
+    /// The languages of every pack listed, older versions included: Apple's recognizers write none of them.
     public var listedPackLanguages: Set<String> {
-        let known = self.records.filter { record in
-            record.pack != nil && record.labels.allSatisfy { self.knownPackLanguages.contains($0) }
-        }
-        return Set(known.flatMap(\.labels))
+        return Set(self.records.filter { $0.pack != nil }.flatMap(\.labels))
     }
 
-    /// The record that lists `language`.
+    /// Each listed pack's quality for each language its record lists (`quality(of:for:)`), for routing
+    /// (`SpeechRouting.qualities`).
+    public var packQualities: [TinyASRPack: [String: Int]] {
+        var result: [TinyASRPack: [String: Int]] = [:]
+        for record in self.packs {
+            guard let pack = record.pack else {
+                continue
+            }
+            var qualities: [String: Int] = [:]
+            for language in record.labels {
+                qualities[language] = SpeechModelCatalog.quality(of: record, for: language)
+            }
+            result[pack] = qualities
+        }
+        return result
+    }
+
+    /// The model of `language` (the guide's §3.3): of the packs writing it, the one of the highest quality for it, the
+    /// first in the server's order among equals.
     public func pack(for language: String) -> SpeechModelRecord? {
-        return self.packs.first(where: { $0.labels.contains(language) })
+        var best: SpeechModelRecord?
+        var bestQuality = 0
+        for record in self.packs {
+            let quality = SpeechModelCatalog.quality(of: record, for: language)
+            if quality > bestQuality {
+                best = record
+                bestQuality = quality
+            }
+        }
+        return best
     }
 
     /// tinylid and the VAD are listed: every dictation and every local transcription needs both.
     public var offersLanguageChoice: Bool {
         return self.languageIdentifier != nil && self.voiceActivity != nil
+    }
+
+    /// On-device speech is offered by the list (the guide's §2.1): tinylid, the VAD and at least one tinyasr model.
+    public var offersSpeech: Bool {
+        return self.offersLanguageChoice && self.records.contains(where: { $0.pack != nil })
     }
 }

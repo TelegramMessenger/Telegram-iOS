@@ -619,13 +619,11 @@ final class ChatTextInputPanelDictation {
         if panel.context?.getAppConfigValue(ChatInputDictationModels.killswitchKey) != nil {
             return false
         }
-        // "Force SpeechAnalyzer": the languages it supports are offered too (their list read in the background, ahead of
-        // a recording; until it is in, only the packs').
-        let speechAnalyzer = self.isSpeechAnalyzerForced()
-        if speechAnalyzer {
-            ChatInputDictationSpeechAnalyzer.warm()
+        // The `speech_to_text` gate (the guide of 2026-11-24, §2.1): enabled, Premium only, or disabled.
+        if let context = panel.context, !ChatInputDictationModels.speechToTextAllows(context: context) {
+            return false
         }
-        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages(speechAnalyzer: speechAnalyzer)) else {
+        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages) else {
             return false
         }
         // Words are drawn into the field through the TextKit 1 text view.
@@ -638,14 +636,6 @@ final class ChatTextInputPanelDictation {
         return true
     }
 
-    /// "Force SpeechAnalyzer" now (`ChatInputDictationModels.isSpeechAnalyzerForced`, the one place that answers it).
-    func isSpeechAnalyzerForced() -> Bool {
-        guard let context = self.panel?.context else {
-            return false
-        }
-        return ChatInputDictationModels.isSpeechAnalyzerForced(context: context)
-    }
-
     /// A voice message is being recorded by someone who could dictate: tinylid, Silero VAD, and the recognizer of the
     /// last dictation's language, are loaded ahead.
     func prepareLanguageModel(recorder: ManagedAudioRecorder) {
@@ -653,7 +643,12 @@ final class ChatTextInputPanelDictation {
             return
         }
         self.languageModelRecorder = recorder
-        ChatInputDictationModels.prepare(leadingLanguage: panel.dictationLanguageUsage?.lastDictationLanguage)
+        // The dictation's likely start: the keyboard's language with it up, else the one tinylid was last sure of.
+        var leadingLanguage = panel.dictationLanguageUsage?.lastDictationLanguage
+        if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder, let keyboardLanguage = richTextInputNode.primaryLanguage {
+            leadingLanguage = keyboardLanguage
+        }
+        ChatInputDictationModels.prepare(leadingLanguage: leadingLanguage)
     }
 
     /// The voice recording state as the panel lays it out: keeps what the recording hears while it is held, and once
@@ -722,20 +717,23 @@ final class ChatTextInputPanelDictation {
             return ChatInputDictationLanguages(locales: [])
         }
         var inputLanguage: String?
+        var keyboardIsUp = false
         if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
             inputLanguage = richTextInputNode.primaryLanguage
+            keyboardIsUp = true
         }
         if inputLanguage == nil {
             inputLanguage = interfaceState.interfaceState.inputLanguage
         }
+        // The keyboard down: the language tinylid was last sure of starts the dictation; up: its language leads (the
+        // user, 2026-11-25).
         let languages = ChatInputDictationLanguages.dictationCandidates(
             remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
             currentKeyboard: inputLanguage,
-            appLanguage: interfaceState.strings.baseLanguageCode,
-            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage },
-            speechAnalyzer: self.isSpeechAnalyzerForced()
+            keyboardIsUp: keyboardIsUp,
+            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }
         )
-        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier))")
+        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier)), remembered \(languages.remembered ?? "-")")
         return languages
     }
 
@@ -762,7 +760,10 @@ final class ChatTextInputPanelDictation {
         #endif
 
         // Debug builds: a launch-environment clip and candidate list can stand in for the microphone and the languages.
-        let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages), speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages))
+        session.languageConfirmed = { [weak panel] language in
+            panel?.recordDictationLanguage(language)
+        }
         let current = Session(session: session, recorder: recordingTap.recorder, composition: composition)
         self.current = current
         self.bind(session, to: current)

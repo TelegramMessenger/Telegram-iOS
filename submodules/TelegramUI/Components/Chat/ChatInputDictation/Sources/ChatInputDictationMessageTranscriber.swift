@@ -3,19 +3,20 @@ import UIKit
 import AccountContext
 import ChatInputDictationEngine
 
-/// A message-style on-device transcriber: the default route's candidates, the server's packs and the models library's
-/// downloads, as voice and video messages are transcribed (`LocalMessageTranscription`). Story captions use the same
-/// one, so both pick the same language and pack. Main queue.
+/// A message-style on-device transcriber: a message's route (someone else's speech: no candidates,
+/// `MessageTranscriber.routing`), the server's packs and the models library's downloads, as voice and video messages are
+/// transcribed (`LocalMessageTranscription`). Story captions use the same one, so both pick the same language and pack.
+/// Main queue.
 public struct ChatInputDictationMessageTranscription {
     public let transcriber: MessageTranscriber
-    /// Why SpeechAnalyzer is not used for this one, for the log; nil when it may be.
-    public let speechAnalyzerOff: String?
     /// Lets a step waiting for a model download give up (the download goes on for next time).
     public let cancelPreparation: () -> Void
 }
 
 public extension ChatInputDictationModels {
     static func makeMessageTranscriber(context: AccountContext, log: @escaping (String) -> Void) -> ChatInputDictationMessageTranscription {
+        // tinylid runs on every one: the list once an hour at most, so a newer tinylid is seen (the guide's §2.3).
+        ChatInputDictationModels.languageIdentifierWillRun()
         // The server's list as it is now (one job keeps it); each step's models come from the library, downloaded when
         // they aren't on the device, blocking the transcriber's queue (the library answers on the main queue).
         let catalog = ChatInputDictationModels.catalog
@@ -32,19 +33,14 @@ public extension ChatInputDictationModels {
             var success = false
         }
         let preparation = Preparation()
-        // The default route's candidates (the guide's §6.1, without a chat): the app's language, the keyboards', the
-        // device's and the phone number's country's.
-        let candidateLocales = ChatInputDictationLanguages.candidates(remembered: nil, currentKeyboard: nil, appLanguage: context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, deviceLanguages: Locale.preferredLanguages, phoneRegion: ChatInputDictationModels.phoneRegion, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages).locales
-        let candidates = candidateLocales.map { DictationLanguageLabel.label(forIdentifier: $0.identifier) }
-        // "Force SpeechAnalyzer" (the user, 2026-11-18), read now for this message: a language tinylid is sure of whose
-        // Apple model is installed is SpeechAnalyzer's (`MessageTranscriber.decide`).
-        let speechAnalyzer = ChatInputDictationSpeechAnalyzer.messageAnalyzer(forced: ChatInputDictationModels.isSpeechAnalyzerForced(context: context), candidates: candidateLocales)
+        // Someone else's speech: no candidates, never the keyboard's (the guide of 2026-11-24, §8.3;
+        // `MessageTranscriber.routing`); downloaded is a file serving the pack (its own or an older one of its line).
         let packRecords = DictationDeviceCapability.supportsTinyASR ? catalog.packs : []
-        let routing = SpeechRouting(packs: packRecords.compactMap(\.pack), downloaded: Set(packRecords.filter { library.isDownloaded($0) }.compactMap(\.pack)), candidates: candidates, systemLanguages: [], siblingRule: false)
-        // Where a pack writes one language several ways (tinyasr 3's Uzbek: Latin, Cyrillic, Mixed), the enabled
-        // keyboards decide, else Latin (the user, 2026-11-21); a message has no keyboard up.
+        let routing = MessageTranscriber.routing(packs: packRecords.compactMap(\.pack), downloaded: Set(packRecords.filter { library.localURL(for: $0) != nil }.compactMap(\.pack)), qualities: catalog.packQualities, fileLanguages: library.fileLanguages(of: packRecords))
+        // Where a pack writes one language several ways (Uzbek's scripts, Arabic's dialects): the variant picked in
+        // Dictation's settings, else the model's default (the guide of 2026-11-24, §3.2).
         var configuration = MessageTranscriber.Configuration()
-        configuration.preferredCodes = ChatInputDictationLanguages.preferredPackCodes(currentKeyboard: nil, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, chosen: ChatInputDictationModels.speechSettings.variants)
+        configuration.preferredCodes = ChatInputDictationModels.speechSettings.variants
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in
@@ -83,9 +79,9 @@ public extension ChatInputDictationModels {
             preparation.semaphore = nil
             preparation.lock.unlock()
             return answer.success
-        }, configuration: configuration, analyzer: speechAnalyzer.analyzer, log: log)
+        }, configuration: configuration, log: log)
 
-        return ChatInputDictationMessageTranscription(transcriber: transcriber, speechAnalyzerOff: speechAnalyzer.off, cancelPreparation: {
+        return ChatInputDictationMessageTranscription(transcriber: transcriber, cancelPreparation: {
             preparation.lock.lock()
             preparation.isCancelled = true
             let request = preparation.request

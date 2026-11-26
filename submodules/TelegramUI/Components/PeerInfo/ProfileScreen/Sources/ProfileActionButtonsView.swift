@@ -128,9 +128,10 @@ final class ProfileActionButtonsView: UIView {
             button.glass.update(size: frame.size, cornerRadius: frame.height / 2.0, isDark: isDark, tintColor: tintColor, transition: transition)
 
             if button.kind != kind || button.iconColor != ink {
+                let plays = profileButtonIconPlays(from: button.kind, to: kind)
                 button.kind = kind
                 button.iconColor = ink
-                self.updateIcon(button: button, kind: kind, color: ink)
+                self.updateIcon(button: button, kind: kind, color: ink, plays: plays)
             }
             let iconFrame = CGRect(origin: CGPoint(x: floor((frame.width - ProfileActionButtonsView.iconBoxSize.width) / 2.0), y: floor((frame.height - ProfileActionButtonsView.iconBoxSize.height) / 2.0)), size: ProfileActionButtonsView.iconBoxSize)
             button.iconView.frame = iconFrame
@@ -195,7 +196,8 @@ final class ProfileActionButtonsView: UIView {
         }
     }
 
-    private func updateIcon(button: ButtonView, kind: ProfileButtonKind, color: UIColor) {
+    /// `plays`: the animated icon plays once from its start (`profileButtonIconPlays`); otherwise it shows its last frame.
+    private func updateIcon(button: ButtonView, kind: ProfileButtonKind, color: UIColor, plays: Bool) {
         let imageName: String?
         let animationName: String?
         switch kind {
@@ -256,13 +258,18 @@ final class ProfileActionButtonsView: UIView {
                 component: AnyComponent(LottieComponent(
                     content: LottieComponent.AppBundleContent(name: animationName),
                     color: color,
-                    startingPosition: .end
+                    startingPosition: plays ? .begin : .end
                 )),
                 environment: {},
                 containerSize: ProfileActionButtonsView.iconBoxSize
             )
             if let view = animatedIcon.view, view.superview == nil {
                 button.glass.contentView.addSubview(view)
+            }
+            // The new state's animation is loaded by now (an app bundle animation loads at once on the main queue), so
+            // it plays from its start, as today's.
+            if plays, let view = animatedIcon.view as? LottieComponent.View {
+                view.playOnce()
             }
         } else if let animatedIcon = button.animatedIcon {
             animatedIcon.view?.removeFromSuperview()

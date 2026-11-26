@@ -4,41 +4,23 @@ import Display
 import ComponentFlow
 import MultilineTextComponent
 import TelegramPresentationData
+import AppBundle
 import ChatInputDictationEngine
 
-/// The glyph before a language row's size: ↓ (not downloaded, or paused) or ⏸ (downloading: a tap pauses).
+/// The glyph before a language row's size: the designer's arrow (not downloaded, paused, an update: a tap downloads) or
+/// pause sign (downloading: a tap pauses), 12 by 20 points (the designer's patch of 2026-11-25).
 enum SpeechToTextRowGlyph {
     case download
     case pause
 
-    /// Drawn to the subtitle's size, in `color`.
+    /// In `color`.
     static func image(_ glyph: SpeechToTextRowGlyph, color: UIColor) -> UIImage? {
-        let size = CGSize(width: 12.0, height: 14.0)
-        return generateImage(size, rotatedContext: { size, context in
-            context.clear(CGRect(origin: CGPoint(), size: size))
-            context.setFillColor(color.cgColor)
-            context.setStrokeColor(color.cgColor)
-            switch glyph {
-            case .download:
-                context.setLineWidth(1.66)
-                context.setLineCap(.round)
-                context.setLineJoin(.round)
-                let midX = size.width / 2.0
-                context.move(to: CGPoint(x: midX, y: 1.5))
-                context.addLine(to: CGPoint(x: midX, y: size.height - 1.5))
-                context.move(to: CGPoint(x: 1.5, y: size.height - 6.5))
-                context.addLine(to: CGPoint(x: midX, y: size.height - 1.5))
-                context.addLine(to: CGPoint(x: size.width - 1.5, y: size.height - 6.5))
-                context.strokePath()
-            case .pause:
-                let barWidth: CGFloat = 2.66
-                let barHeight: CGFloat = 11.5
-                let y = floor((size.height - barHeight) / 2.0)
-                context.addPath(UIBezierPath(roundedRect: CGRect(x: 2.0, y: y, width: barWidth, height: barHeight), cornerRadius: barWidth / 2.0).cgPath)
-                context.addPath(UIBezierPath(roundedRect: CGRect(x: size.width - 2.0 - barWidth, y: y, width: barWidth, height: barHeight), cornerRadius: barWidth / 2.0).cgPath)
-                context.fillPath()
-            }
-        })
+        switch glyph {
+        case .download:
+            return speechToTextTintedImage(UIImage(bundleImageName: "Settings/Dictation/Download"), color: color)
+        case .pause:
+            return speechToTextTintedImage(UIImage(bundleImageName: "Settings/Dictation/Pause"), color: color)
+        }
     }
 }
 
@@ -90,8 +72,10 @@ final class SpeechToTextProgressLineComponent: Component {
     }
 }
 
-/// A language row's title: the language, and under it its model's state, a glyph and a text ("↓ 32,6 MB",
-/// "⏸ 0 B / 32,6 MB", "Downloaded").
+/// A language row's title: the language (with an up-down chevron where its model writes it in several ways: a tap on
+/// them opens the choice, `nameAction`), and under it its model's state, a glyph and a text ("↓ 32,6 MB",
+/// "⏸ 0 B / 32,6 MB", "32,6 MB": a tap on them downloads or pauses, `statusAction`). The designer's row of 2026-11-25;
+/// a tap elsewhere is the row's.
 ///
 /// The state's text changes width inside the screen's animated updates. A stack (`VStack`, `HStack`) animates its
 /// children's bounds, which draws the new text into the old width and widens it over the animation: the text is
@@ -100,28 +84,80 @@ final class SpeechToTextProgressLineComponent: Component {
 /// its size").
 final class SpeechToTextLanguageTitleComponent: Component {
     let title: NSAttributedString
+    let chevron: UIImage?
     let glyph: UIImage?
     let status: NSAttributedString
+    /// The name and its chevron were tapped (where the language has variants): the menu comes out of the view given.
+    let nameAction: ((UIView) -> Void)?
+    /// The state's glyph and text were tapped.
+    let statusAction: (() -> Void)?
 
-    init(title: NSAttributedString, glyph: UIImage?, status: NSAttributedString) {
+    init(title: NSAttributedString, chevron: UIImage?, glyph: UIImage?, status: NSAttributedString, nameAction: ((UIView) -> Void)?, statusAction: (() -> Void)?) {
         self.title = title
+        self.chevron = chevron
         self.glyph = glyph
         self.status = status
+        self.nameAction = nameAction
+        self.statusAction = statusAction
     }
 
     static func ==(lhs: SpeechToTextLanguageTitleComponent, rhs: SpeechToTextLanguageTitleComponent) -> Bool {
-        return lhs.title.isEqual(rhs.title) && lhs.glyph === rhs.glyph && lhs.status.isEqual(rhs.status)
+        return lhs.title.isEqual(rhs.title) && lhs.chevron === rhs.chevron && lhs.glyph === rhs.glyph && lhs.status.isEqual(rhs.status) && (lhs.nameAction == nil) == (rhs.nameAction == nil) && (lhs.statusAction == nil) == (rhs.statusAction == nil)
     }
 
     final class View: UIView {
         private let title = ComponentView<Empty>()
         private let status = ComponentView<Empty>()
         private let glyphView = UIImageView()
+        private let chevronView = UIImageView()
+        /// Over the name and its chevron, and over the state: their taps are theirs, not the row's.
+        private let nameButton = HighlightTrackingButton()
+        private let statusButton = HighlightTrackingButton()
+        private var component: SpeechToTextLanguageTitleComponent?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             self.glyphView.alpha = 0.0
             self.addSubview(self.glyphView)
+            self.chevronView.alpha = 0.0
+            self.addSubview(self.chevronView)
+            self.addSubview(self.nameButton)
+            self.addSubview(self.statusButton)
+            self.nameButton.addTarget(self, action: #selector(self.namePressed), for: .touchUpInside)
+            self.statusButton.addTarget(self, action: #selector(self.statusPressed), for: .touchUpInside)
+            self.nameButton.highligthedChanged = { [weak self] highlighted in
+                guard let self else {
+                    return
+                }
+                let alpha: CGFloat = highlighted ? 0.5 : 1.0
+                self.title.view?.alpha = alpha
+                self.chevronView.alpha = self.component?.chevron == nil ? 0.0 : alpha
+            }
+            self.statusButton.highligthedChanged = { [weak self] highlighted in
+                guard let self else {
+                    return
+                }
+                let alpha: CGFloat = highlighted ? 0.5 : 1.0
+                self.status.view?.alpha = alpha
+                self.glyphView.alpha = self.component?.glyph == nil ? 0.0 : alpha
+            }
+        }
+
+        /// Only the name's and the state's buttons take touches (the row gives its title them,
+        /// `ListActionItemComponent.titleIsInteractive`); anywhere else the touch is the row's.
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            for button in [self.nameButton, self.statusButton] where !button.isHidden && button.frame.contains(point) {
+                return button
+            }
+            return nil
+        }
+
+        @objc private func namePressed() {
+            self.component?.nameAction?(self.nameButton)
+        }
+
+        @objc private func statusPressed() {
+            self.component?.statusAction?()
         }
 
         required init?(coder: NSCoder) {
@@ -143,11 +179,14 @@ final class SpeechToTextLanguageTitleComponent: Component {
         }
 
         func update(component: SpeechToTextLanguageTitleComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            self.component = component
+            let chevronSize = component.chevron?.size ?? CGSize()
+            let chevronSpacing: CGFloat = 5.0
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(text: .plain(component.title), maximumNumberOfLines: 1)),
                 environment: {},
-                containerSize: availableSize
+                containerSize: CGSize(width: max(1.0, availableSize.width - (component.chevron == nil ? 0.0 : chevronSpacing + chevronSize.width)), height: availableSize.height)
             )
 
             let glyphSpacing: CGFloat = 4.0
@@ -164,9 +203,21 @@ final class SpeechToTextLanguageTitleComponent: Component {
             let lineHeight = max(glyphSize.height, statusSize.height)
 
             if let titleView = self.title.view {
+                titleView.isUserInteractionEnabled = false
                 self.place(titleView, frame: CGRect(origin: CGPoint(), size: titleSize), transition: transition)
             }
+            // The chevron after the name, after a space (the designer's 5 points); it follows the name's width.
+            if let chevron = component.chevron {
+                self.chevronView.image = chevron
+                transition.setFrame(view: self.chevronView, frame: CGRect(origin: CGPoint(x: titleSize.width + chevronSpacing, y: floorToScreenPixels((titleSize.height - chevronSize.height) * 0.5)), size: chevronSize))
+            }
+            transition.setAlpha(view: self.chevronView, alpha: component.chevron == nil ? 0.0 : 1.0)
+            let nameWidth = titleSize.width + (component.chevron == nil ? 0.0 : chevronSpacing + chevronSize.width)
+            self.nameButton.isHidden = component.nameAction == nil
+            self.nameButton.frame = CGRect(x: -8.0, y: -8.0, width: nameWidth + 16.0, height: titleSize.height + 11.0)
+            self.nameButton.accessibilityElementsHidden = true
             if let statusView = self.status.view {
+                statusView.isUserInteractionEnabled = false
                 self.place(statusView, frame: CGRect(origin: CGPoint(x: statusX, y: lineY + floor((lineHeight - statusSize.height) * 0.5)), size: statusSize), transition: transition)
             }
 
@@ -176,8 +227,11 @@ final class SpeechToTextLanguageTitleComponent: Component {
                 self.glyphView.frame = CGRect(origin: CGPoint(x: 0.0, y: lineY + floor((lineHeight - glyphSize.height) * 0.5)), size: glyphSize)
             }
             transition.setAlpha(view: self.glyphView, alpha: component.glyph == nil ? 0.0 : 1.0)
+            self.statusButton.isHidden = component.statusAction == nil
+            self.statusButton.frame = CGRect(x: -8.0, y: lineY - 3.0, width: statusX + statusSize.width + 16.0, height: lineHeight + 11.0)
+            self.statusButton.accessibilityElementsHidden = true
 
-            return CGSize(width: max(titleSize.width, statusX + statusSize.width), height: lineY + lineHeight)
+            return CGSize(width: max(nameWidth, statusX + statusSize.width), height: lineY + lineHeight)
         }
     }
 
@@ -187,34 +241,5 @@ final class SpeechToTextLanguageTitleComponent: Component {
 
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, transition: transition)
-    }
-}
-
-/// The variants a pack writes one language in (tinyasr 3's Uzbek: "uz-Latn", "uz-Cyrl", "uz-Latin-Russian"), for the
-/// language row's menu (the user, 2026-11-24).
-enum SpeechToTextLanguageVariants {
-    /// The pack's codes for `language` when there are several: Latin first, then the other script-only codes (Cyrillic),
-    /// then the rest (Mixed), each group in the record's order; none when it has one.
-    static func codes(of language: String, in record: SpeechModelRecord) -> [String] {
-        let codes = record.languages.filter { TinyASRLanguageCodes.label(of: $0) == language }
-        if codes.count < 2 {
-            return []
-        }
-        let scriptOnly = codes.filter { SpeechToTextLanguageVariants.isScriptOnly($0) }
-        let latin = scriptOnly.filter { $0.lowercased().hasSuffix("-latn") }
-        return latin + scriptOnly.filter { !latin.contains($0) } + codes.filter { !SpeechToTextLanguageVariants.isScriptOnly($0) }
-    }
-
-    /// "uz-Latn": a language and a four-letter script subtag, which `Locale` names ("Uzbek (Latin)").
-    static func isScriptOnly(_ code: String) -> Bool {
-        let parts = code.split(whereSeparator: { $0 == "-" || $0 == "_" })
-        return parts.count == 2 && parts[1].count == 4
-    }
-
-    static func title(of code: String, languageTitle: String, locale: Locale, strings: PresentationStrings) -> String {
-        if SpeechToTextLanguageVariants.isScriptOnly(code), let name = locale.localizedString(forIdentifier: code) {
-            return name.prefix(1).uppercased() + name.dropFirst()
-        }
-        return strings.SpeechToText_VariantMixed(languageTitle).string
     }
 }

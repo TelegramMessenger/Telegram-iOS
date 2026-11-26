@@ -607,6 +607,14 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         XCTAssertEqual(menu.filter(\.isChecked).map(\.identifier), ["pt-BR"])
     }
 
+    /// The review of phase 3, finding 3: the remembered language started the dictation but is no candidate; once tinylid
+    /// moves to another language it stays in the menu, so it can be picked back.
+    func testMenuListsTheRememberedLanguage() {
+        let menu = chatInputDictationLanguageMenu(candidates: ["en-US"], remembered: "uz", picked: nil, heard: "ru", transcribed: ["en", "ru", "uz"])
+        XCTAssertEqual(menu.map(\.identifier), ["en-US", "uz", "ru"])
+        XCTAssertEqual(menu.filter(\.isChecked).map(\.identifier), ["ru"])
+    }
+
     func testMenuChecksThePickedLanguageUntilItIsHeard() {
         let menu = chatInputDictationLanguageMenu(candidates: ["en-US", "ru-RU"], picked: "ru-RU", heard: nil, transcribed: ["en", "ru"])
         XCTAssertEqual(menu.filter(\.isChecked).map(\.identifier), ["ru-RU"])

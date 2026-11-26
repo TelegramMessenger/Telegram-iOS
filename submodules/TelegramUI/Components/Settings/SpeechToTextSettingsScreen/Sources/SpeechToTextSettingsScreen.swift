@@ -13,7 +13,6 @@ import ViewControllerComponent
 import MultilineTextComponent
 import ListSectionComponent
 import ListActionItemComponent
-import Markdown
 import TelegramStringFormatting
 import ContextUI
 import AppBundle
@@ -66,6 +65,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
         private let topOverscrollLayer = SimpleLayer()
         private let scrollView: ScrollView
 
+        private let introSection = ComponentView<Empty>()
         private let liveTextSection = ComponentView<Empty>()
         private let transcriptionSection = ComponentView<Empty>()
         private let languagesSection = ComponentView<Empty>()
@@ -88,9 +88,10 @@ final class SpeechToTextSettingsScreenComponent: Component {
         private var settingsDisposable: Disposable?
         private var premiumDisposable: Disposable?
         private var modelListDisposable: Disposable?
+        private var filesDisposable: Disposable?
 
-        private var cachedChevron: (UIImage, PresentationTheme)?
         private var cachedGlyphs: (download: UIImage?, pause: UIImage?, theme: PresentationTheme)?
+        private var cachedVariantsChevron: (image: UIImage?, theme: PresentationTheme, fontSize: CGFloat)?
 
         override init(frame: CGRect) {
             self.scrollView = ScrollView()
@@ -119,6 +120,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
             self.settingsDisposable?.dispose()
             self.premiumDisposable?.dispose()
             self.modelListDisposable?.dispose()
+            self.filesDisposable?.dispose()
             // Downloads still running finish for next time; their callbacks stop here.
             for download in self.downloads.values {
                 download.request.release()
@@ -158,11 +160,14 @@ final class SpeechToTextSettingsScreenComponent: Component {
             let _ = updateSpeechRecognitionSettingsInteractively(accountManager: component.context.sharedContext.accountManager, f).startStandalone()
         }
 
-        /// Applies `f`, and downloads `record` when `language` turned checked (an explicit action: on any network).
+        /// Applies `f`, and downloads `record` when `language` ends up checked without its model (newly checked, or a
+        /// variant picked for a checked language whose model was deleted; an explicit action: on any network).
         private func updateSelection(language: String, record: SpeechModelRecord, _ f: @escaping (SpeechRecognitionSettings) -> SpeechRecognitionSettings) {
+            // Read on the main queue, before the settings' transaction: the model's state as the row shows it now.
+            let state = self.modelState(record, language: language)
             self.updateSettings { [weak self] current in
                 let updated = f(current)
-                if updated.isChecked(language) && !current.isChecked(language) {
+                if SpeechModelRowTap.downloadsAfterSelection(wasChecked: current.isChecked(language), isChecked: updated.isChecked(language), state: state) {
                     Queue.mainQueue().async {
                         self?.startDownload(record, language: language)
                     }
@@ -233,15 +238,17 @@ final class SpeechToTextSettingsScreenComponent: Component {
 
         // MARK: - Actions
 
-        private func tapLanguage(_ language: String, sourceView: UIView) {
+        private func tapLanguage(_ language: String, target: SpeechModelRowTarget, sourceView: UIView) {
             guard let record = self.catalog.pack(for: language) else {
                 return
             }
-            let variants = SpeechToTextLanguageVariants.codes(of: language, in: record)
-            switch SpeechModelRowTap.action(state: self.modelState(record, language: language), isChecked: self.settings.isChecked(language), hasVariants: !variants.isEmpty) {
+            let variants = SpeechModelVariants.codes(of: language, in: record.languages)
+            switch SpeechModelRowTap.action(target: target, state: self.modelState(record, language: language), hasVariants: !variants.isEmpty, modelDownloading: self.downloads[record.documentId] != nil, downloadGivenUp: ChatInputDictationModels.library.hasGivenUp(on: record)) {
+            case .none:
+                break
             case .pause:
                 self.pauseDownload(record)
-            case .resume:
+            case .download:
                 self.startDownload(record, language: language)
             case .openVariants:
                 self.openVariants(language: language, record: record, codes: variants, sourceView: sourceView)
@@ -260,19 +267,19 @@ final class SpeechToTextSettingsScreenComponent: Component {
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
             let locale = Locale(identifier: environment.strings.baseLanguageCode)
             let languageTitle = self.languageTitle(language, locale: locale)
-            let current = self.settings.variants[language]
+            // The variant in use: the one picked, else the model's default (the guide of 2026-11-24, §3.2). No plain
+            // entry: the default is one of the variants.
+            let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.variants)
             let packLanguages = self.packLanguages
+            let strings = environment.strings
 
-            var entries: [(code: String?, title: String)] = [(nil, languageTitle)]
-            for code in codes {
-                entries.append((code, SpeechToTextLanguageVariants.title(of: code, languageTitle: languageTitle, locale: locale, strings: environment.strings)))
-            }
             var items: [ContextMenuItem] = []
-            for entry in entries {
-                let isSelected = entry.code == current
+            for code in codes {
+                let title = SpeechModelVariants.title(of: code, languageTitle: languageTitle, locale: locale, mixed: { strings.SpeechToText_VariantMixed($0).string })
+                let isSelected = current.map { $0.caseInsensitiveCompare(code) == .orderedSame } ?? false
                 // The check at the trailing edge, as the design has it: this menu draws `icon` at the leading edge
                 // whatever `iconPosition` says, and `additionalLeftIcon` at the trailing one.
-                items.append(.action(ContextMenuActionItem(text: entry.title, icon: { _ in
+                items.append(.action(ContextMenuActionItem(text: title, icon: { _ in
                     return nil
                 }, additionalLeftIcon: { theme in
                     if isSelected {
@@ -282,8 +289,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
                     }
                 }, action: { [weak self] _, f in
                     f(.default)
-                    self?.updateSelection(language: language, record: record) { current in
-                        return current.choosingVariant(entry.code, of: language, packLanguages: packLanguages)
+                    self?.updateSelection(language: language, record: record) { settings in
+                        return settings.choosingVariant(code, of: language, inUse: current, packLanguages: packLanguages)
                     }
                 }, accessibilityIsSelected: isSelected)))
             }
@@ -331,13 +338,23 @@ final class SpeechToTextSettingsScreenComponent: Component {
             return name.prefix(1).uppercased() + name.dropFirst()
         }
 
+        /// A language row's name: with variants, the one in use ("Uzbek (Latin)"; the guide of 2026-11-24, §9).
+        private func rowTitle(_ language: String, record: SpeechModelRecord, locale: Locale, strings: PresentationStrings) -> String {
+            let title = self.languageTitle(language, locale: locale)
+            guard let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.variants) else {
+                return title
+            }
+            return SpeechModelVariants.title(of: current, languageTitle: title, locale: locale, mixed: { strings.SpeechToText_VariantMixed($0).string })
+        }
+
         /// The list's checkmark at its own size (an `Image` without one fills what it is given).
         private func checkAccessory(theme: PresentationTheme) -> ListActionItemComponent.Accessory {
             let image = PresentationResourcesItemList.checkIconImage(theme)
             return .custom(ListActionItemComponent.CustomAccessory(component: AnyComponentWithIdentity(id: "check", component: AnyComponent(Image(image: image, size: image?.size))), insets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 16.0)))
         }
 
-        private func languageItem(language: String, record: SpeechModelRecord, title: String, isChecked: Bool, theme: PresentationTheme, strings: PresentationStrings, formatting: DataSizeStringFormatting, titleFont: UIFont, glyphs: (download: UIImage?, pause: UIImage?)) -> AnyComponent<Empty> {
+        private func languageItem(language: String, record: SpeechModelRecord, title: String, isChecked: Bool, theme: PresentationTheme, strings: PresentationStrings, formatting: DataSizeStringFormatting, titleFont: UIFont, glyphs: (download: UIImage?, pause: UIImage?), chevron: UIImage?) -> AnyComponent<Empty> {
+            let hasVariants = !SpeechModelVariants.codes(of: language, in: record.languages).isEmpty
             let state = self.modelState(record, language: language)
             let subtitleText: String
             var glyph: UIImage?
@@ -354,12 +371,42 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 glyph = glyphs.download
                 subtitleText = strings.SpeechToText_DownloadProgress(dataSizeString(Int64(Double(record.size) * value), formatting: formatting), dataSizeString(record.size, formatting: formatting)).string
             case .downloaded:
-                subtitleText = strings.SpeechToText_Downloaded
+                // On the phone: the size alone (the designer's row, 2026-11-25).
+                subtitleText = dataSizeString(record.size, formatting: formatting)
+            case .updateAvailable:
+                // A newer file the background update skipped (the guide of 2026-11-24, §2.3, §9): the arrow and "Update
+                // available · size", whose tap downloads it on any network (the guide's Update). The older file works
+                // meanwhile.
+                glyph = glyphs.download
+                subtitleText = strings.SpeechToText_UpdateSize(dataSizeString(record.size, formatting: formatting)).string
             }
 
             var accessory: ListActionItemComponent.Accessory?
             if isChecked {
                 accessory = self.checkAccessory(theme: theme)
+            }
+            // What the row offers beside checking it: the state's button only where it acts, and every action for
+            // VoiceOver, whose users only activate the row (the review of phase 5).
+            let actions = SpeechModelRowTap.rowActions(state: state, hasVariants: hasVariants, modelDownloading: self.downloads[record.documentId] != nil, downloadGivenUp: ChatInputDictationModels.library.hasGivenUp(on: record))
+            let hasStatusAction = actions.contains(where: { $0 != .variants })
+            let contextOptions: [ListActionItemComponent.ContextOption] = actions.map { action in
+                let title: String
+                switch action {
+                case .download:
+                    title = strings.SpeechToText_ActionDownload
+                case .update:
+                    title = strings.SpeechToText_ActionUpdate
+                case .pause:
+                    title = strings.SpeechToText_ActionPause
+                case .variants:
+                    title = strings.SpeechToText_ActionVariants
+                }
+                return ListActionItemComponent.ContextOption(id: AnyHashable("\(action)"), title: title, color: theme.list.itemAccentColor, action: { [weak self] in
+                    guard let self, let view = self.languagesSection.view else {
+                        return
+                    }
+                    self.tapLanguage(language, target: action == .variants ? .name : .status, sourceView: view)
+                })
             }
 
             return AnyComponent(ListActionItemComponent(
@@ -371,13 +418,25 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 // Not a VStack/HStack: the state's text changes width in animated updates (SpeechToTextLanguageTitleComponent).
                 title: AnyComponent(SpeechToTextLanguageTitleComponent(
                     title: NSAttributedString(string: title, font: titleFont, textColor: theme.list.itemPrimaryTextColor),
+                    chevron: hasVariants ? chevron : nil,
                     glyph: glyph,
-                    status: NSAttributedString(string: subtitleText, font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)
+                    status: NSAttributedString(string: subtitleText, font: Font.regular(floor(titleFont.pointSize * 15.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor),
+                    nameAction: hasVariants ? { [weak self] view in
+                        self?.tapLanguage(language, target: .name, sourceView: view)
+                    } : nil,
+                    statusAction: !hasStatusAction ? nil : { [weak self] in
+                        guard let self, let view = self.languagesSection.view else {
+                            return
+                        }
+                        self.tapLanguage(language, target: .status, sourceView: view)
+                    }
                 )),
                 contentInsets: UIEdgeInsets(top: 9.0, left: 0.0, bottom: 9.0, right: 0.0),
+                titleIsInteractive: true,
                 accessory: accessory,
+                contextOptions: contextOptions,
                 action: { [weak self] view in
-                    self?.tapLanguage(language, sourceView: view)
+                    self?.tapLanguage(language, target: .row, sourceView: view)
                 }
             ))
         }
@@ -424,6 +483,16 @@ final class SpeechToTextSettingsScreenComponent: Component {
                         self.update(transition: .easeInOut(duration: 0.2))
                     }
                 })
+                // A download landed elsewhere (the background update, a dictation's), a file was pruned or refused: the
+                // rows show what the files say now (the review of phase 2: a landed update still showed as one).
+                self.filesDisposable = (ChatInputDictationModels.filesChanged
+                |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+                    guard let self else {
+                        return
+                    }
+                    self.catalog = ChatInputDictationModels.catalog
+                    self.update(transition: .easeInOut(duration: 0.2))
+                })
             }
 
             let environment = environment[EnvironmentType.self].value
@@ -445,13 +514,15 @@ final class SpeechToTextSettingsScreenComponent: Component {
             let formatting = DataSizeStringFormatting(strings: strings, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
             let locale = Locale(identifier: strings.baseLanguageCode)
 
-            if self.cachedChevron == nil || self.cachedChevron?.1 !== theme, let image = generateTintedImage(image: UIImage(bundleImageName: "Item List/InlineTextRightArrow"), color: theme.list.itemAccentColor) {
-                self.cachedChevron = (image, theme)
-            }
             if self.cachedGlyphs == nil || self.cachedGlyphs?.theme !== theme {
                 self.cachedGlyphs = (SpeechToTextRowGlyph.image(.download, color: theme.list.itemAccentColor), SpeechToTextRowGlyph.image(.pause, color: theme.list.itemAccentColor), theme)
             }
             let glyphs = (download: self.cachedGlyphs?.download, pause: self.cachedGlyphs?.pause)
+            if self.cachedVariantsChevron == nil || self.cachedVariantsChevron?.theme !== theme || self.cachedVariantsChevron?.fontSize != titleFont.pointSize {
+                // The design's chevron.up.chevron.down at 15 points (at the default text size), in the secondary colour.
+                let configuration = UIImage.SymbolConfiguration(pointSize: floor(15.0 * titleFont.pointSize / 17.0), weight: .regular)
+                self.cachedVariantsChevron = (speechToTextTintedImage(UIImage(systemName: "chevron.up.chevron.down", withConfiguration: configuration), color: theme.list.itemSecondaryTextColor), theme, titleFont.pointSize)
+            }
 
             // iPhone Duo: one side's safe inset is the side strip; with equal insets these are the plain values.
             let sideInset: CGFloat = 16.0 + environment.safeInsets.left
@@ -516,6 +587,29 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 )))
             }
 
+            // The first block: the microphone, what the screen is and Learn More (the designer's patch of 2026-11-25).
+            place(self.introSection, component: ListSectionComponent(
+                theme: theme,
+                style: .glass,
+                header: nil,
+                footer: nil,
+                items: [
+                    AnyComponentWithIdentity(id: "intro", component: AnyComponent(SpeechToTextIntroComponent(
+                        title: strings.SpeechToText_Title,
+                        text: strings.SpeechToText_IntroText,
+                        linkTitle: strings.SpeechToText_LearnMore,
+                        fontSize: titleFont.pointSize,
+                        titleColor: theme.list.itemPrimaryTextColor,
+                        textColor: theme.list.itemSecondaryTextColor,
+                        accentColor: theme.list.itemAccentColor,
+                        learnMore: { [weak self] in
+                            self?.openLearnMore()
+                        }
+                    )))
+                ]
+            ))
+            contentHeight += sectionSpacing
+
             // Live Text While Recording.
             place(self.liveTextSection, component: ListSectionComponent(
                 theme: theme,
@@ -534,31 +628,21 @@ final class SpeechToTextSettingsScreenComponent: Component {
             ))
             contentHeight += sectionSpacing
 
-            // On-Device Voice Transcription, with Learn More.
-            let transcriptionFooter = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(strings.SpeechToText_VoiceTranscriptionInfo, attributes: MarkdownAttributes(
-                body: MarkdownAttributeSet(font: footerFont, textColor: theme.list.freeTextColor),
-                bold: MarkdownAttributeSet(font: footerFont, textColor: theme.list.freeTextColor),
-                link: MarkdownAttributeSet(font: footerFont, textColor: theme.list.itemAccentColor),
-                linkAttribute: { contents in
-                    return ("URL", contents)
-                }
-            )))
-            if let range = transcriptionFooter.string.range(of: ">"), let chevron = self.cachedChevron?.0 {
-                transcriptionFooter.addAttribute(.attachment, value: chevron, range: NSRange(range, in: transcriptionFooter.string))
-            }
+            // On-Device Voice Transcription (kept beside the designer's layout: the user, 2026-11-25). Learn More is
+            // the first block's.
             place(self.transcriptionSection, component: ListSectionComponent(
                 theme: theme,
                 style: .glass,
                 header: nil,
-                footer: footer(transcriptionFooter, tapAction: { [weak self] in
-                    self?.openLearnMore()
-                }),
+                footer: footer(NSAttributedString(string: strings.SpeechToText_VoiceTranscriptionInfo, font: footerFont, textColor: theme.list.freeTextColor)),
                 items: [
                     toggleItem(title: strings.SpeechToText_VoiceTranscription, isOn: self.settings.transcribesLocally(isPremium: self.isPremium), action: { [weak self] value in
-                        self?.updateSettings { current in
-                            var updated = current
-                            updated.localTranscription = value
-                            return updated
+                        guard let self else {
+                            return
+                        }
+                        let isPremium = self.isPremium
+                        self.updateSettings { current in
+                            return current.settingLocalTranscription(value, isPremium: isPremium)
                         }
                     })
                 ]
@@ -591,13 +675,14 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 languageItems.append(AnyComponentWithIdentity(id: language, component: self.languageItem(
                     language: language,
                     record: record,
-                    title: self.languageTitle(language, locale: locale),
+                    title: self.rowTitle(language, record: record, locale: locale, strings: strings),
                     isChecked: self.settings.isChecked(language),
                     theme: theme,
                     strings: strings,
                     formatting: formatting,
                     titleFont: titleFont,
-                    glyphs: glyphs
+                    glyphs: glyphs,
+                    chevron: self.cachedVariantsChevron?.image
                 )))
             }
             place(self.languagesSection, component: ListSectionComponent(

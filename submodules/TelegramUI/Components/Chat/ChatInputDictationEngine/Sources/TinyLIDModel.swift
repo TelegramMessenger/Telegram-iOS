@@ -1,9 +1,9 @@
 import Foundation
 import TinyLID
 
-/// tinylid: which language mono 16 kHz speech is in, as a probability for each of the model's classes (v12: 15
-/// languages, ISO 639-1 codes plus `yue`, and `other` for any language outside them; no silence class). A loaded model
-/// is immutable: any thread, shared.
+/// tinylid: which language mono 16 kHz speech is in, as a probability for each of the model's classes (the model's own
+/// list: `dc720ee`'s 58 languages, ISO 639-1 codes, and `other` for any language outside them; v12 had 15; no silence
+/// class). A loaded model is immutable: any thread, shared.
 public final class TinyLIDModel {
     private let handle: OpaquePointer
     /// The model's classes, in its order.
@@ -55,6 +55,34 @@ public final class TinyLIDModel {
         var result: [String: Double] = [:]
         for (index, language) in self.languages.enumerated() {
             result[language] = Double(probabilities[index])
+        }
+        return result
+    }
+
+    /// `scores` (from `predict`) folded onto `languages` (`tinylid_restrict`, the guide's §6): a language outside them
+    /// gives its probability to its most likely listed close language (Ukrainian with only "ru" listed counts as
+    /// Russian; the groups are in the model file), else to `other`, so the result sums to 1 over `languages` and
+    /// `other`. A code with subtags counts as its base ("uz-Cyrl" → "uz"). No languages: `scores` as they are. For the
+    /// user's own speech only, never other people's.
+    public func restricted(_ scores: [String: Double], to languages: [String]) -> [String: Double] {
+        guard !scores.isEmpty else {
+            return scores
+        }
+        let probabilities = self.languages.map { Float(scores[$0] ?? 0.0) }
+        var output = [Float](repeating: 0.0, count: self.languages.count)
+        let status = languages.joined(separator: ",").withCString { list in
+            probabilities.withUnsafeBufferPointer { input in
+                output.withUnsafeMutableBufferPointer { result in
+                    tinylid_restrict(self.handle, input.baseAddress, list, result.baseAddress)
+                }
+            }
+        }
+        guard status == 0 else {
+            return scores
+        }
+        var result: [String: Double] = [:]
+        for (index, language) in self.languages.enumerated() {
+            result[language] = Double(output[index])
         }
         return result
     }

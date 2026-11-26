@@ -77,10 +77,6 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
     public var enableLocalTranslation: Bool
-    /// Debug Settings ▸ "Force SpeechAnalyzer": dictation and message transcription use Apple's SpeechAnalyzer for the
-    /// languages it serves on the phone (iOS 26+), whatever the server's `ios_dictation_speech_analyzer` says; off defers
-    /// to the server. The dictation killswitch wins over both (`ChatInputDictationModels.isSpeechAnalyzerForced`).
-    public var forceSpeechAnalyzer: Bool
     public var autoBenchmarkReflectors: Bool?
     public var playerV2: Bool
     public var devRequests: Bool
@@ -182,7 +178,6 @@ public struct ExperimentalUISettings: Codable, Equatable {
             disableReloginTokens: false,
             dynamicStreaming: false,
             enableLocalTranslation: false,
-            forceSpeechAnalyzer: false,
             autoBenchmarkReflectors: nil,
             playerV2: false,
             devRequests: false,
@@ -258,7 +253,6 @@ public struct ExperimentalUISettings: Codable, Equatable {
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
         enableLocalTranslation: Bool,
-        forceSpeechAnalyzer: Bool,
         autoBenchmarkReflectors: Bool?,
         playerV2: Bool,
         devRequests: Bool,
@@ -334,7 +328,6 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
         self.enableLocalTranslation = enableLocalTranslation
-        self.forceSpeechAnalyzer = forceSpeechAnalyzer
         self.autoBenchmarkReflectors = autoBenchmarkReflectors
         self.playerV2 = playerV2
         self.devRequests = devRequests
@@ -414,7 +407,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
         self.enableLocalTranslation = try container.decodeIfPresent(Bool.self, forKey: "enableLocalTranslation") ?? false
-        self.forceSpeechAnalyzer = try container.decodeIfPresent(Bool.self, forKey: "forceSpeechAnalyzer") ?? false
+        // "forceSpeechAnalyzer" (Debug Settings ▸ "Force SpeechAnalyzer", removed 2026-11-25) may still be stored: not read.
         self.autoBenchmarkReflectors = try container.decodeIfPresent(Bool.self, forKey: "autoBenchmarkReflectors")
         self.playerV2 = try container.decodeIfPresent(Bool.self, forKey: "playerV2") ?? false
         self.devRequests = try container.decodeIfPresent(Bool.self, forKey: "devRequests") ?? false
@@ -496,7 +489,6 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
         try container.encode(self.enableLocalTranslation, forKey: "enableLocalTranslation")
-        try container.encode(self.forceSpeechAnalyzer, forKey: "forceSpeechAnalyzer")
         try container.encodeIfPresent(self.autoBenchmarkReflectors, forKey: "autoBenchmarkReflectors")
         try container.encodeIfPresent(self.playerV2, forKey: "playerV2")
         try container.encodeIfPresent(self.devRequests, forKey: "devRequests")

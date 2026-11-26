@@ -25,12 +25,16 @@ public final class LocalMessageTranscription {
 
     public static let shared = LocalMessageTranscription()
 
-    /// Whether Transcribe takes the on-device path: the speech settings' switch (on by default without Premium), with
-    /// the models, a device that runs tinyasr, and no dictation killswitch. Any queue.
-    public static func isEnabled(context: AccountContext) -> Bool {
+    /// Whether Transcribe on a message of `peerId`'s chat takes the on-device path: the speech settings' switch (on by
+    /// default without Premium), or always in a secret chat (the guide of 2026-11-24, §8.3: never the server there, and
+    /// no Transcribe where this is false), with the models, a device that runs tinyasr, and no dictation killswitch. Any
+    /// queue.
+    public static func isEnabled(context: AccountContext, peerId: EnginePeer.Id) -> Bool {
         return LocalMessageTranscriptionGate.isEnabled(
             setting: ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: context.isPremium),
+            isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat,
             killswitchValue: context.getAppConfigValue(ChatInputDictationModels.killswitchKey),
+            speechToTextAllows: ChatInputDictationModels.speechToTextAllows(context: context),
             modelsAvailable: ChatInputDictationModels.isAvailable,
             deviceSupported: DictationDeviceCapability.supportsTinyASR
         )
@@ -68,9 +72,93 @@ public final class LocalMessageTranscription {
     static let wordTimingsKey = "tinyasr.wordTimings"
     /// The message's local derived data key for why the device didn't transcribe it.
     static let failureKey = "tinyasr.failure"
+    /// The message's local derived data key for the mark that its transcription is the device's (`LocalTranscriptionMark`).
+    static let markKey = "tinyasr.local"
 
-    /// Why the device didn't transcribe the message, when it didn't; its bubble says it in place of the text.
+    /// Whether the message's transcription was made on the device (the guide of 2026-11-24, §8.3): it has one, and the
+    /// mark the device's path leaves, which a server request clears (`forgetOnDevice`). A transcription made before the
+    /// mark (2026-11-25) counts by the keys only the device's path writes (its word times, its failure's reason).
+    public static func isMadeOnDevice(_ message: EngineMessage) -> Bool {
+        guard message.attributes.contains(where: { $0 is AudioTranscriptionMessageAttribute }) else {
+            return false
+        }
+        for attribute in message.attributes {
+            if let attribute = attribute as? DerivedDataMessageAttribute {
+                if let mark = attribute.data[LocalMessageTranscription.markKey]?.get(LocalTranscriptionMark.self) {
+                    return mark.onDevice
+                }
+                return attribute.data[LocalMessageTranscription.failureKey] != nil || attribute.data[LocalMessageTranscription.wordTimingsKey] != nil
+            }
+        }
+        return false
+    }
+
+    /// The server is asked for the message's transcription: what the device kept of its own goes (the mark, the
+    /// failure's reason, the word times), so none of it shows on the server's (a stale reason under its error, old times
+    /// over its text: the review of phase 3).
+    public static func forgetOnDevice(context: AccountContext, messageId: EngineMessage.Id) {
+        for key in [LocalMessageTranscription.markKey, LocalMessageTranscription.failureKey, LocalMessageTranscription.wordTimingsKey] {
+            let _ = context.engine.messages.storeLocallyDerivedData(messageId: messageId, key: key, value: nil).startStandalone()
+        }
+    }
+
+    /// Whether opening the message's transcription transcribes it anew because it was made the other way than the switch
+    /// (or a secret chat) says now (`LocalTranscriptionWay.remakes`; the server's way needs `serverAllowed`).
+    /// Main queue (`failedRemakes`).
+    public static func makesAnew(_ message: EngineMessage, context: AccountContext, serverAllowed: @autoclosure () -> Bool) -> Bool {
+        let switchSaysDevice = ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: context.isPremium) || message.id.peerId.namespace == Namespaces.Peer.SecretChat
+        return LocalTranscriptionWay.remakes(madeOnDevice: LocalMessageTranscription.isMadeOnDevice(message), switchSaysDevice: switchSaysDevice, deviceRuns: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), fitsOnDevice: LocalMessageTranscription.fitsOnDevice(message), failedOnDeviceBefore: LocalMessageTranscription.shared.failedRemakes.contains(message.id), serverAllowed: serverAllowed())
+    }
+
+    /// Whether the message is short enough for the device (`LocalMessageTranscriptionGate.maximumDuration`; one of no
+    /// known length is tried).
+    public static func fitsOnDevice(_ message: EngineMessage) -> Bool {
+        for media in message.media {
+            if let file = media as? TelegramMediaFile, let duration = LocalMessageTranscription.duration(file) {
+                return duration <= LocalMessageTranscriptionGate.maximumDuration
+            }
+        }
+        return true
+    }
+
+    /// Whether the trial cooldown locks Transcribe on the message: never on the device's path
+    /// (`LocalMessageTranscriptionGate.isLockedByTrialCooldown`).
+    public static func isLockedByTrialCooldown(context: AccountContext, message: EngineMessage, hasText: Bool, cooldownUntil: Int32?, now: Int32) -> Bool {
+        return LocalMessageTranscriptionGate.isLockedByTrialCooldown(onDevice: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), hasText: hasText, cooldownUntil: cooldownUntil, now: now)
+    }
+
+    /// Whether Transcribe can act on the message: a cloud one, or any of a secret chat's.
+    public static func isTranscribable(_ id: EngineMessage.Id) -> Bool {
+        return LocalTranscriptionWay.isTranscribable(messageNamespace: id.namespace, isSecretChat: id.peerId.namespace == Namespaces.Peer.SecretChat)
+    }
+
+    private static func hasFinishedText(_ message: EngineMessage) -> Bool {
+        for attribute in message.attributes {
+            if let attribute = attribute as? AudioTranscriptionMessageAttribute {
+                return !attribute.text.isEmpty && !attribute.isPending && attribute.error == nil
+            }
+        }
+        return false
+    }
+
+    /// Debug Settings ▸ "Delete Local Transcriptions": every transcription this device made goes, with its mark, reason
+    /// and word times (`deleteLocallyMadeTranscriptions`), and the launch's failed remakes are forgotten. The count of
+    /// messages changed. Main queue.
+    public static func deleteAllMadeOnDevice(context: AccountContext) -> Signal<Int, NoError> {
+        LocalMessageTranscription.shared.failedRemakes.removeAll()
+        return context.engine.messages.deleteLocallyMadeTranscriptions(derivedKeys: [LocalMessageTranscription.markKey, LocalMessageTranscription.failureKey, LocalMessageTranscription.wordTimingsKey])
+    }
+
+    private static func storeMark(context: AccountContext, messageId: EngineMessage.Id) {
+        let _ = context.engine.messages.storeLocallyDerivedData(messageId: messageId, key: LocalMessageTranscription.markKey, value: EngineCodableEntry(LocalTranscriptionMark())).startStandalone()
+    }
+
+    /// Why the device didn't transcribe the message, when it didn't (and its transcription is the device's); its bubble
+    /// says it in place of the text.
     public static func failure(_ message: EngineMessage) -> LocalTranscriptionFailure? {
+        guard LocalMessageTranscription.isMadeOnDevice(message) else {
+            return nil
+        }
         for attribute in message.attributes {
             if let attribute = attribute as? DerivedDataMessageAttribute {
                 return attribute.data[LocalMessageTranscription.failureKey]?.get(LocalTranscriptionFailure.self)
@@ -81,6 +169,9 @@ public final class LocalMessageTranscription {
 
     /// The word times of the message's on-device transcription; nil for a server one, or none.
     public static func wordTimings(_ message: EngineMessage) -> TranscriptionWordTimings? {
+        guard LocalMessageTranscription.isMadeOnDevice(message) else {
+            return nil
+        }
         for attribute in message.attributes {
             if let attribute = attribute as? DerivedDataMessageAttribute {
                 return attribute.data[LocalMessageTranscription.wordTimingsKey]?.get(TranscriptionWordTimings.self)
@@ -93,9 +184,13 @@ public final class LocalMessageTranscription {
         let context: AccountContext
         let message: EngineMessage
         let file: TelegramMediaFile
+        /// The message carries the mark that its transcription is the device's (`markKey`), from this job's first store.
+        var isMarked = false
     }
 
     private var scheduler: MessageTranscriptionScheduler<EngineMessage.Id>?
+    /// Messages whose remake on the device failed this launch (the other way's text kept): not tried again at each open.
+    private(set) var failedRemakes = Set<EngineMessage.Id>()
     private var jobs: [EngineMessage.Id: Job] = [:]
     private var dictationDisposable: Disposable?
     private var memoryWarningObserver: NSObjectProtocol?
@@ -109,8 +204,12 @@ public final class LocalMessageTranscription {
             }
             return self.work(id, update: update, completion: completion)
         }, store: { [weak self] id, text, words, isFinal in
-            guard let job = self?.jobs[id] else {
+            guard let self, let job = self.jobs[id] else {
                 return
+            }
+            if !job.isMarked {
+                self.jobs[id]?.isMarked = true
+                LocalMessageTranscription.storeMark(context: job.context, messageId: id)
             }
             if isFinal {
                 // The words' times, for highlighting while it plays (none on partial text); an earlier failure goes.
@@ -121,6 +220,12 @@ public final class LocalMessageTranscription {
             let _ = job.context.engine.messages.storeLocallyTranscribedAudio(messageId: id, text: text, isFinal: isFinal, error: nil).startStandalone()
         }, failed: { [weak self] id, reason in
             guard let job = self?.jobs[id] else {
+                return
+            }
+            // A remake that failed leaves the other way's finished text as it was.
+            guard LocalTranscriptionWay.failureReplaces(hasFinishedText: LocalMessageTranscription.hasFinishedText(job.message), madeOnDevice: LocalMessageTranscription.isMadeOnDevice(job.message)) else {
+                transcriptionLog("\(id.id): not made anew on the device (\(reason)); the other way's text stays")
+                self?.failedRemakes.insert(id)
                 return
             }
             LocalMessageTranscription.storeFailure(LocalTranscriptionFailure(reason: reason), context: job.context, messageId: id)
@@ -179,6 +284,7 @@ public final class LocalMessageTranscription {
     /// (`failure` says which): too long, or anything else.
     private static func storeFailure(_ failure: LocalTranscriptionFailure, context: AccountContext, messageId: EngineMessage.Id) {
         transcriptionLog("\(messageId.id): not transcribed on the device (\(failure)); the server isn't used")
+        LocalMessageTranscription.storeMark(context: context, messageId: messageId)
         let _ = context.engine.messages.storeLocallyDerivedData(messageId: messageId, key: LocalMessageTranscription.failureKey, value: EngineCodableEntry(failure)).startStandalone()
         let _ = context.engine.messages.storeLocallyTranscribedAudio(messageId: messageId, text: "", isFinal: true, error: failure == .tooLong ? .tooLong : .generic).startStandalone()
     }
@@ -227,9 +333,6 @@ public final class LocalMessageTranscription {
         let messageTranscription = ChatInputDictationModels.makeMessageTranscriber(context: job.context, log: { line in
             transcriptionLog("\(id.id): \(line)")
         })
-        if let off = messageTranscription.speechAnalyzerOff {
-            transcriptionLog("\(id.id): SpeechAnalyzer: \(off)")
-        }
         let transcriber = messageTranscription.transcriber
 
         let file = job.file

@@ -109,7 +109,9 @@ private func addRoundedRect(_ path: CGMutablePath, _ rect: CGRect, corner: CGFlo
 }
 
 /// In the suck-in area's coordinates (`size` its size): the island's capsule (`island`, radius half its shorter side),
-/// the avatar (a rounded rect around `avatarCenter`, half side `avatarRadius`, corner `avatarCornerRadius`: the radius
+/// or a notch's outline where `islandCornerRadius` is larger than half the island's height (its bottom corners; drawn as
+/// a capsule as tall as two of them, sharing the island's bottom: its upper half is inside the notch, never seen), the
+/// avatar (a rounded rect around `avatarCenter`, half side `avatarRadius`, corner `avatarCornerRadius`: the radius
 /// for a circle) and the neck between them (`neck`). `screenScale`: the display's pixels per point.
 ///
 /// The neck's sides each run from a foot on the capsule's outline (`islandSpread·r` along it from the avatar's centre
@@ -121,10 +123,17 @@ private func addRoundedRect(_ path: CGMutablePath, _ rect: CGRect, corner: CGFlo
 /// With the avatar inside the island (its meeting point above the line 1 pt over the island's bottom) the neck would
 /// run the other way round from the capsule, which non-zero filling turns into a light wedge in it (the final review):
 /// the meeting points stay on that line and the handles shrink to nothing over the last 2 pt, so the neck flattens.
-public func profileSuctionPaths(size: CGSize, island: CGRect, avatarCenter: CGPoint, avatarRadius: CGFloat, avatarCornerRadius: CGFloat, neck: ProfileSuctionNeck, screenScale: CGFloat) -> ProfileSuctionPaths {
+public func profileSuctionPaths(size: CGSize, island cutout: CGRect, islandCornerRadius: CGFloat? = nil, avatarCenter: CGPoint, avatarRadius: CGFloat, avatarCornerRadius: CGFloat, neck: ProfileSuctionNeck, screenScale: CGFloat) -> ProfileSuctionPaths {
     let r = max(0.0, avatarRadius)
     let avatarRect = CGRect(x: avatarCenter.x - r, y: avatarCenter.y - r, width: r * 2.0, height: r * 2.0)
 
+    // The outline's capsule: the island's own, or a notch's (its bottom corners round with the notch's, its sides up to
+    // where the corners end: a capsule of the notch's height poked out of its corners).
+    var island = cutout
+    if let islandCornerRadius, islandCornerRadius * 2.0 > cutout.height {
+        let height = min(islandCornerRadius, cutout.width / 2.0) * 2.0
+        island = CGRect(x: cutout.minX, y: cutout.maxY - height, width: cutout.width, height: height)
+    }
     let corner = min(island.width, island.height) / 2.0
     let black = CGMutablePath()
     addRoundedRect(black, island, corner: corner)

@@ -6,9 +6,23 @@ transcription use it, instead of Apple's recognizers, for every language a serve
 `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine` (`TinyASR.swift` is the Swift side of
 `tinyasr/include/tinyasr.h`).
 
-- **Pinned:** `5a2c076` (2026-11-21, x86_64 kernels; streaming's delay from a spoken word to its text 0.57 s →
-  0.14 s), after `5807974` (2026-11-19, "new uzbek models"). **Version 3** (below). The dictation's languages: en, ru,
-  uk, es, it, pt, uz, fa, km (tinylid's labels; `TinyASRLibrary.languages`; a server pack in any other is ignored).
+- **Pinned:** `58acbfd` (2026-11-24), **version 6** (below). Before: `5a2c076` (2026-11-21, version 3).
+- **`58acbfd` (version 6, the 2026-11-24 bump, the guide of 2026-11-24):**
+  - TZF4–6 files: a per-language decoder vector (a dialect or script code shapes the output), models without English
+    (`fr-de`), each language's writing rules (Chinese timed per character, its own sentence ends `。？！`). TZF1–3 still
+    load. New packs: `ar` (`ar` and eleven dialects: `ar-EG`, `ar-Levantine`, `ar-Gulf`, `ar-IQ`, `ar-MA`, `ar-DZ`,
+    `ar-TN`, `ar-LY`, `ar-SD`, `ar-YE`, `ar-MR`), `id-ms` (`id`, `ms`), `fr-de` (`fr`, `de`); `TinyLibrariesTests
+    .testEveryPackNamesItsLanguages`. Full-context passes 1.5–2x faster; a new `src/pool.rs` (the glob takes it).
+  - **No fixed list of languages any more** (`TinyASRLibrary.languages` is gone): the server lists only files this
+    version reads, and a pack names its languages, so `SpeechModelCatalog` offers a pack in any language.
+  - **A two-language stream can lose one language's text** (seen on the bump, 2026-11-24; **in version 3 as well**):
+    English then Russian in one `en,ru` session on the wall clock came back without the Russian half (72 of 217
+    characters) or without an English sentence (176), about 1 run in 5 at load, never on the frozen clock. The engine's
+    `DictationReplayTests.testAFallbackChangesNothingForEnglishThenRussian` catches it under load (it compares two
+    dictations); the target is `exclusive` for that reason. Not fixed in tinyasr (report upstream); the app no longer
+    runs a session in several languages (the user: "It is important that we pass only one language to tinyasr").
+  - A joined unit extends the previous word's segment (`TinyASRWord.append`): right for Khmer syllables, but a Chinese
+    sentence (every unit joined) would be one word for the highlight and the trim. No Chinese pack is listed yet.
 - **`5807974` and `5a2c076` (version 3, 2026-11-21 bump):**
   - **A pack names its languages** (TZF3 files; the library knows none of its own): `tinyasr_lang_count` /
     `tinyasr_lang`, `TinyASRModels.languages`. en-ru-uk is `en, ru, uk`, en-es-it-pt `en, es, it, pt`, en-fa `en, fa`,
@@ -17,8 +31,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
     codes a pack lacks (falling back to all of its own), so tinylid's "uz" must become one of them:
     `TinyASRLanguageCodes` maps a label to the pack's code (the label itself where the pack has it; else the person's
     preference; else the Latin one) and a code back to its label ("uz-Cyrl" → "uz": language events, the current
-    language). Uzbek by keyboard, else Latin (the user, 2026-11-21): `ChatInputDictationLanguages.preferredPackCodes`,
-    the current keyboard if Uzbek, else the first enabled Uzbek one, "uz-Cyrl" when it is Cyrillic. A server record
+    language). Since 2026-11-24 the picked variant, else the model's default (Latin for Uzbek; the engine guide's
+    "Labels and a pack's codes"); until then Uzbek by keyboard, else Latin. A server record
     listing the scripts reads as "uz" (`SpeechModelRecord.labels`). Tests: `TinyLibrariesTests
     .testEveryPackNamesItsLanguages`, `testUzbekRunsInTheScriptAsked`, `EngineValuesTests.testALabelIsThePacksCode`.
   - **A last word cut off mid-thought ends "..."**: in a pause where the end-of-turn head says the speaker goes on
@@ -81,7 +95,8 @@ transcription use it, instead of Apple's recognizers, for every language a serve
   - a `beam` for the full-context passes: 4 by default, 1 greedy. The app passes `DictationDeviceCapability.beamWidth`:
     4 with `dotprod`, else 2;
   - an en-ru-uk retrained as TDT with an LSTM decoder (33.4 MB gzipped), which the earlier pin likely can't read.
-- **Several languages per session or file** (`"ru,en"`): every full-context pass decodes in each and keeps the surest,
+- **The app passes one language per session or file** (the user, 2026-11-24/25; the engine guide's "Routes"). The
+  library takes several (`"ru,en"`): every full-context pass decodes in each and keeps the surest,
   that many times the cost.
 - **A pack's languages** are read from the file: TZF3's named codes (version 3, above); before, `lang.K` codes (from
   `en-ru-uz` on), and older files by their count (`d9acbd3` knew only the count, so it would load `en-ru-uz` as
@@ -137,7 +152,10 @@ Run it alone with `--test_filter=TinyLibrariesTests/testTimings --test_output=al
 ## Bumping the submodule
 
 Re-run `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests --test_output=errors`
-(it loads the real models and transcribes the clips), and update the commit above. The version the app sends is
+(it loads the real models and transcribes the clips), and update the commit above. Its real-time replays are
+sensitive to load: on a busy Mac add `--test_timeout=1500`, and rerun a failing replay alone
+(`--test_filter=DictationReplayTests/<name> --runs_per_test=6 --local_test_jobs=1`) before calling it the bump's.
+A new model file goes into `BUILD`'s `:models` list by name. The version the app sends is
 tinyasr's own (`tinyasr_version()` → `ChatInputDictationModels.registerClient` → TelegramCore's
 `setTranscriptionModelsClient`): a bump whose library reads newer model files raises it by itself, and the server
 serves a line only to clients at or above the version it started at, so released apps keep getting files they can read.
