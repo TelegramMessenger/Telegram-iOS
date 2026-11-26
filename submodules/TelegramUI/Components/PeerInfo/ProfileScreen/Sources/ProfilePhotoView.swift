@@ -192,6 +192,9 @@ final class ProfilePhotoView: UIView {
             self.fadeShapeLayer.frame = self.fadeLayer.bounds
             self.refreshFade()
         }
+        // The pages' strips end where the bar's keys do, 16 pt from the photo's sides (8 pt of the container's own and 8
+        // more), not in the screen's rounded corners.
+        listContainer.stripSideInsets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
         // The container builds its pages for `peer`, which its host sets (today's header does, `PeerInfoHeaderNode`).
         listContainer.peer = peer
         listContainer.update(size: size, peer: peer, isExpanded: isExpanded, transition: .immediate)
@@ -428,9 +431,86 @@ final class ProfilePhotoView: UIView {
         }
         writer.alpha(self.collapseOverlayView, self.collapsesFromLaterPage ? profileCollapseOverlayAlpha(expand: expand) : 0.0)
     }
+
+    /// The current page's top lightness, per image (`currentPageTopLightness`).
+    fileprivate var topLightness: (image: CGImage, value: TopLightness)?
 }
 
 extension ProfilePhotoView {
+    /// What lies under the bar over the current page's photo (a white back button vanished on a white photo, so the bar
+    /// adapts to what lies under it): whether the photo is light under the bar's
+    /// keys (the back button's corner or the right one's, at the bar's row) and under the status bar. Sampled from a
+    /// small copy of the photo, cached per image; dark until the photo has loaded.
+    struct TopLightness: Equatable {
+        var underKeys: Bool
+        var underStatusBar: Bool
+        /// The photo's mean colour (sRGB) where the titles lie on it when it is open: its bottom band, between the
+        /// name's sides (`ProfilePageCore.titlesOverPhoto`).
+        var bottomRed: CGFloat
+        var bottomGreen: CGFloat
+        var bottomBlue: CGFloat
+    }
+
+    func currentPageTopLightness() -> TopLightness {
+        guard let image = self.currentPageContents() else {
+            return TopLightness(underKeys: false, underStatusBar: false, bottomRed: 0.5, bottomGreen: 0.5, bottomBlue: 0.5)
+        }
+        if let cached = self.topLightness, cached.image === image {
+            return cached.value
+        }
+        let value = ProfilePhotoView.topLightness(image)
+        self.topLightness = (image, value)
+        return value
+    }
+
+    /// The square photo at 40 × 40: the keys' capsules (44 pt at 16 pt from the sides, centred on the bar's row 86 pt
+    /// down, of 402) and the status bar (its top 54 pt).
+    private static func topLightness(_ image: CGImage) -> TopLightness {
+        let side = 40
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return TopLightness(underKeys: false, underStatusBar: false, bottomRed: 0.5, bottomGreen: 0.5, bottomBlue: 0.5)
+        }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: CGFloat(side), height: CGFloat(side)))
+        // Rows from the top in the context's memory order (the first row is the image's top).
+        func luminance(x0: CGFloat, x1: CGFloat, y0: CGFloat, y1: CGFloat) -> CGFloat {
+            let cx0 = max(0, Int(x0 * CGFloat(side))), cx1 = min(side, max(cx0 + 1, Int(ceil(x1 * CGFloat(side)))))
+            let cy0 = max(0, Int(y0 * CGFloat(side))), cy1 = min(side, max(cy0 + 1, Int(ceil(y1 * CGFloat(side)))))
+            var sum: CGFloat = 0.0
+            var count: CGFloat = 0.0
+            for y in cy0 ..< cy1 {
+                for x in cx0 ..< cx1 {
+                    let i = (y * side + x) * 4
+                    sum += 0.2126 * CGFloat(pixels[i]) / 255.0 + 0.7152 * CGFloat(pixels[i + 1]) / 255.0 + 0.0722 * CGFloat(pixels[i + 2]) / 255.0
+                    count += 1.0
+                }
+            }
+            return count > 0.0 ? sum / count : 0.0
+        }
+        let threshold: CGFloat = 0.62
+        let rowTop: CGFloat = (86.0 - 22.0) / 402.0
+        let rowBottom: CGFloat = (86.0 + 22.0) / 402.0
+        let left = luminance(x0: 16.0 / 402.0, x1: 60.0 / 402.0, y0: rowTop, y1: rowBottom)
+        let right = luminance(x0: 1.0 - 90.0 / 402.0, x1: 1.0 - 16.0 / 402.0, y0: rowTop, y1: rowBottom)
+        let statusBar = luminance(x0: 0.0, x1: 1.0, y0: 0.0, y1: 54.0 / 402.0)
+        // The bottom rows behind the titles: the name lies on them (11 pt above the bottom, blurred), the status on their
+        // reflection; the last 8 %, 15…85 % across.
+        var bottom: (r: CGFloat, g: CGFloat, b: CGFloat) = (0.0, 0.0, 0.0)
+        var bottomCount: CGFloat = 0.0
+        for y in Int(0.92 * CGFloat(side)) ..< side {
+            for x in Int(0.15 * CGFloat(side)) ..< Int(0.85 * CGFloat(side)) {
+                let i = (y * side + x) * 4
+                bottom.r += CGFloat(pixels[i]) / 255.0
+                bottom.g += CGFloat(pixels[i + 1]) / 255.0
+                bottom.b += CGFloat(pixels[i + 2]) / 255.0
+                bottomCount += 1.0
+            }
+        }
+        bottomCount = max(bottomCount, 1.0)
+        return TopLightness(underKeys: max(left, right) > threshold, underStatusBar: statusBar > threshold, bottomRed: bottom.r / bottomCount, bottomGreen: bottom.g / bottomCount, bottomBlue: bottom.b / bottomCount)
+    }
+
     /// The current page's photo as the list draws it (its layer's decoded image), when it has loaded.
     fileprivate func currentPageContents() -> CGImage? {
         guard let contents = self.listContainer?.currentItemNode?.imageNode.layer.contents else {

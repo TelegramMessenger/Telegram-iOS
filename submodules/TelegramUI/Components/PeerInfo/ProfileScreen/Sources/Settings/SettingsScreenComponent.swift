@@ -73,6 +73,16 @@ final class SettingsScreenComponent: Component {
         private var searchEdgeEffectView: EdgeEffectView?
         /// Today's bottom edge over the tab bar's band (PIS:5720-5725).
         private let bottomEdgeEffectView = EdgeEffectView()
+        /// Only the header is coloured, as the profile's (`ProfileColorExtent.header`, the user's call of 2026-11-26): the
+        /// middle of the colours' edge while the account's profile is coloured; the latch that turns the header standard
+        /// as the colours leave with the scroll (`ProfileHeaderColorLatch`), what it decided, and what the layout shows
+        /// (set by the switch, so a layout between the latch and its dispatched switch keeps the look).
+        private var headerColorEdgeMiddleY: CGFloat?
+        private var headerColorLatch = ProfileHeaderColorLatch()
+        private var appliedHeaderColorHasLeft = false
+        private var shownHeaderColorHasLeft = false
+        /// Inside the look switch's layout (`runLookSwitch`): the bar's glass and the colours fade with it.
+        private var isSwitchingLook = false
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -213,22 +223,32 @@ final class SettingsScreenComponent: Component {
             } else {
                 core.snapshot = nil
             }
-            let look = profileShownLook(core.snapshot?.look ?? .standard, tabsPinned: false, onChatTab: false)
-            let pageIsPlain = profilePageIsPlain(look: look, tabsPinned: false)
+            // Only the header is coloured, as the profile's: the page under it (the cards, the backdrop) keeps the standard
+            // look. The header turns standard once its colours have left as the page scrolled (`updateHeaderColorLook`),
+            // and with the photo open, which fades into the standard page (the switch runs as it starts to open or close).
+            var look = profileShownLook(core.snapshot?.look ?? .standard, tabsPinned: false, onChatTab: false)
+            if self.shownHeaderColorHasLeft || core.isPhotoExpanded || profilePhotoIsOver(expand: core.motion.value(.expand)) {
+                look = .standard
+            }
+            let pageLook = profilePageLook(look, extent: .header)
+            core.photoOpensIntoStandardPage = pageLook == .standard
+            let pageIsPlain = profilePageIsPlain(look: pageLook, tabsPinned: false)
             let pageColor = pageIsPlain ? theme.list.plainBackgroundColor : theme.list.blocksBackgroundColor
+            // The header's gradient (its texts, the bar's glass), and the page's.
             let gradient: ProfileGradient?
             if case let .colorful(colors) = look {
                 gradient = ProfileGradient(colors)
             } else {
                 gradient = nil
             }
+            let pageGradient: ProfileGradient? = pageLook == look ? gradient : nil
 
             // The cards' colours, as the profile's (`ProfileScreenComponent`): over a coloured look the gradient under
             // each card on screen, re-sampled per scroll by the core (`cardColorAtScreenY`); else the theme's.
             let cardWidth = max(0.0, bandWidth - ProfileHeaderMetrics.cardHorizontalInset * 2.0)
             let cardColors: ProfileInfoCardView.Colors
             let cardBackground: (CGFloat, CGFloat) -> UIColor
-            if let gradient, let style = profileCardStyle(look) {
+            if let gradient = pageGradient, let style = profileCardStyle(pageLook) {
                 cardColors = ProfileInfoCardView.Colors(label: UIColor(style.label), value: UIColor(style.value), extra: UIColor(style.label), accentAction: UIColor(style.actionColor(isDestructive: false)), destructiveAction: UIColor(style.actionColor(isDestructive: true)), icon: UIColor(style.value), separator: UIColor(white: 1.0, alpha: style.separatorAlpha), highlight: UIColor(white: 1.0, alpha: 0.1), linkHighlight: UIColor(white: 1.0, alpha: 0.2))
                 let colorCache = core.cardColorCache
                 let colorAtScreenY: (CGFloat) -> UIColor = { y in
@@ -252,9 +272,9 @@ final class SettingsScreenComponent: Component {
             // header's one leading card, so the page's content bottom and collapse are the header layout's.
             var stackHeight: CGFloat = 0.0
             if let data = component.data {
-                var rowsContext = ProfileBotRowsContext(context: component.context, theme: theme, strings: environment.strings, colors: cardColors, fontSize: component.presentationData.listsFontSize.itemListBaseFontSize, commentColor: gradient != nil ? cardColors.label : theme.list.freeTextColor, commentFontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize, botName: "")
+                var rowsContext = ProfileBotRowsContext(context: component.context, theme: theme, strings: environment.strings, colors: cardColors, fontSize: component.presentationData.listsFontSize.itemListBaseFontSize, commentColor: pageGradient != nil ? cardColors.label : theme.list.freeTextColor, commentFontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize, botName: "")
                 // Hosted list items (the notice, other accounts) take the card's colours over a coloured look.
-                rowsContext.isColored = gradient != nil
+                rowsContext.isColored = pageGradient != nil
                 var contents = self.rowContents
                 self.loadBotIcons(data.globalSettings?.bots ?? [], context: component.context)
                 let logoutTitle = component.presentationData.strings.Settings_Context_Logout
@@ -270,11 +290,12 @@ final class SettingsScreenComponent: Component {
                 self.rowContents = contents.filter { usedIds.contains($0.key) }
                 self.rowActions = rows.actions
                 self.accountMenus = rows.accountMenus
-                let footerStyle = ProfileSectionStackView.FooterStyle(color: gradient != nil ? cardColors.label : theme.list.freeTextColor, fontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize, linkHighlightColor: cardColors.linkHighlight)
+                let footerStyle = ProfileSectionStackView.FooterStyle(color: pageGradient != nil ? cardColors.label : theme.list.freeTextColor, fontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize, linkHighlightColor: cardColors.linkHighlight)
                 stackHeight = self.sectionStackView.measure(sections: rows.sections, width: cardWidth, firstCardGap: 0.0, cardSpacing: ProfileHeaderMetrics.cardSpacing, context: component.context, theme: theme, footerStyle: footerStyle, colors: cardColors, transition: transition)
             }
 
             var contentHeight = availableSize.height
+            var hasHeaderColorLayout = false
             if let snapshot = core.snapshot {
                 core.isOverPhoto = profilePhotoIsOver(expand: core.motion.value(.expand))
                 let hasPhoto = component.data?.peer?.smallProfileImage != nil
@@ -303,6 +324,19 @@ final class SettingsScreenComponent: Component {
                 ), transition: transition) {
                     core.collapsedScroll = header.collapsedScroll
                     core.hiddenScroll = header.hiddenScroll
+                    // The header's colours over the standard page, down to a blurred edge behind the first card; from the
+                    // profile's own colours in either look (once the header has turned standard they only scroll away).
+                    let firstCardMinY = header.layout.leadingCardFrames.first?.minY ?? header.layout.contentBottom
+                    let headerColorFade = ProfileHeaderColorFade(firstCardMinY: firstCardMinY)
+                    var ownGradient: ProfileGradient?
+                    if case let .colorful(colors) = snapshot.look {
+                        ownGradient = ProfileGradient(colors)
+                    }
+                    core.headerColorGradient = ownGradient
+                    core.headerColorFade = ownGradient != nil ? headerColorFade : nil
+                    self.headerColorEdgeMiddleY = ownGradient != nil ? headerColorFade.middleY : nil
+                    self.updateHeaderColor(gradient: ownGradient, fade: headerColorFade, width: availableSize.width, transition: self.isSwitchingLook ? transition : .immediate)
+                    hasHeaderColorLayout = true
                     if let stackFrame = header.layout.leadingCardFrames.first, !self.isEditing {
                         self.sectionStackView.isHidden = false
                         transition.setFrame(view: self.sectionStackView, frame: stackFrame)
@@ -316,7 +350,7 @@ final class SettingsScreenComponent: Component {
                     // after them; the rows hidden.
                     if self.isEditing, let session = self.editSession, let data = component.data {
                         self.isLayingOutEditing = true
-                        let editBottom = self.layOutEditing(component: component, data: data, session: session, theme: theme, strings: environment.strings, nameTop: core.headerView.nameRestFrame.minY, bandMinX: bandMinX, cardWidth: cardWidth, cardColors: cardColors, cardBackground: cardBackground, isColored: gradient != nil, transition: transition)
+                        let editBottom = self.layOutEditing(component: component, data: data, session: session, theme: theme, strings: environment.strings, nameTop: core.headerView.nameRestFrame.minY, bandMinX: bandMinX, cardWidth: cardWidth, cardColors: cardColors, cardBackground: cardBackground, isColored: pageGradient != nil, transition: transition)
                         self.isLayingOutEditing = false
                         contentHeight = max(availableSize.height, editBottom + ProfileHeaderMetrics.contentBottomSpacing + environment.safeInsets.bottom)
                     } else {
@@ -327,20 +361,41 @@ final class SettingsScreenComponent: Component {
                 core.headerView.restGeometry = nil
             }
 
-            transition.setBackgroundColor(view: self, color: gradient.flatMap { UIColor($0.bottom) } ?? pageColor)
+            if !hasHeaderColorLayout {
+                core.headerColorGradient = nil
+                core.headerColorFade = nil
+                self.headerColorEdgeMiddleY = nil
+                self.updateHeaderColor(gradient: nil, fade: ProfileHeaderColorFade(firstCardMinY: 0.0), width: availableSize.width, transition: .immediate)
+            }
+
+            transition.setBackgroundColor(view: self, color: pageGradient.flatMap { UIColor($0.bottom) } ?? pageColor)
             core.pocketHeight = rowCenterY + 58.0
-            core.pocketView.update(content: gradient.flatMap { UIColor($0.top) } ?? pageColor, blur: true, alpha: 0.85, rect: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: core.pocketHeight)), edge: .top, edgeSize: 72.0, transition: transition)
+            // The pocket: the page's colour, and over it the header's top colour as much as the colours are left as the
+            // header collapses (the core's pass sets its alpha), so the bar's colour leaves with the scroll.
+            let pocketRect = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: core.pocketHeight))
+            let headerColorPocketColor: UIColor? = core.headerColorFade != nil ? core.headerColorGradient.map { UIColor($0.top) } : nil
+            core.pocketView.update(content: headerColorPocketColor != nil ? pageColor : (gradient.flatMap { UIColor($0.top) } ?? pageColor), blur: true, alpha: 0.85, rect: pocketRect, edge: .top, edgeSize: 72.0, transition: transition)
+            core.headerColorPocketColor = headerColorPocketColor
+            core.headerColorPocketView.frame = CGRect(origin: CGPoint(), size: pocketRect.size)
+            core.headerColorPocketView.isHidden = headerColorPocketColor == nil
+            if let headerColorPocketColor {
+                core.headerColorPocketView.update(content: headerColorPocketColor, blur: true, alpha: 1.0, rect: pocketRect, edge: .top, edgeSize: 72.0, transition: transition)
+            }
             transition.setFrame(view: core.backdropView, frame: CGRect(origin: CGPoint(), size: availableSize))
-            core.backdropView.update(size: availableSize, look: look, pageColor: pageColor, transition: .immediate)
+            core.backdropView.update(size: availableSize, look: pageLook, pageColor: pageColor, transition: self.isSwitchingLook ? transition : .immediate)
             core.applyLookGlass(gradient: gradient)
             // The bottom edge over the tab bar (today's): the tab bar's band, in the page's bottom colour; none while
             // editing (the tab bar is hidden).
             let bottomEdgeHeight = self.controller?.currentlyAppliedLayout?.intrinsicInsets.bottom ?? 0.0
             let bottomEdgeFrame = CGRect(x: 0.0, y: availableSize.height - bottomEdgeHeight, width: availableSize.width, height: bottomEdgeHeight)
             transition.setFrame(view: self.bottomEdgeEffectView, frame: bottomEdgeFrame)
-            self.bottomEdgeEffectView.update(content: gradient.flatMap { UIColor($0.bottom) } ?? pageColor, rect: bottomEdgeFrame, edge: .bottom, edgeSize: bottomEdgeFrame.height, transition: transition)
+            self.bottomEdgeEffectView.update(content: pageGradient.flatMap { UIColor($0.bottom) } ?? pageColor, rect: bottomEdgeFrame, edge: .bottom, edgeSize: bottomEdgeFrame.height, transition: transition)
             self.bottomEdgeEffectView.isHidden = self.isEditing || bottomEdgeHeight <= 0.0
-            self.controller?.updateAppearance(glass: self.barGlass, animated: false, duration: 0.0)
+            if self.isSwitchingLook && !transition.animation.isImmediate {
+                self.controller?.fadeAppearance(to: self.barGlass, duration: SettingsScreenComponent.View.lookSwitchDuration, readaptsGlass: true)
+            } else {
+                self.controller?.updateAppearance(glass: self.barGlass, animated: false, duration: 0.0)
+            }
             self.updateStatusBarStyle()
             core.setContentSize(CGSize(width: availableSize.width, height: contentHeight))
             // Edit mode: the page scrolls clear of the keyboard (its whole height: the page reserves no bottom inset).
@@ -442,12 +497,85 @@ final class SettingsScreenComponent: Component {
             // In a regular-width split (iPad, iPhone Duo unfolded in landscape) the page is the master column, under only
             // part of the status bar, and the split decides its style: it stays dark there, as today's.
             let isInSplit = (controller.navigationController as? NavigationController)?.validLayout?.metrics.widthClass == .regular
-            controller.updateStatusBar(isLight: !isInSplit && profileStatusBarIsLight(hasGradient: self.core.hasGradient, isSearching: isSearching, panesMinY: nil, statusBlocks: [], isOverPhoto: self.core.isOverPhoto))
+            // Over the open photo's light top the status bar is dark whatever the theme (as the profile's).
+            let isUnderLightPhoto = self.core.isOverPhoto && self.core.photoView.currentPageTopLightness().underStatusBar
+            controller.updateStatusBar(isLight: !isInSplit && profileStatusBarIsLight(hasGradient: self.core.hasGradient, isSearching: isSearching, panesMinY: nil, statusBlocks: [], isOverPhoto: self.core.isOverPhoto && !isUnderLightPhoto), isOverLightPhoto: !isInSplit && !isSearching && isUnderLightPhoto)
         }
 
-        /// The bar's glass: tinted over the photo, else the look's (as the profile's `barGlass`).
+        /// The bar's glass: over the photo, dark keys on lightened glass where its top is light and white ones otherwise;
+        /// else the look's (as the profile's `barGlass`).
         private var barGlass: PeerInfoNavigationGlass {
-            return self.core.isOverPhoto ? .tinted(UIColor(white: 0.0, alpha: 0.1)) : self.core.ownGlass
+            guard self.core.isOverPhoto else {
+                return self.core.ownGlass
+            }
+            return self.core.photoView.currentPageTopLightness().underKeys ? .lightTinted(UIColor(white: 1.0, alpha: 0.3)) : .tinted(UIColor(white: 0.0, alpha: 0.1))
+        }
+
+        static let lookSwitchDuration: Double = 0.3
+
+        /// The look switch (0.3 s when `animated`): a layout whose colours animate as properties, the bar's glass fading.
+        private func runLookSwitch(animated: Bool) {
+            self.isSwitchingLook = true
+            self.state?.updated(transition: animated ? ComponentTransition(animation: .curve(duration: SettingsScreenComponent.View.lookSwitchDuration, curve: .easeInOut)) : .immediate)
+            self.isSwitchingLook = false
+        }
+
+        /// The header's colours over the standard page (`ProfileHeaderColorView`, the core's, as the profile's
+        /// `updateHeaderColor`): laid out for `gradient` (nil: not shown), placed at rest with the photo's content shift as
+        /// it is now; the core's pass moves it with the shift and fades it with the collapse.
+        private func updateHeaderColor(gradient: ProfileGradient?, fade: ProfileHeaderColorFade, width: CGFloat, transition: ComponentTransition) {
+            let core = self.core
+            guard let gradient else {
+                core.isHeaderColorShown = false
+                core.headerColorView?.alpha = 0.0
+                return
+            }
+            let view: ProfileHeaderColorView
+            if let current = core.headerColorView {
+                view = current
+            } else {
+                view = ProfileHeaderColorView()
+                // At the bottom of the page's content: under the photo, the gifts' containers, the cards and the header.
+                core.pageScroller.contentView.insertSubview(view, at: 0)
+                core.headerColorView = view
+            }
+            core.isHeaderColorShown = true
+            view.alpha = 1.0
+            view.update(gradient: gradient, fade: fade, width: width)
+            // Gone with the photo open, in the switch that turns the header to the look over it.
+            let fadeAlpha: CGFloat = core.isPhotoExpanded ? 0.0 : 1.0
+            if view.fadeView.alpha != fadeAlpha {
+                transition.setAlpha(view: view.fadeView, alpha: fadeAlpha)
+            }
+            view.frame = view.restFrame.offsetBy(dx: 0.0, dy: -core.pageContentView.bounds.minY)
+        }
+
+        /// Once less than half of the header's colours is left as it collapses (`profileHeaderColorPresence`), the header
+        /// switches to the standard look, and back as it comes down again (`ProfileHeaderColorLatch`), as the profile's
+        /// `updateHeaderColorLook`. Not in edit mode (the header rests).
+        private func updateHeaderColorLook() {
+            let hasLeft: Bool
+            if self.headerColorEdgeMiddleY != nil, !self.isEditing {
+                var latch = self.headerColorLatch
+                hasLeft = latch.update(presence: self.core.headerColorPresence(offset: self.core.pageScroller.offset))
+                self.headerColorLatch = latch
+            } else {
+                hasLeft = false
+                self.headerColorLatch.reset()
+            }
+            guard hasLeft != self.appliedHeaderColorHasLeft else {
+                return
+            }
+            self.appliedHeaderColorHasLeft = hasLeft
+            let animated = self.window != nil
+            // On the next main-queue turn: this runs inside the page's scroll.
+            Queue.mainQueue().justDispatch { [weak self] in
+                guard let self, self.appliedHeaderColorHasLeft == hasLeft else {
+                    return
+                }
+                self.shownHeaderColorHasLeft = hasLeft
+                self.runLookSwitch(animated: animated)
+            }
         }
 
         // MARK: - The page core's host (no tabs, no buttons, no chat-title expansion)
@@ -515,6 +643,16 @@ final class SettingsScreenComponent: Component {
         }
 
         func pageCoreWillApplyScroll() {
+            self.updateHeaderColorLook()
+        }
+
+        /// The photo started to open or close: the header turns to the look over it in one switch with the colours' fade.
+        func pageCorePhotoNeedsUpdate(animated: Bool) {
+            if animated {
+                self.runLookSwitch(animated: true)
+            } else {
+                self.state?.updated(transition: .immediate)
+            }
         }
 
         func pageCoreNeedsUpdate(transition: ComponentTransition) {
