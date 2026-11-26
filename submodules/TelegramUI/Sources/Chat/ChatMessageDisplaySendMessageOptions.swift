@@ -12,6 +12,8 @@ import TopMessageReactions
 import ReactionSelectionNode
 import ChatControllerInteraction
 import ChatSendAudioMessageContextPreview
+import TelegramUIPreferences
+import ChatTextInputPanelNode
 
 extension ChatSendMessageEffect {
     convenience init(_ effect: ChatSendMessageActionSheetController.SendParameters.Effect) {
@@ -83,15 +85,23 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
         }
     }
     
+    let alwaysUseAI = selfController.context.engine.data.get(
+        TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
+    )
+    |> map { style -> TextProcessingAlwaysUseSettings? in
+        return style.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
+    }
+    
     let _ = (combineLatest(
         selfController.context.account.viewTracker.peerView(peerId) |> take(1),
         effectItems,
         availableMessageEffects,
         hasPremium,
         editMessages,
-        ChatSendMessageContextScreen.initialData(context: selfController.context, currentMessageEffectId: currentMessageEffect?.id)
+        ChatSendMessageContextScreen.initialData(context: selfController.context, currentMessageEffectId: currentMessageEffect?.id),
+        alwaysUseAI
     )
-    |> deliverOnMainQueue).startStandalone(next: { [weak selfController] peerView, effectItems, availableMessageEffects, hasPremium, editMessages, initialData in
+    |> deliverOnMainQueue).startStandalone(next: { [weak selfController] peerView, effectItems, availableMessageEffects, hasPremium, editMessages, initialData, alwaysUseAI in
         guard let selfController, let peer = peerViewMainPeer(peerView) else {
             return
         }
@@ -225,6 +235,28 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                 }
             }
 
+            // The chat's "Always use in this chat" AI rewrite, for a text the send button would rewrite: turned off here,
+            // or set up in the AI Editor, the same one the composer's AI button opens.
+            var aiRewrite: SendMessageActionSheetControllerParams.SendMessage.AIRewrite?
+            if mediaPreview == nil, selfController.chatDisplayNode.textInputPanelNode?.isAIEnabled == true, !(textInputView.attributedText?.string ?? "").isEmpty {
+                if case .customChatContents = selfController.presentationInterfaceState.subject {
+                } else {
+                    aiRewrite = SendMessageActionSheetControllerParams.SendMessage.AIRewrite(
+                        isOn: alwaysUseAI?.mode != nil,
+                        open: { [weak selfController] in
+                            // Once the menu has put the text back into the field.
+                            Queue.mainQueue().after(0.4) {
+                                selfController?.chatDisplayNode.openAICompose()
+                            }
+                        },
+                        turnOff: { [weak selfController] in
+                            // The note says what changed once the menu is gone.
+                            selfController?.chatDisplayNode.textInputPanelNode?.turnOffAlwaysAI(noticeDelay: 0.4)
+                        }
+                    )
+                }
+            }
+            
             let controller = makeChatSendMessageActionSheetController(
                 initialData: initialData,
                 context: selfController.context,
@@ -251,7 +283,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                     currentPrice: nil,
                     hasTimers: false,
                     sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
-                    isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false
+                    isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false,
+                    aiRewrite: aiRewrite
                 )),
                 hasEntityKeyboard: hasEntityKeyboard,
                 gesture: gesture,

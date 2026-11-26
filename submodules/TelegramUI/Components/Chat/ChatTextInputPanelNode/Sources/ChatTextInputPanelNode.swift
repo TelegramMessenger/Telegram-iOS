@@ -1940,9 +1940,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.alwaysAIPeerId = peerId
         guard let peerId, let context = self.context else {
             self.alwaysAIDisposable.set(nil)
-            self.dictationStorage?.alwaysAISettingsUpdated(nil)
+            self.dictationStorage?.alwaysAISettingsUpdated(nil, isInitial: true)
             return
         }
+        // The first value is what the chat had when it opened; later ones are changes made while it is open.
+        var isInitial = true
         self.alwaysAIDisposable.set((context.engine.data.subscribe(
             TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
         )
@@ -1955,8 +1957,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 return
             }
             if settings != nil || self.dictationStorage != nil {
-                self.dictation.alwaysAISettingsUpdated(settings)
+                self.dictation.alwaysAISettingsUpdated(settings, isInitial: isInitial)
             }
+            isInitial = false
         }))
     }
     

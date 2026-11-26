@@ -17512,9 +17512,17 @@ Error: %8$@";
 "TextProcessing.AlwaysUseSummaryEmoji" = "Emoji";
 "TextProcessing.AlwaysUseSummaryFix" = "Fix grammar";
 
-"Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.HintTitle" = "Auto-Rewrite is ON";
+"Chat.AlwaysUseAI.HintText" = "Tap and hold to turn it off.";
+"Chat.AlwaysUseAI.HintOffTitle" = "Auto-Rewrite is OFF";
+"Chat.AlwaysUseAI.HintOffText" = "Tap and hold to turn it on.";
+"Chat.SendMessageMenu.RewriteWithAI" = "Rewrite with AI";
+"Chat.SendMessageMenu.AIRewriteTurnOff" = "Turn Off Auto-Rewrite";
+"Chat.AlwaysUseAI.LimitTitle" = "AI Limit Reached";
+"Chat.AlwaysUseAI.LimitText" = "Auto-Rewrite can't rewrite more messages for now, so this one wasn't sent. Get Telegram Premium for higher AI limits, or turn Auto-Rewrite off to send messages as you write them.";
+"Chat.AlwaysUseAI.LimitGetPremium" = "Get Premium";
 
 "PeerInfo.GroupsInCommon.CreateGroup" = "Create Group with %@";
 

@@ -367,6 +367,13 @@ final class ChatTextInputPanelDictation {
     var sendSparkles: ChatInputDictationSendSparklesView?
     /// The plane in flight on the send button while a message is rewritten on send (and while it lands or departs).
     var sendFlight: ChatInputDictationSendFlightView?
+    /// The glass note over the send button: the hint that the chat rewrites what is sent, or that the send menu turned
+    /// that off.
+    var alwaysAINotice: ChatTextInputAlwaysAINoticeView?
+    /// Whether this opening of the chat has decided on the hint (it comes once per opening, a couple of times in all).
+    var hasCheckedAlwaysAIHint = false
+    /// The chat was just turned on: the hint comes then, whatever the chat's count.
+    var isAlwaysAIHintRequested = false
     var aiSend: AISend?
     /// The rewrite failed: this text goes as it is on the next tap on send.
     var aiSendBypassPlainText: String?
