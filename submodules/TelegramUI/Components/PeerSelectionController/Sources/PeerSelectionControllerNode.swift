@@ -88,6 +88,9 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
     var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     var contentScrollingEnded: ((ListView) -> Bool)?
+    /// How far the shown chat list's pinned chats reach under the header, 0...1 (`ChatListNode.pinnedScrollFraction`;
+    /// 0 while Contacts is shown), for the controller's bar to take their colour as the chat list's header does.
+    var pinnedHeaderDisplayFractionUpdated: ((CGFloat, ContainedViewLayoutTransition) -> Void)?
 
     var requestActivateSearch: (() -> Void)?
     var requestDeactivateSearch: (() -> Void)?
@@ -351,6 +354,14 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
         self.chatListNode?.contentScrollingEnded = { [weak self] listView in
             return self?.contentScrollingEnded?(listView) ?? false
+        }
+
+        self.chatListNode?.pinnedHeaderDisplayFractionUpdated = { [weak self] transition in
+            self?.reportPinnedHeaderDisplayFraction(transition: transition)
+        }
+
+        self.mainContainerNode?.pinnedHeaderDisplayFractionUpdated = { [weak self] transition in
+            self?.reportPinnedHeaderDisplayFraction(transition: transition)
         }
 
         self.chatListNode?.isEmptyUpdated = { [weak self] state, _, _ in
@@ -1677,10 +1688,25 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         }
     }
 
+    private func reportPinnedHeaderDisplayFraction(transition: ContainedViewLayoutTransition) {
+        let fraction: CGFloat
+        if self.contactListActive {
+            fraction = 0.0
+        } else if let mainContainerNode = self.mainContainerNode {
+            fraction = mainContainerNode.pinnedHeaderDisplayFraction
+        } else if let chatListNode = self.chatListNode {
+            fraction = chatListNode.pinnedScrollFraction
+        } else {
+            fraction = 0.0
+        }
+        self.pinnedHeaderDisplayFractionUpdated?(fraction, transition)
+    }
+
     private func indexChanged(_ index: Int) {
         let contactListActive = index == 1
         if contactListActive != self.contactListActive {
             self.contactListActive = contactListActive
+            self.reportPinnedHeaderDisplayFraction(transition: .immediate)
             if contactListActive {
                 if let contactListNode = self.contactListNode {
                     self.navigationBar?.setSecondaryContentNode(nil, animated: false)
