@@ -1849,7 +1849,7 @@ func openResolvedUrlImpl(
             present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Resolve_GiftErrorNotFound, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
         }
         case let .auction(auctionContext):
-            if let auctionContext, case let .generic(gift) = auctionContext.gift {
+            if let auctionContext, case .generic = auctionContext.gift {
                 if !auctionContext.isFinished, let currentBidPeerId = auctionContext.currentBidPeerId {
                     let controller = context.sharedContext.makeGiftAuctionBidScreen(
                         context: context,
@@ -1882,12 +1882,15 @@ func openResolvedUrlImpl(
                                 })
                                 navigationController?.pushViewController(controller)
                             } else {
-                                let controller = GiftSetupScreen(
+                                // A gift to oneself has no message to set up: straight to the bid.
+                                let controller = context.sharedContext.makeGiftAuctionBidScreen(
                                     context: context,
-                                    peerId: context.account.peerId,
-                                    subject: .starGift(gift, nil),
-                                    auctionAcquiredGifts: acquiredGifts,
-                                    completion: nil
+                                    toPeerId: context.account.peerId,
+                                    text: "",
+                                    entities: [],
+                                    hideName: true,
+                                    auctionContext: auctionContext,
+                                    acquiredGifts: acquiredGifts
                                 )
                                 navigationController?.pushViewController(controller)
                             }

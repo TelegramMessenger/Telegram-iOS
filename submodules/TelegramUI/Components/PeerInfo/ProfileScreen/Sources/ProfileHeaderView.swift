@@ -154,6 +154,29 @@ final class ProfileHeaderView: UIView {
     private var nameLabels: [ProfileTintText] = []
     private var nameMasks: [CAGradientLayer] = []
     private let badge = ComponentView<Empty>()
+    /// The name's emoji status, else its badge (the Premium star): Settings' Set Emoji Status row and link open the status
+    /// picker there (today's anchor: the credibility icon, the status when one is set).
+    var badgeView: UIView? {
+        if let view = self.statusMark.view, !view.isHidden, view.superview != nil {
+            return view
+        }
+        if let view = self.badge.view, !view.isHidden, view.superview != nil {
+            return view
+        }
+        return nil
+    }
+    /// The custom-emoji marks' files the opening read (`ProfileScreenInitialData.markFiles`), by file id: a mark whose file
+    /// is here draws in the header's first layout; any other is resolved by its component, a lookup and a first frame later.
+    var markFiles: [Int64: TelegramMediaFile] = [:]
+
+    /// A mark's custom emoji: its file when the opening read it, else its id.
+    private func markEmoji(_ fileId: Int64) -> EmojiStatusComponent.AnimationContent {
+        if let file = self.markFiles[fileId] {
+            return .file(file: file)
+        }
+        return .customEmoji(fileId: fileId)
+    }
+
     /// The emoji status's slot (right of the name, before `badge`) and the verifier's icon (left of the name): today's
     /// three slots.
     private let statusMark = ComponentView<Empty>()
@@ -171,6 +194,23 @@ final class ProfileHeaderView: UIView {
     var onStatusBadgeTap: (() -> Void)?
     /// A forum topic's subtitle pill (slice 5d): the group's chat.
     var onStatusTap: (() -> Void)?
+    /// Settings' "+phone • @username" line (Settings v2): a long press opens its copy menu, with the line's view (today's
+    /// `displayCopyContextMenu`, whose hit target is the raw subtitle container). The line takes touches only while set.
+    var onStatusLongPress: ((UIView) -> Void)? {
+        didSet {
+            if self.onStatusLongPress != nil, self.statusLongPress == nil {
+                let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.statusLongPressed(_:)))
+                self.statusContainer.addGestureRecognizer(recognizer)
+                self.statusLongPress = recognizer
+                self.statusContainer.isUserInteractionEnabled = true
+            } else if self.onStatusLongPress == nil, let recognizer = self.statusLongPress {
+                self.statusContainer.removeGestureRecognizer(recognizer)
+                self.statusLongPress = nil
+                self.statusContainer.isUserInteractionEnabled = false
+            }
+        }
+    }
+    private var statusLongPress: UILongPressGestureRecognizer?
     /// A forum topic's icon in the avatar's place (today's `EmojiStatusComponent`, `PeerInfoAvatarTransformContainerNode
     /// .swift:366-405`).
     private var topicIcon: ComponentView<Empty>?
@@ -293,6 +333,10 @@ final class ProfileHeaderView: UIView {
         if (result === self.avatarContainer || result === self.avatar.view || (self.topicIcon?.view.map { result.isDescendant(of: $0) } ?? false)) && self.avatarTakesTaps && self.onAvatarTap != nil {
             return self.avatarContainer
         }
+        // Settings' status line takes its long press while it shows (it fades as the name becomes the bar's title).
+        if self.statusLongPress != nil, (result === self.statusContainer || result.isDescendant(of: self.statusContainer)), self.statusLabel.alpha > 0.01 {
+            return self.statusContainer
+        }
         if result === self || result === self.avatarContainer || result === self.avatar.view || result === self.nameContainer || result === self.statusContainer {
             return nil
         }
@@ -305,6 +349,12 @@ final class ProfileHeaderView: UIView {
 
     @objc private func statusPillTapped() {
         self.onStatusTap?()
+    }
+
+    @objc private func statusLongPressed(_ recognizer: UILongPressGestureRecognizer) {
+        if case .began = recognizer.state {
+            self.onStatusLongPress?(self.statusContainer)
+        }
     }
 
     /// The pill (fill and arrow) fades as the name becomes the bar's title, as today's button does (`PeerInfoHeaderNode
@@ -615,7 +665,7 @@ final class ProfileHeaderView: UIView {
                     context: context,
                     animationCache: context.animationCache,
                     animationRenderer: context.animationRenderer,
-                    content: .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever),
+                    content: .animation(content: self.markEmoji(fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever),
                     size: markSize,
                     isVisibleForAnimations: true,
                     useSharedAnimation: true,
@@ -662,7 +712,7 @@ final class ProfileHeaderView: UIView {
             case .scam:
                 content = .text(color: theme.chat.message.incoming.scamColor, string: strings.Message_ScamAccount.uppercased())
             case let .emojiStatus(fileId):
-                content = .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever)
+                content = .animation(content: self.markEmoji(fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever)
             }
             var requestedSize: CGSize?
             switch badge {
@@ -877,7 +927,10 @@ final class ProfileHeaderView: UIView {
     /// `scroll`. Writes only centres, transforms, alphas and the three lent containers' bounds; the caller disables
     /// implicit animations.
     /// `titles`: the name's, the status's and their followers' pose, at `profileTitleScroll` (the photo's shift included).
-    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, photoShift: CGFloat = 0.0, hidesAvatarForPhoto: Bool? = nil, panePinnedFraction: CGFloat? = nil, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
+    /// `childScroll`: what this view's direct children add to their screen poses to ride the page. 0 while this view
+    /// carries the scroll itself (its bounds origin, `ProfilePageCore.applyHeaderCarry`), so they record screen poses
+    /// that hold still past the fold; `scroll` otherwise.
+    func applyCollapse(_ collapse: ProfileCollapse, titles: ProfileCollapse, scroll: CGFloat, childScroll: CGFloat, photoShift: CGFloat = 0.0, hidesAvatarForPhoto: Bool? = nil, panePinnedFraction: CGFloat? = nil, writer: ProfileMotionWriter = ProfileMotionWriter(.apply)) {
         // The state's own values while a bake records this pass at a vertex (plan 3); the stored ones otherwise.
         let hidesAvatarForPhoto = hidesAvatarForPhoto ?? self.hidesAvatarForPhoto
         let panePinnedFraction = panePinnedFraction ?? self.panePinnedFraction
@@ -893,7 +946,7 @@ final class ProfileHeaderView: UIView {
         let avatarScale = restRadius > 0.0 ? radius / restRadius : 1.0
         let avatarTransform = CGAffineTransform(scaleX: avatarScale, y: avatarScale)
         writer.bounds(self.avatarContainer, CGRect(origin: CGPoint(), size: CGSize(width: radius * 2.0, height: radius * 2.0)))
-        writer.center(self.avatarContainer, CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + scroll))
+        writer.center(self.avatarContainer, CGPoint(x: collapse.avatarCenter.x, y: collapse.avatarCenter.y + childScroll))
         writer.hidden(self.avatarContainer, radius < 0.01 || hidesAvatarForPhoto || self.hidesAvatarForStories)
         writer.event {
             // The long press only where the tap would be taken: unscrolled, the round avatar shown.
@@ -929,12 +982,13 @@ final class ProfileHeaderView: UIView {
         writer.alpha(self.softCopyView, softCopyAlpha)
         // The island suction (ProfileScreen/CLAUDE.md, "The suck-in into the island"): layers whose frame, paths and
         // opacities are written at every step, so a baked flight carries them with the avatar. Its area is one fixed,
-        // pixel-aligned frame per layout that rides the scroll; the paths are in its coordinates.
+        // pixel-aligned frame per layout that rides the scroll (`childScroll`, or the header's carry); the paths are in
+        // its coordinates.
         if let island = self.restGeometry?.island {
             let area = profileSuctionArea(island: island, restAvatarFrame: rest.avatarFrame, screenScale: UIScreenScale)
             let suctionAlpha = collapse.suctionAlpha * self.suctionVisibility
             writer.hidden(self.suctionView, suctionAlpha <= 0.0 || self.isTopic || self.hidesTitleForSearch)
-            writer.frame(self.suctionView, area.offsetBy(dx: 0.0, dy: scroll))
+            writer.frame(self.suctionView, area.offsetBy(dx: 0.0, dy: childScroll))
             writer.alpha(self.suctionView, suctionAlpha)
             let suctionCenter = self.suctionCircle.map { CGPoint(x: $0.midX, y: $0.midY) } ?? collapse.avatarCenter
             let suctionRadius = self.suctionCircle.map { $0.width / 2.0 } ?? radius
@@ -942,6 +996,7 @@ final class ProfileHeaderView: UIView {
             let paths = profileSuctionPaths(
                 size: area.size,
                 island: localIsland,
+                islandCornerRadius: self.restGeometry?.islandCornerRadius,
                 avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
                 avatarRadius: suctionRadius,
                 // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
@@ -968,12 +1023,13 @@ final class ProfileHeaderView: UIView {
         let nameSize = CGSize(width: nameRest.width * nameScale, height: nameRest.height * nameScale)
         writer.bounds(self.nameContainer, CGRect(origin: CGPoint(), size: nameSize))
         // The expanded photo moves the titles down with the content (`ProfilePhotoPose.contentShift`).
-        writer.center(self.nameContainer, CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + scroll))
+        writer.center(self.nameContainer, CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + childScroll))
         writer.alpha(self.nameContainer, searchAlpha)
         writer.center(self.nameContent, CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.nameContent, CGAffineTransform(scaleX: nameScale, y: nameScale))
         writer.alpha(self.nameContent, titles.nameBlockAlpha)
-        writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
+        // The one-line title sits at the docked title's centre: the band's, slid into the room between the keys.
+        writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX + titles.titleShift - titles.nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.titleLineLabel, CGAffineTransform(scaleX: titles.titleLineScale, y: titles.titleLineScale))
         writer.alpha(self.titleLineLabel, titles.titleLineAlpha)
         for view in [self.verificationMark.view, self.statusMark.view, self.badge.view] {
@@ -981,7 +1037,7 @@ final class ProfileHeaderView: UIView {
                 continue
             }
             let center = profileFollowerCenter(rest: markRest, anchorRest: nameRestCenter, anchor: titles.nameCenter, scale: nameScale)
-            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(view, CGPoint(x: center.x, y: center.y + childScroll))
             writer.transform(view, CGAffineTransform(scaleX: nameScale, y: nameScale))
             writer.alpha(view, titles.nameBlockAlpha * searchAlpha)
         }
@@ -995,7 +1051,7 @@ final class ProfileHeaderView: UIView {
         writer.bounds(self.statusContainer, CGRect(origin: CGPoint(), size: statusSize))
         // A topic's text sits 6 pt left of its centred pill, at rest (today's `:1843`, review I2).
         let topicShift: CGFloat = self.statusPill != nil ? -6.0 * max(0.0, 1.0 - titles.titleFraction) : 0.0
-        writer.center(self.statusContainer, CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + scroll))
+        writer.center(self.statusContainer, CGPoint(x: titles.statusCenter.x + topicShift, y: titles.statusCenter.y + childScroll))
         writer.alpha(self.statusContainer, searchAlpha)
         writer.center(self.statusLabel, CGPoint(x: statusSize.width / 2.0, y: statusSize.height / 2.0))
         writer.transform(self.statusLabel, CGAffineTransform(scaleX: statusScale, y: statusScale))
@@ -1028,7 +1084,7 @@ final class ProfileHeaderView: UIView {
         }
         if let levelView = self.level.view, let levelRest = rest.levelCenter {
             let center = profileFollowerCenter(rest: levelRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            writer.center(levelView, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(levelView, CGPoint(x: center.x, y: center.y + childScroll))
             let levelScale = rest.levelBaseScale * statusScale * ProfileCurve.mix(0.5, 1.0, titles.levelFraction)
             writer.transform(levelView, CGAffineTransform(scaleX: levelScale, y: levelScale))
             writer.alpha(levelView, titles.levelFraction * searchAlpha)
@@ -1041,7 +1097,7 @@ final class ProfileHeaderView: UIView {
                 continue
             }
             let center = profileFollowerCenter(rest: pillRest, anchorRest: statusRestCenter, anchor: titles.statusCenter, scale: statusScale)
-            writer.center(view, CGPoint(x: center.x, y: center.y + scroll))
+            writer.center(view, CGPoint(x: center.x, y: center.y + childScroll))
             writer.transform(view, CGAffineTransform(scaleX: statusScale, y: statusScale))
             writer.alpha(view, titles.pillsAlpha * searchAlpha)
             writer.event {

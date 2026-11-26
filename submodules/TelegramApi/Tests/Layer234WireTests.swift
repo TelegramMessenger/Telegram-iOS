@@ -33,7 +33,7 @@ final class Layer234WireTests: XCTestCase {
     func testCurrentFullUserWireFormat() throws {
         let (_, _, response) = Api.functions.users.getFullUser(id: .inputUserSelf)
         let raw = bytes(
-            "2e 15 6d 3b fd 2a 0c b9 00 00 00 00 00 00 00 00 " +
+            "2e 15 6d 3b ad 74 c7 12 00 00 00 00 00 00 00 00 " +
             "09 00 00 00 00 00 00 00 4b c8 41 24 00 00 00 00 " +
             "0c 2c 62 99 00 00 00 00 00 00 00 00 " +
             "15 c4 b5 1c 00 00 00 00 15 c4 b5 1c 00 00 00 00"

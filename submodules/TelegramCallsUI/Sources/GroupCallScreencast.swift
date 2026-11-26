@@ -99,7 +99,8 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
                     audioIsActiveByDefault: true,
                     isStream: false,
                     sharedAudioDevice: nil,
-                    encryptionContext: encryptionContext
+                    encryptionContext: encryptionContext,
+                    allowAv1ScreencastSending: engineSelection?.shareAllowsAv1Sending(capturesInApp: self.capturesInApp) ?? false
                 )
             )
             self.screencastCallContext = screencastCallContext

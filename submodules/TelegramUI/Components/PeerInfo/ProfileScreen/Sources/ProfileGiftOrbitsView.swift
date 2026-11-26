@@ -509,17 +509,23 @@ final class ProfileGiftOrbitsView {
             let now = CACurrentMediaTime()
             let begin = self.frontContainer.layer.convertTime(timeline.beginTime, to: nil)
             let start: DropBake.Start
+            // The gifts' changes the running bake applied go on in the new one (the gifts' review I1: a re-record lost
+            // them, and the live orbit restored from it kept the old set).
+            let idsChanges: [ProfileGiftIdsChange]
             if let running = self.dropBake, !running.isOpen, abs(running.begin - begin) < 1e-6 {
                 start = running.start
+                idsChanges = running.bake.idsChanges
             } else if let running = self.dropBake {
                 let state = running.bake.state(at: begin - running.begin)
                 start = DropBake.Start(orbit: state.orbit, flights: state.flights, orbitTime: state.orbitTime)
+                idsChanges = running.bake.idsChanges(after: begin - running.begin)
             } else if begin < now - 0.05 {
                 return
             } else {
                 start = DropBake.Start(orbit: self.orbit.snapshot(), flights: self.flights, orbitTime: self.time)
+                idsChanges = []
             }
-            target = DropBake(bake: ProfileGiftOrbitBake(orbit: start.orbit, flights: start.flights, orbitTime: start.orbitTime, pulse: self.pulse), begin: begin, isOpen: false, start: start, expandIsRising: self.expandIsRising)
+            target = DropBake(bake: ProfileGiftOrbitBake(orbit: start.orbit, flights: start.flights, orbitTime: start.orbitTime, pulse: self.pulse, idsChanges: idsChanges), begin: begin, isOpen: false, start: start, expandIsRising: self.expandIsRising)
             self.recordingMotion = target
         } else if let recording = self.recordingMotion {
             target = recording
@@ -571,6 +577,9 @@ final class ProfileGiftOrbitsView {
         }
         let state = dropBake.bake.state(at: CACurrentMediaTime() - dropBake.begin)
         self.orbit.restore(state.orbit)
+        // The bake's set is the gifts' as the bake knew them; the shown gifts are the truth (a change the bake missed
+        // springs in or out live from here).
+        self.orbit.setIds(self.gifts.map(\.id))
         self.flights = state.flights
         self.time = state.orbitTime
         self.dropBake = nil
@@ -1093,8 +1102,14 @@ final class ProfileGiftOrbitsView {
 
     func beginTouch(at point: CGPoint) {
         if let dropBake = self.dropBake, !dropBake.isOpen {
+            // The keyframes' removal and the live layout commit together (the gifts' review I2): in a touch's turn no
+            // transaction is open, so `endMotion`'s own would commit alone and show the drops' models, parked at the
+            // bake's end, for a frame or two before the live layout.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             self.endMotion(isLeftToFinish: false)
             self.layoutDrops(dt: 0.0)
+            CATransaction.commit()
         }
         self.isTouching = true
         self.touchStart = point

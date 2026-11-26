@@ -526,6 +526,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
         case let .external(input):
             switch input.content {
             case let .thread(peerId, _, _):
+                holePeerIdsSet.insert(peerId)
                 if let value = transaction.currentOperationsByPeerId[peerId] {
                     operations.append(value)
                 }
@@ -746,14 +747,14 @@ final class MutableMessageHistoryView: MutablePostboxView {
             case .associated:
                 break
             case .external:
-                break
+                currentThreadId = externalThreadId
             }
-            
+
             for (key, holeOperations) in transaction.currentPeerHoleOperations {
                 if key.threadId != currentThreadId {
                     continue
                 }
-                
+
                 var matchesSpace = false
                 if !isExternal {
                     switch key.space {
@@ -770,6 +771,11 @@ final class MutableMessageHistoryView: MutablePostboxView {
                             matchesSpace = true
                         }
                     }
+                } else if externalThreadId != nil, case .everywhere = key.space, self.tag == nil {
+                    // A comment thread's loaded view takes its thread's holes as they change, as a peer view does: one added
+                    // after it was made holds back what lies beyond it (R6). Its holes otherwise come from its input, which
+                    // its context makes again from the store (TelegramCore's `ReplyThreadHoleTracker`).
+                    matchesSpace = true
                 }
                 if matchesSpace {
                     if holePeerIdsSet.contains(key.peerId) {

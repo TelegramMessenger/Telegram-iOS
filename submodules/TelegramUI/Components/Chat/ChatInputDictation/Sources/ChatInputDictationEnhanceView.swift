@@ -40,10 +40,16 @@ public final class ChatInputDictationEnhanceView: UIView {
     public struct Texts: Equatable {
         public var enhance: String
         public var enhancing: String
+        /// VoiceOver: the undo button (after Edit or a stopped send from the live card, the way back to the voice) and
+        /// the style menu's button; nil where the control never shows them (over the live card).
+        public var undo: String?
+        public var menu: String?
 
-        public init(enhance: String, enhancing: String) {
+        public init(enhance: String, enhancing: String, undo: String? = nil, menu: String? = nil) {
             self.enhance = enhance
             self.enhancing = enhancing
+            self.undo = undo
+            self.menu = menu
         }
     }
 
@@ -74,6 +80,8 @@ public final class ChatInputDictationEnhanceView: UIView {
 
     /// While it unfolds out of a drop of glass, its own glass is hidden.
     private var isGlassHidden = false
+    /// With the style menu's part (the chevron); without it the control is Enhance alone (as over the live field).
+    public var showsMenu = true
     private var glassParams: (size: CGSize, isDark: Bool)?
 
     override public init(frame: CGRect) {
@@ -197,7 +205,7 @@ public final class ChatInputDictationEnhanceView: UIView {
         let iconSize = CGSize(width: 24.0, height: 24.0)
         let leftInset: CGFloat = 12.0
         let enhanceWidth = leftInset + iconSize.width + 6.0 + titleSize.width + 13.0
-        let chevronWidth: CGFloat = isProcessing ? 0.0 : 38.0
+        let chevronWidth: CGFloat = (isProcessing || !self.showsMenu) ? 0.0 : 38.0
         let glassWidth = enhanceWidth + chevronWidth
 
         let undoSize = CGSize(width: height, height: height)
@@ -239,13 +247,22 @@ public final class ChatInputDictationEnhanceView: UIView {
         }
         self.enhanceButton.frame = CGRect(x: 0.0, y: 0.0, width: enhanceWidth, height: height)
         self.enhanceButton.isUserInteractionEnabled = !isProcessing
+        // VoiceOver reads the button by its title ("Enhance", "Enhancing…" while it can't be pressed), undo as "Undo" and
+        // the chevron as the style menu's; the parts that are out of sight are not read (undo without an AI change, the
+        // menu without its chevron).
+        self.enhanceButton.accessibilityLabel = title
+        self.enhanceButton.accessibilityTraits = isProcessing ? [.button, .notEnabled, .updatesFrequently] : .button
+        self.undoButton.accessibilityLabel = texts.undo
+        self.undoButton.isAccessibilityElement = canUndo
+        self.chevronButton.accessibilityLabel = texts.menu
+        self.chevronButton.isAccessibilityElement = !isProcessing && self.showsMenu
 
         // While processing, the menu part fades where it stands as the glass closes over it (following the wider
         // title would carry it out past the glass's edge); it comes back in its place without travelling.
         let chevronFrame = CGRect(x: enhanceWidth, y: 0.0, width: 38.0, height: height)
         let separatorFrame = CGRect(x: enhanceWidth - UIScreenPixel, y: 11.0, width: UIScreenPixel * 2.0, height: height - 22.0)
         let chevronIconFrame = self.chevronIcon.image.flatMap { $0.size.centered(in: chevronFrame).offsetBy(dx: -2.0, dy: 0.0) }
-        if isProcessing {
+        if isProcessing || !self.showsMenu {
             transition.updateAlpha(layer: self.separator.layer, alpha: 0.0)
             transition.updateAlpha(layer: self.chevronIcon.layer, alpha: 0.0)
             transition.updateTransformScale(layer: self.chevronIcon.layer, scale: 0.6)
@@ -263,7 +280,7 @@ public final class ChatInputDictationEnhanceView: UIView {
             transition.updateTransformScale(layer: self.chevronIcon.layer, scale: 1.0)
         }
         self.chevronButton.frame = chevronFrame
-        self.chevronButton.isUserInteractionEnabled = !isProcessing
+        self.chevronButton.isUserInteractionEnabled = !isProcessing && self.showsMenu
 
         if isProcessing {
             if self.titleLabel.layer.animation(forKey: "processing") == nil {
@@ -366,7 +383,7 @@ public final class ChatInputDictationEnhanceView: UIView {
     }
 
     @objc private func enhanceLongPressed(_ recognizer: UILongPressGestureRecognizer) {
-        if recognizer.state == .began, self.mode == .collapsed {
+        if recognizer.state == .began, self.mode == .collapsed, self.showsMenu {
             HapticFeedback().impact(.light)
             self.openMenu?(self.background)
         }

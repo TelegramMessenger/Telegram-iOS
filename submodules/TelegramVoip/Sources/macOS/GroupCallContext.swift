@@ -752,6 +752,8 @@ public final class OngoingGroupCallContext {
                     return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
                 },
                 outgoingAudioBitrateKbit: outgoingAudioBitrateKbit ?? 32,
+                dredFixedPacketLossPercent: 0,
+                dredReceiveEnabled: false,
                 videoContentType: _videoContentType,
                 enableNoiseSuppression: enableNoiseSuppression,
                 disableAudioInput: disableAudioInput,
@@ -867,6 +869,8 @@ public final class OngoingGroupCallContext {
                     return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
                 },
                 outgoingAudioBitrateKbit: outgoingAudioBitrateKbit ?? 32,
+                dredFixedPacketLossPercent: 0,
+                dredReceiveEnabled: false,
                 videoContentType: _videoContentType,
                 enableNoiseSuppression: enableNoiseSuppression,
                 disableAudioInput: disableAudioInput,

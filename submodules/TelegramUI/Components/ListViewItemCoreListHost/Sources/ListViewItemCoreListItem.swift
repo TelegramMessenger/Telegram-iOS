@@ -105,6 +105,17 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
         return self.lastHeight
     }
 
+    /// Lays the hosted node out again with the same item, through `transition`, at once: ListView's `.ForceUpdate` of a
+    /// visible node, for state the item reads while it lays out that its content does not carry (the chat list's inline
+    /// forum). The node's height must not change: the list is not told.
+    public func relayout(transition: CoreListTransition) {
+        guard self.itemNode != nil, self.lastWidth > 0.0 else {
+            return
+        }
+        self.pendingTransition = transition
+        self.rebuild(width: self.lastWidth)
+    }
+
     public func visibleRectUpdated(_ visibleRect: CGRect?) {
         self.visibleRect = visibleRect
         self.applyVisibility()

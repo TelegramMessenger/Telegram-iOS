@@ -10,7 +10,8 @@ import EncryptionProvider
 /// delivery reports.
 extension ReplayContext {
     func applyAddMessages(_ messages: [StoreMessage], _ location: AddMessagesLocation) {
-        if case .UpperHistoryBlock = location {
+        let atTheTop = location == .UpperHistoryBlock || location == .InOrder
+        if atTheTop {
             for message in messages {
                 if case let .Id(id) = message.id {
                     if let threadId = message.threadId {
@@ -57,9 +58,19 @@ extension ReplayContext {
             }
         }
 
+        // A difference folds the edit of a message created in its range into `new_messages` (the message with its edit
+        // date, no `updateEditMessage`), so the in-order store of an edited message is an edit too: a fetch in flight
+        // stores it in its older answer's place (`recordMessageEdit`, as `applyEditMessage`). Only in-order delivery: a
+        // dialog's top (`.UpperHistoryBlock`) or a `.Random` copy may be older than an edit recorded meanwhile.
+        if location == .InOrder {
+            for message in messages where message.attributes.contains(where: { $0 is EditedMessageAttribute }) {
+                transaction.recordMessageEdit(message)
+            }
+        }
+
         var messages = messages
 
-        if case .UpperHistoryBlock = location {
+        if atTheTop {
             // A stored draft's row goes to the first message by its author that replaces it, once per replay
             // (`liveTypingDraftStableIdsTakenByMessages`). Anyone else's message (the account's own, sent from another
             // device) cancels the draft without turning the partial reply into it.
@@ -118,7 +129,7 @@ extension ReplayContext {
         }
 
         let _ = transaction.addMessages(messages, location: location)
-        if case .UpperHistoryBlock = location {
+        if atTheTop {
             for message in messages {
                 let chatPeerId = message.id.peerId
                 if let authorId = message.authorId {

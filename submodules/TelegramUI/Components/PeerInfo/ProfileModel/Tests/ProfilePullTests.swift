@@ -192,4 +192,110 @@ final class ProfilePullTests: XCTestCase {
                 b.end(raw: start - c.translation, dragVelocity: -c.velocity, offset: stepA.offset, isExpanded: c.expanded))
         }
     }
+
+    // MARK: - The drag where the pull is off (edit mode, a search): the end's overscroll (2026-11-20)
+
+    func test_clampedDrag_heldAtTheTop_scrollsInTheRange() {
+        XCTAssertEqual(profileClampedDragOffset(raw: -40.0, maxOffset: 500.0, rubberBandsAtEnd: true), 0.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 0.0, maxOffset: 500.0, rubberBandsAtEnd: true), 0.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 200.0, maxOffset: 500.0, rubberBandsAtEnd: true), 200.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 500.0, maxOffset: 500.0, rubberBandsAtEnd: true), 500.0)
+    }
+
+    func test_clampedDrag_pastTheEnd_rubberBandsAsThePullsEnd_whereThePageHasNoPin() {
+        // Settings v2 and the edit page: no tabs pinned at the end, so the end overscrolls as a `UIScrollView`'s does,
+        // with the pull's own resistance (the drag past the end in view mode).
+        XCTAssertEqual(profileClampedDragOffset(raw: 600.0, maxOffset: 500.0, rubberBandsAtEnd: true), 500.0 + profilePullResistance(100.0), accuracy: 1e-9)
+        let pull = ProfilePull(startOffset: 0.0, maxOffset: 500.0)
+        XCTAssertEqual(profileClampedDragOffset(raw: 640.0, maxOffset: 500.0, rubberBandsAtEnd: true), pull.offset(forRaw: 640.0, isExpanded: false), accuracy: 1e-9)
+        // A page too short to scroll overscrolls from its top.
+        XCTAssertEqual(profileClampedDragOffset(raw: 60.0, maxOffset: 0.0, rubberBandsAtEnd: true), profilePullResistance(60.0), accuracy: 1e-9)
+    }
+
+    func test_clampedDrag_pastTheEnd_heldWhereTabsArePinned() {
+        XCTAssertEqual(profileClampedDragOffset(raw: 600.0, maxOffset: 500.0, rubberBandsAtEnd: false), 500.0)
+    }
+
+    func test_clampedDragRaw_invertsTheShownOffset() {
+        for offset: CGFloat in [0.0, 120.0, 500.0, 540.0, 600.0] {
+            let raw = profileClampedDragRaw(offset: offset, maxOffset: 500.0)
+            XCTAssertEqual(profileClampedDragOffset(raw: raw, maxOffset: 500.0, rubberBandsAtEnd: true), offset, accuracy: 1e-9, "offset \(offset)")
+        }
+    }
+
+    func test_clampedDrag_aboveTheTop_rubberBandsInEditMode() {
+        // The edit page has no pull: its top overscrolls as a `UIScrollView`'s, with the pull's resistance.
+        XCTAssertEqual(profileClampedDragOffset(raw: -100.0, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), -profilePullResistance(100.0), accuracy: 1e-9)
+        XCTAssertEqual(profileClampedDragOffset(raw: 200.0, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), 200.0)
+        // A short edit page (no scroll) overscrolls at both ends.
+        XCTAssertEqual(profileClampedDragOffset(raw: -40.0, maxOffset: 0.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), -profilePullResistance(40.0), accuracy: 1e-9)
+        XCTAssertEqual(profileClampedDragOffset(raw: 40.0, maxOffset: 0.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), profilePullResistance(40.0), accuracy: 1e-9)
+    }
+
+    func test_clampedDragRaw_invertsATopOverscroll() {
+        for offset: CGFloat in [-120.0, -30.0, 0.0, 80.0, 540.0] {
+            let raw = profileClampedDragRaw(offset: offset, maxOffset: 500.0, rubberBandsAtTop: true)
+            XCTAssertEqual(profileClampedDragOffset(raw: raw, maxOffset: 500.0, rubberBandsAtEnd: true, rubberBandsAtTop: true), offset, accuracy: 1e-9, "offset \(offset)")
+        }
+    }
+
+    // MARK: - A drag down from the expanded photo opens the gallery (today's `canOpenAvatarByDragging`, 2026-11-20)
+
+    // 32 pt of stretch is 64.4 pt of finger travel (0.55·d/(1 + d/600) = 32).
+    func test_pull_fromThePhoto_stretch32_opensTheGalleryOnce() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertFalse(pull.move(translation: 64.0, isExpanded: true).opensGallery)
+        let step = pull.move(translation: 65.0, isExpanded: true)
+        XCTAssertTrue(step.opensGallery)
+        XCTAssertNil(step.toggle)
+        XCTAssertEqual(step.offset, -profilePullResistance(65.0), accuracy: 1e-9)
+        XCTAssertFalse(pull.move(translation: 90.0, isExpanded: true).opensGallery)
+    }
+
+    func test_pull_fromRest_neverOpensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertFalse(pull.move(translation: 100.0, isExpanded: false).opensGallery)
+        // The photo opened in this drag: its stretch is not one from the expanded state.
+        XCTAssertEqual(pull.move(translation: 121.0, isExpanded: false).toggle, .expand)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    // The page arms the pull only where a gallery can open (photos in the list, a screen to present it).
+    func test_pull_fromThePhoto_withoutAGallery_neverOpensIt() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: false)
+        XCTAssertFalse(pull.move(translation: 100.0, isExpanded: true).opensGallery)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    func test_pull_fromThePhoto_afterItCloses_neverOpensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertEqual(pull.move(translation: -51.0, isExpanded: true).toggle, .collapse)
+        XCTAssertEqual(pull.move(translation: 120.0, isExpanded: false).toggle, .expand)
+        XCTAssertFalse(pull.move(translation: 300.0, isExpanded: true).opensGallery)
+    }
+
+    // Held at the top while the finger goes up, the photo stays open: back down past 32 pt of stretch still opens the
+    // gallery.
+    func test_pull_fromThePhoto_upThenDown_opensTheGallery() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertEqual(pull.move(translation: -40.0, isExpanded: true), ProfilePullStep(offset: 0.0, toggle: nil))
+        XCTAssertTrue(pull.move(translation: 65.0, isExpanded: true).opensGallery)
+    }
+
+    // A drag that catches a stretch still returning (the pull that opened the photo, let go 40 pt down) opens the gallery
+    // 32 pt of stretch further than where it began, never at its first move.
+    func test_pull_fromThePhoto_caughtOnAStretch_opensTheGallery32Further() {
+        var pull = ProfilePull(startOffset: -40.0, maxOffset: 1000.0, startsExpanded: true)
+        XCTAssertFalse(pull.move(raw: pull.raw(forOffset: -41.0), isExpanded: true).opensGallery)
+        XCTAssertFalse(pull.move(raw: pull.raw(forOffset: -71.9), isExpanded: true).opensGallery)
+        XCTAssertTrue(pull.move(raw: pull.raw(forOffset: -72.1), isExpanded: true).opensGallery)
+    }
+
+    // The gallery is the drag's one action: its release toggles nothing, even flung up.
+    func test_pull_end_afterTheGallery_noToggle() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0, startsExpanded: true)
+        let step = pull.move(translation: 65.0, isExpanded: true)
+        XCTAssertTrue(step.opensGallery)
+        XCTAssertNil(pull.end(translation: 65.0, velocity: -3000.0, offset: step.offset, isExpanded: true).toggle)
+    }
 }

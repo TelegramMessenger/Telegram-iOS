@@ -17,16 +17,19 @@ final class ChannelTooLongAnchorTests: StateSyncTestCase {
         return StateSyncApi.channelPost(id: id, channelId: self.channelId, date: self.baseDate + id)
     }
 
-    /// Channel 330 at pts 9 with posts 8 and 14 stored and no hole: 8 from its sync, 14 from another fill (posts 10 to
-    /// 13 were made while it was behind). A pushed post at pts 17 has a gap, the poll is answered too long (the dialog's
+    /// Channel 330 at pts 9 with posts 8 and 14 stored: 8 from its sync, 14 from another fill (posts 10 to 13 were made
+    /// while it was behind), stored under its hole down to the anchor (R2; without one Postbox would read the range as
+    /// complete and raise the anchor over it). A pushed post at pts 17 has a gap, the poll is answered too long (the dialog's
     /// top 14 at pts 16, the newest posts 14 and 13).
     private func runTooLong(anchor: Int32?) -> PeerId {
         let channel = self.seedChannel(self.channelId, pts: 9, storedMessageId: 8)
         self.fixture.transaction { transaction -> Void in
             transaction.setPeerChatState(channel, state: ChannelState(pts: 9, invalidatedPts: nil, synchronizedUntilMessageId: anchor))
+            // The anchor is Postbox's (the state's id is its mirror), stored at post 8's store already.
+            setHistoryAnchor(transaction: transaction, peerId: channel, anchor: anchor.map { .id($0) } ?? .none)
         }
-        self.fixture.storeMessage(peerId: channel, id: 14, timestamp: self.baseDate + 14, authorId: nil, text: "from a thread's fill", location: .Random)
         self.fixture.removeAllHoles(peerId: channel)
+        self.fixture.storeMessage(peerId: channel, id: 14, timestamp: self.baseDate + 14, authorId: nil, text: "from a thread's fill", location: .Random)
         self.launchIdle()
         let chats = [StateSyncApi.broadcastChannel(id: self.channelId, title: "C330")]
         self.server.on(Name.getChannelDifference, .result(StateSyncApi.channelDifferenceTooLong(

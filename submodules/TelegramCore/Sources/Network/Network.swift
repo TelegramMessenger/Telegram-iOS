@@ -55,13 +55,37 @@ final class WrappedShortFunctionDescription: CustomStringConvertible {
     }
 }
 
+/// The process's request id counter (`NetworkRequestId`): one lock and an increment per request.
+private final class NetworkRequestIdCounter {
+    static let shared = NetworkRequestIdCounter()
+
+    private let pointer: UnsafeMutablePointer<os_unfair_lock>
+    private var nextValue: Int64 = 1
+
+    private init() {
+        self.pointer = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+        self.pointer.initialize(to: os_unfair_lock())
+    }
+
+    func next() -> NetworkRequestId {
+        os_unfair_lock_lock(self.pointer)
+        let value = self.nextValue
+        self.nextValue += 1
+        os_unfair_lock_unlock(self.pointer)
+        return NetworkRequestId(value: value)
+    }
+}
+
 public class WrappedRequestMetadata: NSObject {
     let metadata: CustomStringConvertible
     let tag: NetworkRequestDependencyTag?
+    /// Assigned when the request is made, unique in the process; passes unchanged through the gate and the engines.
+    public let requestId: NetworkRequestId
     
     init(metadata: CustomStringConvertible, tag: NetworkRequestDependencyTag?) {
         self.metadata = metadata
         self.tag = tag
+        self.requestId = NetworkRequestIdCounter.shared.next()
     }
     
     override public var description: String {
@@ -480,9 +504,12 @@ private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
     private let livenessLock = NSLock()
     private var lastState: NetworkEngineConnectionState?
     private weak var livenessMonitor: NetworkLivenessMonitor?
-    
-    init(connectionStatus: Promise<ConnectionStatus>) {
+    /// The account's launch timeline (main app only): the main session's first connection.
+    private let launchTimeline: LaunchSyncTimeline?
+
+    init(connectionStatus: Promise<ConnectionStatus>, launchTimeline: LaunchSyncTimeline? = nil) {
         self.connectionStatus = connectionStatus
+        self.launchTimeline = launchTimeline
     }
     
     /// The monitor hears every state from now on, starting with the latest one.
@@ -504,6 +531,7 @@ private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
         monitor?.connectionStateChanged(state)
         let connectionStatus = self.connectionStatus
         if state.isConnected {
+            self.launchTimeline?.mark(.connected)
             if state.isUpdatingConnectionContext || state.isPerformingServiceTasks {
                 connectionStatus?.set(.single(.updating(proxyAddress: state.proxyAddress)))
             } else {
@@ -531,7 +559,9 @@ private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
     }
 }
 
-func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializationArguments, supplementary: Bool, datacenterId: Int, keychain: Keychain, basePath: String, testingEnvironment: Bool, languageCode: String?, proxySettings: ProxySettings?, networkSettings: NetworkSettings?, networkEngine: NetworkEngineInputs, phoneNumber: String?, useRequestTimeoutTimers: Bool, appConfiguration: AppConfiguration) -> Signal<Network, NoError> {
+/// `awaitsLaunchLead`: an authorized main-app account's network, whose main session sends the account's first sync request
+/// of the process alone (launch sync time, Part 3); never in an extension.
+func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializationArguments, supplementary: Bool, datacenterId: Int, keychain: Keychain, basePath: String, testingEnvironment: Bool, languageCode: String?, proxySettings: ProxySettings?, networkSettings: NetworkSettings?, networkEngine: NetworkEngineInputs, phoneNumber: String?, useRequestTimeoutTimers: Bool, appConfiguration: AppConfiguration, awaitsLaunchLead: Bool) -> Signal<Network, NoError> {
     // TelegramApi's field accessors are inlined into this module; trap if it was built against a
     // different TelegramApi layout (stale objects from an incremental non-Bazel build).
     tlVerifyClientLayout()
@@ -737,20 +767,35 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                     }
                 }
             }
-            let engine: NetworkEngine = telemetry.flatMap { RecordingNetworkEngine(engine: switchingEngine ?? resolvedEngine, telemetry: $0) } ?? switchingEngine ?? resolvedEngine
+            let recordedEngine: NetworkEngine = telemetry.flatMap { RecordingNetworkEngine(engine: switchingEngine ?? resolvedEngine, telemetry: $0) } ?? switchingEngine ?? resolvedEngine
+            // The main app's account networks keep a launch timeline; a measurement launch (`TG_LAUNCH_SYNC_REQUESTS=1`)
+            // also counts the requests sent before the title clears, through a wrapper no other launch has.
+            let launchTimeline: LaunchSyncTimeline? = !supplementary && !isAppExtension ? LaunchSyncTimeline.forAccount(id: accountId.int64) : nil
+            let engine: NetworkEngine
+            if let launchTimeline, ProcessInfo.processInfo.environment["TG_LAUNCH_SYNC_REQUESTS"] == "1" {
+                launchTimeline.startCountingRequests()
+                engine = LaunchRequestCountingNetworkEngine(engine: recordedEngine, timeline: launchTimeline)
+            } else {
+                engine = recordedEngine
+            }
             
             let connectionStatus = Promise<ConnectionStatus>(.waitingForNetwork)
             
-            let mainSessionDelegate = NetworkMainSessionDelegate(connectionStatus: connectionStatus)
+            let mainSessionDelegate = NetworkMainSessionDelegate(connectionStatus: connectionStatus, launchTimeline: launchTimeline)
             let mainSession = engine.makeSession(datacenterId: datacenterId, role: .main, usageCalculationInfo: usageCalculationInfo(basePath: basePath, category: nil), delegate: mainSessionDelegate)
+            let mainSessionAwaitsLaunchLead = awaitsLaunchLead && !isAppExtension
+            if mainSessionAwaitsLaunchLead {
+                mainSession.awaitLaunchLead()
+            }
             
             var useExperimentalFeatures = networkSettings?.useExperimentalDownload ?? true
             if let data = appConfiguration.data, let _ = data["ios_killswitch_disable_downloadv2"] {
                 useExperimentalFeatures = false
             }
             
-            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, switchingEngine: switchingEngine, engineFactory: arguments.networkEngineFactory, rustEngineDisabled: rustEngineDisabled, rustEngineWaitsForWebProxy: rustEngineWaitsForWebProxy, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, baseTcpConnectionInterfaceFactory: baseTcpConnectionInterfaceFactory, isAppExtension: isAppExtension, initialWebProxyActive: initialActiveServer?.isWebProxy == true)
-            
+            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, switchingEngine: switchingEngine, engineFactory: arguments.networkEngineFactory, rustEngineDisabled: rustEngineDisabled, rustEngineWaitsForWebProxy: rustEngineWaitsForWebProxy, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, baseTcpConnectionInterfaceFactory: baseTcpConnectionInterfaceFactory, isAppExtension: isAppExtension, initialWebProxyActive: initialActiveServer?.isWebProxy == true, launchTimeline: launchTimeline, awaitsLaunchLead: mainSessionAwaitsLaunchLead)
+            launchTimeline?.mark(.networkCreated)
+
             if let data = appConfiguration.data, let notifyInterval = data["upload_premium_speedup_notify_period"] as? Double {
                 network.updateNetworkSpeedLimitedEventNotifyInterval(value: notifyInterval)
             }
@@ -926,6 +971,13 @@ public final class Network: NSObject {
     private let useRequestTimeoutTimers: Bool
     private let baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?
     private let isAppExtension: Bool
+    /// The account's launch timeline (`LaunchSyncTimeline`): the main app's account networks only.
+    let launchTimeline: LaunchSyncTimeline?
+    /// The launch lead (launch sync time, Part 3): true on a network whose main session awaits one, until the first
+    /// request asking to be it (`request(…, asLaunchLead: true)`, `requestFirstLaunchBatch`) takes it, swapping it when
+    /// the request starts, not when it is built: that request is the account's first sync request of the process, which
+    /// the main session sends alone.
+    private let launchLeadAvailable: Atomic<Bool>
     private let webProxyLeaseToken = UUID()
     private let webProxyActive: ValuePromise<Bool>
     private let webProxyCarrierDemandDisposable = MetaDisposable()
@@ -999,8 +1051,9 @@ public final class Network: NSObject {
         return self.engine.kind
     }
     
-    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?, isAppExtension: Bool, initialWebProxyActive: Bool) {
+    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?, isAppExtension: Bool, initialWebProxyActive: Bool, launchTimeline: LaunchSyncTimeline? = nil, awaitsLaunchLead: Bool = false) {
         self.encryptionProvider = encryptionProvider
+        self.launchLeadAvailable = Atomic(value: awaitsLaunchLead)
         
         self.queue = queue
         self.datacenterId = datacenterId
@@ -1021,6 +1074,7 @@ public final class Network: NSObject {
         self.useRequestTimeoutTimers = useRequestTimeoutTimers
         self.baseTcpConnectionInterfaceFactory = baseTcpConnectionInterfaceFactory
         self.isAppExtension = isAppExtension
+        self.launchTimeline = launchTimeline
         self.webProxyActive = ValuePromise<Bool>(initialWebProxyActive, ignoreRepeated: true)
         self.useBetaFeatures = useBetaFeatures
         self.useExperimentalFeatures = useExperimentalFeatures
@@ -1152,6 +1206,7 @@ public final class Network: NSObject {
                 strongSelf.livenessMonitor?.setResumed(value)
                 if value {
                     Logger.shared.log("Network", "Resume network connection")
+                    strongSelf.launchTimeline?.mark(.connectionResumed)
                     strongSelf.mainSession.setPaused(false)
                 } else {
                     Logger.shared.log("Network", "Pause network connection")
@@ -1453,10 +1508,14 @@ public final class Network: NSObject {
         }
     }
     
-    func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<T, MTRpcError> {
+    /// `started` is called once with the request's id, when the request is handed to the gate. `asLaunchLead`: the
+    /// request is the launch lead if it is the first to ask (it takes `launchLeadAvailable` at its start).
+    func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil, asLaunchLead: Bool = false, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<T, MTRpcError> {
         let requestService = self.requestService
         let requestGate = self.requestGate
+        let launchLeadAvailable = self.launchLeadAvailable
         return Signal { [requestService, requestGate] subscriber in
+            let isLaunchLead = asLaunchLead && launchLeadAvailable.swap(false)
             let request = NetworkEngineRequest(
                 payload: data.1.makeData(),
                 metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
@@ -1467,7 +1526,7 @@ public final class Network: NSObject {
                     }
                     return nil
                 },
-                options: NetworkEngineRequestOptions(),
+                options: NetworkEngineRequestOptions(isLaunchLead: isLaunchLead),
                 shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, failOnServerErrors: failOnServerErrors),
                 dependsOn: networkRequestDependency(tag: tag),
                 acknowledged: nil,
@@ -1488,6 +1547,7 @@ public final class Network: NSObject {
                 }
             )
             
+            started?(request.metadata.requestId)
             return requestGate.add(request, to: requestService)
         }
     }
@@ -1503,23 +1563,26 @@ public final class Network: NSObject {
     func requestFirstLaunchBatch(rootLimit: Int32, archiveLimit: Int32) -> Signal<NetworkFirstLaunchBatch, MTRpcError> {
         let requestService = self.requestService
         let requestGate = self.requestGate
+        let launchLeadAvailable = self.launchLeadAvailable
         return Signal { [requestService, requestGate] subscriber in
+            // A first launch's batch is the launch lead together, folders included: its commit waits for all four.
+            let lead = launchLeadAvailable.swap(false)
             let batch = Int64.random(in: Int64.min ... Int64.max)
             let collector = FirstLaunchBatchCollector(subscriber: subscriber)
             let disposables = DisposableSet()
             // In this order: a page depends on the latest earlier pending request its tag accepts. The root's page names
             // folder 0 (the main list), as every main-list page does. The archive's names folder 1 (`folder_id` is
             // flags.1, `exclude_pinned` flags.0, unset in both: the pinned chats come with each page).
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.updates.getState(), tag: FirstLaunchBatchTag(batch: batch, role: .state), completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.updates.getState(), tag: FirstLaunchBatchTag(batch: batch, role: .state), launchLead: lead, completed: { result in
                 collector.stateAnswered(result)
             }), to: requestService))
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: rootLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: rootLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), launchLead: lead, completed: { result in
                 collector.pageAnswered(root: true, result)
             }), to: requestService))
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), launchLead: lead, completed: { result in
                 collector.pageAnswered(root: false, result)
             }), to: requestService))
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogFilters(), tag: FirstLaunchBatchTag(batch: batch, role: .folders), completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogFilters(), tag: FirstLaunchBatchTag(batch: batch, role: .folders), launchLead: lead, completed: { result in
                 collector.foldersAnswered(result)
             }), to: requestService))
             return disposables
@@ -1606,7 +1669,7 @@ private struct FirstLaunchBatchTag: NetworkRequestDependencyTag {
 }
 
 /// One request of the batch, completed with its answer and the answer's `NetworkEngineResponseInfo`.
-private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: FirstLaunchBatchTag, completed: @escaping (FirstLaunchBatchAnswer<T>) -> Void) -> NetworkEngineRequest {
+private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: FirstLaunchBatchTag, launchLead: Bool, completed: @escaping (FirstLaunchBatchAnswer<T>) -> Void) -> NetworkEngineRequest {
     return NetworkEngineRequest(
         payload: data.1.makeData(),
         metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
@@ -1617,7 +1680,7 @@ private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, De
             }
             return nil
         },
-        options: NetworkEngineRequestOptions(),
+        options: NetworkEngineRequestOptions(isLaunchLead: launchLead),
         shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: true, onFloodWaitError: nil, failOnServerErrors: false),
         dependsOn: networkRequestDependency(tag: tag),
         acknowledged: nil,
@@ -1851,12 +1914,16 @@ extension Network {
     /// it makes on the main session are `setPaused(true)` and `setOnline(false)`, later, on the network's
     /// queue. Set `Logger.setSharedLogger` first: that pause is logged, and `Logger.shared` asserts
     /// when no logger is set.
-    static func makeForTesting(engine: NetworkEngine, basePath: String, encryptionProvider: EncryptionProvider, datacenterId: Int = 2) -> Network {
+    static func makeForTesting(engine: NetworkEngine, basePath: String, encryptionProvider: EncryptionProvider, datacenterId: Int = 2, awaitsLaunchLead: Bool = false) -> Network {
         let context = MTContext(serialization: Serialization(), encryptionProvider: encryptionProvider, apiEnvironment: MTApiEnvironment(deviceModelName: nil), isTestingEnvironment: true, useTempAuthKeys: true)
         engine.activate()
         let connectionStatus = Promise<ConnectionStatus>(.waitingForNetwork)
-        let mainSessionDelegate = NetworkMainSessionDelegate(connectionStatus: connectionStatus)
+        let launchTimeline = LaunchSyncTimeline(label: "test")
+        let mainSessionDelegate = NetworkMainSessionDelegate(connectionStatus: connectionStatus, launchTimeline: launchTimeline)
         let mainSession = engine.makeSession(datacenterId: datacenterId, role: .main, usageCalculationInfo: nil, delegate: mainSessionDelegate)
+        if awaitsLaunchLead {
+            mainSession.awaitLaunchLead()
+        }
         return Network(
             queue: Queue(),
             datacenterId: datacenterId,
@@ -1878,7 +1945,9 @@ extension Network {
             useExperimentalFeatures: false,
             baseTcpConnectionInterfaceFactory: nil,
             isAppExtension: false,
-            initialWebProxyActive: false
+            initialWebProxyActive: false,
+            launchTimeline: launchTimeline,
+            awaitsLaunchLead: awaitsLaunchLead
         )
     }
 }

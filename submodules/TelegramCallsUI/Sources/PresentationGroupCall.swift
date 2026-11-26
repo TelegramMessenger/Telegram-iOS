@@ -597,6 +597,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         var isPresentation: Bool
     }
     private var ssrcMapping: [UInt32: SsrcMapping] = [:]
+    /// The volume last sent to the engine for each ssrc, so that a change is logged once (participant updates re-apply
+    /// every stored volume on each update).
+    private var appliedParticipantVolumes: [UInt32: Double] = [:]
     
     private var requestedVideoChannels: [OngoingGroupCallContext.VideoChannel] = []
     private var suspendVideoChannelRequests: Bool = false
@@ -619,6 +622,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     private let isMutedPromise = ValuePromise<PresentationGroupCallMuteAction>(.muted(isPushToTalkActive: false))
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     private var microphoneAccessGate = GroupCallMicrophoneAccessGate()
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
@@ -705,6 +711,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     private var audioSessionControl: ManagedAudioSessionControl?
+
+    // Opus DRED's weights (OpusDredWeightsLoader): settled when cached, when downloaded, or 4 s after the call
+    // started without them (it then has no DRED; the download goes on for the next call). The engine is created only
+    // once they are settled: a join that comes earlier waits (`dredWeightsJoinPending`).
+    private var dredWeightsSettled = false
+    private var dredWeights: Data?
+    private var dredWeightsDisposable: Disposable?
+    private var dredWeightsJoinPending = false
     private var audioSessionDisposable: Disposable?
     // An RTMP stream (the sheet's cached call, a story's kind), known at init: it gets the stream player.
     private var isRtmpStream = false
@@ -1015,6 +1029,21 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         
         self.sharedAudioContext = sharedAudioContext
         
+        if !self.isStream {
+            // While a voice message records during the call (concurrent audio session only), the call mutes itself.
+            // Any `.muted` mode counts as muted: a push-to-talk user is left in push-to-talk (restoring `.unmuted`
+            // afterwards would turn their microphone on for good). The mute is not saved as the next join's default.
+            self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+                guard let self else {
+                    return
+                }
+                if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue != .unmuted) {
+                    self.applyMuteAction(isMuted ? .muted(isPushToTalkActive: false) : .unmuted, persistsDefault: false)
+                }
+            })
+        }
+        
         if self.sharedAudioContext == nil && GroupCallMediaPath.callPushesAudioSession(isRtmp: isRtmpStream) {
             self.pushAudioSession()
         }
@@ -1153,6 +1182,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             })
         }
         
+        self.startSettlingDredWeights()
+
         if let _ = self.initialCall {
             self.requestCall(movingFromBroadcastToRtc: false)
             if GroupCallMediaPath.joinsWithoutAudioSession(isRtmp: self.isRtmpStream) {
@@ -1235,10 +1266,12 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     deinit {
         assert(Queue.mainQueue().isCurrent())
 
+        self.dredWeightsDisposable?.dispose()
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
         self.summaryStateDisposable?.dispose()
         self.audioSessionDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.joinDisposable.dispose()
         self.screencastJoinDisposable.dispose()
         self.requestDisposable.dispose()
@@ -1698,6 +1731,55 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }))
     }
     
+    /// The DRED settings for this call's engine: the server's values, the killswitch, and a test override.
+    private func resolvedDredSettings() -> (settings: GroupCallDredSettings, lossOverride: Int32?) {
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
+        let lossOverride = GroupCallDredSettings.lossOverride(
+            environment: ProcessInfo.processInfo.environment,
+            debugSetting: self.accountContext.sharedContext.immediateExperimentalUISettings.groupCallDredLossOverride
+        )
+        let settings = GroupCallDredSettings.resolve(
+            lossValue: appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey],
+            receiveKillswitchValue: appConfiguration.data?[GroupCallDredSettings.receiveKillswitchAppConfigurationKey],
+            debugLossOverride: lossOverride
+        )
+        return (settings, lossOverride)
+    }
+
+    /// Settles the DRED weights for this call (`dredWeightsSettled`): at once when they are cached, when DRED is off
+    /// both ways, or for an RTMP stream (no engine); else when the download ends or after 4 s, whichever is first.
+    private func startSettlingDredWeights() {
+        let needsEngine: Bool
+        if case .streamPlayer = GroupCallMediaPath.choose(isRtmp: self.isRtmpStream) {
+            needsEngine = false
+        } else {
+            needsEngine = true
+        }
+        let loader = OpusDredWeightsLoader.shared
+        if !needsEngine || !self.resolvedDredSettings().settings.needsWeights {
+            self.dredWeightsSettled = true
+            return
+        }
+        if let cached = loader.cachedWeights() {
+            self.dredWeights = cached
+            self.dredWeightsSettled = true
+            return
+        }
+        Logger.shared.log("GroupCall", "Opus DRED weights: not cached, downloading (the call waits at most 4 s)")
+        self.dredWeightsDisposable = (loader.weightsForCallStart(timeout: 4.0, fetch: OpusDredWeightsLoader.voipModelsFetch(engine: self.accountContext.engine))
+        |> deliverOnMainQueue).start(next: { [weak self] weights in
+            guard let self, !self.dredWeightsSettled else {
+                return
+            }
+            self.dredWeights = weights
+            self.dredWeightsSettled = true
+            Logger.shared.log("GroupCall", weights != nil ? "Opus DRED weights: the call starts with them" : "Opus DRED weights: not here (failed, refused or over 4 s), the call starts without DRED")
+            if self.dredWeightsJoinPending {
+                self.updateSessionState(internalState: self.internalState, audioSessionControl: self.audioSessionControl)
+            }
+        })
+    }
+
     private func updateSessionState(internalState: InternalState, audioSessionControl: ManagedAudioSessionControl?) {
         let previousControl = self.audioSessionControl
         self.audioSessionControl = audioSessionControl
@@ -1777,7 +1859,19 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         if self.leaving {
             shouldJoin = false
         }
-        
+
+        // Opus DRED's weights: the engine is created only once they are settled (startSettlingDredWeights, at most
+        // 4 s). A join that came earlier is pending, and runs here when they settle.
+        if self.dredWeightsJoinPending, self.dredWeightsSettled, activeCallInfo != nil, self.genericCallContext == nil, !self.leaving {
+            shouldJoin = true
+        }
+        if shouldJoin, activeCallInfo != nil, self.genericCallContext == nil, !self.dredWeightsSettled {
+            self.dredWeightsJoinPending = true
+            shouldJoin = false
+        } else if shouldJoin {
+            self.dredWeightsJoinPending = false
+        }
+
         if shouldJoin, let callInfo = activeCallInfo {
             let genericCallContext: CurrentImpl
             if let current = self.genericCallContext {
@@ -1811,7 +1905,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     if let data = appConfiguration.data, let value = data["voice_chat_send_bitrate"] as? Double {
                         outgoingAudioBitrateKbit = Int32(value)
                     }
-                    
+                    let (dredSettings, dredLossOverride) = self.resolvedDredSettings()
+                    Logger.shared.log("GroupCall", "Opus DRED: send \(dredSettings.fixedPacketLossPercent > 0 ? "\(dredSettings.fixedPacketLossPercent)%" : "off"), receive \(dredSettings.receiveEnabled ? "on" : "off") (server group_call_dred_loss: \(appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey].flatMap { "\($0)" } ?? "absent"), test override: \(dredLossOverride.flatMap { "\($0)" } ?? "none"), weights: \(self.dredWeights.flatMap { "\($0.count) bytes" } ?? "none"))")
+
                     let contextAudioSessionActive: Signal<Bool, NoError>
                     if self.sharedAudioContext != nil {
                         contextAudioSessionActive = .single(true)
@@ -1837,20 +1933,20 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         prioritizeVP8 = value != 0.0
                     }
                     
-                    // The PeerConnection-based GroupInstanceReferenceImpl is opt-in through
-                    // Debug Settings ▸ "Group calls: reference engine" (any build); the
-                    // ios_calls_group_reference_impl app-config flag can turn it on as well. A large voice chat's
-                    // listener on the reference engine plays broadcast through the listener session all the same;
-                    // that pairing has not been run on a real call. Rules: GroupCallEngineSelection.
-                    var appConfigReferenceEngine = false
-                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_calls_group_reference_impl"] as? Double, value != 0.0 {
-                        appConfigReferenceEngine = true
+                    // The PeerConnection-based GroupInstanceReferenceImpl is the default; the
+                    // ios_calls_group_custom_impl app-config killswitch (non-zero) and Debug Settings ▸ "Group calls:
+                    // custom engine" go back to GroupInstanceCustomImpl. A large voice chat's listener on the
+                    // reference engine plays broadcast through the listener session. Rules: GroupCallEngineSelection.
+                    var appConfigCustomEngine = false
+                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data {
+                        appConfigCustomEngine = GroupCallEngineSelection.appConfigSwitchIsOn(data["ios_calls_group_custom_impl"])
                     }
                     let experimentalSettings = self.accountContext.sharedContext.immediateExperimentalUISettings
                     let engineSelection = GroupCallEngineSelection.resolve(
-                        debugReferenceEngine: experimentalSettings.groupCallReferenceEngine,
-                        appConfigReferenceEngine: appConfigReferenceEngine,
+                        debugCustomEngine: experimentalSettings.groupCallCustomEngine,
+                        appConfigCustomEngine: appConfigCustomEngine,
                         debugScreenAsCamera: experimentalSettings.groupCallScreenShareAsCamera,
+                        debugAv1ScreenSharing: experimentalSettings.groupCallAv1ScreenSharing,
                         isStream: self.isStream
                     )
                     self.engineSelection = engineSelection
@@ -1865,6 +1961,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
                     if engineSelection.usesReferenceEngine {
                         Logger.shared.log("GroupCall", "engine: reference\(engineSelection.sendsScreenAsCamera ? ", screen share as camera" : "")")
+                    } else {
+                        Logger.shared.log("GroupCall", "engine: custom\(self.isStream ? ", stream" : "")")
                     }
 
                     genericCallContext = .call(OngoingGroupCallContext(audioSessionActive: contextAudioSessionActive, video: self.videoCapturer, requestMediaChannelDescriptions: { [weak self] ssrcs, completion in
@@ -1892,7 +1990,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                             }
                             self.onMutedSpeechActivityDetected?(value)
                         }
-                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true))
+                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true, dredFixedPacketLossPercent: dredSettings.fixedPacketLossPercent, dredReceiveEnabled: dredSettings.receiveEnabled, opusDnnWeights: self.dredWeights))
                     
                     let isEffectivelyMuted: Bool
                     switch self.isMutedValue {
@@ -2090,6 +2188,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
 
                     self.ssrcMapping.removeAll()
+                    self.appliedParticipantVolumes.removeAll()
                     for participant in joinCallResult.state.participants {
                         if let ssrc = participant.ssrc, let participantPeer = participant.peer {
                             self.ssrcMapping[ssrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: false)
@@ -2635,6 +2734,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                 if muteState.canUnmute {
                                     if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                         self.isMutedValue = .muted(isPushToTalkActive: false)
+                                        self.muteDuringRecording.muteChangedByUser()
                                         self.isMutedPromise.set(self.isMutedValue)
                                         self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                         self.genericCallContext?.setIsMuted(true)
@@ -2648,12 +2748,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                     }
                                 } else {
                                     self.isMutedValue = .muted(isPushToTalkActive: false)
+                                    self.muteDuringRecording.muteChangedByUser()
                                     self.isMutedPromise.set(self.isMutedValue)
                                     self.genericCallContext?.setIsMuted(true)
                                     self.stateValue.muteState = muteState
                                 }
                             } else if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                                self.muteDuringRecording.muteChangedByUser()
                                 self.isMutedPromise.set(self.isMutedValue)
                                 self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                 self.genericCallContext?.setIsMuted(true)
@@ -2665,16 +2767,16 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         } else {
                             if let ssrc = participant.ssrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: 0.0)
                                 }
                             }
                             if let presentationSsrc = participant.presentationDescription?.audioSsrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: 0.0)
                                 }
                             }
 
@@ -3025,6 +3127,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             } else {
                 self.disableVideo()
                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                self.muteDuringRecording.muteChangedByUser()
                 self.isMutedPromise.set(self.isMutedValue)
                 
                 self.reconnectingAsPeer = myPeer
@@ -3092,6 +3195,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func setIsMuted(action: PresentationGroupCallMuteAction) {
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyMuteAction(action)
+    }
+
+    private func applyMuteAction(_ action: PresentationGroupCallMuteAction, persistsDefault: Bool = true) {
         /*if "".isEmpty {
             self.messagesContext?.send(text: "test\(UInt32.random(in: 0 ... UInt32.max))", entities: [])
             return
@@ -3132,7 +3240,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
         self.genericCallContext?.setIsMuted(isEffectivelyMuted)
         
-        if let callId = self.callId {
+        if persistsDefault, let callId = self.callId {
             let context = self.accountContext
             let _ = (context.engine.calls.getGroupCallPersistentSettings(callId: callId)
             |> deliverOnMainQueue).startStandalone(next: { value in
@@ -3546,15 +3654,30 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     
+    /// A participant's volume from the participant list (the user's stored choice, or 0 for a participant muted by the
+    /// user). Logged when it changes, and once more after each join (the cache is cleared with `ssrcMapping`), so a
+    /// volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
+    private func applyParticipantVolume(ssrc: UInt32, volume: Double) {
+        if self.appliedParticipantVolumes.updateValue(volume, forKey: ssrc) != volume {
+            Logger.shared.log("GroupCall", "participant volume ssrc=\(ssrc) volume=\(volume)")
+        }
+        self.genericCallContext?.setVolume(ssrc: ssrc, volume: volume)
+    }
+    
     public func setVolume(peerId: PeerId, volume: Int32, sync: Bool) {
-        var found = false
+        var ssrcs: [UInt32] = []
         for (ssrc, mapping) in self.ssrcMapping {
             if mapping.peerId == peerId {
+                self.appliedParticipantVolumes[ssrc] = Double(volume) / 10000.0
                 self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
-                found = true
+                ssrcs.append(ssrc)
             }
         }
-        if found && sync {
+        if sync || volume == 0 {
+            // The final value of a slider drag (the drag itself sends one value per step), or a mute for the user only.
+            Logger.shared.log("GroupCall", "participant volume set by the user: peer=\(peerId) volume=\(Double(volume) / 10000.0) ssrcs=\(ssrcs)")
+        }
+        if !ssrcs.isEmpty && sync {
             self.participantsContext?.updateMuteState(peerId: peerId, muteState: nil, volume: volume, raiseHand: nil)
         }
     }
@@ -3738,6 +3861,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private func pushAudioSession() {
         let audioSession = self.audioSession
         var didReceiveAudioOutputs = false
+
         
         if !audioSession.getIsHeadsetPluggedIn() {
             self.currentSelectedAudioOutputValue = .speaker

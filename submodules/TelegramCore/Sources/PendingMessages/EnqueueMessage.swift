@@ -710,9 +710,11 @@ func opportunisticallyTransformMessageWithMedia(network: Network, postbox: Postb
     |> timeout(2.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(nil))
 }
 
-private func forwardedMessageToBeReuploaded(transaction: Transaction, id: MessageId) -> Message? {
+/// The message a forward of `id` sends again as a new one: a message the server does not know by an id of its own. A
+/// sending copy kept for its Cloud id is the server's message by that id, and is forwarded as it.
+func forwardedMessageToBeReuploaded(transaction: Transaction, id: MessageId) -> Message? {
     if let message = transaction.getMessage(id) {
-        if message.id.namespace != Namespaces.Message.Cloud && !Namespaces.Message.allEphemeral.contains(message.id.namespace) {
+        if forwardSourceId(transaction: transaction, sourceMessage: message) == nil {
             return message
         } else {
             return nil
@@ -720,6 +722,16 @@ private func forwardedMessageToBeReuploaded(transaction: Transaction, id: Messag
     } else {
         return nil
     }
+}
+
+/// The id a forward of `sourceMessage` names to the server (its `ForwardSourceInfoAttribute`): its own, or a sending
+/// copy's kept Cloud id (`sentMessageReferenceId`); nil for one the server does not know.
+func forwardSourceId(transaction: Transaction, sourceMessage: Message) -> MessageId? {
+    let id = sentMessageReferenceId(transaction: transaction, messageId: sourceMessage.id)
+    if id.namespace == Namespaces.Message.Cloud || Namespaces.Message.allEphemeral.contains(id.namespace) {
+        return id
+    }
+    return nil
 }
 
 private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: Postbox, transformOutgoingMessageMedia: TransformOutgoingMessageMedia, messages: [EnqueueMessage], userInteractive: Bool) -> Signal<[(Bool, EnqueueMessage)], NoError> {
@@ -1126,7 +1138,8 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                                 }
                             }
                         }
-                        attributes.append(ReplyMessageAttribute(messageId: replyToMessageId.messageId, threadMessageId: threadMessageId, quote: quote, isQuote: isQuote, innerSubject: replyToMessageId.innerSubject))
+                        // A reply to a sending copy kept for its Cloud id names that id, which the server knows it by.
+                        attributes.append(ReplyMessageAttribute(messageId: sentMessageReferenceId(transaction: transaction, messageId: replyToMessageId.messageId), threadMessageId: threadMessageId, quote: quote, isQuote: isQuote, innerSubject: replyToMessageId.innerSubject))
                     }
                     if let replyToStoryId = replyToStoryId {
                         attributes.append(ReplyStoryAttribute(storyId: replyToStoryId))
@@ -1366,11 +1379,11 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                             }
                         }
                         
-                        if (sourceMessage.id.namespace == Namespaces.Message.Cloud || Namespaces.Message.allEphemeral.contains(sourceMessage.id.namespace)) && peerId.namespace != Namespaces.Peer.SecretChat {
-                            attributes.append(ForwardSourceInfoAttribute(messageId: sourceMessage.id))
-                        
-                            if sourceMessage.id.namespace == Namespaces.Message.Cloud && peerId == account.peerId {
-                                attributes.append(SourceReferenceMessageAttribute(messageId: sourceMessage.id))
+                        if let sourceId = forwardSourceId(transaction: transaction, sourceMessage: sourceMessage), peerId.namespace != Namespaces.Peer.SecretChat {
+                            attributes.append(ForwardSourceInfoAttribute(messageId: sourceId))
+
+                            if sourceId.namespace == Namespaces.Message.Cloud && peerId == account.peerId {
+                                attributes.append(SourceReferenceMessageAttribute(messageId: sourceId))
                             }
                             
                             attributes.append(contentsOf: forwardedMessageAttributes(requestedAttributes: requestedAttributes, sourceAttributes: sourceMessage.attributes, forwardedMessageIds: forwardedMessageIds))

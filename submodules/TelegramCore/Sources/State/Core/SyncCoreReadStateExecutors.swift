@@ -366,10 +366,11 @@ extension AccountStateManager.Impl {
 
     /// `commit`: one transaction, guarded by the store's local mark (at or below the plan's, else `superseded` and
     /// nothing written), writing from the answer's record: a push settles the stored operation when the local state is
-    /// still covered by the one pushed (`pushedReadStateCoversLocalMark`); a validation stores the server's read state
-    /// over the stored outgoing mark (unless an account reset committed since it was sent), as the old path's
-    /// `validatePeerReadState`; a definite answer settles it, logged. A superseded commit hands the slot's stored
-    /// operation back to the machine.
+    /// still covered by the one pushed (`pushedReadStateCoversLocalMark`), or, queued to sync after it (`thenSync`),
+    /// turns it into a validation; a validation stores the server's read state over the stored outgoing mark (unless an
+    /// account reset committed since it was sent), as the old path's `validatePeerReadState`; a definite answer settles
+    /// it, logged. A superseded commit, and a push turned into a validation, hand the slot's stored operation back to the
+    /// machine.
     func syncCoreReadStateCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreReadStatePlan) {
         let queue = self.queue
         let key: SyncCoreReadStateKey
@@ -390,6 +391,12 @@ extension AccountStateManager.Impl {
             mark = planMark
             content = .nothing
             Logger.shared.log("SynchronizePeerReadStates", "SyncCoreHost: \(SyncCoreReadStateSlot(planKey)) up to \(planMark): a definite answer (\(error)); not asked again")
+        }
+        let committedPush: Bool
+        if case .pushed = plan {
+            committedPush = true
+        } else {
+            committedPush = false
         }
         let slot = SyncCoreReadStateSlot(key)
         let chatListResetEpoch = self.chatListResetEpoch
@@ -412,10 +419,25 @@ extension AccountStateManager.Impl {
             }
             switch content {
             case .nothing, .threadPushed:
+                // A push with nothing to send (no read state stored) queued to sync after it is validated, as on the old
+                // path: the server's read state is what the chat lacks. A chat that keeps no read state (a non-member
+                // channel's) or a secret chat's is settled (`testAPushWithNothingToPushQueuedToSyncAfterItIsValidated`).
+                if committedPush, case .nothing = content, peerId.namespace != Namespaces.Peer.SecretChat, case .Push(_, true)? = transaction.getIncomingReadStateSynchronizationOperation(peerId), let peer = transaction.getPeer(peerId), peerKeepsReadState(peer) {
+                    transaction.setNeedsIncomingReadStateSynchronization(peerId)
+                    return (.applied, syncCoreStoredReadState(transaction: transaction, peerId: peerId, operation: .Validate))
+                }
                 transaction.confirmSynchronizedIncomingReadState(peerId)
             case let .pushed(namespace, pushed):
                 if let current = transaction.getPeerReadStates(peerId)?.first(where: { $0.0 == namespace })?.1, !pushedReadStateCoversLocalMark(local: current, pushed: pushed) {
                     return superseded("the local read state is not the one pushed (\(current) over \(pushed))")
+                }
+                // A push queued to sync after it (`thenSync`: a writer that kept the local mark over an answer it could not
+                // vouch for, the account reset among them) is validated once the server has it, as the old path's
+                // synchronizer does (`pushPeerReadState`, then `validatePeerReadState`): the validation goes back to the
+                // machine as the store's operation (`testAPushQueuedToSyncAfterItIsValidatedOnceItCommits`).
+                if case .Push(_, true)? = transaction.getIncomingReadStateSynchronizationOperation(peerId) {
+                    transaction.setNeedsIncomingReadStateSynchronization(peerId)
+                    return (.applied, syncCoreStoredReadState(transaction: transaction, peerId: peerId, operation: .Validate))
                 }
                 transaction.confirmSynchronizedIncomingReadState(peerId)
             case let .server(readState, resetEpoch):

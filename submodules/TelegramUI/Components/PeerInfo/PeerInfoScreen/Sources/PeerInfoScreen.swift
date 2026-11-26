@@ -251,6 +251,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     let switchToMediaTarget: PeerInfoSwitchToMediaTarget?
     let switchToGiftsTarget: PeerInfoSwitchToGiftsTarget?
     let sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?
+    /// Whether a user's header is the one of the chat with the user (Search, no Message): not from a channel's
+    /// direct-messages thread with the user (`peerInfoHeaderIsInUserChat`).
+    var headerIsInUserChat: Bool {
+        return peerInfoHeaderIsInUserChat(isOpenedFromChat: self.isOpenedFromChat, sharedMediaFromForumTopic: self.sharedMediaFromForumTopic)
+    }
     /// The chat the shared-media panes list (see `peerInfoSharedMediaChatLocation`), resolved once
     /// so the gallery, preview, search and "View in Chat" share one location and context holder.
     let sharedMediaChatLocation: (peerId: EnginePeer.Id, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>)
@@ -518,7 +523,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         if case let .replyThread(message) = chatLocation {
             forumTopicThreadId = message.threadId
         }
-        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
+        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded, isInUserChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
         
         var switchToGiftCollection: Int64?
         switch switchToGiftsTarget {
@@ -4570,7 +4575,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
             }
         case .remove:
-            data.members?.membersContext.removeMember(memberId: member.id)
+            data.members?.membersContext.removeMember(memberId: member.id, failed: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.controller?.present(textAlertController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, title: nil, text: self.presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            })
         case let .openStories(sourceView):
             guard let controller = self.controller else {
                 return
@@ -7156,6 +7166,9 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         }
     }
     
+    /// Settings left the tab bar while still on screen: its header collapses once it is off it (`viewDidDisappear`).
+    private var resetsHeaderExpansionOnDisappear = false
+    
     public override func didMove(toParent viewController: UIViewController?) {
         super.didMove(toParent: viewController)
         
@@ -7163,6 +7176,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             if viewController == nil {
                 self.movingInHierarchy = false
                 Queue.mainQueue().after(0.1) {
+                    // A swipe between tabs takes Settings out of the tab bar when it commits and slides it out for
+                    // 0.4 s more (`TabBarControllerImpl.commitTabSwipe`): collapsed now, the expanded photo would vanish
+                    // on screen. After a tap Settings is off the screen by now.
+                    if self.isViewLoaded, self.view.window != nil {
+                        self.resetsHeaderExpansionOnDisappear = true
+                        return
+                    }
                     self.controllerNode.resetHeaderExpansion()
                 }
             } else {
@@ -7189,6 +7209,17 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         self.dismissAllTooltips()
         
         super.present(controller, in: context, with: arguments, blockInteraction: blockInteraction, completion: completion)
+    }
+    
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        
+        if self.resetsHeaderExpansionOnDisappear {
+            self.resetsHeaderExpansionOnDisappear = false
+            if self.parent == nil {
+                self.controllerNode.resetHeaderExpansion()
+            }
+        }
     }
     
     override public func viewWillDisappear(_ animated: Bool) {
@@ -7451,6 +7482,18 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
     
     override public func tabBarDeactivateSearch() {
         self.controllerNode.deactivateSearch()
+    }
+    
+    /// Over the expanded photo a horizontal swipe pages between the photos: it does not switch tabs (the Settings
+    /// tab).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if self.isNodeLoaded, self.controllerNode.headerNode.isAvatarExpanded {
+            let listView = self.controllerNode.headerNode.avatarListNode.listContainerNode.view
+            if listView.bounds.contains(self.view.convert(point, to: listView)) {
+                return []
+            }
+        }
+        return super.tabBarSwipeAllowedDirections(at: point)
     }
     
     public func toggleStorySelection(ids: [Int32], isSelected: Bool) {

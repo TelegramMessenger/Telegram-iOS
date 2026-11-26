@@ -31,6 +31,13 @@ private let profileGiftsDebugDelay: Double = {
     }
     return ms / 1000.0
 }()
+
+/// `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG), read once: on the first page flight after the gifts' intro landed, with
+/// two or more gifts, the orbits lose their last gift 0.1 s in and the page lays out again 0.05 s later, which records the
+/// running motion again. It reproduces the gifts' review finding I1 (a gifts change during a page motion lost by a
+/// re-record) on a simulator. Once per process.
+private let profileGiftsDebugChangeOnFling: Bool = ProcessInfo.processInfo.environment["TG_PROFILE_GIFTS_CHANGE_ON_FLING"] == "1"
+private var profileGiftsDebugDidChangeOnFling = false
 #endif
 
 public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScreen {
@@ -149,6 +156,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// because the container re-applies its own bar data whenever the presentation data changes.
     private var navigationGlass: PeerInfoNavigationGlass = .plain
     private var statusBarIsLight = false
+    /// Over the open photo's light top the status bar is dark whatever the theme (`updateStatusBar(isLight:isOverLightPhoto:)`).
+    private var statusBarIsOverLightPhoto = false
     private var appliedNavigationBarData: (glass: PeerInfoNavigationGlass, theme: PresentationTheme, strings: PresentationStrings, data: NavigationBarPresentationData)?
 
     private let readyValue = Promise<Bool>()
@@ -283,7 +292,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
         super.init(
             context: context,
-            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState),
+            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState, markFiles: initialData.markFiles),
             navigationBarAppearance: .transparent,
             updatedPresentationData: (initial: initialPresentationData, signal: sharedPresentationData.get())
         )
@@ -664,51 +673,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return
         }
         self.orbitGiftsContext = giftsContext
-        let limit = (self.context.currentAppConfiguration.with({ $0 }).data?["stargifts_pinned_to_top_limit"] as? Double).map { Int($0) } ?? 6
-        // The gift the peer wears as its emoji status leaves the orbits (a user's or a channel's, P §5 #6).
-        let worn = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
-        |> map { peer -> Int64? in
-            if case let .starGift(id, _, _, _, _, _, _, _, _) = peer?.emojiStatus?.content {
-                return id
-            }
-            return nil
-        }
-        |> distinctUntilChanged
         self.orbitGiftsDisposable?.dispose()
-        self.orbitGiftsDisposable = (combineLatest(queue: Queue.mainQueue(), giftsContext.state, worn)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] state, wornId in
+        self.orbitGiftsDisposable = (profileOrbitGiftsSignal(context: self.context, giftsContext: giftsContext, peerId: peer.id)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] gifts in
             guard let self else {
                 return
             }
-            var details: [String: ProfileGiftOrbitsView.Gift] = [:]
-            var candidates: [ProfileOrbitGiftCandidate] = []
-            for item in state.gifts {
-                guard case let .unique(gift) = item.gift else {
-                    candidates.append(ProfileOrbitGiftCandidate(id: "", isPinned: item.pinnedToTop, uniqueId: nil))
-                    continue
-                }
-                var model: TelegramMediaFile?
-                var pattern: TelegramMediaFile?
-                var color = UIColor.white
-                for attribute in gift.attributes {
-                    switch attribute {
-                    case let .model(_, file, _, _):
-                        model = file
-                    case let .pattern(_, file, _):
-                        pattern = file
-                    case let .backdrop(_, _, innerColor, _, _, _, _):
-                        color = UIColor(rgb: UInt32(bitPattern: innerColor))
-                    default:
-                        break
-                    }
-                }
-                guard let model else {
-                    continue
-                }
-                candidates.append(ProfileOrbitGiftCandidate(id: gift.slug, isPinned: item.pinnedToTop, uniqueId: gift.id))
-                details[gift.slug] = ProfileGiftOrbitsView.Gift(id: gift.slug, title: gift.title, number: gift.number, model: model, pattern: pattern, color: color)
-            }
-            let gifts = profileOrbitGifts(candidates, wornGiftId: wornId, limit: limit).compactMap { details[$0] }
             if !gifts.isEmpty {
                 // Their drops' Metal, built off the main thread while the open runs (once per process).
                 profileGiftDropWarmUp()
@@ -727,6 +697,27 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             }
         })
     }
+
+    #if DEBUG
+    /// A page flight started (`TG_PROFILE_GIFTS_CHANGE_ON_FLING`).
+    func debugPageFlightStarted() {
+        guard profileGiftsDebugChangeOnFling, !profileGiftsDebugDidChangeOnFling, self.orbitIntro.hasLanded, self.orbitGifts.count >= 2 else {
+            return
+        }
+        profileGiftsDebugDidChangeOnFling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: { [weak self] in
+            guard let self, !self.orbitGifts.isEmpty else {
+                return
+            }
+            self.orbitGifts.removeLast()
+            NSLog("PROFILE-GIFTS change-on-fling gifts=%d t=%.3f", self.orbitGifts.count, CACurrentMediaTime())
+            self.updateGiftOrbits()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: { [weak self] in
+                self?.relayoutPage()
+            })
+        })
+    }
+    #endif
 
     private func deliverOrbitGifts(_ gifts: [ProfileGiftOrbitsView.Gift]) {
         #if DEBUG
@@ -812,14 +803,14 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
                 // The fade gets there; the layouts during it ask for the same glass.
                 return
             }
-            fade.fade.cancel()
+            fade.cancel()
             self.glassFade = nil
         }
         self.navigationGlass = glass
         self.applyAppearance(transition: animated ? .animated(duration: duration, curve: .easeInOut) : .immediate)
     }
 
-    private var glassFade: (fade: ProfileGlassFade, target: PeerInfoNavigationGlass, shown: ProfileBarGlassShown)?
+    private var glassFade: ProfileBarGlassFade?
 
     /// The bar's glass to `glass` by hand, its tint and its glyphs a step every frame: UIKit's animated glass change shows
     /// the new tint at its start, so the capsules flashed light on the look switch (measured on K2, 2026-11-13).
@@ -832,7 +823,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
         // Under the bot's profile page the hidden profile's look switches are recorded, not shown: the bar is the page's.
         if self.widgetPage != nil {
-            self.glassFade?.fade.cancel()
+            self.glassFade?.cancel()
             self.glassFade = nil
             self.navigationGlass = glass
             self.applyAppearance()
@@ -845,37 +836,16 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             }
             // Retargeted mid-way: the new fade starts from what the bar shows now.
             shownFrom = fade.shown
-            fade.fade.cancel()
+            fade.cancel()
             self.glassFade = nil
         }
         guard profileGlassIsNative(), let navigationBar = self.navigationBar, shownFrom != nil || glass != self.navigationGlass else {
             self.updateAppearance(glass: glass, animated: true, duration: duration)
             return
         }
-        let base = NavigationBarPresentationData(presentationData: self.presentationData)
-        let fromTheme = peerInfoNavigationBarTheme(glass: self.navigationGlass, base: base.theme)
-        let toTheme = peerInfoNavigationBarTheme(glass: glass, base: base.theme)
-        let isDark = base.theme.overallDarkAppearance
-        let fromTintColor = shownFrom.flatMap { $0.tintColor } ?? (shownFrom == nil ? fromTheme.glassTintColor : nil)
-        let fromButtonColor = shownFrom?.buttonColor ?? fromTheme.buttonColor
-        let fromTint = fromTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
-        let toTint = toTheme.glassTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
-        let shown = ProfileBarGlassShown(tintColor: fromTintColor, buttonColor: fromButtonColor)
-        let fade = ProfileGlassFade(duration: duration, step: { [weak self, weak navigationBar] fraction in
-            guard let self, let navigationBar else {
+        self.glassFade = ProfileBarGlassFade(navigationBar: navigationBar, from: self.navigationGlass, shownFrom: shownFrom, to: glass, base: NavigationBarPresentationData(presentationData: self.presentationData), duration: duration, readaptsGlass: readaptsGlass, buttonColor: { [weak self] buttonColor in
+            guard let self else {
                 return
-            }
-            var tintColor: UIColor?
-            if let tint = profileBlendedGlassTint(from: fromTint, to: toTint, fraction: fraction, isDark: isDark), case let .custom(_, color) = tint.kind {
-                tintColor = color
-            }
-            let buttonColor = profileBlendedColor(fromButtonColor, toTheme.buttonColor, fraction: fraction)
-            shown.tintColor = tintColor
-            shown.buttonColor = buttonColor
-            let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: tintColor, buttonColor: buttonColor, base: base.theme), strings: base.strings)
-            navigationBar.updatePresentationData(data, transition: .immediate)
-            if readaptsGlass {
-                navigationBar.readaptGlassToBackdrop()
             }
             self.navigationButtonColor = buttonColor
             self.barKeys.updateButtonColor(buttonColor, transition: .immediate)
@@ -888,13 +858,18 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             self.navigationGlass = glass
             self.applyAppearance(transition: .immediate)
         })
-        self.glassFade = (fade, glass, shown)
     }
 
     /// Per scroll position: the page decides (`profileStatusBarIsLight`).
     func updateStatusBar(isLight: Bool) {
-        if self.statusBarIsLight != isLight {
+        self.updateStatusBar(isLight: isLight, isOverLightPhoto: false)
+    }
+
+    /// Over the open photo's light top, dark whatever the theme.
+    func updateStatusBar(isLight: Bool, isOverLightPhoto: Bool) {
+        if self.statusBarIsLight != isLight || self.statusBarIsOverLightPhoto != isOverLightPhoto {
             self.statusBarIsLight = isLight
+            self.statusBarIsOverLightPhoto = isOverLightPhoto
             self.applyStatusBarStyle()
         }
     }
@@ -909,7 +884,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// follows on the next main-queue turn instead, once, with the latest value (the light/dark flip and the theme alike).
     private func applyStatusBarStyle() {
         // The bot's profile page: the theme's status bar over the page's colour, not the hidden profile's cover's.
-        let style: Display.StatusBarStyle = self.statusBarIsLight && self.widgetPage == nil ? .White : self.presentationData.theme.rootController.statusBarStyle.style
+        let style: Display.StatusBarStyle
+        if self.widgetPage == nil && self.statusBarIsOverLightPhoto {
+            style = .Black
+        } else {
+            style = self.statusBarIsLight && self.widgetPage == nil ? .White : self.presentationData.theme.rootController.statusBarStyle.style
+        }
         if style == self.statusBar.statusBarStyle && !self.isStatusBarApplyPending {
             return
         }
@@ -1437,5 +1417,69 @@ final class ProfileBarGlassShown {
     init(tintColor: UIColor?, buttonColor: UIColor) {
         self.tintColor = tintColor
         self.buttonColor = buttonColor
+    }
+}
+
+/// The bar's glass and its keys' colour to `target` by hand, a step every frame (`ProfileGlassFade`): UIKit's animated
+/// glass change shows the new tint at its start, and the bar's keys (their icons and titles) take a new colour at once.
+/// The profile's bar and Settings v2's (`fadeAppearance`).
+final class ProfileBarGlassFade {
+    let target: PeerInfoNavigationGlass
+    /// What the bar shows now: a fade retargeted mid-way starts from it.
+    let shown: ProfileBarGlassShown
+    private var fade: ProfileGlassFade?
+
+    /// From `from` (the glass applied), or from `shownFrom` (what a fade cut mid-way shows). `buttonColor` gets the keys'
+    /// colour at every step, for the keys the bar does not draw (the icon slot); `readaptsGlass`: the glass adapts again to
+    /// the page at every step (`profileLookSwitchReadaptsGlass`). The first step runs before this returns.
+    init(navigationBar: NavigationBar, from: PeerInfoNavigationGlass, shownFrom: ProfileBarGlassShown?, to target: PeerInfoNavigationGlass, base: NavigationBarPresentationData, duration: Double, readaptsGlass: Bool, buttonColor: @escaping (UIColor) -> Void, completion: @escaping () -> Void) {
+        self.target = target
+        let fromTheme = peerInfoNavigationBarTheme(glass: from, base: base.theme)
+        let toTheme = peerInfoNavigationBarTheme(glass: target, base: base.theme)
+        let isDark = base.theme.overallDarkAppearance
+        let fromTintColor = shownFrom.flatMap { $0.tintColor } ?? (shownFrom == nil ? fromTheme.glassTintColor : nil)
+        let fromButtonColor = shownFrom?.buttonColor ?? fromTheme.buttonColor
+        let fromTint = fromTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
+        let toTint = toTheme.glassTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
+        let shown = ProfileBarGlassShown(tintColor: fromTintColor, buttonColor: fromButtonColor)
+        self.shown = shown
+        self.fade = ProfileGlassFade(duration: duration, step: { [weak navigationBar] fraction in
+            guard let navigationBar else {
+                return
+            }
+            var tintColor: UIColor?
+            if let tint = profileBlendedGlassTint(from: fromTint, to: toTint, fraction: fraction, isDark: isDark), case let .custom(_, color) = tint.kind {
+                tintColor = color
+            }
+            let color = profileBlendedColor(fromButtonColor, toTheme.buttonColor, fraction: fraction)
+            shown.tintColor = tintColor
+            shown.buttonColor = color
+            let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: tintColor, buttonColor: color, base: base.theme), strings: base.strings)
+            navigationBar.updatePresentationData(data, transition: .immediate)
+            if readaptsGlass {
+                navigationBar.readaptGlassToBackdrop()
+            }
+            buttonColor(color)
+        }, completion: completion)
+    }
+
+    func cancel() {
+        self.fade?.cancel()
+    }
+}
+
+/// The profile serves its page core (`ProfilePageCore`): the gifts, the music, the avatar's setup and menus, the bar, and
+/// the routing of the core's actions through the profile's router.
+extension ProfileScreen: ProfilePageCoreController {
+    var pageThread: ChatReplyThreadMessage? {
+        return self.actionEnvironment.thread
+    }
+
+    var pageMenuPresenter: ProfileMenuPresenter? {
+        return self.menuPresenter
+    }
+
+    func pageCoreRoute(_ action: ProfileAction, source: ProfileActionSource) {
+        self.actionRouter.perform(action, source: source)
     }
 }

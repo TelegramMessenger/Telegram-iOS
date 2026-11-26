@@ -18,6 +18,7 @@ import ItemListUI
 import LegacyUI
 import ChatListUI
 import ChatListV2Model
+import SettingsModel
 import ChatListV2Screen
 import PeerInfoUI
 import SettingsUI
@@ -149,7 +150,9 @@ private final class AccountUserInterfaceInUseContext {
     }
 }
 
-typealias AccountInitialData = (limitsConfiguration: LimitsConfiguration?, contentSettings: ContentSettings?, appConfiguration: AppConfiguration?, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions)
+/// `premium` is the stored account peer's Premium status with the user limits for it: the context starts with them, so a
+/// decision made as the account opens (the tab bar's News tab, for `news_feed = premium`) sees the account as it is.
+typealias AccountInitialData = (limitsConfiguration: LimitsConfiguration?, contentSettings: ContentSettings?, appConfiguration: AppConfiguration?, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, premium: (isPremium: Bool, userLimits: EngineConfiguration.UserLimits)?)
 
 private struct AccountAttributes: Equatable {
     let sortIndex: Int32
@@ -216,7 +219,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private var didPublishActiveAccounts = false
     private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
     /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
-    /// `activeAccountContexts` publishes it with all the others: the app's root and the Settings tab's avatar use it.
+    /// `activeAccountContexts` publishes it with all the others: the app's root, the Settings tab's avatar and the wakeup
+    /// manager (which keeps the primary's connection from here, `AppDelegate`) use it.
     /// `activeAccountContexts` still publishes every account at once, which its users that look an account up by id
     /// (incoming calls, notifications) rely on.
     public var launchPrimaryAccountContext: Signal<AccountContext?, NoError> {
@@ -229,6 +233,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     private var activeUnauthorizedAccountValue: UnauthorizedAccount?
+    /// The feed item's theme for the app's theme (`makeChatMessageFeedItemTheme`), kept so the item's theme stays the same
+    /// object from one row update to the next: the chat's resources are cached per theme object.
+    private var chatMessageFeedItemTheme: (base: PresentationTheme, theme: PresentationTheme)?
     private let activeUnauthorizedAccountPromise = Promise<UnauthorizedAccount?>()
     public var activeUnauthorizedAccount: Signal<UnauthorizedAccount?, NoError> {
         return self.activeUnauthorizedAccountPromise.get()
@@ -340,6 +347,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let chatListV2Latch = ChatListV2Latch()
     var chatListV2Enabled: Bool? {
         return self.chatListV2Latch.decision
+    }
+    /// Which Settings tab the root controller builds, decided once per process (`latchSettingsV2`). Nil (today's tab)
+    /// until decided.
+    private let settingsV2Latch = SettingsV2Latch()
+    var settingsV2Enabled: Bool? {
+        return self.settingsV2Latch.decision
     }
     public var immediateExperimentalUISettings: ExperimentalUISettings {
         return self.immediateExperimentalUISettingsValue.with { $0 }
@@ -604,6 +617,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 ManagedAudioSessionImpl.respectsSystemRecordingInput = settings.respectSystemMicrophone
                 MediaEditorVideoExport.forceLegacyStoryWriter = settings.storyLegacyVideoWriter
                 MediaEditorVideoExport.forceLegacyChatWriter = settings.chatLegacyVideoWriter
+                // Read at the next launch, before these settings load (see MediaManager.swift).
+                if UserDefaults.standard.bool(forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey) != settings.concurrentAudioSession {
+                    UserDefaults.standard.set(settings.concurrentAudioSession, forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey)
+                }
             }
         })
         
@@ -720,20 +737,31 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                         switch result {
                             case let .authorized(account):
                                 setupAccount(account, fetchCachedResourceRepresentation: fetchCachedResourceRepresentation, transformOutgoingMessageMedia: transformOutgoingMessageMedia)
-                                return TelegramEngine(account: account).data.get(
-                                    TelegramEngine.EngineData.Item.Configuration.Limits(),
-                                    TelegramEngine.EngineData.Item.Configuration.ContentSettings(),
-                                    TelegramEngine.EngineData.Item.Configuration.App(),
-                                    TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .replies),
-                                    TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .profile)
+                                let engine = TelegramEngine(account: account)
+                                return combineLatest(
+                                    engine.data.get(
+                                        TelegramEngine.EngineData.Item.Configuration.Limits(),
+                                        TelegramEngine.EngineData.Item.Configuration.ContentSettings(),
+                                        TelegramEngine.EngineData.Item.Configuration.App(),
+                                        TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .replies),
+                                        TelegramEngine.EngineData.Item.Configuration.AvailableColorOptions(scope: .profile)
+                                    ),
+                                    engine.data.get(
+                                        TelegramEngine.EngineData.Item.Peer.Peer(id: account.peerId),
+                                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
+                                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
+                                    )
                                 )
-                                |> map { limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors -> AddedAccountResult in
-                                    return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors))
+                                |> map { configuration, premiumData -> AddedAccountResult in
+                                    let (limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors) = configuration
+                                    let (accountPeer, userLimits, premiumUserLimits) = premiumData
+                                    let isPremium = accountPeer?.isPremium ?? false
+                                    return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors, (isPremium, isPremium ? premiumUserLimits : userLimits)))
                                 }
                             case let .upgrading(progress):
                                 return .single(.upgrading(progress))
                             default:
-                                return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []))))
+                                return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []), nil)))
                         }
                     }))
                 }
@@ -869,7 +897,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                                 assertionFailure()
                             }
 
-                            let context = AccountContextImpl(sharedContext: self, account: account, limitsConfiguration: accountRecord.3.limitsConfiguration ?? .defaultValue, contentSettings: accountRecord.3.contentSettings ?? .default, appConfiguration: accountRecord.3.appConfiguration ?? .defaultValue, availableReplyColors: accountRecord.3.availableReplyColors, availableProfileColors: accountRecord.3.availableProfileColors)
+                            let context = AccountContextImpl(sharedContext: self, account: account, limitsConfiguration: accountRecord.3.limitsConfiguration ?? .defaultValue, contentSettings: accountRecord.3.contentSettings ?? .default, appConfiguration: accountRecord.3.appConfiguration ?? .defaultValue, availableReplyColors: accountRecord.3.availableReplyColors, availableProfileColors: accountRecord.3.availableProfileColors, premium: accountRecord.3.premium)
 
                             self.activeAccountsValue!.accounts.append((account.id, context, accountRecord.2))
                             
@@ -925,11 +953,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 if case .primary = stage {
                     if let primary = self.activeAccountsValue!.primary {
+                        launchSyncMark(accountId: primary.account.id, .primaryReady)
                         self.launchPrimaryAccountContextPromise.set(.single(primary))
                     }
                     return
                 }
                 if hadUpdates || !self.didPublishActiveAccounts {
+                    if !self.didPublishActiveAccounts {
+                        for (id, _, _) in self.activeAccountsValue!.accounts {
+                            launchSyncMark(accountId: id, .accountsPublished)
+                        }
+                    }
                     self.didPublishActiveAccounts = true
                     self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })
@@ -2713,22 +2747,48 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return createChannelController(context: context, mode: .community, completion: completion)
     }
     
-    /// Decides chat list v2 for this process from the primary account's configuration at launch, the debug flag and
-    /// the last killswitch value that account's server sent (`ChatListV2Switch`); later calls return the first
-    /// decision.
+    public func openRequestedPeerSelection(context: AccountContext, botId: EnginePeer.Id?, botName: String, peerType: ReplyMarkupButtonRequestPeerType, maxQuantity: Int32, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, completion: @escaping ([EnginePeer.Id]) -> Void) {
+        openRequestedPeerSelectionImpl(context: context, presentationData: context.sharedContext.currentPresentationData.with { $0 }, botId: botId, botName: botName, peerType: peerType, maxQuantity: maxQuantity, push: push, present: present, completion: completion)
+    }
+    
+    /// Decides chat list v2 (the default) for this process from the primary account's configuration at launch, the last
+    /// killswitch value that account's server sent and the debug opt-out (`ChatListV2Switch`); later calls return the
+    /// first decision.
     func latchChatListV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
         return self.chatListV2Latch.decide {
-            let debugFlag = self.immediateExperimentalUISettings.chatListV2
+            let debugOptOut = self.immediateExperimentalUISettings.chatListLegacy
             let serverKillswitch = ChatListV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
                 return appConfiguration.data?[key]
             })
             let rememberedKillswitch = ChatListV2SwitchMemory().remembered(accountId: accountId.int64)
-            let result = ChatListV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
-            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            let result = ChatListV2Switch.opensV2(debugOptOut: debugOptOut, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug opt-out \(debugOptOut), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
             return result
         }
     }
     
+    /// Decides Settings v2 for this process as `latchChatListV2` decides the chat list (`SettingsV2Switch`); later calls
+    /// return the first decision.
+    func latchSettingsV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
+        return self.settingsV2Latch.decide {
+            var debugFlag = self.immediateExperimentalUISettings.settingsV2
+            #if DEBUG
+            // `SIMCTL_CHILD_TG_SETTINGS_V2=1 xcrun simctl launch …`: Settings v2 for this launch only, without the Debug
+            // Settings row (a shared simulator keeps its owner's flags).
+            if ProcessInfo.processInfo.environment["TG_SETTINGS_V2"] == "1" {
+                debugFlag = true
+            }
+            #endif
+            let serverKillswitch = SettingsV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
+                return appConfiguration.data?[key]
+            })
+            let rememberedKillswitch = SettingsV2SwitchMemory().remembered(accountId: accountId.int64)
+            let result = SettingsV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("SettingsV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            return result
+        }
+    }
+
     public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
         // The process's decision, never the passed context's configuration: a temporary context's is the default.
         if self.chatListV2Enabled == true {
@@ -2755,7 +2815,14 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         // shows both in its channel line instead; the bubble's shape does not matter, it draws no background.
         let corners = presentationData.chatBubbleCorners
         let feedCorners = PresentationChatBubbleCorners(mainRadius: corners.mainRadius, auxiliaryRadius: corners.auxiliaryRadius, mergeBubbleCorners: corners.mergeBubbleCorners, hasTails: false, serifMessageText: corners.serifMessageText)
-        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: presentationData.theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: nil)
+        let theme: PresentationTheme
+        if let cached = self.chatMessageFeedItemTheme, cached.base === presentationData.theme {
+            theme = cached.theme
+        } else {
+            theme = makeChatMessageFeedItemTheme(presentationData.theme)
+            self.chatMessageFeedItemTheme = (presentationData.theme, theme)
+        }
+        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: actions.requestUpdate)
     }
 
     /// The item behind both the preview and the feed bubble; `feedActions` is set for the feed, which draws no
@@ -5666,4 +5733,17 @@ private func useFlatModalCallsPresentation(context: AccountContext) -> Bool {
 
 private func emojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
     return makeEmojiClearGroupContextController(presentationData: presentationData, title: title, sourceView: sourceView, sourceRect: sourceRect, action: action)
+}
+
+/// The feed item's theme: the app's, with a post's buttons titled in the colour of the text around them, as without
+/// bubbles (`bubblelessPresentationTheme`). The feed draws no bubble backgrounds, and the bubble lays its buttons out as
+/// glass capsules there (`hidesBubbleBackground`); the white made for a wallpaper's plates would vanish on a light
+/// capsule. The type icons (↗ on a link) are tinted from the same colour.
+private func makeChatMessageFeedItemTheme(_ theme: PresentationTheme) -> PresentationTheme {
+    let buttonText = PresentationThemeVariableColor(color: theme.list.itemPrimaryTextColor)
+    let message = theme.chat.message.withUpdated(
+        incoming: theme.chat.message.incoming.withUpdated(actionButtonsTextColor: buttonText),
+        outgoing: theme.chat.message.outgoing.withUpdated(actionButtonsTextColor: buttonText)
+    )
+    return theme.withUpdated(chat: theme.chat.withUpdated(message: message))
 }

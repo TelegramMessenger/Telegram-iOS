@@ -87,8 +87,8 @@ def extd := go launched [.main .extLaunch, .main (.extPerform 0)]
 def h0 : HHeldWorld := { h := { chats := [{ peer := 1, server := [1, 2, 3], reconciles := false }], nextId := 4, stores := [] } }
 def hLaunched : HHeldWorld := { h0 with h := h0.h.launched }
 -- An open chat's revalidation batch is visible: given while held too.
-#guard (hLaunched.next .hold).bind (·.next (.inner (.viewOn 1))) |>.isSome
-def hHeld := ((hLaunched.next .hold).bind (·.next (.inner (.viewOn 1)))).getD hLaunched
+#guard (hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main))) |>.isSome
+def hHeld := ((hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main)))).getD hLaunched
 #guard (hHeld.next (.inner (.validate 1))).isSome == (hHeld.h.next (.validate 1)).isSome
 #guard ((hHeld.next .release).map (·.held)) == some false
 
@@ -107,12 +107,23 @@ def rLaunched := ((r0.next (.inner (.main .launch))).bind (·.next .hold)).getD 
 
 -- The outbox: a background tag's entry is not given while held, a user's change is.
 def o0 : OHeldWorld := { w := { main := World.initial Shape.small 1700000000 Limits.small {}, ob := {} } }
-def oChanged := ((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.peerStories, .peer 1⟩))))).bind
-  (·.next (.inner (.ob (.change ⟨.consumeContents, .peer 1⟩))))).bind (·.next .hold)).getD o0
+def oChanged := ((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.peerStories, .peer 1⟩ false))))).bind
+  (·.next (.inner (.ob (.change ⟨.consumeContents, .peer 1⟩ false))))).bind (·.next .hold)).getD o0
 #guard oChanged.held && oChanged.w.ob.stored.length == 2
 #guard (oChanged.next (.inner (.ob (.want 0)))).isNone
 #guard (oChanged.next (.inner (.ob (.want 1)))).isSome
 #guard ((oChanged.next .release).bind (·.next (.inner (.ob (.want 0))))).isSome
+
+-- The per-kind hold (launch sync time, Part 4c): while held, a pull of an edit tag is not given, an edit of the same tag
+-- is, and an installed sticker tag's entry is held whole; the release gives them; a pull is not a local change.
+def oKinds := (((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.savedGifs, .global⟩ true))))).bind
+  (·.next (.inner (.ob (.change ⟨.savedGifs, .global⟩ false))))).bind
+  (·.next (.inner (.ob (.change ⟨.installedStickers, .global⟩ false))))).bind (·.next .hold)).getD o0
+#guard oKinds.held && oKinds.w.ob.stored.length == 3 && oKinds.w.ob.localChanges.length == 2
+#guard (oKinds.next (.inner (.ob (.want 0)))).isNone
+#guard (oKinds.next (.inner (.ob (.want 1)))).isSome
+#guard (oKinds.next (.inner (.ob (.want 2)))).isNone
+#guard ((oKinds.next .release).bind (·.next (.inner (.ob (.want 0))))).isSome
 
 /-! ### Seeded random sessions -/
 

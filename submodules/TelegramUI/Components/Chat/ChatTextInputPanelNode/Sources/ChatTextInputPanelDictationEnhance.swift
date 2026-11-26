@@ -43,7 +43,19 @@ extension ChatTextInputPanelDictation {
         }
 
         self.layoutEnhance(transition: .immediate)
-        if !self.raiseEnhance(enhance) {
+        if let entrance = self.enhanceEntrance {
+            // It sets off from the second field's Enhance as the second field goes into the field, and goes down with
+            // the two to its place over the field, coming into focus as that one fades.
+            self.enhanceEntrance = nil
+            let target = view.frame
+            // On its transform: its own layout changes on the way (its "Enhancing…" state) animate its position, and
+            // a position animation added later overrides an additive one added before it.
+            if case let .animated(duration, curve) = entrance.transition {
+                let offset = CATransform3DMakeTranslation(entrance.frame.minX - target.minX, entrance.frame.minY - target.minY, 0.0)
+                view.layer.animate(from: NSValue(caTransform3D: offset), to: NSValue(caTransform3D: CATransform3DIdentity), keyPath: "transform", timingFunction: curve.timingFunction, duration: duration, mediaTimingFunction: curve.mediaTimingFunction, key: "dictationEntrance")
+            }
+            view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.18, delay: 0.06)
+        } else if !self.raiseEnhance(enhance) {
             view.animateIn()
         }
 
@@ -142,7 +154,9 @@ extension ChatTextInputPanelDictation {
         let strings = interfaceState.strings
         let texts = ChatInputDictationEnhanceView.Texts(
             enhance: strings.Chat_Dictation_Enhance,
-            enhancing: strings.Chat_Dictation_Enhancing
+            enhancing: strings.Chat_Dictation_Enhancing,
+            undo: strings.Undo_Undo,
+            menu: strings.TextProcessing_StyleTooltip
         )
         let size = enhance.view.update(theme: interfaceState.theme, texts: texts, canUndo: enhance.originalState != nil, transition: transition)
         // As far from the field as the attachment button beside it.
@@ -228,9 +242,12 @@ extension ChatTextInputPanelDictation {
         self.layoutEnhance(transition: transition)
     }
 
-    func dismissEnhance() {
+    /// The control goes; not `animated`, it is handed back to be taken away (it stays where it is until then: Undo carries
+    /// it up into the live card). Without `updatesHeight` the chat is left to lay out with the caller's own change.
+    @discardableResult
+    func dismissEnhance(animated: Bool = true, updatesHeight: Bool = true) -> ChatInputDictationEnhanceView? {
         guard let enhance = self.enhance else {
-            return
+            return nil
         }
         self.enhance = nil
         enhance.isDismissing = true
@@ -243,12 +260,17 @@ extension ChatTextInputPanelDictation {
         enhance.processingDisposable.set(nil)
         self.glow?.setProcessing(false)
         self.textEffect.stopProcessingLight()
-        enhance.view.animateOut(completion: { [weak enhance] in
-            enhance?.view.removeFromSuperview()
-        })
+        if animated {
+            enhance.view.animateOut(completion: { [weak enhance] in
+                enhance?.view.removeFromSuperview()
+            })
+        }
         self.releaseGlowIfUnused()
-        // The chat's floating buttons were lined up with it.
-        self.panel?.updateHeight(true)
+        if updatesHeight {
+            // The chat's floating buttons were lined up with it.
+            self.panel?.updateHeight(true)
+        }
+        return animated ? nil : enhance.view
     }
 
     /// Rewrites the text in a style, or fixes it up without one, and turns the control into its "Enhancing…" state. A
@@ -256,7 +278,7 @@ extension ChatTextInputPanelDictation {
     /// the menu folds back, so that the menu folds into the control's new shape. Changed any later, the fold would end
     /// on the old shape and the control would snap to the new one when the menu's morph lets go of it, about a second
     /// after the fold looks done.
-    private func applyAI(style: TelegramComposeAIMessageMode.CloudStyle.Reference?, fromMenu: Bool = false) {
+    func applyAI(style: TelegramComposeAIMessageMode.CloudStyle.Reference?, fromMenu: Bool = false) {
         guard let panel = self.panel, let context = panel.context, let enhance = self.enhance, !enhance.isProcessing else {
             return
         }
@@ -271,6 +293,10 @@ extension ChatTextInputPanelDictation {
         self.haptic.impact(.light)
         self.hideCaret()
         enhance.isProcessing = true
+        if self.glow == nil {
+            // Taken in from the live card to be edited, the field has no light yet: it gets one for this.
+            panel.requestLayout(transition: .immediate)
+        }
         self.showProcessing(transition: fromMenu ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 110.0, initialVelocity: 0.0)))
         // Sheens of light run through the glass and the text together.
         let lightStartTime = CACurrentMediaTime()
@@ -340,8 +366,23 @@ extension ChatTextInputPanelDictation {
         }))
     }
 
-    private func undoAI() {
+    func undoAI() {
+        if self.isLiveMergeLanding {
+            // Pressed as the second field is still going down into the field: it comes back out once it is in.
+            self.undoAfterMerge = true
+            return
+        }
         guard let enhance = self.enhance, let originalState = enhance.originalState, !enhance.isProcessing else {
+            return
+        }
+        if let stash = enhance.liveStash, self.live == nil {
+            if let current = self.current {
+                // Taken in to be edited and still being finished in the field: it goes back to being the voice, and
+                // what the recognizer still has to say goes with it.
+                self.current = nil
+                current.session.cancel()
+            }
+            self.splitBackToVoice(stash)
             return
         }
         self.haptic.impact(.light)
@@ -481,7 +522,10 @@ extension ChatTextInputPanelDictation {
     }
 }
 
-private final class ChatInputDictationMenuReferenceSource: ContextReferenceContentSource {
+/// The source of a menu out of the dictation's controls (the Enhance control's styles, the live card's languages): the
+/// control's glass, which the menu grows out of (upwards). The menu stays in the app's window with the control, under
+/// the keyboard if one is up, and leaves the keyboard alone.
+final class ChatInputDictationMenuReferenceSource: ContextReferenceContentSource {
     private let sourceView: UIView
 
     let forceDisplayBelowKeyboard = true

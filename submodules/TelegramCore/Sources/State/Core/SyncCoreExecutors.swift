@@ -108,15 +108,23 @@ extension AccountStateManager.Impl {
                     return requestDifference(network: network, from: requested, ptsTotalLimit: ptsTotalLimit, policy: .notificationExtension)
                 }
             } else {
-                signal = requestDifference(network: network, from: requested, ptsTotalLimit: ptsTotalLimit.map { Int32(clamping: $0) }, policy: .mainApp)
+                // The poll's id, for a session reset that lists it (`SyncCoreHost.runningPoll`): handed over in the
+                // signal's start, on this queue.
+                signal = requestDifference(network: network, from: requested, ptsTotalLimit: ptsTotalLimit.map { Int32(clamping: $0) }, policy: .mainApp, started: { [weak host] id in
+                    assert(queue.isCurrent())
+                    host?.runningPoll = (token: token, id: id)
+                })
             }
             host.inFlight(token).set(signal.start(next: { [weak host] difference in
                 logDifferenceAnswer(difference, requestPts: requested.pts, requestStartTime: requestStartTime)
                 queue.async {
+                    host?.pollFinished(token)
+                    host?.refreshTriggered(by: syncCoreRefreshDifferenceUpdates(difference))
                     host?.feed(.answered(token: token, answer: syncCoreAnswer(difference)))
                 }
             }, error: { [weak host] error in
                 queue.async {
+                    host?.pollFinished(token)
                     host?.feed(.answered(token: token, answer: syncCoreFailure(error)))
                 }
             }))
@@ -520,7 +528,7 @@ extension AccountStateManager.Impl {
         }, registerReferences: SyncCoreHost.storesFirst ? { transaction, messages in
             // The page is stored first; what it references is a follow-up (M7b).
             syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: openPeers, skeletons: skeletons)
-        } : nil)
+        } : nil, followUps: self.accountResetFollowUps)
         self.accountResetDisposable.set((reset
         |> deliverOn(queue)).start(completed: { [weak self, weak host] in
             guard let self else {

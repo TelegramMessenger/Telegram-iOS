@@ -65,9 +65,7 @@ updates, 399 voiced, 0 mismatches). Change the port only with that copy beside i
 - **C++:** `PlayoutObserver` (a `webrtc::AudioDeviceDataObserver`) overwrites each playout block while the core is
   active; `wrapWithBroadcastAudio(module, core)` wraps a device with it through
   `webrtc::CreateAudioDeviceWithDataObserver`, the engine's own trick one layer up. Each block is either fully the
-  core's or fully WebRTC's (`Tests/BroadcastPlayoutObserverTest.cpp`, toggled from another thread). A host binary that
-  links `audio_device_data_observer.cc` must define the `webrtc::AudioDeviceModule::Create` stub (the tests and
-  `tgcalls_cli` do).
+  core's or fully WebRTC's (`Tests/BroadcastPlayoutObserverTest.cpp`, toggled from another thread).
 - **iOS:** `GroupCallThreadLocalContext` (`../Sources/OngoingCallThreadLocalContext.mm`) owns one core and exposes it as
   `broadcastAudioCore` (borrowed, valid for the context's lifetime). On the shared device it wraps the call's child
   module (`../Sources/BroadcastAudioChildModule.h`); with a device of its own it wraps that device, while

@@ -121,7 +121,6 @@ public final class BroadcastListenerSession {
     private static let levelsInterval = 0.1
 
     private let platform: BroadcastListenerPlatform
-    private let bandwidthStore: HLSBandwidthStore
     private let configuration: BroadcastPlaybackController.Configuration
     private let log: ((String) -> Void)?
     private let coordinator: BroadcastHandoffCoordinator
@@ -152,9 +151,8 @@ public final class BroadcastListenerSession {
         return self.held.count
     }
 
-    public init(platform: BroadcastListenerPlatform, bandwidthStore: HLSBandwidthStore = .shared, configuration: BroadcastPlaybackController.Configuration = BroadcastPlaybackController.Configuration(), log: ((String) -> Void)? = nil) {
+    public init(platform: BroadcastListenerPlatform, configuration: BroadcastPlaybackController.Configuration = BroadcastPlaybackController.Configuration(), log: ((String) -> Void)? = nil) {
         self.platform = platform
-        self.bandwidthStore = bandwidthStore
         self.configuration = configuration
         self.log = log
         self.coordinator = BroadcastHandoffCoordinator(schedule: { delay, action in
@@ -245,7 +243,7 @@ public final class BroadcastListenerSession {
             platform.resetAudio()
         }, gate: gate)
         let environment = Environment(platform: platform, session: self, generation: self.generation)
-        let controller = BroadcastPlaybackController(format: .listener, environment: environment, bandwidthStore: self.bandwidthStore, configuration: self.configuration, log: self.log)
+        let controller = BroadcastPlaybackController(format: .listener, environment: environment, configuration: self.configuration, log: self.log)
         self.controller = controller
         if let networkClass = self.networkClass {
             controller.setNetworkClass(networkClass)

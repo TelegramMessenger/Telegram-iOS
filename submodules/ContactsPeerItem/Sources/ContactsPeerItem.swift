@@ -24,6 +24,43 @@ import MoreButtonNode
 import TextFormat
 import TextNodeWithEntities
 
+/// The ranges of `title` (UTF-16, for an attributed string) that a peer search for `query` matched. The local peer
+/// search matches each query word against the start of a name's words (`matchStringIndexTokens`), so each title word
+/// contributes the longest query word it starts with, ignoring case and diacritics. A transliterated match (a Latin
+/// query finding a Cyrillic name) highlights nothing.
+public func contactsPeerItemTitleHighlightRanges(title: String, query: String) -> [NSRange] {
+    var queryWords: [String] = []
+    let nsQuery = query as NSString
+    nsQuery.enumerateSubstrings(in: NSRange(location: 0, length: nsQuery.length), options: .byWords, using: { word, _, _, _ in
+        if let word, !word.isEmpty {
+            queryWords.append(word)
+        }
+    })
+    if queryWords.isEmpty {
+        return []
+    }
+    
+    var result: [NSRange] = []
+    let nsTitle = title as NSString
+    nsTitle.enumerateSubstrings(in: NSRange(location: 0, length: nsTitle.length), options: .byWords, using: { word, wordRange, _, _ in
+        guard let word else {
+            return
+        }
+        let nsWord = word as NSString
+        var matchLength = 0
+        for queryWord in queryWords {
+            let range = nsWord.range(of: queryWord, options: [.caseInsensitive, .diacriticInsensitive, .anchored])
+            if range.location != NSNotFound {
+                matchLength = max(matchLength, range.length)
+            }
+        }
+        if matchLength > 0 {
+            result.append(NSRange(location: wordRange.location, length: matchLength))
+        }
+    })
+    return result
+}
+
 public final class ContactItemHighlighting {
     public private(set) var chatLocation: ChatLocation?
     public private(set) var progress: CGFloat = 1.0
@@ -233,6 +270,8 @@ public class ContactsPeerItem: ItemListItem, ListViewItemWithHeader {
     let actionIcon: ContactsPeerItemActionIcon
     let buttonAction: ContactsPeerItemButtonAction?
     let searchQuery: String?
+    /// The search query whose match the title highlights (`contactsPeerItemTitleHighlightRanges`); nil highlights nothing.
+    let titleHighlightQuery: String?
     let isAd: Bool
     let alwaysShowLastSeparator: Bool
     let hideBackground: Bool
@@ -294,6 +333,7 @@ public class ContactsPeerItem: ItemListItem, ListViewItemWithHeader {
         index: SortIndex?,
         header: ListViewItemHeader?,
         searchQuery: String? = nil,
+        titleHighlightQuery: String? = nil,
         isAd: Bool = false,
         alwaysShowLastSeparator: Bool = false,
         hideBackground: Bool = false,
@@ -334,6 +374,7 @@ public class ContactsPeerItem: ItemListItem, ListViewItemWithHeader {
         self.actionIcon = actionIcon
         self.buttonAction = buttonAction
         self.searchQuery = searchQuery
+        self.titleHighlightQuery = titleHighlightQuery
         self.isAd = isAd
         self.alwaysShowLastSeparator = alwaysShowLastSeparator
         self.hideBackground = hideBackground
@@ -899,9 +940,11 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
             }
             
             var searchAdIcon: UIImage?
+            var titleRightInset: CGFloat?
             if item.isAd, let icon = PresentationResourcesChatList.searchAdIcon(item.presentationData.theme, strings: item.presentationData.strings) {
                 searchAdIcon = icon
                 rightInset += icon.size.width + 12.0
+                titleRightInset = ContactsPeerItemAdBadgeLayout.titleRightInset(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size, contentRightInset: rightInset)
             }
             
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
@@ -1142,6 +1185,17 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 }
             }
             
+            if let titleHighlightQuery = item.titleHighlightQuery, let titleString = titleAttributedString {
+                let highlightRanges = contactsPeerItemTitleHighlightRanges(title: titleString.string, query: titleHighlightQuery)
+                if !highlightRanges.isEmpty {
+                    let highlightedTitle = NSMutableAttributedString(attributedString: titleString)
+                    for range in highlightRanges {
+                        highlightedTitle.addAttribute(.foregroundColor, value: item.presentationData.theme.list.itemAccentColor, range: range)
+                    }
+                    titleAttributedString = highlightedTitle
+                }
+            }
+            
             var badgeTextLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             var currentBadgeBackgroundImage: UIImage?
             if let badge = item.badge {
@@ -1223,7 +1277,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 titleBadgeText = item.presentationData.strings.ChatList_MonoforumLabel
             }
             
-            var maxTextWidth: CGFloat = params.width - leftInset - rightInset - additionalTitleInset
+            var maxTextWidth: CGFloat = params.width - leftInset - (titleRightInset ?? rightInset) - additionalTitleInset
             
             var titleBadgeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             if let titleBadgeText {
@@ -2217,7 +2271,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     adButton.setImage(searchAdIcon, for: .normal)
                                 }
                                 if let icon = adButton.image(for: .normal) {
-                                    adButton.frame = CGRect(origin: CGPoint(x: params.width - 20.0 - icon.size.width - 13.0 - max(0.0, params.rightInset - params.leftInset), y: 11.0), size: icon.size).insetBy(dx: -11.0, dy: -11.0)
+                                    adButton.frame = ContactsPeerItemAdBadgeLayout.badgeFrame(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size).insetBy(dx: -11.0, dy: -11.0)
                                 }
                             } else if let adButton = strongSelf.adButton {
                                 strongSelf.adButton = nil

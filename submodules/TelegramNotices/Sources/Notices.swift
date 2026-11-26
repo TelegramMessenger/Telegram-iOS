@@ -249,6 +249,7 @@ private struct ApplicationSpecificNoticeKeys {
     private static let dismissedBirthdayPremiumGiftTipNamespace: Int32 = 10
     private static let displayedPeerVerificationNamespace: Int32 = 11
     private static let dismissedPaidMessageWarningNamespace: Int32 = 11
+    private static let alwaysUseAIHintNamespace: Int32 = 12
     
     static func inlineBotLocationRequestNotice(peerId: EnginePeer.Id) -> EngineNoticeEntryKey {
         return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: inlineBotLocationRequestNamespace), key: noticeKey(peerId: peerId, key: 0))
@@ -532,6 +533,10 @@ private struct ApplicationSpecificNoticeKeys {
     
     static func dismissedPaidMessageWarning(peerId: EnginePeer.Id) -> EngineNoticeEntryKey {
         return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: dismissedPaidMessageWarningNamespace), key: noticeKey(peerId: peerId, key: 0))
+    }
+    
+    static func alwaysUseAIHint(peerId: EnginePeer.Id) -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: alwaysUseAIHintNamespace), key: noticeKey(peerId: peerId, key: 0))
     }
     
     static func monetizationIntroDismissed() -> EngineNoticeEntryKey {
@@ -1689,6 +1694,34 @@ public struct ApplicationSpecificNotice {
             }
             return previousValue
         }
+    }
+    
+    /// The hint over the send button of a chat with "Always use in this chat" on: true when it is to be shown now.
+    /// `force` shows it whatever the count (the chat was just turned on) and leaves the count as it is; otherwise it is
+    /// shown, and counted, while the count is under `limit`.
+    public static func incrementAlwaysUseAIHint(accountManager: AccountManager<TelegramAccountManagerTypes>, peerId: EnginePeer.Id, limit: Int32, force: Bool) -> Signal<Bool, NoError> {
+        return accountManager.transaction { transaction -> Bool in
+            if force {
+                return true
+            }
+            let count = transaction.getNotice(ApplicationSpecificNoticeKeys.alwaysUseAIHint(peerId: peerId))?.get(ApplicationSpecificCounterNotice.self)?.value ?? 0
+            if count >= limit {
+                return false
+            }
+            if let entry = EngineCodableEntry(ApplicationSpecificCounterNotice(value: count + 1)) {
+                transaction.setNotice(ApplicationSpecificNoticeKeys.alwaysUseAIHint(peerId: peerId), entry)
+            }
+            return true
+        }
+    }
+    
+    public static func setAlwaysUseAIHint(accountManager: AccountManager<TelegramAccountManagerTypes>, peerId: EnginePeer.Id, count: Int32) -> Signal<Never, NoError> {
+        return accountManager.transaction { transaction -> Void in
+            if let entry = EngineCodableEntry(ApplicationSpecificCounterNotice(value: count)) {
+                transaction.setNotice(ApplicationSpecificNoticeKeys.alwaysUseAIHint(peerId: peerId), entry)
+            }
+        }
+        |> ignoreValues
     }
     
     public static func getSendWhenOnlineTip(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Int32, NoError> {

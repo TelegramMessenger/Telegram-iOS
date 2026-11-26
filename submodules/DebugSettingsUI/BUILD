@@ -45,6 +45,8 @@ swift_library(
         "//submodules/TelegramUI/Components/MediaEditor/ImageInpainting",
         "//submodules/TelegramUI/Components/FaceScanScreen",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageLocalTranscription",
     ],
     visibility = [
         "//visibility:public",

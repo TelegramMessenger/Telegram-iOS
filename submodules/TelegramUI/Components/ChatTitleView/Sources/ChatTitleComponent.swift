@@ -635,7 +635,9 @@ public final class ChatTitleComponent: Component {
         }
         
         private func observeAgentSettings(context: AccountContext) {
-            if self.isObservingAgentSettings {
+            // While the agent API is parked (`agentApiIsAvailable` false) the title keeps a bot's usual status, not a
+            // model name cached before.
+            if self.isObservingAgentSettings || !agentApiIsAvailable {
                 return
             }
             self.isObservingAgentSettings = true
@@ -758,7 +760,9 @@ public final class ChatTitleComponent: Component {
                         let isTopicTitle = customTitle != nil && hidePeerStatus
                         if peer.id != component.context.account.peerId, !isTopicTitle {
                             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with({ $0 }))
-                            if peer.isFake {
+                            if let cachedData = peerView.cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.contains(.spam) {
+                                titleCredibilityIcon = .spam
+                            } else if peer.isFake {
                                 titleCredibilityIcon = .fake
                             } else if peer.isScam {
                                 titleCredibilityIcon = .scam
@@ -818,7 +822,7 @@ public final class ChatTitleComponent: Component {
                                     participation = .kicked
                                 }
                             }
-                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 })
+                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 }, isPremium: component.context.isPremium)
                             if newsChatTitleShowsMuteIcon(isBroadcast: isBroadcast, participation: participation, isMuted: isMutedNow, isVerified: titleCredibilityIcon == .verified, featureEnabled: featureEnabled) {
                                 titleRightIcon = .mute
                             }
@@ -1312,6 +1316,8 @@ public final class ChatTitleComponent: Component {
                     return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Message_FakeAccount.uppercased())
                 case .scam:
                     return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Message_ScamAccount.uppercased())
+                case .spam:
+                    return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Chat_SpamBadge.uppercased())
                 case let .emojiStatus(emojiStatus):
                     return .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: component.theme.list.mediaPlaceholderColor, themeColor: component.theme.list.itemAccentColor, loopMode: .count(2))
                 }

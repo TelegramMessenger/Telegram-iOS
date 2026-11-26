@@ -53,7 +53,32 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// plays it as a render-server `CAKeyframeAnimation` on the host's `bounds.origin.y`, driving the
     /// shared `KeyframeFlight` so the list can re-base its coordinate mid-flight (rebake-and-splice).
     public enum DecelerationMode { case stepped, keyframe }
-    public var decelerationMode: DecelerationMode = .stepped
+    /// Applies from the next release, with one exception: switched to `.keyframe` while a free deceleration runs
+    /// `.stepped`, that deceleration becomes a keyframe flight on the path it was on (`handOffSteppedDeceleration`), so
+    /// a host that steps only while it must (chat list v2, while the stories pull is on) does not leave the rest of a
+    /// fling to the main thread. From inside a stepped frame (the host's scroll callback) it waits for that frame's step
+    /// to finish. A stepped programmatic motion keeps its driver.
+    public var decelerationMode: DecelerationMode = .stepped {
+        didSet {
+            guard oldValue == .stepped, decelerationMode == .keyframe, isSteppingFreeDeceleration else {
+                return
+            }
+            if isInSteppedFrame {
+                handsOffAfterSteppedFrame = true
+            } else {
+                handOffSteppedDeceleration()
+            }
+        }
+    }
+    /// A free deceleration is running on the stepping link (not a programmatic motion, not a flight).
+    private var isSteppingFreeDeceleration: Bool {
+        return steppedStateTime != nil && displayLink != nil && programmaticMotion == nil && flight == nil && core.isDecelerating
+    }
+    /// The layer-local time the core's stepped state describes: the release's, then each frame's target time. Nil when no
+    /// stepped deceleration runs.
+    private var steppedStateTime: CFTimeInterval?
+    private var isInSteppedFrame = false
+    private var handsOffAfterSteppedFrame = false
 
     // Keyframe-flight state (nil/zero unless a `.keyframe` deceleration is in flight). `flightGeneration`
     // is the ENGINE-owned cross-flight staleness guard (launch/re-emit/catch); `KeyframeFlight.generation`
@@ -106,8 +131,16 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         super.init()
         pan.addTarget(self, action: #selector(handlePan(_:)))
         host.absorbsTouches = { [weak self] in self?.touchWouldCatchMovingContent ?? false }
-        pan.onTouchDown = { [weak self] timestamp in self?.noteTouchDown(at: timestamp) }
-        pan.onTouchUp = { [weak self] in self?.handleTouchUp() }
+        pan.onTouchDown = { [weak self] timestamp in
+            self?.isTouchDown = true
+            self?.noteTouchDown(at: timestamp)
+        }
+        pan.onTouchUp = { [weak self] in
+            guard let self else { return }
+            self.isTouchDown = false
+            self.handleTouchUp()
+            self.onTouchUp?()
+        }
         // Grab the scroll the instant a finger lands on MOVING content (UIScrollView's no-deadzone feel).
         // The STOP already happened in `noteTouchDown`; what the forced `.began` adds is absorption —
         // because the engine grants no simultaneity, UIKit's plain exclusion FAILS the content
@@ -202,6 +235,12 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     public var onDidEndDecelerating: (() -> Void)?
     public var onWillBeginDragging: (() -> Void)?
     public var onDidEndDragging: (() -> Void)?
+    /// A finger is on the content: from the pan's touch delivery (`onTouchDown`) to its lift, a failed pan's reset
+    /// included. Not a drag: a touch that catches a flight ends it here, before any drag begins, and a drag's begin can
+    /// be held by other recognizers' arbitration while the finger stays down.
+    public private(set) var isTouchDown = false
+    /// The finger lifted (after the engine's own lift handling: a caught overscroll's bounce has started by then).
+    public var onTouchUp: (() -> Void)?
     public var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
     public var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
     /// The physics scroll position, advanced once per frame by whichever driver is running — NEVER a sample of
@@ -1403,6 +1442,26 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         }
     }
 
+    #if DEBUG
+    /// DEBUG (a host's scroll trace): a flick released at `velocity` (points per second, finger-signed: negative moves
+    /// the content toward a larger offset), through the touch-down, the pan's own entry points and the lift, as a
+    /// finger's would arrive, but without a touch reaching any row. Repeated, it builds the fast-scroll streak as
+    /// repeated flicks do.
+    public func debugFlick(velocity: CGFloat, distance: CGFloat = 24.0) {
+        noteTouchDown(at: CACurrentMediaTime())
+        let direction: CGFloat = velocity < 0.0 ? -1.0 : 1.0
+        applyPanUpdate(state: .began, translation: CGPoint(x: 0.0, y: direction * 12.0), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        // In steps, as a finger's moves arrive, so a host reading each drag frame (a pull's thresholds) sees them.
+        var travelled: CGFloat = 12.0
+        while travelled < distance {
+            travelled = Swift.min(distance, travelled + 24.0)
+            applyPanUpdate(state: .changed, translation: CGPoint(x: 0.0, y: direction * travelled), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        }
+        applyPanUpdate(state: .ended, translation: CGPoint(x: 0.0, y: direction * travelled), velocity: CGPoint(x: 0.0, y: velocity), forced: false, isIndirect: false)
+        handleTouchUp()
+    }
+    #endif
+
     /// Route a release that should decelerate/spring to the active mode's driver.
     private func startDeceleration() {
         switch decelerationMode {
@@ -1439,9 +1498,27 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     // MARK: - Stepped driver (default)
 
     @objc private func step(_ link: CADisplayLink) {
-        let dtMs = CGFloat((link.targetTimestamp - link.timestamp) * 1000)
+        stepFrame(dtMs: CGFloat((link.targetTimestamp - link.timestamp) * 1000), targetTime: host.layer.convertTime(link.targetTimestamp, from: nil))
+    }
+
+    /// The core's velocity, pts/ms (tests).
+    var debugDecelerationVelocity: CGFloat { core.decelerationVelocity }
+
+    /// One `.stepped` frame of a free deceleration, presented at layer-local `targetTime` (the display link's; tests
+    /// call it directly).
+    func stepFrame(dtMs: CGFloat, targetTime: CFTimeInterval) {
+        isInSteppedFrame = true
         let done = core.step(dtMs: dtMs)
+        isInSteppedFrame = false
+        steppedStateTime = targetTime
         noteOpening("stepped(written)", position: core.offset - cumulativeFlightShift)
+        if handsOffAfterSteppedFrame {
+            handsOffAfterSteppedFrame = false
+            if !done, isSteppingFreeDeceleration {
+                handOffSteppedDeceleration()
+                return
+            }
+        }
         if done {
             FlightTrace.shared.log("SETTLED offset=\(core.offset) "
                 + "totalTravel=\(core.offset - flightLaunchOffset)")
@@ -1462,6 +1539,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
             + "projectedTravel=\(core.projectedTarget() - core.offset) "
             + "edges=\(String(describing: core.edges)) vScale=\(core.decelerationVelocityScale)")
         stopDisplayLink()
+        steppedStateTime = localNow()
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         // This link is what moves the content, so it holds the rate the keyframe flight pins. With no range
         // it ran at ~61Hz on a 120Hz device, so a fling dropped to half the drag's rate at the release.
@@ -1865,6 +1943,25 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         displayLink?.invalidate()
         displayLink = nil
         programmaticMotion = nil
+        steppedStateTime = nil
+        handsOffAfterSteppedFrame = false
+    }
+
+    /// A stepped free deceleration becomes a keyframe flight on the path it was on: baked from the core's state, which
+    /// describes `steppedStateTime` (the last frame's target time), on that time, so the render server takes over the
+    /// frame after the main thread's last one with no step in position or speed.
+    private func handOffSteppedDeceleration() {
+        guard let time = steppedStateTime else {
+            return
+        }
+        stopDisplayLink()
+        FlightTrace.shared.log("HAND-OFF stepped -> keyframe offset=\(core.offset) v=\(core.decelerationVelocity)")
+        let f = KeyframeFlight(core: core, startTime: time)
+        guard f.trajectory.samples.count >= 2, f.trajectory.duration > 0 else {
+            settleWithoutFlight(at: f.trajectory.finalOffset)
+            return
+        }
+        installFlight(f, now: time)
     }
 
     /// Stop the display link so an engine that is being discarded (e.g. the demo swapping engines)
@@ -1953,13 +2050,21 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
     /// `beginDrag`, so a trackpad rest-then-lift over a bounce resumes the bounce — exactly as touch
     /// does. Gated on motion (mirrors `shouldBeginImmediately`'s condition) so a finger-rest on idle
     /// content lets the recognizer transition naturally on the user's first movement. The catch runs
-    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. Touch is
-    /// unaffected — UIKit consults this overload only for scroll events.
+    /// even if UIKit silently no-ops the state write (safety net). Always returns `true`. UIKit asks
+    /// here about touch events too, before the touch reaches the pan; those are left to `noteTouchDown`
+    /// (`CatchSwallowsTouchTests.testATouchEventAskedBeforeTheTouchDown_isStillACatch`).
     ///
     /// A mouse wheel (`.discrete`) takes this path too, its first notch standing in for the finger-down.
     /// The forced `.began` and the translation baseline were measured on the trackpad only; how a wheel
     /// notch landing on moving content behaves here is unverified on a device.
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        // UIKit asks here about touches too, BEFORE the touch reaches the pan (`-[UIGestureRecognizer
+        // _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first, UIKitCore 27). A
+        // touch's catch is `noteTouchDown`'s, which records it (`lastTouchCaughtMovingContent`): caught here, the
+        // touch-down found the content still, recorded no catch, and the lift opened the row under the finger.
+        if event.type == .touches {
+            return true
+        }
         if gestureRecognizer.state == .possible {
             // An indirect scroll's finger-down (`sceneActivationChanged`). Were UIKit to ask here for touches too, the
             // count would only rise faster, which can only spare a drag from the activation's cancel.

@@ -20,6 +20,8 @@ final class FlightTrace {
     static var isEnabled = false
     /// Also handed every line as it is logged: the app forwards them to its own log (`CoreListScrollTrace.sink`).
     static var sink: ((String) -> Void)?
+    /// See `CoreListScrollTrace.recordsCallers`.
+    static var recordsCallers = true
 
     /// Buffered lines are written out once this many have collected, so a long session loses none.
     private static let flushLineCount = 2000
@@ -90,6 +92,9 @@ final class FlightTrace {
     /// The functions that called the caller of this, as symbol names (mangled; `xcrun swift-demangle` reads
     /// them), for a line that has to say what moved the list. Only built while tracing.
     static func callers(_ count: Int) -> String {
+        guard Self.recordsCallers else {
+            return "-"
+        }
         let symbols = Thread.callStackSymbols.dropFirst(2).prefix(count).map { frame -> String in
             let parts = frame.split(separator: " ", omittingEmptySubsequences: true)
             return parts.count > 3 ? String(parts[3]) : frame
@@ -114,6 +119,13 @@ public enum CoreListScrollTrace {
 
     public static func flush() {
         FlightTrace.shared.flush()
+    }
+
+    /// Whether lines name their callers (symbolicating a stack per line: hundreds of milliseconds per turn where halts
+    /// are frequent, such as a chat list's page updates). On by default, as the chat's trace has always had them.
+    public static var recordsCallers: Bool {
+        get { FlightTrace.recordsCallers }
+        set { FlightTrace.recordsCallers = newValue }
     }
 
     /// Receives every line as it is logged, besides the file (the app hands them to its own log).

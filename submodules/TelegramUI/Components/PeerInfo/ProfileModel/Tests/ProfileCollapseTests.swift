@@ -26,8 +26,10 @@ final class ProfileCollapseTests: XCTestCase {
         nameWidth: CGFloat = 200.0,
         titleNameWidth: CGFloat = 120.0,
         statusWidth: CGFloat = 150.0,
+        titleStatusWidth: CGFloat = 97.0,
         titleMaxWidth: CGFloat = 180.0,
         titleRoomWidth: CGFloat = 266.0,
+        titleRoomInsets: ProfileTitleRoomInsets? = nil,
         bandMinX: CGFloat = 0.0,
         bandWidth: CGFloat = 402.0
     ) -> ProfileCollapseInput {
@@ -44,9 +46,10 @@ final class ProfileCollapseTests: XCTestCase {
             nameWidth: nameWidth,
             titleNameWidth: titleNameWidth,
             statusWidth: statusWidth,
-            titleStatusWidth: 97.0,
+            titleStatusWidth: titleStatusWidth,
             titleMaxWidth: titleMaxWidth,
-            titleRoomWidth: titleRoomWidth
+            titleRoomWidth: titleRoomWidth,
+            titleRoomInsets: titleRoomInsets
         )
     }
 
@@ -310,6 +313,63 @@ final class ProfileCollapseTests: XCTestCase {
     func test_titleRoomWidth_isTheBarsRoom_uncapped() {
         XCTAssertEqual(profileTitleRoomWidth(bandWidth: 402.0, rowButtonCount: 1), 266.0)
         XCTAssertEqual(profileTitleRoomWidth(bandWidth: 402.0, rowButtonCount: 2), 162.0)
+    }
+
+    func test_collapse_dockedTitleShiftsIntoTheRoomBetweenTheKeys() {
+        // Settings on K2: QR on the left (the room from 68), Search and a 55 pt Edit on the right (to 267). The 162 pt
+        // status line cannot centre on 201, so the docked title slides left to 186; the rest pose is untouched.
+        let insets = ProfileTitleRoomInsets(left: 68.0, right: 135.0)
+        let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 250.0, titleStatusWidth: 162.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
+        XCTAssertEqual(docked.titleShift, -15.0, accuracy: 0.001)
+        XCTAssertEqual(docked.statusCenter.x, 186.0, accuracy: 0.001)
+        XCTAssertEqual(docked.nameCenter.x, 186.0, accuracy: 0.001)
+        XCTAssertEqual(docked.statusScale, 162.0 / 250.0, accuracy: 0.0001)
+        let rest = profileCollapse(input(scroll: 0.0, titleNameWidth: 50.0, statusWidth: 250.0, titleStatusWidth: 162.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
+        XCTAssertEqual(rest.titleShift, 0.0)
+        XCTAssertEqual(rest.statusCenter.x, 215.0, accuracy: 0.001)
+    }
+
+    func test_collapse_dockedTitleThatFitsCentred_staysOnTheBandCentre() {
+        let insets = ProfileTitleRoomInsets(left: 68.0, right: 135.0)
+        let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, titleStatusWidth: 97.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
+        XCTAssertEqual(docked.titleShift, 0.0)
+        XCTAssertEqual(docked.statusCenter.x, 201.0, accuracy: 0.001)
+    }
+
+    func test_collapse_statusWiderThanTheRoom_shrinksIntoIt() {
+        // A status line wider than the whole room (a long username): centred in the room, shrunk to its width.
+        let insets = ProfileTitleRoomInsets(left: 68.0, right: 135.0)
+        let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 386.0, titleStatusWidth: 250.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
+        XCTAssertEqual(docked.statusCenter.x, 167.5, accuracy: 0.001)
+        XCTAssertEqual(docked.statusScale, 199.0 / 386.0, accuracy: 0.0001)
+    }
+
+    func test_barTextKeyWidth_isTheTextAndItsInsets_atLeastAnIconKey() {
+        // The bar's text key: its 17 pt text and 12 pt each side, never narrower than an icon key (44).
+        XCTAssertEqual(profileBarTextKeyWidth(textWidth: 31.0), 55.0)
+        XCTAssertEqual(profileBarTextKeyWidth(textWidth: 10.0), 44.0)
+    }
+
+    func test_barRowKeyWidths_theDuoColumnTakesTheIcons() {
+        // Settings' right keys: Edit (text) and Search (icon). On iPhone Duo the bar's column takes the icons.
+        XCTAssertEqual(profileBarRowKeyWidths([.text(textWidth: 31.0), .icon], iconsInSideColumn: false), [55.0, 44.0])
+        XCTAssertEqual(profileBarRowKeyWidths([.text(textWidth: 31.0), .icon], iconsInSideColumn: true), [55.0])
+        XCTAssertEqual(profileBarRowKeyWidths([.icon], iconsInSideColumn: true), [])
+    }
+
+    func test_barKeysExtent_besideTheDuosStatusIsland() {
+        // iPhone Duo unfolded in portrait: the trailing keys stay clear of the 134 pt status island beside the bar
+        // (`navigationBarTrailingButtonsInset`), so they reach 134 further in and the room's right edge moves in.
+        XCTAssertEqual(profileBarKeysExtent(widths: [55.0, 44.0], trailingInset: 134.0), 245.0)
+        XCTAssertEqual(profileTitleRoomInsets(leftKeysExtent: 44.0, rightKeysExtent: 245.0), ProfileTitleRoomInsets(left: 68.0, right: 269.0))
+    }
+
+    func test_titleRoomWidth_ofMeasuredKeys() {
+        // Settings' right keys: Edit (55) and Search (44), 12 apart (UIKit's gap between two right pills).
+        XCTAssertEqual(profileBarKeysExtent(widths: [55.0, 44.0]), 111.0)
+        XCTAssertEqual(profileBarKeysExtent(widths: []), 0.0)
+        XCTAssertEqual(profileTitleRoomInsets(leftKeysExtent: 44.0, rightKeysExtent: 111.0), ProfileTitleRoomInsets(left: 68.0, right: 135.0))
+        XCTAssertEqual(profileTitleRoomInsets(leftKeysExtent: 0.0, rightKeysExtent: 55.0), ProfileTitleRoomInsets(left: 24.0, right: 79.0))
     }
 
     func test_followerCenter_scalesAboutTheAnchor() {

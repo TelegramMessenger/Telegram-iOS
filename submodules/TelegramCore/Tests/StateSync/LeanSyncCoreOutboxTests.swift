@@ -270,4 +270,233 @@ final class LeanSyncCoreOutboxTests: StateSyncTestCase {
         self.fixture.eventually { self.queued(OperationLogTags.SynchronizeAppLogEvents) == 0 }
         XCTAssertEqual(self.count(saveAppLog), 1)
     }
+
+    // MARK: - Launch sync time, Part 4c: the hold per entry kind
+
+    private static let getSavedGifs = "messages.getSavedGifs"
+    private static let saveGif = "messages.saveGif"
+
+    /// A launch whose catch-up's getDifference is held: the priority machine holds background work until its release.
+    private func launchHeld() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+        self.managerQueueRoundTrip()
+    }
+
+    private func releaseCatchUp() {
+        XCTAssertTrue(self.server.release(Name.getDifference, with: .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10))))
+    }
+
+    private func startSavedGifsLoop() {
+        self.startLoop(managedSynchronizeSavedGifsOperations(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network, revalidationContext: MediaReferenceRevalidationContext(), stateManager: self.stateManager))
+    }
+
+    private func answerSavedGifs() {
+        self.server.always(LeanSyncCoreOutboxTests.getSavedGifs, { _ in .result(Api.messages.SavedGifs.savedGifsNotModified) })
+        self.server.always(LeanSyncCoreOutboxTests.saveGif, { _ in .result(Api.Bool.boolTrue) })
+    }
+
+    /// A saved GIFs `.sync` (a pull) stored during a held catch-up waits for its release.
+    func testAPullIsHeldUntilTheRelease() {
+        self.launchHeld()
+        self.answerSavedGifs()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeSavedGifsOperation(transaction: transaction, operation: .sync)
+        }
+        self.startSavedGifsLoop()
+
+        XCTAssertFalse(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs, timeout: 1.0), "held while the catch-up runs")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs), "sent at the release")
+    }
+
+    /// A saved GIF removed during a held catch-up goes out then; the `.sync` its adder writes after it waits.
+    func testAnEditGoesOutDuringTheCatchUp() {
+        self.launchHeld()
+        self.answerSavedGifs()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeSavedGifsOperation(transaction: transaction, operation: .remove(id: 5, accessHash: 6))
+        }
+        self.startSavedGifsLoop()
+
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.saveGif), "an edit goes out during the catch-up")
+        XCTAssertFalse(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs, timeout: 1.0), "its adder's pull waits")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs), "the pull at the release")
+    }
+
+    /// Pinned chats hold nothing: a pin made during a later catch-up goes out then, as it did before Part 4c.
+    func testAPinDuringALaterCatchUpGoesOut() {
+        let user = self.seedUserChat(200)
+        self.launchIdle()
+        let pinned = StateSyncApi.peerDialogs(state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10))
+        self.server.always("messages.getPinnedDialogs", { _ in .result(pinned) })
+        self.server.always("messages.reorderPinnedDialogs", { _ in .result(Api.Bool.boolTrue) })
+        self.startLoop(managedSynchronizePinnedChatsOperations(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, stateManager: self.stateManager, tag: OperationLogTags.SynchronizePinnedChats))
+        self.server.on(Name.getDifference, .hold)
+        self.server.pushSessionReset()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference, count: 2))
+
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizePinnedChatsOperation(transaction: transaction, groupId: .root)
+            transaction.setPinnedItemIds(groupId: .root, itemIds: [.peer(user)])
+        }
+
+        XCTAssertTrue(self.server.waitForRequest("messages.reorderPinnedDialogs", timeout: 10.0), "the pin goes out during the catch-up")
+        XCTAssertTrue(self.server.release(Name.getDifference, with: .result(StateSyncApi.differenceEmpty(date: self.baseDate + 2, seq: 10))))
+    }
+
+    /// The installed packs' launch pulls are held whole during the catch-up instead of sitting in the machine's three slots
+    /// (their runner waits for the catch-up): an edit of another tag stored after them goes out before the release.
+    func testInstalledPullsLeaveTheSlotsFree() {
+        let peerId = self.chat(200, top: 1)
+        let id = self.messageId(peerId, 1)
+        self.launchHeld()
+        for name in ["messages.getAllStickers", "messages.getMaskStickers", "messages.getEmojiStickers"] {
+            self.server.always(name, { _ in .result(Api.messages.AllStickers.allStickersNotModified) })
+        }
+        self.server.always(readMessageContents, { _ in self.affectedMessages() })
+        self.fixture.transaction { transaction -> Void in
+            for namespace in [SynchronizeInstalledStickerPacksOperationNamespace.stickers, .masks, .emoji] {
+                addSynchronizeInstalledStickerPacksOperation(transaction: transaction, namespace: namespace, content: .sync, noDelay: false)
+            }
+        }
+        for namespace in [SynchronizeInstalledStickerPacksOperationNamespace.stickers, .masks, .emoji] {
+            self.startLoop(managedSynchronizeInstalledStickerPacksOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager, namespace: namespace))
+        }
+        // The three pulls reach the host first.
+        Thread.sleep(forTimeInterval: 0.5)
+        self.managerQueueRoundTrip()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeConsumeMessageContentsOperation(transaction: transaction, messageIds: [id])
+        }
+        self.startLoop(managedSynchronizeConsumeMessageContentOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+
+        XCTAssertTrue(self.server.waitForRequest(readMessageContents, timeout: 5.0), "the edit goes out while the installed pulls wait: \(self.server.requestNames)")
+        XCTAssertEqual(self.count("messages.getAllStickers"), 0, "held while the catch-up runs")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest("messages.getAllStickers"), "sent after the release")
+    }
+
+    /// A pull stored and fed before the core launched (its loop started before `reset()`): the start puts it through the
+    /// hold, so it waits for the launch's catch-up to be released.
+    func testAPullStoredBeforeTheLaunchIsHeld() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.answerSavedGifs()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeSavedGifsOperation(transaction: transaction, operation: .sync)
+        }
+        self.startSavedGifsLoop()
+        Thread.sleep(forTimeInterval: 0.3)
+        self.managerQueueRoundTrip()
+        self.server.on(Name.getDifference, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+
+        XCTAssertFalse(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs, timeout: 1.0), "held at the start")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs), "sent at the release")
+    }
+
+    /// The folders' loop writes a pull at its start, which waits for the catch-up's release; a folder edit stored during
+    /// the catch-up (its sync folds into the pull's entry, an edit) goes out then.
+    func testAFolderPullIsHeldAndAnEditIsNot() {
+        let getDialogFilters = "messages.getDialogFilters"
+        self.launchHeld()
+        self.server.always(getDialogFilters, { _ in .result(Api.messages.DialogFilters.dialogFilters(.init(flags: 0, filters: []))) })
+        self.startLoop(managedChatListFilters(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, stateManager: self.stateManager))
+
+        XCTAssertFalse(self.server.waitForRequest(getDialogFilters, timeout: 1.0), "the loop's launch pull waits")
+        self.fixture.transaction { transaction -> Void in
+            requestChatListFiltersSync(transaction: transaction)
+        }
+        XCTAssertTrue(self.server.waitForRequest(getDialogFilters, timeout: 5.0), "an edit goes out during the catch-up")
+        self.releaseCatchUp()
+    }
+
+    /// Final review, Important 1: a release before the account is idle (the cap's, here, while the getDifference is still
+    /// out) does not give the installed packs' pulls the machine's slots, where their runner would wait out the catch-up:
+    /// they wait in the host until the account is idle, and an edit of another tag goes out meanwhile.
+    func testInstalledPullsLeaveTheSlotsFreeAfterAReleaseBeforeIdle() {
+        let savedCap = SyncCoreHost.priorityCapMillis
+        SyncCoreHost.priorityCapMillis = 400
+        self.addTeardownBlock {
+            SyncCoreHost.priorityCapMillis = savedCap
+        }
+        let peerId = self.chat(200, top: 1)
+        let id = self.messageId(peerId, 1)
+        self.launchHeld()
+        for name in ["messages.getAllStickers", "messages.getMaskStickers", "messages.getEmojiStickers"] {
+            self.server.always(name, { _ in .result(Api.messages.AllStickers.allStickersNotModified) })
+        }
+        self.server.always(readMessageContents, { _ in self.affectedMessages() })
+        self.fixture.transaction { transaction -> Void in
+            for namespace in [SynchronizeInstalledStickerPacksOperationNamespace.stickers, .masks, .emoji] {
+                addSynchronizeInstalledStickerPacksOperation(transaction: transaction, namespace: namespace, content: .sync, noDelay: false)
+            }
+        }
+        for namespace in [SynchronizeInstalledStickerPacksOperationNamespace.stickers, .masks, .emoji] {
+            self.startLoop(managedSynchronizeInstalledStickerPacksOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager, namespace: namespace))
+        }
+        // The cap releases the hold while the launch's getDifference is still out: the account still catches up.
+        Thread.sleep(forTimeInterval: 1.0)
+        self.managerQueueRoundTrip()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeConsumeMessageContentsOperation(transaction: transaction, messageIds: [id])
+        }
+        self.startLoop(managedSynchronizeConsumeMessageContentOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+
+        XCTAssertTrue(self.server.waitForRequest(readMessageContents, timeout: 5.0), "the edit goes out after the release: \(self.server.requestNames)")
+        XCTAssertEqual(self.count("messages.getAllStickers"), 0, "the installed pulls wait for the account to be idle")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest("messages.getAllStickers"), "sent once the account is idle")
+    }
+
+    // MARK: - Launch sync time, Part 4d: what is stored before the launch
+
+    /// A saved GIF removed before the core launched goes out during the launch's catch-up; the `.sync` its adder wrote
+    /// after it waits for the release.
+    func testAnEditStoredBeforeTheLaunchGoesOutDuringTheCatchUp() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.answerSavedGifs()
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeSavedGifsOperation(transaction: transaction, operation: .remove(id: 5, accessHash: 6))
+        }
+        self.startSavedGifsLoop()
+        Thread.sleep(forTimeInterval: 0.3)
+        self.managerQueueRoundTrip()
+        self.server.on(Name.getDifference, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.saveGif), "an edit goes out during the catch-up")
+        XCTAssertFalse(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs, timeout: 1.0), "its adder's pull waits")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreOutboxTests.getSavedGifs), "the pull at the release")
+    }
+
+    /// An installed packs' `.sync` stored before the core launched waits until the account is idle.
+    func testAnInstalledEntryStoredBeforeTheLaunchWaitsForTheIdle() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.always("messages.getAllStickers", { _ in .result(Api.messages.AllStickers.allStickersNotModified) })
+        self.fixture.transaction { transaction -> Void in
+            addSynchronizeInstalledStickerPacksOperation(transaction: transaction, namespace: .stickers, content: .sync, noDelay: false)
+        }
+        self.startLoop(managedSynchronizeInstalledStickerPacksOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager, namespace: .stickers))
+        Thread.sleep(forTimeInterval: 0.3)
+        self.managerQueueRoundTrip()
+        self.server.on(Name.getDifference, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+
+        XCTAssertFalse(self.server.waitForRequest("messages.getAllStickers", timeout: 1.0), "waits while the launch catches up")
+        self.releaseCatchUp()
+        XCTAssertTrue(self.server.waitForRequest("messages.getAllStickers"), "sent once the account is idle")
+    }
 }

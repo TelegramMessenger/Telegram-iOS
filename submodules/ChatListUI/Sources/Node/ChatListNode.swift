@@ -464,6 +464,76 @@ private func chatListTopPeerItem(context: AccountContext, nodeInteraction: ChatL
     )
 }
 
+/// A chat's row in a picker drawn as the chat list's own row, with its last message, date and unread badge
+/// (`ChatListNodePeersFilter.displayChatListRows`, the forward picker). It takes the `enabled` state and the disabled-tap
+/// reason the picker's contact-style row would; it shows no stories, inline topic list, swipe actions or preview.
+private func chatListPeerSelectionRowItem(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, peerEntry: ChatListNodeEntry.PeerEntryData, header: ListViewItemHeader?, peerSelection: ChatListItem.PeerSelection) -> ChatListItem {
+    let peer = peerEntry.peer
+    let combinedReadState = peerEntry.readState
+    return ChatListItem(
+        presentationData: peerEntry.presentationData,
+        context: context,
+        chatListLocation: location,
+        filterData: filterData,
+        index: peerEntry.index,
+        content: .peer(ChatListItemContent.PeerData(
+            messages: peerEntry.messages,
+            peer: peer,
+            avatarPeer: peerEntry.avatarPeer,
+            threadInfo: peerEntry.threadInfo,
+            combinedReadState: combinedReadState,
+            isRemovedFromTotalUnreadCount: peerEntry.isRemovedFromTotalUnreadCount,
+            presence: peerEntry.presence,
+            hasUnseenMentions: peerEntry.hasUnseenMentions,
+            hasUnseenReactions: peerEntry.hasUnseenReactions,
+            hasUnseenPollVotes: peerEntry.hasUnseenPollVotes,
+            draftState: peerEntry.draftState,
+            mediaDraftContentType: peerEntry.mediaDraftContentType,
+            inputActivities: peerEntry.inputActivities,
+            promoInfo: nil,
+            ignoreUnreadBadge: false,
+            displayAsMessage: false,
+            hasFailedMessages: peerEntry.hasFailedMessages,
+            forumTopicData: peerEntry.forumTopicData,
+            topForumTopicItems: [],
+            autoremoveTimeout: peerEntry.autoremoveTimeout,
+            storyState: nil,
+            requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
+            displayAsTopicList: false,
+            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: peerEntry.isRemovedFromTotalUnreadCount, isContact: peerEntry.isContact, hasUnseenMentions: peerEntry.hasUnseenMentions, chatListFilters: chatListFilters),
+            isSideListAllThreadsItem: false
+        )),
+        editing: peerEntry.editing,
+        hasActiveRevealControls: false,
+        selected: peerEntry.selected,
+        header: header,
+        enabledContextActions: nil,
+        hiddenOffset: false,
+        interaction: nodeInteraction,
+        peerSelection: peerSelection
+    )
+}
+
+/// Whether a picker row's chat is pinned: the picker's own first rows say so themselves (`displaysAsPinned`).
+private func chatListPeerSelectionRowIsPinned(_ peerEntry: ChatListNodeEntry.PeerEntryData) -> Bool {
+    if let displaysAsPinned = peerEntry.displaysAsPinned {
+        return displaysAsPinned
+    }
+    if case let .chatList(index) = peerEntry.index {
+        return index.pinningIndex != nil
+    }
+    return false
+}
+
+/// What a tap on a disabled picker row reports: nothing for a forum or community while several chats are selected
+/// (they are picked through their topics or chats), otherwise why the chat can't be picked.
+private func chatListPeerSelectionDisabledReason(isForum: Bool, isCommunity: Bool, isSelecting: Bool, editing: Bool, requiresPremiumForMessaging: Bool) -> ChatListDisabledPeerReason? {
+    if ((isForum && !isSelecting) || isCommunity) && editing && !requiresPremiumForMessaging {
+        return nil
+    }
+    return requiresPremiumForMessaging ? .premiumRequired : .generic
+}
+
 private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)?, entries: [ChatListNodeViewTransitionInsertEntry], presentationData: ChatListPresentationData) -> [ListViewInsertItem] {
     return entries.map { entry -> ListViewInsertItem in
         switch entry.entry {
@@ -553,7 +623,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                             displayAsTopicList: peerEntry.displayAsTopicList,
                             tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                            isSpam: peerEntry.isSpam
                         )),
                         editing: editing,
                         hasActiveRevealControls: hasActiveRevealControls,
@@ -718,6 +789,11 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                     var selectable = editing
                     if (isForum && !isSelecting) || isCommunity {
                         selectable = false
+                    }
+                
+                    if filter.contains(.displayChatListRows), case .chatList = location, threadInfo == nil {
+                        let disabledReason = chatListPeerSelectionDisabledReason(isForum: isForum, isCommunity: isCommunity, isSelecting: isSelecting, editing: editing, requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging)
+                        return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListPeerSelectionRowItem(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, peerEntry: peerEntry, header: header, peerSelection: ChatListItem.PeerSelection(isEnabled: enabled, disabledReason: disabledReason, isPinned: chatListPeerSelectionRowIsPinned(peerEntry))), directionHint: entry.directionHint)
                     }
 
                     return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
@@ -928,7 +1004,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                 requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                                 displayAsTopicList: peerEntry.displayAsTopicList,
                                 tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                                isSpam: peerEntry.isSpam
                             )),
                             editing: editing,
                             hasActiveRevealControls: hasActiveRevealControls,
@@ -1043,6 +1120,11 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                         var selectable = editing
                         if (isForum && !isSelecting) || isCommunity {
                             selectable = false
+                        }
+                    
+                        if filter.contains(.displayChatListRows), case .chatList = location, threadInfo == nil {
+                            let disabledReason = chatListPeerSelectionDisabledReason(isForum: isForum, isCommunity: isCommunity, isSelecting: isSelecting, editing: editing, requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging)
+                            return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListPeerSelectionRowItem(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, peerEntry: peerEntry, header: header, peerSelection: ChatListItem.PeerSelection(isEnabled: enabled, disabledReason: disabledReason, isPinned: chatListPeerSelectionRowIsPinned(peerEntry))), directionHint: entry.directionHint)
                         }
                     
                         return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
@@ -1485,6 +1567,9 @@ public final class ChatListNode: ListViewImpl {
     
     public var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     public private(set) var pinnedScrollFraction: CGFloat = 0.0
+    /// A picker drawing the chat list's rows (`ChatListNodePeersFilter.displayChatListRows`): the list index past the
+    /// run of rows shown pinned that its top row starts (0 if that row isn't pinned). Nil elsewhere.
+    private var peerSelectionPinnedRunEnd: Int?
     public var pinnedHeaderDisplayFractionUpdated: ((ContainedViewLayoutTransition) -> Void)?
     public var contentScrollingEnded: ((ListView) -> Bool)?
     public var didBeginInteractiveDragging: ((ListView) -> Void)?
@@ -1551,6 +1636,37 @@ public final class ChatListNode: ListViewImpl {
     private let autoSetReady: Bool
     
     public let isMainTab = ValuePromise<Bool>(false, ignoreRepeated: true)
+    
+    private lazy var listViewTracker = ChatListViewTracker(accountId: self.context.account.id.int64, report: { [weak self] messageId, durationMs, eventTime in
+        self?.context.engine.feed.reportEvent(peerId: messageId.peerId, messageId: messageId.id, action: .listView, surface: .chatList, durationMs: durationMs, eventTime: eventTime)
+    })
+    /// The list is the chat list on screen, in front, with the app in the foreground: its controller says so. Only
+    /// then its channel rows give `list_view` events (`ChatListViewTracker`).
+    public var reportsListViews = false {
+        didSet {
+            if self.reportsListViews != oldValue {
+                self.updateListViews()
+            }
+        }
+    }
+    
+    /// The channel rows with an unread post whole on screen while the list stands still, by their previewed post.
+    private func updateListViews() {
+        var rows: Set<EngineMessage.Id>?
+        if self.reportsListViews && !self.isDragging && !self.isDeceleratingAfterTracking {
+            var result = Set<EngineMessage.Id>()
+            // Not a range: before the first layout the bottom can be above the top.
+            let top = self.insets.top, bottom = self.visibleSize.height - self.insets.bottom
+            self.forEachVisibleItemNode { node in
+                guard let node = node as? ChatListItemNode, let item = node.item, case let .peer(data) = item.content, case let .channel(channel) = data.peer.peer, case .broadcast = channel.info, let combinedReadState = data.combinedReadState, combinedReadState.count > 0, let messageId = data.messages.map(\.id).min(), node.frame.minY >= top, node.frame.maxY <= bottom else {
+                    return
+                }
+                result.insert(messageId)
+            }
+            rows = result
+        }
+        self.listViewTracker.update(rows: rows, now: CACurrentMediaTime())
+    }
     
     public var synchronousDrawingWhenNotAnimated: Bool = false
     
@@ -2014,8 +2130,7 @@ public final class ChatListNode: ListViewImpl {
             if isPositive {
                 let _ = self.context.engine.accountData.confirmBotConnectionReview(botId: newBotConnectionReview.botId).startStandalone()
             } else {
-                let _ = removeNewBotConnectionReviews(postbox: self.context.account.postbox, botIds: [newBotConnectionReview.botId]).startStandalone()
-                let _ = self.context.engine.accountData.setAccountConnectedBot(bot: nil).startStandalone()
+                chatListDismissNewBotConnectionReview(context: self.context, botId: newBotConnectionReview.botId)
             }
         }, openChatFolderUpdates: { [weak self] in
             guard let self else {
@@ -2882,6 +2997,7 @@ public final class ChatListNode: ListViewImpl {
         }
         
         self.displayedItemRangeChanged = { [weak self] range, transactionOpaqueState in
+            self?.updateListViews()
             if let strongSelf = self, let chatListView = (transactionOpaqueState as? ChatListOpaqueTransactionState)?.chatListView {
                 let originalList = chatListView.originalList
                 if let range = range.loadedRange {
@@ -3289,6 +3405,7 @@ public final class ChatListNode: ListViewImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.updateListViews()
             switch strongSelf.visibleContentOffset() {
             case .none, .unknown:
                 strongSelf.startedScrollingAtUpperBound = false
@@ -3311,6 +3428,7 @@ public final class ChatListNode: ListViewImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.updateListViews()
             let _ = strongSelf.contentScrollingEnded?(strongSelf)
             let revealHiddenItems: Bool
             switch strongSelf.visibleContentOffset() {
@@ -3355,26 +3473,7 @@ public final class ChatListNode: ListViewImpl {
             }
             strongSelf.scrolledAtTopValue = atTop
             
-            var maxPinnedOffset: CGFloat = 0.0
-            strongSelf.forEachItemNode { itemNode in
-                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
-                    if item.isPinned {
-                        if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
-                        } else {
-                            maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
-                        }
-                    }
-                }
-            }
-            maxPinnedOffset = max(0.0, maxPinnedOffset)
-            var pinnedScrollFraction = 1.0
-            if strongSelf.insets.top == 0.0 {
-                pinnedScrollFraction = 0.0
-            } else {
-                if maxPinnedOffset < strongSelf.insets.top {
-                    pinnedScrollFraction = maxPinnedOffset / strongSelf.insets.top
-                }
-            }
+            let pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
             
             strongSelf.contentOffsetChanged?(offset)
             strongSelf.pinnedScrollFraction = pinnedScrollFraction
@@ -3525,6 +3624,33 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
+    private func currentPinnedScrollFraction() -> CGFloat {
+        var maxPinnedOffset: CGFloat = 0.0
+        self.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+                if let peerSelectionPinnedRunEnd = self.peerSelectionPinnedRunEnd, let index = itemNode.index, index >= peerSelectionPinnedRunEnd {
+                    return
+                }
+                if item.isPinned {
+                    if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
+                    } else {
+                        maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
+                    }
+                }
+            }
+        }
+        maxPinnedOffset = max(0.0, maxPinnedOffset)
+        var pinnedScrollFraction = 1.0
+        if self.insets.top == 0.0 {
+            pinnedScrollFraction = 0.0
+        } else {
+            if maxPinnedOffset < self.insets.top {
+                pinnedScrollFraction = maxPinnedOffset / self.insets.top
+            }
+        }
+        return pinnedScrollFraction
+    }
+    
     public func updateThemeAndStrings(theme: PresentationTheme, fontSize: PresentationFontSize, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, disableAnimations: Bool) {
         if theme !== self.currentState.presentationData.theme || strings !== self.currentState.presentationData.strings || dateTimeFormat != self.currentState.presentationData.dateTimeFormat {
             self.theme = theme
@@ -3649,6 +3775,32 @@ public final class ChatListNode: ListViewImpl {
                         }
                     }
                     
+                    var peerSelectionPinnedRunEnd: Int?
+                    if case let .peers(filter, _, _, _, _, _, _) = strongSelf.mode, filter.contains(.displayChatListRows), case .chatList = strongSelf.location {
+                        // A picker drawing the chat list's rows lists Saved Messages and the chats picked from search
+                        // first, pinned only if they show so, so its pinned rows needn't run from the top as the chat
+                        // list's do. Only the run its top row starts colours the header and what is above that row.
+                        var runEnd = 0
+                        entries: for (index, entry) in transition.chatListView.filteredEntries.reversed().enumerated() {
+                            switch entry {
+                            case .HeaderEntry:
+                                continue
+                            case let .PeerEntry(peerEntry) where peerEntry.threadInfo == nil && chatListPeerSelectionRowIsPinned(peerEntry):
+                                runEnd = index + 1
+                            default:
+                                break entries
+                            }
+                        }
+                        pinnedOverscroll = runEnd != 0
+                        peerSelectionPinnedRunEnd = runEnd
+                    }
+                    if strongSelf.peerSelectionPinnedRunEnd != peerSelectionPinnedRunEnd {
+                        strongSelf.peerSelectionPinnedRunEnd = peerSelectionPinnedRunEnd
+                        // The list laid its rows out before this run was known.
+                        strongSelf.pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
+                        strongSelf.pinnedHeaderDisplayFractionUpdated?(.immediate)
+                    }
+
                     if pinnedOverscroll != (strongSelf.keepTopItemOverscrollBackground != nil) {
                         if pinnedOverscroll {
                             strongSelf.keepTopItemOverscrollBackground = ListViewKeepTopItemOverscrollBackground(color: strongSelf.theme.chatList.pinnedItemBackgroundColor, direction: true)
@@ -3672,89 +3824,8 @@ public final class ChatListNode: ListViewImpl {
                         strongSelf._contentsReady.set(true)
                     }
                     
-                    var isEmpty = false
-                    var isLoading = false
-                    var hasArchiveInfo = false
-                    if transition.chatListView.filteredEntries.isEmpty {
-                        isEmpty = true
-                    } else {
-                        if transition.chatListView.filteredEntries.count <= 2 {
-                            isEmpty = true
-                            loop1: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HeaderEntry, .HoleEntry:
-                                    break
-                                default:
-                                    if case .ArchiveIntro = entry {
-                                        hasArchiveInfo = true
-                                    }
-                                    isEmpty = false
-                                    break loop1
-                                }
-                            }
-                            isLoading = true
-                            var hasHoles = false
-                            loop2: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HoleEntry:
-                                    hasHoles = true
-                                case .HeaderEntry:
-                                    break
-                                default:
-                                    isLoading = false
-                                    break loop2
-                                }
-                            }
-                            if !hasHoles {
-                                isLoading = false
-                            }
-                        } else {
-                            for entry in transition.chatListView.filteredEntries.reversed().prefix(2) {
-                                if case .ArchiveIntro = entry {
-                                    hasArchiveInfo = true
-                                    break
-                                }
-                            }
-                        }
-                    }
-                
-                    let isEmptyState: ChatListNodeEmptyState
-                    if transition.chatListView.isLoading {
-                        isEmptyState = .empty(isLoading: true, hasArchiveInfo: hasArchiveInfo)
-                    } else if isEmpty {
-                        isEmptyState = .empty(isLoading: isLoading, hasArchiveInfo: false)
-                    } else {
-                        var containsChats = false
-                        var threadCount = 0
-                        var hasGeneral = false
-                        var hasArchive = false
-                        loop: for entry in transition.chatListView.filteredEntries {
-                            switch entry {
-                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
-                                if case .GroupReferenceEntry = entry {
-                                    hasArchive = true
-                                } else {
-                                    containsChats = true
-                                }
-                                if case .forum = strongSelf.location {
-                                    if case let .PeerEntry(peerEntry) = entry, let threadInfo = peerEntry.threadInfo {
-                                        if threadInfo.id == 1 {
-                                            hasGeneral = true
-                                        }
-                                        threadCount += 1
-                                        if threadCount > 1 {
-                                            break loop
-                                        }
-                                    }
-                                } else {
-                                    break loop
-                                }
-                            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
-                                break
-                            }
-                        }
-                        isEmptyState = .notEmpty(containsChats: containsChats || hasArchive, onlyArchive: hasArchive && !containsChats, onlyGeneralThread: hasGeneral && threadCount == 1)
-                    }
+                    // The shared rule (`chatListNodeEmptyState`), which chat list v2 applies to the same entries.
+                    let isEmptyState = chatListNodeEmptyState(entries: transition.chatListView.filteredEntries, isLoading: transition.chatListView.isLoading, location: strongSelf.location)
                     
                     var insertedPeerIds: [EnginePeer.Id] = []
                     for item in transition.insertItems {
@@ -4181,7 +4252,8 @@ public final class ChatListNode: ListViewImpl {
         var resultPeer: EnginePeer?
         self.forEachVisibleItemNode { itemNode in
             if resultPeer == nil, let itemNode = itemNode as? ListViewItemNode, itemNode.frame.contains(point) {
-                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+                // A picker's rows (`peerSelection`) are selected one by one, by their own rules.
+                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item, item.peerSelection == nil {
                     switch item.content {
                         case let .peer(peerData):
                             resultPeer = peerData.peer.peer

@@ -13,9 +13,13 @@ import CoreList
 import CoreListComponentHost
 import ChatListV2Model
 import ChatListV2ListHost
+import MotionBake
 import ChatListHeaderComponent
 import ListViewItemCoreListHost
 import GlassControls
+#if DEBUG
+import notify
+#endif
 
 /// What the screen and its root view share: the pages' data (the root page's started with the screen, so it is ready
 /// before the first layout), the folders and the selected one, readiness, and the header's inputs.
@@ -70,8 +74,13 @@ final class ChatListV2ScreenShared {
         self.currentHost = Promise(self.rootPageData.interactionHost)
     }
 
+    /// The selected folder's page data: a lookup only. `setSelectedFolder` makes it (`pageData(for:)`, which starts its
+    /// subscription and wires its host), so reading this never creates a page's data as a side effect.
     var currentPageData: ChatListV2PageData {
-        return self.pageData(for: self.selectedFolder) ?? self.rootPageData
+        if case .filter = self.selectedFolder, let data = self.folderPageData[self.selectedFolder] {
+            return data
+        }
+        return self.rootPageData
     }
 
     /// Every page's data that exists now.
@@ -119,8 +128,9 @@ final class ChatListV2ScreenShared {
 
     func setSelectedFolder(_ id: ChatListV2FolderId) {
         self.selectedFolder = id
-        let host = self.currentPageData.interactionHost
-        self.currentHost.set(.single(host))
+        // Made here on first selection, and a changed definition applied (`updateFolders` reaches here too).
+        let data = self.pageData(for: id) ?? self.rootPageData
+        self.currentHost.set(.single(data.interactionHost))
     }
 }
 
@@ -158,6 +168,12 @@ final class ChatListV2ScreenComponent: Component {
     final class View: UIView, UIGestureRecognizerDelegate {
         private var component: ChatListV2ScreenComponent?
         private weak var state: EmptyComponentState?
+        /// Inside `update`, where an update asked for waits for the next main-queue turn (`requestUpdate`).
+        private var isInUpdate = false
+        private var deferredUpdate = ChatListV2DeferredUpdate<ComponentTransition>()
+        #if DEBUG
+        private var debugReentersOnce = false
+        #endif
         private var environment: ViewControllerComponentContainer.Environment?
         /// The folders' pages: the selected one and, once the screen has appeared, its neighbours (CLCN:1170-1183).
         private var pages: [ChatListV2FolderId: ChatListV2PageView] = [:]
@@ -216,6 +232,22 @@ final class ChatListV2ScreenComponent: Component {
             super.init(frame: frame)
 
             self.addSubview(self.pagesContainer)
+            #if DEBUG
+            // The scroll trace probe (`ChatListV2ScrollTraceProbe`): `org.telegram.chatlist.stories` opens the stories strip as a pull from the top does.
+            if ChatListV2DebugSwitches.scrollTrace {
+                var token: Int32 = 0
+                notify_register_dispatch("org.telegram.chatlist.stories", &token, DispatchQueue.main, { [weak self] _ in
+                    self?.scrollToStories(animated: false)
+                })
+                // `org.telegram.chatlist.reenter`: an update during which the header asks for one (the crash's re-entry, made
+                // on purpose): deferred, never nested.
+                var reenterToken: Int32 = 0
+                notify_register_dispatch("org.telegram.chatlist.reenter", &reenterToken, DispatchQueue.main, { [weak self] _ in
+                    self?.debugReentersOnce = true
+                    self?.requestUpdate(transition: .immediate)
+                })
+            }
+            #endif
 
             let pagerRecognizer = InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.pagerGesture(_:)), allowedDirections: { [weak self] _ in
                 return self?.pagerDirections() ?? []
@@ -377,7 +409,43 @@ final class ChatListV2ScreenComponent: Component {
             return self.pages[component.shared.selectedFolder]
         }
 
+        /// The screen lays itself out again: at once, or, asked for from inside `update`, on the next main-queue turn. Its
+        /// host traps on an update asked for meanwhile, and a page's pass reaches here synchronously: a list's offset report
+        /// changes its page's state (the hidden row's reveal, the visible rows), which the header model follows
+        /// (`headerContentUpdated`). The crash of 2026-11 (a pull revealing the hidden archive in the frame a row left the
+        /// screen). Kept, not dropped: this update laid the header out with the model's previous content.
+        private func requestUpdate(transition: ComponentTransition) {
+            guard self.isInUpdate else {
+                self.state?.updated(transition: transition)
+                return
+            }
+            #if DEBUG
+            if ChatListV2DebugSwitches.scrollTrace {
+                NSLog("CL-DEFER an update asked for inside the screen's update (animated=%d)", transition.animation.isImmediate ? 0 : 1)
+            }
+            #endif
+            if self.deferredUpdate.keep(transition, isImmediate: { $0.animation.isImmediate }) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let transition = self.deferredUpdate.take() else {
+                        return
+                    }
+                    self.requestUpdate(transition: transition)
+                }
+            }
+        }
+
         func update(component: ChatListV2ScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
+            self.isInUpdate = true
+            defer {
+                self.isInUpdate = false
+            }
+            #if DEBUG
+            if self.debugReentersOnce {
+                self.debugReentersOnce = false
+                NSLog("CL-REENTER asking for an update from inside the screen's update")
+                component.shared.onStoriesUpdated?(.immediate)
+            }
+            #endif
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let isFirstUpdate = self.component == nil
             self.component = component
@@ -388,10 +456,10 @@ final class ChatListV2ScreenComponent: Component {
 
             if isFirstUpdate {
                 component.shared.onStoriesUpdated = { [weak self] transition in
-                    self?.state?.updated(transition: transition)
+                    self?.requestUpdate(transition: transition)
                 }
                 component.shared.onFoldersUpdated = { [weak self] transition in
-                    self?.state?.updated(transition: transition)
+                    self?.requestUpdate(transition: transition)
                 }
                 component.shared.switchToFolder = { [weak self] id, completion in
                     if let self {
@@ -460,9 +528,15 @@ final class ChatListV2ScreenComponent: Component {
             }
             (environment.controller() as? ChatListV2Screen)?.setupStoryActions()
             if let bake = headerHost.bake, bake.isBaked {
-                // The header's pass changed (a layout, its stories): the running recording records it again.
-                bake.rebake()
-                self.logBake(bake)
+                if headerHost.updateChangedPass {
+                    // The header's pass changed (a layout, its stories, its content): the running recording records it
+                    // again.
+                    bake.rebake()
+                    self.logBake(bake)
+                } else if ChatListV2DebugSwitches.logsBakes {
+                    // An update that changed nothing it draws (most of the chat list's data traffic) records nothing.
+                    NSLog("CHATLIST-BAKE skipped: the update changed nothing the header draws")
+                }
             }
 
             let insets = UIEdgeInsets(top: headerHeight, left: environment.safeInsets.left, bottom: environment.safeInsets.bottom, right: environment.safeInsets.right)
@@ -589,6 +663,16 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        /// A swipe's frame: the pages only move. Their size and insets are the last layout's, so their lists' passes
+        /// (`layoutPages`: a full CoreList pass over up to 160 rows per page, and the current page's header report) would
+        /// change nothing and cost about 2.4 ms per frame on the simulator, several times that on a phone. A neighbour
+        /// whose rows moved is matched by `matchNeighbours`, which scrolls only a page that needs it.
+        private func movePages(size: CGSize, transition: ComponentTransition) {
+            for (id, page) in self.pages {
+                transition.setFrame(view: page, frame: self.pageFrame(id: id, size: size))
+            }
+        }
+
         /// A page that is not current goes where switching to it leaves the header as it is (CLCN:825-842).
         private func matchToHeader(_ page: ChatListV2PageView) {
             guard let current = self.page, page !== current else {
@@ -682,7 +766,7 @@ final class ChatListV2ScreenComponent: Component {
                 self.pendingSwitchId = id
                 self.pendingSwitchCompletion = completion
                 // The page exists (laid out off screen) while its rows load.
-                self.state?.updated(transition: .immediate)
+                self.requestUpdate(transition: .immediate)
                 self.pendingSwitchDisposable.set((data.dataReady.get()
                 |> filter { $0 }
                 |> take(1)
@@ -733,7 +817,7 @@ final class ChatListV2ScreenComponent: Component {
                     previousPage?.removeFromSuperview()
                 })
             }
-            self.state?.updated(transition: transition)
+            self.requestUpdate(transition: transition)
             self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: 0.0, isDragging: false, transition: transition)
             self.pinnedFractionMaybeChanged(transition: transition)
         }
@@ -797,10 +881,10 @@ final class ChatListV2ScreenComponent: Component {
                 if let headerView = self.headerHost?.headerView, headerView.storiesUnlocked, let current = self.page {
                     current.scroll(toOffsetNearTop: 0.0, transition: .spring(duration: 0.5))
                 }
-                self.state?.updated(transition: animated ? ComponentTransition(animation: .curve(duration: 0.5, curve: .spring)) : .immediate)
+                self.requestUpdate(transition: animated ? ComponentTransition(animation: .curve(duration: 0.5, curve: .spring)) : .immediate)
             } else {
                 self.inlineFraction = 0.0
-                self.state?.updated(transition: animated ? ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)) : .immediate)
+                self.requestUpdate(transition: animated ? ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)) : .immediate)
             }
         }
 
@@ -822,7 +906,7 @@ final class ChatListV2ScreenComponent: Component {
                     highlighted = ChatListHighlightedLocation(location: .peer(id: peerId), progress: self.inlineFraction)
                 }
             }
-            self.page?.data.setInlineNavigationLocation(highlighted)
+            self.page?.setInlineNavigationLocation(highlighted, animated: !transition.animation.isImmediate)
             // The avatars column takes the pinned rows' colour as the forum slides in (CLCN:851-857).
             transition.setBackgroundColor(view: self.pagesContainer, color: environment.theme.chatList.backgroundColor.mixedWith(environment.theme.chatList.pinnedItemBackgroundColor, alpha: self.inlineFraction))
             self.applyHeaderOffset(transition: transition)
@@ -849,7 +933,7 @@ final class ChatListV2ScreenComponent: Component {
             case .changed:
                 let translation = recognizer.translation(in: self).x
                 self.inlineFraction = 1.0 - max(0.0, min(1.0, translation / inlinePage.bounds.width))
-                self.state?.updated(transition: .immediate)
+                self.requestUpdate(transition: .immediate)
             case .ended, .cancelled:
                 let translation = recognizer.translation(in: self).x
                 let velocity = recognizer.velocity(in: self).x
@@ -863,7 +947,7 @@ final class ChatListV2ScreenComponent: Component {
                     (self.environment?.controller() as? ChatListV2Screen)?.setInlineChatList(location: nil, animated: true)
                 } else {
                     self.inlineFraction = 1.0
-                    self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
+                    self.requestUpdate(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                 }
             default:
                 break
@@ -892,8 +976,16 @@ final class ChatListV2ScreenComponent: Component {
                 storiesInset: page.listView.storiesInset,
                 isListMoving: page.listView.isMoving,
                 firstFolderSelected: order.first == component.shared.selectedFolder,
-                isEditing: page.data.interactionHost.currentState.editing
+                isEditing: page.data.interactionHost.currentState.editing,
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                // Where this list is a tab and the tab bar takes swipes in this layout (compact, the horizontal bar), the
+                // outward swipes are the tab bar's; anywhere else as before, the story camera included.
+                leavesOutwardSwipesToTabs: (self.environment?.controller()?.parent as? TabBarController)?.takesSwipesBetweenTabs ?? false
             )
+            return ChatListV2ScreenComponent.View.recognizerDirections(directions)
+        }
+
+        private static func recognizerDirections(_ directions: ChatListV2PagerDirections) -> InteractiveTransitionGestureRecognizerDirections {
             switch directions {
             case .none:
                 return []
@@ -901,10 +993,47 @@ final class ChatListV2ScreenComponent: Component {
                 return [.leftCenter, .rightCenter]
             case .towardsNext:
                 return [.leftCenter]
+            case .towardsPrevious:
+                return [.rightCenter]
             case .rightFromLeftEdge:
                 return [.rightEdge]
             }
         }
+
+        /// What the folder pager leaves to the tab bar's swipe between tabs, for a touch at `point` in this view
+        /// (`ChatListV2Screen.tabBarSwipeAllowedDirections`, as `ChatListControllerNode.tabBarSwipeAllowedDirections`):
+        /// only on the lists, not on the header over them nor on a forum list sliding out over them, with no forum list
+        /// in and no search; then `chatListV2TabSwipeDirections`. The pager's settle after a release, a tab tap's
+        /// switch and a switch waiting for its rows do not hold it back, as on the old screen: the pager then leaves
+        /// the outward swipes already, and a refusal here would leave them to the row under the finger.
+        func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+            guard let component = self.component, let page = self.page, self.inlinePage == nil, self.activeSearch == nil else {
+                return []
+            }
+            guard let hitView = self.hitTest(point, with: nil), hitView.isDescendant(of: self.pagesContainer) else {
+                return []
+            }
+            let order = component.shared.folders?.order ?? [.all]
+            let isRoot: Bool
+            if case .chatList(.root) = component.location {
+                isRoot = true
+            } else {
+                isRoot = false
+            }
+            // The pager's own drag: no new touch begins a swipe then.
+            let isPagerMoving = self.isPagerDragging || !self.pagerFraction.isZero
+            return ChatListV2ScreenComponent.View.recognizerDirections(chatListV2TabSwipeDirections(
+                folderCount: order.count,
+                isRoot: isRoot,
+                offset: page.listView.offset,
+                storiesInset: page.listView.storiesInset,
+                firstFolderSelected: order.first == component.shared.selectedFolder,
+                lastFolderSelected: order.last == component.shared.selectedFolder,
+                isEditing: page.data.interactionHost.currentState.editing,
+                isPagerMoving: isPagerMoving
+            ))
+        }
+
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             return false
@@ -964,6 +1093,14 @@ final class ChatListV2ScreenComponent: Component {
                 self.layoutPages(size: size, insets: insets, transition: .immediate)
                 self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: self.pagerFraction, isDragging: true, transition: .immediate)
             case .changed:
+                #if DEBUG
+                let changedStart = CACurrentMediaTime()
+                defer {
+                    if ChatListV2DebugSwitches.scrollTrace {
+                        NSLog("CL-PAGER changed %.2f ms pages=%ld fraction=%.3f", (CACurrentMediaTime() - changedStart) * 1000.0, self.pages.count, self.pagerFraction)
+                    }
+                }
+                #endif
                 let translation = recognizer.translation(in: self).x
                 if canOpenStoryCamera {
                     if hasLiveStream {
@@ -998,7 +1135,7 @@ final class ChatListV2ScreenComponent: Component {
                 self.pagerFraction = fraction + self.pagerFractionOffset
                 // On every change: a neighbour's rows can load or move at any point of the swipe.
                 self.matchNeighbours()
-                self.layoutPages(size: size, insets: insets, transition: transition)
+                self.movePages(size: size, transition: transition)
                 self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: self.pagerFraction, isDragging: true, transition: transition)
                 self.pinnedFractionMaybeChanged(transition: transition)
             case .ended, .cancelled:
@@ -1033,7 +1170,7 @@ final class ChatListV2ScreenComponent: Component {
                 self.pagerFraction = 0.0
                 self.pagerFractionOffset = 0.0
                 let transition = ComponentTransition(animation: .curve(duration: 0.45, curve: .spring))
-                self.state?.updated(transition: transition)
+                self.requestUpdate(transition: transition)
                 self.headerHost?.tabsView?.updateTabSwitchFraction(fraction: 0.0, isDragging: false, transition: transition)
                 self.pinnedFractionMaybeChanged(transition: transition)
             default:
@@ -1112,7 +1249,14 @@ final class ChatListV2ScreenComponent: Component {
                     }
                     // Nor does it snap to the header's folds under the inline forum (CLCN:2475-2479).
                     if self.inlinePage == nil, let target = chatListV2SnapTarget(offset: listView.offset, storiesInset: listView.storiesInset, storiesUnlocked: headerHost.storiesUnlocked) {
-                        listView.scroll(toOffset: target, transition: .uiKitScroll(duration: 0.3))
+                        if listView.coreList.physicsScrollEngine?.decelerationMode == .stepped {
+                            // The pull is on: the header follows each frame, and the stories strip animates only so (it
+                            // drops a pass's transition and jumped while the rows slid). The engine's animated scroll
+                            // reports every frame, as ListView's `scrollToOffsetFromTop(_:animated: true)` did.
+                            listView.animateScroll(toOffset: target)
+                        } else {
+                            listView.scroll(toOffset: target, transition: .uiKitScroll(duration: 0.3))
+                        }
                     }
                 }
             }
@@ -1469,9 +1613,9 @@ final class ChatListV2ScreenComponent: Component {
             self.applyStoriesPull(listView: listView)
         }
 
-        /// The pull's inset to the list and its expansion to the header. While the pull is on, the list decelerates
-        /// stepped on the main thread: its releases move the strip, whose recording would cost tens of milliseconds
-        /// (the strip lays out at every vertex), so the header follows each frame as on the old screen.
+        /// The pull's inset to the list and its expansion to the header. While the pull is on, and only then, the list
+        /// decelerates stepped on the main thread: its releases move the strip, whose recording would cost tens of
+        /// milliseconds (the strip lays out at every vertex), so the header follows each frame as on the old screen.
         private func applyStoriesPull(listView: ChatListV2ListView) {
             self.headerHost?.allowsAvatarsExpansion = self.storiesPull.startedAtTop
             if listView.storiesInset != self.storiesPull.inset {
@@ -1481,12 +1625,16 @@ final class ChatListV2ScreenComponent: Component {
                 if !listView.coreList.isScrollFlightActive {
                     listView.coreList.physicsScrollEngine?.decelerationMode = .stepped
                 }
-            } else if !listView.isMoving {
+            } else if !listView.coreList.isScrollFlightActive {
+                // As soon as the pull ends, under the finger too, so the release flies; and during a fling that started
+                // in the pull, which the engine then hands to a keyframe flight on the same path. Left stepped until the
+                // scroll ended, the rest of such a fling ran on the main thread and every turn longer than a frame froze
+                // it (iPhone Duo, 2026-11-23: 35-47 ms turns mid-fling).
                 listView.coreList.physicsScrollEngine?.decelerationMode = .keyframe
             }
         }
 
-        private func logBake(_ bake: ChatListV2HeaderBake) {
+        private func logBake(_ bake: MotionBake) {
             if ChatListV2DebugSwitches.logsBakes, let cost = bake.lastCost {
                 let breakdown = bake.lastCostBreakdown ?? (0.0, 0.0, 0.0)
                 NSLog("CHATLIST-BAKE vertices=%d passes=%d ms=%.2f cpu=%.2f pass=%.2f capture=%.2f install=%.2f", cost.vertices, cost.passes, cost.milliseconds, cost.cpuMilliseconds, breakdown.pass, breakdown.capture, breakdown.install)

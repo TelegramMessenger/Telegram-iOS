@@ -490,7 +490,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             
                             for message in result.messages {
                                 if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-                                    fetchedChatList.storeMessages.append(message)
+                                    fetchedChatList.topicTopMessages.append(message)
                                 }
                             }
                             
@@ -1025,6 +1025,13 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                                 }
                             
                                 updatedState.updateAutoremoveTimeout(peer: peer, value: ttlPeriod.flatMap(CachedPeerAutoremoveTimeout.Value.init(peerValue:)))
+                                // `dialog.spam`: a new chat the server marked as spam shows the SPAM badge at once.
+                                if peerId.namespace == Namespaces.Peer.CloudUser {
+                                    let isSpam = (dialogData.flags & (1 << 7)) != 0
+                                    updatedState.updateCachedPeerData(peerId, { current in
+                                        return cachedPeerDataWithDialogSpamMark(current: current, isSpam: isSpam)
+                                    })
+                                }
                                 
                                 let notificationSettings = TelegramPeerNotificationSettings(apiSettings: notifySettings)
                                 updatedState.updateNotificationSettings(.peer(peerId: peer.peerId, threadId: nil), notificationSettings: notificationSettings)

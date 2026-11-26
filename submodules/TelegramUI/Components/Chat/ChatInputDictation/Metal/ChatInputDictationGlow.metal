@@ -372,7 +372,7 @@ fragment half4 dictationGlowFragment(
         float3 pools = dictationLightPools(p, depth, spread, center, halfSize, radius, level, u, poolTotal);
         // On a light glass the light can only tint it, so it is paler there to read as light rather than ink.
         pools = mix(pools, float3(poolTotal), 0.32 * (1.0 - u.isDark));
-        float poolStrength = (0.3 + 0.2 * level) * (u.isDark > 0.5 ? 1.15 : 1.0);
+        float poolStrength = 0.3 + 0.2 * level;
         color += pools * poolStrength;
         alpha += poolTotal * poolStrength;
 
@@ -400,7 +400,10 @@ fragment half4 dictationGlowFragment(
                 }
             }
         }
-        return dictationPremultiplied(color * inside * presence, alpha * inside * presence);
+        // Kept below the edge's own light so the text stays the brightest thing in the field; a dark glass shows the
+        // same light much stronger, so it gets less.
+        float interiorStrength = u.isDark > 0.5 ? 0.6 : 0.82;
+        return dictationPremultiplied(color * inside * presence * interiorStrength, alpha * inside * presence * interiorStrength);
     }
 
     // On and around the glass.

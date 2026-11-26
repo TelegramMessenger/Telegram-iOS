@@ -59,6 +59,7 @@ swift_library(
     ]),
     deps = [
         ":InstantPageUI",
+        "//submodules/MosaicLayout:MosaicLayout",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorUIKit",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorCore",

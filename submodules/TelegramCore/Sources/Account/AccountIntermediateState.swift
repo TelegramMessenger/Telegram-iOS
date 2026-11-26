@@ -110,6 +110,9 @@ enum AccountStateMutationOperation {
     /// The counter keys of these messages' chats and threads forgotten (`forgetMessageCounter`): one batch gave each its
     /// counter state both with and without a pts, so which one is newer is lost (confirmed means exact, D7).
     case ForgetMessageCounters([MessageId])
+    /// Every counter key of this channel and its threads forgotten (`forgetChannelMessageCountersOnTooLong`): an
+    /// `updateChannelTooLong` named it, so updates of it without a pts may be lost.
+    case ForgetChannelMessageCounters(PeerId)
     case UpdateState(AuthorizedAccountState.State)
     case UpdateChannelState(PeerId, Int32)
     case UpdateChannelInvalidationPts(PeerId, Int32)
@@ -514,6 +517,10 @@ struct AccountMutableState {
     mutating func forgetMessageCounters(_ ids: [MessageId]) {
         self.addOperation(.ForgetMessageCounters(ids))
     }
+
+    mutating func forgetChannelMessageCounters(_ peerId: PeerId) {
+        self.addOperation(.ForgetChannelMessageCounters(peerId))
+    }
     
     mutating func updateState(_ state: AuthorizedAccountState.State) {
         if self.initialState.state.qts != state.qts {
@@ -857,7 +864,7 @@ struct AccountMutableState {
                 for message in messages {
                     if case let .Id(id) = message.id {
                         self.storedMessages.insert(id)
-                        if case .UpperHistoryBlock = location {
+                        if location == .UpperHistoryBlock || location == .InOrder {
                             if (id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup) && id.namespace == Namespaces.Message.Cloud {
                                 if let updatedMaxMessageId = self.updatedMaxMessageId {
                                     if updatedMaxMessageId < id.id {
@@ -953,7 +960,7 @@ struct AccountMutableState {
                         self.readInboxMaxIds[peerId] = MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId)
                     }
                 }
-            case .ResetMessageCounters, .ForgetMessageCounters:
+            case .ResetMessageCounters, .ForgetMessageCounters, .ForgetChannelMessageCounters:
                 break
         }
         

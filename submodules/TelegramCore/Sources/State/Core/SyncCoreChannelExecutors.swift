@@ -142,6 +142,7 @@ extension AccountStateManager.Impl {
     func syncCoreClassifyChannelPush(_ host: SyncCoreHost, source: SyncCoreGroupsBox) {
         let groups = source.groups
         var channelIds = Set<Int64>()
+        var tooLongChannels = Set<PeerId>()
         var pushedChats = Set<Int64>()
         for group in groups {
             if case let .updateChannelPts(channelId, _, _) = group {
@@ -150,6 +151,7 @@ extension AccountStateManager.Impl {
             for update in group.updates {
                 if case let .updateChannelTooLong(data) = update {
                     channelIds.insert(data.channelId)
+                    tooLongChannels.insert(syncCoreChannelPeerId(data.channelId))
                 } else if let ranged = apiChannelUpdatePtsRange(update) {
                     channelIds.insert(ranged.channelId)
                 }
@@ -166,6 +168,9 @@ extension AccountStateManager.Impl {
         let queue = self.queue
         host.beginChannelRead()
         let _ = (self.postbox.transaction { transaction -> ([Int64: SyncCoreChannelState], Set<Int64>) in
+            // A pushed updateChannelTooLong: the channel's updates without a pts may be lost (as the old path's
+            // interpretation does, `applyChannelTooLong`).
+            forgetChannelMessageCountersOnTooLong(transaction: transaction, channels: tooLongChannels)
             var stored: [Int64: SyncCoreChannelState] = [:]
             var reachable = pushedChats
             for channelId in channelIds {

@@ -14,7 +14,8 @@ the confirmed ones and moves the boundary to the page's key, or completes the li
 
 The topic lists' machine (`SyncCore.TopicList`) runs with the app's core: launched and killed with it. Its steps change
 only this world; the M3 world's steps change it only at a kill, a launch and the account reset's commit, which sets every
-boundary back to the top and wipes the topics (`_internal_resetAccountState`). So every M3 theorem holds of the combined
+boundary back to the top and wipes the topics (`_internal_resetAccountState`; the host keeps the topics of a forum at or
+past its answer's pts and refetches them in the background, holding more than the model). So every M3 theorem holds of the combined
 world's M3 part as it is, and the topic lists' are about this part (`Proofs/TopicList/`).
 -/
 
@@ -183,7 +184,8 @@ def TopicListWorld.killed (w : TopicListWorld) : TopicListWorld :=
 def TopicListWorld.launched (w : TopicListWorld) : TopicListWorld := { w with core := some TopicList.initial }
 
 /-- The account reset's write: every boundary back to the top, the topics wiped (`_internal_resetAccountState` wipes
-thread infos and sets the boundaries to nil). The answered pages go with it: the host's reset epoch, so a page answered
+the thread infos of a forum it moves, keeps and refetches those of one at or past its answer's pts, and sets the
+boundaries to nil). The answered pages go with it: the host's reset epoch, so a page answered
 before the account reset finds no answer at its commit and writes nothing (`boundaryMoved`); a request answered after
 the reset is asked from the reset's own hole. -/
 def TopicListWorld.resetLists (w : TopicListWorld) : TopicListWorld :=
@@ -285,7 +287,7 @@ def TChoice.quiescent : TChoice → Bool
   | .tl c => c.quiescent
 
 /-- What an M3 step does to the topic lists: a kill and a launch take their machine with the app's; the account reset's
-commit sets every boundary back and wipes the topics. -/
+commit sets every boundary back and wipes the topics (the host keeps some, above). -/
 def TopicListWorld.afterMain (w : TopicListWorld) (main : World) : Choice → TopicListWorld
   | .kill => w.killed
   | .launch => if main.store.state.isSome then w.launched else w

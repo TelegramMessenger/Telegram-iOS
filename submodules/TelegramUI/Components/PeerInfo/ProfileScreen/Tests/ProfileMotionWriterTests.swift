@@ -77,6 +77,16 @@ final class ProfileMotionWriterTests: XCTestCase {
         XCTAssertEqual(view.bounds, CGRect(x: 0, y: -40, width: 300, height: 400))
     }
 
+    func testABoundsOriginAppliesAtOnceAndNotForEvents() {
+        // The header's carry (2026-11-22): its frame stays the layout's whatever the origin.
+        let view = UIView(frame: CGRect(x: 0, y: 50, width: 300, height: 400))
+        ProfileMotionWriter(.apply).boundsOriginY(view, -120)
+        XCTAssertEqual(view.bounds, CGRect(x: 0, y: -120, width: 300, height: 400))
+        XCTAssertEqual(view.frame, CGRect(x: 0, y: 50, width: 300, height: 400))
+        ProfileMotionWriter(.events).boundsOriginY(view, -10)
+        XCTAssertEqual(view.bounds.minY, -120, "a tick of a baked motion writes nothing")
+    }
+
     func testHiddenRecordsADiscreteKey() {
         let view = UIView()
         let recording = self.recording()

@@ -1,8 +1,24 @@
 import Foundation
 
-public enum AddMessagesLocation {
+/// Where a store's messages lie in their chat's history. For a chat that keeps a history anchor
+/// (`MessageHistoryAnchor`, the no-hidden-gap design), every store but `.InOrder` holes below each new message it stores,
+/// down to the anchor, in the spaces the message lies in (R2), so no message is ever shown next to one the server has
+/// and the store has not.
+public enum AddMessagesLocation: Equatable {
+    /// Anywhere in the history (a reply target, a link, a search result, a confirmation's top).
     case Random
+    /// The chat's newest messages at the answer (a dialog's top): holes above the batch's highest id go when nothing of
+    /// the chat is stored above it and it lies above the anchor (for a chat that keeps no anchor: from the batch's
+    /// lowest id up, as before).
     case UpperHistoryBlock
+    /// In-order delivery (pushes in order, a difference from the stored pts): it proves the history complete from the
+    /// anchor to its highest id, clears the holes there and moves the anchor (R3); onto no anchor it proves nothing below
+    /// its lowest id, which is holed in every space.
+    case InOrder
+    /// A history fill of `space` (and `threadId`) over `range`: nothing in its own space (it closes its own holes); a fill
+    /// of the main history holds every message of its range, so the other spaces are holed only below it; any other fill
+    /// holes the main history and its messages' other spaces per message.
+    case Fill(MessageHistoryHoleOperationSpace, threadId: Int64?, range: ClosedRange<MessageId.Id>)
 }
 
 enum MessageHistoryIndexOperation {

@@ -278,6 +278,17 @@ final class ChatTextInputDictationTargetView: UIView, TGModernConversationInputM
         })
     }
 
+    /// The recording was locked and its words are written out live over the chat instead: the target is not needed
+    /// any more and goes.
+    func fadeAway() {
+        self.dismissHint()
+        self.stopIdleAnimations()
+        self.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.22, delay: 0.0, options: [.curveEaseIn], animations: {
+            self.alpha = 0.0
+        })
+    }
+
     /// The tap: the glyph turns into the stop square, as the drag turns it, then the circle is taken over.
     private func buttonTapped() {
         guard self.isButton, self.isUserInteractionEnabled else {

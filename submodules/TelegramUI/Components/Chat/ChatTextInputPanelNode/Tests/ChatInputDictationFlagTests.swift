@@ -1,17 +1,27 @@
+import Foundation
 import XCTest
 import TelegramUIPreferences
 @testable import ChatTextInputPanelNode
 
-/// Voice dictation in the composer (a voice recording turned into text, then Enhance) is behind Debug Settings ▸
-/// "Chat: voice dictation", off by default (the user, 2026-11-18).
+/// Voice dictation in the composer (a locked voice recording written out live, then Edit / Enhance) is Settings ▸ Data
+/// and Storage ▸ Speech to Text ▸ "Live Text While Recording" (the user, 2026-11-24; it replaced Debug Settings ▸ "Chat:
+/// voice dictation"), on by default.
 final class ChatInputDictationFlagTests: XCTestCase {
-    func testDictationIsOffByDefault() {
-        XCTAssertFalse(ChatTextInputPanelDictation.isEnabled(settings: .defaultSettings))
+    func testDictationIsOnByDefault() {
+        XCTAssertTrue(ChatTextInputPanelDictation.isEnabled(speechSettings: .defaultSettings))
     }
 
-    func testTheDebugFlagTurnsItOn() {
-        var settings = ExperimentalUISettings.defaultSettings
-        settings.chatDictation = true
-        XCTAssertTrue(ChatTextInputPanelDictation.isEnabled(settings: settings))
+    func testTheLiveTextSwitchTurnsItOff() {
+        var settings = SpeechRecognitionSettings.defaultSettings
+        settings.liveText = false
+        XCTAssertFalse(ChatTextInputPanelDictation.isEnabled(speechSettings: settings))
+    }
+
+    /// Turned off, it stays off across a save and a load.
+    func testTurningItOffIsKept() throws {
+        var settings = SpeechRecognitionSettings.defaultSettings
+        settings.liveText = false
+        let decoded = try JSONDecoder().decode(SpeechRecognitionSettings.self, from: try JSONEncoder().encode(settings))
+        XCTAssertFalse(ChatTextInputPanelDictation.isEnabled(speechSettings: decoded))
     }
 }

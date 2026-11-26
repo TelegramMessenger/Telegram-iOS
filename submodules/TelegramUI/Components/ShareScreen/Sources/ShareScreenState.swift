@@ -557,7 +557,15 @@ final class ShareScreenState {
         if !value && (!self.query.isEmpty || self.filterId != 0) {
             self.query = ""
             self.filterId = 0
-            self.reload(animated: true)
+            if let peers = self.emptyQueryPeers[self.filterId] {
+                // The grid comes back whole, in search's closing transition: with no peers until the reload
+                // completes, the chats after the leading ones would pop in a moment later (#282).
+                self.peers = peers
+                self.peersQuery = ""
+                self.reload(keepPeers: true, animated: true)
+            } else {
+                self.reload(animated: true)
+            }
         } else {
             self.changed(animated: true)
         }

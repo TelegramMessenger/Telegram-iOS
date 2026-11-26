@@ -12,12 +12,9 @@ public enum ProfilePhotoMetrics {
     /// The room the expanded photo needs below the buttons' labels (today's `peerInfoAvatarExpansionFits`).
     public static let minimumRoomBelow: CGFloat = 44.0
 
-    /// The reflection under the photo: its bottom 1/55.1445, flipped, stretched to 120 pt.
+    /// How far the tail (the reflection under the photo and the blur behind the titles: today's, the photo list's own)
+    /// reaches below the photo.
     public static let reflectionHeight: CGFloat = 120.0
-    public static let reflectionSourceFraction: CGFloat = 1.0 / 55.1445
-    /// The blur behind the titles (photo and reflection, blurred 15), shown over 327…490 at 402.
-    public static let blurBand: ClosedRange<CGFloat> = 327.0 ... 490.0
-    public static let blurRadius: CGFloat = 15.0
     /// The fade's elliptical gradient (`HeaderFade`), at 402, in the photo's coordinates.
     public static let fadeRect = CGRect(x: -61.0, y: -193.0, width: 525.0, height: 662.0)
     public static let fadeHalfAxes = CGSize(width: 743.6, height: 331.0)
@@ -162,6 +159,19 @@ public func profilePhotoIsOver(expand: CGFloat) -> Bool {
 /// (expand 1 → 0.65), while the photo is still large: the circle lands on the avatar without a long double exposure.
 public func profileCollapseOverlayAlpha(expand: CGFloat) -> CGFloat {
     return ProfileCurve.smooth(ProfileCurve.ramp(1.0 - expand, 0.0, 0.35))
+}
+
+/// Whether the stand-in under the photo list (the round avatar's small photo) shows: only until the list's first page
+/// has drawn a picture of its own, which then upgrades itself (its thumbnail, then the full photo), so one picture shows
+/// at a time and a page the gallery hides leaves a hole, not a lower-quality copy (the user, 2026-11-20). Before the list
+/// has a page (its photos still loading; the chat's expansion lends the square at once) it is all there is; it is the
+/// main photo, so never under another page. `currentPageIndex`: the list's shown page, nil while it has none;
+/// `currentPageHasPicture`: that page has drawn a picture.
+public func profilePhotoStandInShows(currentPageIndex: Int?, currentPageHasPicture: Bool) -> Bool {
+    guard let currentPageIndex else {
+        return true
+    }
+    return currentPageIndex == 0 && !currentPageHasPicture
 }
 
 /// The header stands at its rest pose: no scroll, no stretch, no photo shift (within half a point). Only then may a

@@ -8,11 +8,12 @@ import SyncCore.Outbox.Step
 import SyncCore.Priority.Step
 import SyncCore.Refs.Step
 import SyncCore.Counters.Step
+import SyncCore.Refresh.Step
 
 /-!
 The core as one machine (M3 plan decision 2, M4's, M5's, M5c's, M6a's, M6b's, M7's, M7b's): the account machine, the channel machine, the
 chat-list machine, the history machine, the topic lists' machine, the read state's, the outbox's, the priority
-machine, the reference follow-ups' (M7b) and the unread counters' (unread counters plan 3) side by side, each input routed to its domain and each effect tagged with it. The priority machine (M7) hears
+machine, the reference follow-ups' (M7b), the unread counters' (unread counters plan 3) and the refresh machine (launch sync time, Part 4: the pull syncs, held in its own state) side by side, each input routed to its domain and each effect tagged with it. The priority machine (M7) hears
 of the others only through the host too: a chain's start and commit, `idle`, the first page's channels with work; its
 hold of `background` is the host's to keep (it keeps those wants and gives them at the release). No machine reads another's state; they
 meet only through the host: its coordinator, which the channel machine answers (`resetAsked … true` in,
@@ -33,6 +34,7 @@ structure State (H : Type) where
   priority : Priority.State
   refs : Refs.State
   counters : Counters.State
+  refresh : Refresh.State
   deriving DecidableEq, Repr, Inhabited
 
 inductive Input (H : Type) where
@@ -46,6 +48,7 @@ inductive Input (H : Type) where
   | priority (input : Priority.Input)
   | refs (input : Refs.Input H)
   | counters (input : Counters.Input H)
+  | refresh (input : Refresh.Input)
   deriving DecidableEq, Repr, Inhabited
 
 inductive Effect (H : Type) where
@@ -59,6 +62,7 @@ inductive Effect (H : Type) where
   | priority (effect : Priority.Effect)
   | refs (effect : Refs.Effect H)
   | counters (effect : Counters.Effect H)
+  | refresh (effect : Refresh.Effect)
   deriving DecidableEq, Repr, Inhabited
 
 structure Stepped (H : Type) where
@@ -69,7 +73,8 @@ structure Stepped (H : Type) where
 def initial (account : Account.Policy) (channels : Channels.Policy) : State H :=
   { account := Account.initial account, channels := Channels.initial channels, chatList := ChatList.initial,
     history := History.initial, topicList := TopicList.initial, readState := ReadState.initial,
-    outbox := Outbox.initial, priority := Priority.initial {}, refs := Refs.initial, counters := Counters.initial }
+    outbox := Outbox.initial, priority := Priority.initial {}, refs := Refs.initial, counters := Counters.initial,
+    refresh := Refresh.initial }
 
 def State.step (s : State H) : Input H → Stepped H
   | .account input =>
@@ -102,5 +107,8 @@ def State.step (s : State H) : Input H → Stepped H
   | .counters input =>
     let stepped := s.counters.step input
     { state := { s with counters := stepped.state }, effects := stepped.effects.map .counters }
+  | .refresh input =>
+    let stepped := s.refresh.step input
+    { state := { s with refresh := stepped.state }, effects := stepped.effects.map .refresh }
 
 end SyncCore.Sync

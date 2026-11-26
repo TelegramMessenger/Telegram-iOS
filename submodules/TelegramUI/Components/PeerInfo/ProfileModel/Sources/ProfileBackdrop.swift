@@ -96,6 +96,109 @@ public func profileLookSwitchReadaptsGlass(pageIsPlain: Bool, revealFrom: CGFloa
     return !pageIsPlain || abs(revealTo - revealFrom) > 0.001
 }
 
+/// How much of a coloured profile its colours paint.
+public enum ProfileColorExtent: Equatable {
+    /// The whole page: the header, the cards and the tabs on the gradient.
+    case page
+    /// The header alone: its gradient fades into the standard page behind the first card, as the expanded photo fades
+    /// under the titles; the cards, the tabs and the page under them keep the standard look.
+    case header
+}
+
+/// The look of the page under the header (its backdrop, the cards, the tabs): the standard look when only the header is
+/// coloured, so it turns plain while pinned as a standard profile's (`profilePageIsPlain`, `profilePinSwitchesLook`).
+public func profilePageLook(_ look: ProfileLook, extent: ProfileColorExtent) -> ProfileLook {
+    switch extent {
+    case .page:
+        return look
+    case .header:
+        return .standard
+    }
+}
+
+/// The edge of the header's colours over the standard page (`ProfileColorExtent.header`): a blurred edge, the erfc of a
+/// Gaussian blur (σ 24 pt), its middle 24 pt below the first card's top. The colour holds behind the buttons' labels
+/// (17 pt above the card: 0.96) and is gone 72 pt below its middle, behind the card.
+public struct ProfileHeaderColorFade: Equatable {
+    public static let sigma: CGFloat = 24.0
+    public static let middleBelowFirstCard: CGFloat = 24.0
+
+    /// The edge's middle (alpha 0.5), in the page's points.
+    public let middleY: CGFloat
+
+    public init(firstCardMinY: CGFloat) {
+        self.middleY = firstCardMinY + ProfileHeaderColorFade.middleBelowFirstCard
+    }
+
+    /// Where the edge starts (alpha 0.9987) and ends (0.0013): 3σ around its middle.
+    public var startY: CGFloat {
+        return self.middleY - 3.0 * ProfileHeaderColorFade.sigma
+    }
+
+    public var endY: CGFloat {
+        return self.middleY + 3.0 * ProfileHeaderColorFade.sigma
+    }
+
+    public func alpha(atY y: CGFloat) -> CGFloat {
+        let x = Double((y - self.middleY) / (ProfileHeaderColorFade.sigma * CGFloat(2.0).squareRoot()))
+        return CGFloat(0.5 * erfc(x))
+    }
+
+    /// `count` (at least 2) stops from `startY` to `endY`, evenly spaced, for a gradient mask; 1 above, 0 below.
+    public func stops(count: Int) -> [(y: CGFloat, alpha: CGFloat)] {
+        let count = max(2, count)
+        return (0 ..< count).map { index in
+            let y = self.startY + (self.endY - self.startY) * CGFloat(index) / CGFloat(count - 1)
+            let alpha: CGFloat
+            if index == 0 {
+                alpha = 1.0
+            } else if index == count - 1 {
+                alpha = 0.0
+            } else {
+                alpha = self.alpha(atY: y)
+            }
+            return (y, alpha)
+        }
+    }
+}
+
+/// How much of a header-only coloured profile's colours is left as its header collapses: all of them to 40 % of the
+/// collapse, none from 90 %, so they are gone by the time the name has become the bar's title (a collapsed header
+/// never keeps its colour). The colours under the bar and on the page fade by it with the scroll (`collapseProgress`:
+/// the page's offset over the collapsed header's, 0 at rest).
+public func profileHeaderColorPresence(collapseProgress: CGFloat) -> CGFloat {
+    let t = max(0.0, min(1.0, (collapseProgress - 0.4) / 0.5))
+    return 1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// Whether a header-only coloured profile's header shows the standard look as it collapses (the title, the status bar,
+/// the bar's glass): once less than half of its colours is left (`profileHeaderColorPresence`), back once more than
+/// `returnPresence` is, so a page resting at the line does not flicker.
+public struct ProfileHeaderColorLatch: Equatable {
+    public static let leavePresence: CGFloat = 0.5
+    public static let returnPresence: CGFloat = 0.62
+
+    public private(set) var hasLeft = false
+
+    public init() {
+    }
+
+    public mutating func update(presence: CGFloat) -> Bool {
+        if self.hasLeft {
+            if presence > ProfileHeaderColorLatch.returnPresence {
+                self.hasLeft = false
+            }
+        } else if presence <= ProfileHeaderColorLatch.leavePresence {
+            self.hasLeft = true
+        }
+        return self.hasLeft
+    }
+
+    public mutating func reset() {
+        self.hasLeft = false
+    }
+}
+
 /// How far the page's backdrop has faded to reveal the chat tabs' wallpaper: 0 opaque, 1 transparent. Only with the tabs
 /// pinned; during a swipe it moves from the open tab's value toward the neighbour's by the swipe's fraction.
 public func profileChatWallpaperReveal(tabsPinned: Bool, onChatTab: Bool, swipeFraction: CGFloat, swipeNeighbourIsChat: Bool) -> CGFloat {

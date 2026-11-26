@@ -172,6 +172,7 @@ public struct Namespaces {
         public static let shareThemeBackdrops: Int8 = 61
         public static let cachedUniqueStarGifts: Int8 = 62
         public static let cachedAgent: Int8 = 63
+        public static let transcriptionModels: Int8 = 64
     }
     
     public struct UnorderedItemList {
@@ -217,6 +218,8 @@ public extension GlobalMessageTags {
 public extension LocalMessageTags {
     static let OutgoingLiveLocation = LocalMessageTags(rawValue: 1 << 0)
     static let OutgoingDeliveredToServer = LocalMessageTags(rawValue: 1 << 1)
+    /// A sent message's sending copy kept for its Cloud id (`DeferredCloudIdMessageAttribute`).
+    static let DeferredCloudId = LocalMessageTags(rawValue: 1 << 2)
 }
 
 public extension PendingMessageActionType {

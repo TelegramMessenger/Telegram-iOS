@@ -13,6 +13,9 @@ swift_library(
     ) + ["//submodules/TelegramCore/SyncCore:SyncCoreBindingsSwift"],
     copts = [
         "-warnings-as-errors",
+        "-DTELEGRAM_NEWS_FEED_API",
+        "-DTELEGRAM_BOT_PROFILE_WIDGET_API",
+        "-DTELEGRAM_PAGE_BLOCK_GROUP_API",
     ],
     deps = [
         "//submodules/TelegramCore/SyncCore:LeanSyncCoreC",
@@ -47,6 +50,9 @@ swift_library(
         "Tests/**/*.swift",
     ]) + ["//submodules/TelegramCore/SyncCore:SyncModelBindingsSwift"],
     copts = [
+        "-DTELEGRAM_NEWS_FEED_API",
+        "-DTELEGRAM_BOT_PROFILE_WIDGET_API",
+        "-DTELEGRAM_PAGE_BLOCK_GROUP_API",
     ],
     deps = [
         ":TelegramCore",

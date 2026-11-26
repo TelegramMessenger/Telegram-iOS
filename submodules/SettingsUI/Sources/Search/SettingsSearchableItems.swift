@@ -3210,7 +3210,7 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
                 }
             }
             
-            present(.push, DataUsageScreen(context: context, stats: stats, mediaAutoDownloadSettings: mediaAutoDownloadSettings, makeAutodownloadSettingsController: { isCellular in
+            present(.push, DataUsageScreen(context: context, stats: stats, mediaAutoDownloadSettings: mediaAutoDownloadSettings, showsCellularAutoDownloadSettings: currentDeviceHasCellularCapability(), makeAutodownloadSettingsController: { isCellular in
                 return autodownloadMediaConnectionTypeController(context: context, connectionType: isCellular ? .cellular : .wifi)
             }, focusOnItemTag: itemTag))
         })
@@ -3330,6 +3330,7 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             alternate: synonyms(strings.SettingsSearch_Synonyms_Data_AutoDownloadUsingCellular),
             icon: icon,
             breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_AutoDownloadTitle.capitalized],
+            isVisible: currentDeviceHasCellularCapability(),
             present: { context, _, present in
                 presentAutodownloadMediaSettings(context, present, .cellular, nil)
             }
@@ -3573,14 +3574,17 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
                 presentSaveIncomingMediaSettings(context, present, .channels, .deleteExceptions)
             }
         ),
+        // "Use Less Data for Calls" is gone (no call engine read it); its link (tg://settings/data/less-data-calls)
+        // still opens Data and Storage, and search no longer lists it.
         SettingsSearchableItem(
             id: "data/less-data-calls",
             title: strings.CallSettings_UseLessData,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Data_CallsUseLessData),
             icon: icon,
             breadcrumbs: [strings.Settings_ChatSettings, strings.Settings_CallSettings],
+            isVisible: false,
             present: { context, _, present in
-                presentDataSettings(context, present, .useLessVoiceData)
+                presentDataSettings(context, present, nil)
             }
         ),
         SettingsSearchableItem(

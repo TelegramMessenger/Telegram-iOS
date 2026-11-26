@@ -11,20 +11,6 @@ import ContextUI
 import SearchUI
 import ChatListHeaderComponent
 
-private final class NewsContextReferenceContentSource: ContextReferenceContentSource {
-    private let controller: ViewController
-    private let sourceView: UIView
-
-    init(controller: ViewController, sourceView: UIView) {
-        self.controller = controller
-        self.sourceView = sourceView
-    }
-
-    func transitionInfo() -> ContextControllerReferenceViewInfo? {
-        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
-    }
-}
-
 /// The News tab: For you and Added feeds under the chat list's header and search.
 public final class NewsScreen: ViewController {
     private let context: AccountContext
@@ -48,6 +34,15 @@ public final class NewsScreen: ViewController {
 
     private var newsNode: NewsScreenNode {
         return self.displayNode as! NewsScreenNode
+    }
+
+    /// The tab bar's swipe between tabs takes the horizontal swipes the pager between For you and Added leaves
+    /// (`NewsScreenNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded else {
+            return []
+        }
+        return self.newsNode.tabBarSwipeAllowedDirections(at: self.view.convert(point, to: self.newsNode.view))
     }
 
     public init(context: AccountContext) {
@@ -109,9 +104,6 @@ public final class NewsScreen: ViewController {
         self.newsNode.requestDeactivateSearch = { [weak self] in
             self?.deactivateSearch(animated: true)
         }
-        self.newsNode.openMoreMenu = { [weak self] sourceView in
-            self?.openMoreMenu(sourceView: sourceView)
-        }
         self.newsNode.openPostMenu = { [weak self] contentView, gesture, menu in
             self?.openPostMenu(contentView: contentView, gesture: gesture, menu: menu)
         }
@@ -129,14 +121,56 @@ public final class NewsScreen: ViewController {
         self.newsNode.containerLayoutUpdated(layout, navigationBarHeight: self.cleanNavigationHeight, transition: transition)
     }
 
+    /// In the window (between viewDidAppear and viewDidDisappear).
+    private var isAppeared = false
+    /// The node was told it appeared (`didAppear`), and is told once it disappears.
+    private var nodeAppeared = false
+
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        self.newsNode.didAppear()
+        self.isAppeared = true
+        self.appearNodeIfShown()
     }
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        self.newsNode.didDisappear()
+        self.isAppeared = false
+        if self.nodeAppeared {
+            self.nodeAppeared = false
+            self.newsNode.didDisappear()
+        }
+    }
+
+    /// News shows as itself once it is the selected tab. Beside the selected tab, as a swipe between tabs brings it in,
+    /// it appears at the swipe's start while still mostly off screen: its reads, open refresh and feed events wait for
+    /// the swipe to commit to it (`inFocusUpdated`), and a swipe that only peeks at it never starts them.
+    private func appearNodeIfShown() {
+        guard self.isAppeared, !self.nodeAppeared, self.isNodeLoaded else {
+            return
+        }
+        if let tabBarController = self.parent as? TabBarController, tabBarController.currentController !== self {
+            return
+        }
+        self.nodeAppeared = true
+        self.newsNode.didAppear()
+    }
+
+    /// News is no longer the selected tab (`TabBarControllerImpl` takes it out): a timed action ends now.
+    override public func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil && self.isNodeLoaded {
+            self.newsNode.leftTab()
+        }
+    }
+
+    /// The tab bar's focus (`TabBarControllerImpl`): out of it while the media viewer or the in-app browser covers News.
+    override public func inFocusUpdated(isInFocus: Bool) {
+        super.inFocusUpdated(isInFocus: isInFocus)
+        if self.isNodeLoaded {
+            // A swipe between tabs that committed to News makes it the selected tab here.
+            self.appearNodeIfShown()
+            self.newsNode.setCovered(!isInFocus)
+        }
     }
 
     private func searchContentNode() -> NavigationBarSearchContentNode? {
@@ -155,14 +189,10 @@ public final class NewsScreen: ViewController {
         self.requestLayout(transition: .animated(duration: 0.5, curve: .spring))
     }
 
+    /// The "…" menu, on a long press of the tab bar's item: the header shows only the Compact / Expanded switch.
     override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
         let contextController = makeContextController(presentationData: self.presentationData, source: .reference(NewsTabBarContextReferenceContentSource(controller: self, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(self.moreMenuItems()))), recognizer: nil, gesture: gesture)
         self.context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
-    }
-
-    private func openMoreMenu(sourceView: UIView) {
-        let contextController = makeContextController(presentationData: self.presentationData, source: .reference(NewsContextReferenceContentSource(controller: self, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(self.moreMenuItems()))), gesture: nil)
-        self.presentInGlobalOverlay(contextController)
     }
 
     /// A post row's context menu: For you's votes, Show in Chat and Forward.
@@ -170,14 +200,16 @@ public final class NewsScreen: ViewController {
         let strings = self.presentationData.strings
         var items: [ContextMenuItem] = []
         if menu.hasFeedbackActions {
+            // The two assets' names are swapped (ThumbsDown draws a thumb up, ThumbsUp a thumb down); the chat's
+            // transcription rating uses them the same way.
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_Interesting, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 menu.interesting()
             })))
             items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_NotInterested, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
                 f(.default)
                 // Feed2 Motion.afterMenu: the menu closes first.

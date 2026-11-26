@@ -1181,6 +1181,13 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open func contentFrame() -> CGRect {
         return self.bounds
     }
+
+    /// The bottom of everything the item draws for its message (in this node): `contentFrame()`'s, or lower where
+    /// something hangs under it (the buttons under a bubble). A host laying the message out among its own content (the
+    /// News tab's post row) makes room down to here.
+    open func contentBottom() -> CGFloat {
+        return self.contentFrame().maxY
+    }
     
     private func playEffectAnimation(effect: AvailableMessageEffects.MessageEffect, force: Bool) {
         guard let item = self.item else {

@@ -14,6 +14,31 @@ import MultilineTextComponent
 private let titleFont = Font.semibold(17.0)
 private let dateFont = Font.regular(12.0)
 
+/// The title's geometry in its own coordinates: the pill (author and date) and, under the title's bounds, the album
+/// title's tag, centred on one axis. The title is as wide as the wider of the two (a hidden tag counts for nothing) and
+/// as tall as it is offered: it reports the size it takes, as a `NavigationBarTitleView` must, for its host centres that
+/// size. The navigation bar offers the room between its back button and the bar's edge, which is lopsided; a title that
+/// claimed the whole room sat in it, right of the screen's centre (27 pt on a 402 pt iPhone).
+struct GalleryTitleLayout: Equatable {
+    let size: CGSize
+    let pillFrame: CGRect
+    let tagFrame: CGRect
+
+    init(availableSize: CGSize, pillSize: CGSize, tagSize: CGSize?) {
+        let width = max(pillSize.width, tagSize?.width ?? 0.0)
+        self.size = CGSize(width: width, height: availableSize.height)
+        self.pillFrame = CGRect(origin: CGPoint(x: floor((width - pillSize.width) * 0.5), y: floor((availableSize.height - pillSize.height) * 0.5)), size: pillSize)
+        let tagSize = tagSize ?? CGSize()
+        self.tagFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - tagSize.width) * 0.5), y: availableSize.height + 2.0), size: tagSize)
+    }
+}
+
+/// A title view the gallery places itself (the media gallery's: its bar never takes it): the size the view reports,
+/// centred in the band the gallery gives it, as the navigation bar places one.
+func galleryHostedTitleFrame(band: CGRect, titleSize: CGSize) -> CGRect {
+    return CGRect(origin: CGPoint(x: band.minX + floorToScreenPixels((band.width - titleSize.width) * 0.5), y: band.minY), size: titleSize)
+}
+
 public final class GalleryTitleView: UIView, NavigationBarTitleView {
     public final class Content: Equatable {
         let message: EngineMessage?
@@ -72,7 +97,10 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
     
     private var content: Content?
     private var titleString: String?
-    
+    /// The room its host last offered (`updateLayout`).
+    private var availableSize: CGSize?
+
+    /// Its host's re-placement (the navigation bar's, or the gallery's that hosts it): its size follows its content.
     public var requestUpdate: ((ContainedViewLayoutTransition) -> Void)?
     
     private var interactionTimer: Foundation.Timer?
@@ -170,14 +198,20 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
 
         self.titleString = content?.title
 
-        if !self.bounds.isEmpty {
-            let _ = self.updateLayout(availableSize: self.bounds.size, transition: .immediate)
+        // Laid out at once against the room its host last offered (its own bounds are only as wide as its last
+        // content); the host then places it again, its size following the content.
+        if let availableSize = self.availableSize {
+            let _ = self.updateLayout(availableSize: availableSize, transition: .immediate)
+            self.requestUpdate?(.immediate)
         }
     }
-    
+
+    /// Lays the title out against the room its host offers and returns the size it takes (`GalleryTitleLayout`), which
+    /// the host centres.
     public func updateLayout(availableSize: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
+        self.availableSize = availableSize
         let size = availableSize
-        
+
         let leftInset: CGFloat = 8.0 + 14.0
         let rightInset: CGFloat = 8.0 + 14.0
         
@@ -202,14 +236,6 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
             self.dateNode.frame = CGRect(origin: CGPoint(x: floor((backgroundSize.width - dateSize.width) / 2.0), y: floor((backgroundSize.height - dateSize.height - authorNameSize.height - labelsSpacing) / 2.0) + authorNameSize.height + labelsSpacing), size: dateSize)
         }
         
-        let backgroundFrame = CGRect(origin: CGPoint(x: floor((size.width - backgroundSize.width) * 0.5), y: floor((size.height - backgroundSize.height) * 0.5)), size: backgroundSize)
-        
-        self.backgroundContainer.update(size: backgroundFrame.size, isDark: true, transition: ComponentTransition(transition))
-        ComponentTransition(transition).setFrame(view: self.backgroundContainer, frame: backgroundFrame)
-        
-        ComponentTransition(transition).setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: backgroundFrame.size))
-        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: true, tintColor: .init(kind: .panel), isInteractive: self.content?.action != nil, transition: ComponentTransition(transition))
-        
         let titleSize = self.title.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
@@ -220,7 +246,19 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
         )
         let titleInset: CGFloat = 12.0
         let titleBackgroundSize = CGSize(width: titleInset * 2.0 + titleSize.width, height: 24.0)
-        let titleBackgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - titleBackgroundSize.width) * 0.5), y: availableSize.height + 2.0), size: titleBackgroundSize)
+        let isTagShown = self.titleString != nil && self.titleString != ""
+        let layout = GalleryTitleLayout(availableSize: size, pillSize: backgroundSize, tagSize: isTagShown ? titleBackgroundSize : nil)
+
+        let backgroundFrame = layout.pillFrame
+
+        self.backgroundContainer.update(size: backgroundFrame.size, isDark: true, transition: ComponentTransition(transition))
+        ComponentTransition(transition).setFrame(view: self.backgroundContainer, frame: backgroundFrame)
+        
+        ComponentTransition(transition).setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: backgroundFrame.size))
+        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: true, tintColor: .init(kind: .panel), isInteractive: self.content?.action != nil, transition: ComponentTransition(transition))
+        
+        // A hidden tag's frame is empty, on the axis.
+        let titleBackgroundFrame = layout.tagFrame
         let titleFrame = titleSize.centered(in: CGRect(origin: CGPoint(), size: titleBackgroundSize))
         if let titleView = self.title.view {
             if titleView.superview == nil {
@@ -237,10 +275,10 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
             transition.setFrame(view: self.titleBackground, frame: CGRect(origin: CGPoint(), size: titleBackgroundSize))
             self.titleBackground.update(size: titleBackgroundSize, cornerRadius: titleBackgroundSize.height * 0.5, isDark: true, tintColor: .init(kind: .panel), transition: transition)
             
-            self.titleBackgroundContainer.isHidden = !(self.titleString != nil && self.titleString != "")
+            self.titleBackgroundContainer.isHidden = !isTagShown
         }
-        
-        return availableSize
+
+        return layout.size
     }
     
     public func animateLayoutTransition() {

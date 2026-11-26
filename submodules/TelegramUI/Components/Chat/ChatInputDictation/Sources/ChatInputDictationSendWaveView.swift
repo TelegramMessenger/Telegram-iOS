@@ -51,8 +51,16 @@ public final class ChatInputDictationSendWaveView: UIView {
     private var settleCompletion: (() -> Void)?
     private var barsBlurRadius: CGFloat = 0.0
     private var iconBlurRadius: CGFloat = 0.0
+    /// How much larger than in the composer's send button it is drawn (the lines, their travel and blurs; the glyph is
+    /// the owner's image, drawn as large).
+    private let scale: CGFloat
 
-    override public init(frame: CGRect) {
+    override public convenience init(frame: CGRect) {
+        self.init(frame: frame, scale: 1.0)
+    }
+
+    public init(frame: CGRect = CGRect(), scale: CGFloat) {
+        self.scale = scale
         self.barsLayer = SimpleLayer()
         var barLayers: [SimpleShapeLayer] = []
         for _ in 0 ..< ChatInputDictationSendWaveView.barCount {
@@ -63,7 +71,7 @@ public final class ChatInputDictationSendWaveView: UIView {
             barLayers.append(layer)
         }
         self.barLayers = barLayers
-        self.barHeights = Array(repeating: ChatInputDictationSendWaveView.minBarHeight, count: ChatInputDictationSendWaveView.barCount)
+        self.barHeights = Array(repeating: ChatInputDictationSendWaveView.minBarHeight * scale, count: ChatInputDictationSendWaveView.barCount)
         self.barVelocities = Array(repeating: 0.0, count: ChatInputDictationSendWaveView.barCount)
         self.iconView = UIImageView()
         self.iconView.alpha = 0.0
@@ -136,6 +144,16 @@ public final class ChatInputDictationSendWaveView: UIView {
         }
     }
 
+    /// It starts out resting on the glyph, as if the voice had just fallen silent: the lines come out of it once the voice
+    /// is heard (a button that shows its glyph already takes it on without a change).
+    public func startOnGlyph() {
+        self.morph = 1.0
+        self.appearance = 1.0
+        self.lastVoiceTimestamp = CACurrentMediaTime() - ChatInputDictationSendWaveView.silenceHold - 1.0
+        self.updateGeometry()
+        self.updateDisplayLink()
+    }
+
     /// Goes to the glyph, if it is not there yet, and calls back once it rests on it.
     public func settle(completion: @escaping () -> Void) {
         self.isListening = false
@@ -188,14 +206,16 @@ public final class ChatInputDictationSendWaveView: UIView {
         // The voice drives the lines' height, each swaying at its own pace; a slow wave keeps them alive in short
         // pauses. Each line follows its target on a spring, so it grows and falls back softly, a touch past it.
         let voice = pow(self.smoothedLevel, 0.7)
+        let minBarHeight = ChatInputDictationSendWaveView.minBarHeight * self.scale
+        let maxBarHeight = ChatInputDictationSendWaveView.maxBarHeight * self.scale
         for i in 0 ..< self.barHeights.count {
             let sway = 0.5 + 0.5 * sin(self.phase * ChatInputDictationSendWaveView.barSpeeds[i] + CGFloat(i) * 2.1)
             let idle = 0.06 + 0.05 * sin(self.phase * 0.8 + CGFloat(i) * 1.6)
             let value = max(idle, voice * ChatInputDictationSendWaveView.barWeights[i] * (0.45 + 0.55 * sway))
-            let target = ChatInputDictationSendWaveView.minBarHeight + (ChatInputDictationSendWaveView.maxBarHeight - ChatInputDictationSendWaveView.minBarHeight) * min(1.0, value)
+            let target = minBarHeight + (maxBarHeight - minBarHeight) * min(1.0, value)
             let acceleration = 260.0 * (target - self.barHeights[i]) - 22.0 * self.barVelocities[i]
             self.barVelocities[i] += acceleration * dt
-            self.barHeights[i] = max(ChatInputDictationSendWaveView.minBarHeight * 0.8, self.barHeights[i] + self.barVelocities[i] * dt)
+            self.barHeights[i] = max(minBarHeight * 0.8, self.barHeights[i] + self.barVelocities[i] * dt)
         }
 
         // Into the glyph in half a second; back out to the lines, when the voice returns, quicker.
@@ -222,22 +242,25 @@ public final class ChatInputDictationSendWaveView: UIView {
         let middle = CGFloat(ChatInputDictationSendWaveView.barCount - 1) * 0.5
 
         // The lines gather into a short, round drop while they go out of focus and fade.
+        let sizeScale = self.scale
         let gather = smoothstep(0.0, 0.55, m)
         let barsAlpha = (1.0 - smoothstep(0.38, 0.68, m)) * self.appearance
-        let barsBlur = 4.5 * smoothstep(0.05, 0.5, m)
+        let barsBlur = 4.5 * sizeScale * smoothstep(0.05, 0.5, m)
+        let minBarHeight = ChatInputDictationSendWaveView.minBarHeight * sizeScale
+        let barWidth = ChatInputDictationSendWaveView.barWidth * sizeScale
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, layer) in self.barLayers.enumerated() {
-            let voiceHeight = ChatInputDictationSendWaveView.minBarHeight + (self.barHeights[i] - ChatInputDictationSendWaveView.minBarHeight) * self.appearance
-            let height = voiceHeight + (7.0 - voiceHeight) * gather
-            let x = center.x + (CGFloat(i) - middle) * ChatInputDictationSendWaveView.barStep * (1.0 - gather)
+            let voiceHeight = minBarHeight + (self.barHeights[i] - minBarHeight) * self.appearance
+            let height = voiceHeight + (7.0 * sizeScale - voiceHeight) * gather
+            let x = center.x + (CGFloat(i) - middle) * ChatInputDictationSendWaveView.barStep * sizeScale * (1.0 - gather)
             let path = CGMutablePath()
-            let halfLine = max(0.0, (height - ChatInputDictationSendWaveView.barWidth) * 0.5)
+            let halfLine = max(0.0, (height - barWidth) * 0.5)
             path.move(to: CGPoint(x: x, y: center.y - halfLine))
             path.addLine(to: CGPoint(x: x, y: center.y + halfLine))
             layer.path = path
-            layer.lineWidth = ChatInputDictationSendWaveView.barWidth + 2.5 * gather
+            layer.lineWidth = barWidth + 2.5 * sizeScale * gather
         }
         self.barsLayer.opacity = Float(barsAlpha)
         self.setBlur(layer: self.barsLayer, radius: barsBlur, current: &self.barsBlurRadius)
@@ -250,7 +273,7 @@ public final class ChatInputDictationSendWaveView: UIView {
         var transform = CGAffineTransform(rotationAngle: -0.25 * (1.0 - focus))
         transform = transform.scaledBy(x: scale, y: scale)
         self.iconView.transform = transform
-        self.setBlur(layer: self.iconView.layer, radius: 5.0 * (1.0 - smoothstep(0.3, 0.92, m)), current: &self.iconBlurRadius)
+        self.setBlur(layer: self.iconView.layer, radius: 5.0 * sizeScale * (1.0 - smoothstep(0.3, 0.92, m)), current: &self.iconBlurRadius)
     }
 
     private func setBlur(layer: CALayer, radius: CGFloat, current: inout CGFloat) {

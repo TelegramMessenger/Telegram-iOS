@@ -113,6 +113,13 @@ final class RTFDocumentParser {
     private var inTable = false
     private var currentParagraphInTable = false
     private var rowIsHeader = false
+    /// The paragraph's table nesting level (`\itapN`; `\pard` resets it). A nested table's row definition
+    /// (Cocoa writes `\itap2\trowd\cellx…` inside the outer row, after the outer row's own `\cellx`es) is
+    /// not the outer table's: nested tables are flattened into their cell's text, so their `\trowd`,
+    /// `\trhdr` and `\cellx` are ignored rather than replacing the outer row's edges.
+    /// Producers (Cocoa, Word) start every outer row and cell with `\pard` or `\itap1`; one that did not
+    /// would reuse the previous row's edges (never fewer columns than cells: `flushRowInTable` adds them).
+    private var tableNestingLevel = 0
     private var cellEdges: [Int] = []
     private var curCellBlocks: [Block] = []
     private var curRowCells: [Cell] = []
@@ -465,6 +472,10 @@ final class RTFDocumentParser {
             state.underline = false
             state.strike = false
             flushRunBoundary()
+        case "itap":
+            tableNestingLevel = param ?? 1
+        case "trowd" where tableNestingLevel > 1, "trhdr" where tableNestingLevel > 1, "cellx" where tableNestingLevel > 1:
+            break
         case "trowd":
             // A pre-table paragraph (Cocoa/TextEdit emits NO \par before \trowd) must be flushed as its own
             // top-level block BEFORE the table starts, else its pending runs leak into the first cell.
@@ -502,6 +513,7 @@ final class RTFDocumentParser {
             // \pard resets paragraph formatting. Clear the per-paragraph in-cell flag.
             let wasInCellParagraph = currentParagraphInTable
             currentParagraphInTable = false
+            tableNestingLevel = 0
             if wasInCellParagraph {
                 // \pard inside a cell: flush any accumulated in-cell runs but remain in the table.
                 // The next \intbl will re-establish the cell context.
@@ -593,12 +605,14 @@ final class RTFDocumentParser {
     }
 
     private func flushRowInTable() {
-        if tableColumns.isEmpty && !cellEdges.isEmpty {
-            var prev = 0
-            for e in cellEdges {
-                tableColumns.append(ColumnSpec(width: Double(e - prev) / 20.0))
-                prev = e
-            }
+        // A column per `\cellx` edge, and one for every cell beyond them: a later row with more edges, a cell
+        // without its `\cellx`, or a nested table's `\cellx`es replacing its outer row's (Cocoa writes the
+        // nested row's definition after the outer one's) would leave a row with more cells than columns,
+        // which the editor cannot lay out (#295). A column with no edge of its own gets the default width.
+        while tableColumns.count < max(cellEdges.count, curRowCells.count) {
+            let i = tableColumns.count
+            let width = i < cellEdges.count ? Double(cellEdges[i] - (i > 0 ? cellEdges[i - 1] : 0)) / 20.0 : 0.0
+            tableColumns.append(ColumnSpec(width: width))
         }
         if !curRowCells.isEmpty {
             tableRows.append(Row(id: .generate(), isHeader: rowIsHeader, cells: curRowCells))

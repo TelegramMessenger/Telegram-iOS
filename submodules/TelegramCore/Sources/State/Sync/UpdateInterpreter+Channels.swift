@@ -13,9 +13,12 @@ extension UpdateInterpreter {
     /// Since layer 234 the update can carry the id and date of the channel message it stands for (`last_msg_id`,
     /// `last_msg_date`, flags.1). When the channel is to be polled, the date is noted in `channelRecovery`;
     /// `finalStateWithChannelRecovery` sorts the dialog at it while the channel waits for its reset.
+    /// The channel's counter keys are forgotten whether it is polled or not (`forgetChannelMessageCountersOnTooLong`):
+    /// the update says its updates without a pts may be lost.
     mutating func applyChannelTooLong(_ updateChannelTooLongData: Api.Update.Cons_updateChannelTooLong) {
         let (channelId, channelPts) = (updateChannelTooLongData.channelId, updateChannelTooLongData.pts)
         let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
+        updatedState.forgetChannelMessageCounters(peerId)
         var polls = channelRecovery.isPollRequested(peerId)
         if !polls {
             if let channelPts = channelPts, let channelState = state.channelStates[peerId], channelState.pts >= channelPts {
@@ -167,7 +170,7 @@ extension UpdateInterpreter {
                     }
                     var attributes = message.attributes
                     attributes.append(ChannelMessageStateVersionAttribute(pts: pts))
-                    updatedState.addMessages([message.withUpdatedAttributes(attributes)], location: .UpperHistoryBlock)
+                    updatedState.addMessages([message.withUpdatedAttributes(attributes)], location: .InOrder)
                     updatedState.updateChannelState(message.id.peerId, pts: pts)
                     if case let .Id(id) = message.id {
                         updatedState.updateChannelSynchronizedUntilMessage(id.peerId, id: id.id)

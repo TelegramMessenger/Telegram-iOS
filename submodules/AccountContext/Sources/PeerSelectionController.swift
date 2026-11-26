@@ -37,7 +37,13 @@ public struct ChatListNodePeersFilter: OptionSet {
     public static let includeCommunities = ChatListNodePeersFilter(rawValue: 1 << 17)
     /// A search of one chat's threads and messages (the chat side list): nothing global, no other chats.
     public static let onlyLocationResults = ChatListNodePeersFilter(rawValue: 1 << 18)
-    
+    /// Search results say more about each chat (the forward picker): a user's presence, a group's or channel's
+    /// username and member count, and the part of the title that the query matched.
+    public static let displaySearchPeerDetails = ChatListNodePeersFilter(rawValue: 1 << 19)
+    /// The chat list draws its chats as the main chat list does, with their last message, date and unread badge
+    /// (the forward picker; its topic lists keep their rows).
+    public static let displayChatListRows = ChatListNodePeersFilter(rawValue: 1 << 20)
+
     public static let includeSelf = ChatListNodePeersFilter(rawValue: 1 << 7)
 }
 

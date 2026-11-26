@@ -187,27 +187,48 @@ private func _internal_loadJoinedCommunities(postbox: Postbox, network: Network,
             return .single([])
         }
 
-        let chats = communitiesChats(result)
-
         return postbox.transaction { transaction -> [EnginePeer] in
-            let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: [])
-            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+            return storeJoinedCommunities(transaction: transaction, accountPeerId: accountPeerId, result: result)
+        }
+    }
+}
 
-            var communityIds: [PeerId] = []
-            var peers: [EnginePeer] = []
-            for chat in chats {
-                guard let peer = transaction.getPeer(chat.peerId), peer is TelegramCommunity else {
-                    continue
-                }
-                communityIds.append(peer.id)
-                peers.append(EnginePeer(peer))
+/// The joined communities' peers stored and their ids made the communities state.
+private func storeJoinedCommunities(transaction: Transaction, accountPeerId: PeerId, result: Api.messages.Chats) -> [EnginePeer] {
+    let chats = communitiesChats(result)
+    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: [])
+    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+
+    var communityIds: [PeerId] = []
+    var peers: [EnginePeer] = []
+    for chat in chats {
+        guard let peer = transaction.getPeer(chat.peerId), peer is TelegramCommunity else {
+            continue
+        }
+        communityIds.append(peer.id)
+        peers.append(EnginePeer(peer))
+    }
+
+    let _ = updateCommunitiesState(transaction: transaction, { _ in
+        return CommunitiesState(communityIds: communityIds)
+    })
+
+    return peers
+}
+
+/// One refresh of the joined communities (launch sync time, Part 4b): `communities.getJoinedCommunities`, stored, then the
+/// outcome; an error stores nothing (the refresh machine retries it, where the old path's launch fetch gave up).
+func synchronizeJoinedCommunitiesOnce(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.communities.getJoinedCommunities()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                let _ = storeJoinedCommunities(transaction: transaction, accountPeerId: accountPeerId, result: result)
+                return .answered(nextMillis: nil)
             }
-
-            let _ = updateCommunitiesState(transaction: transaction, { _ in
-                return CommunitiesState(communityIds: communityIds)
-            })
-
-            return peers
         }
     }
 }

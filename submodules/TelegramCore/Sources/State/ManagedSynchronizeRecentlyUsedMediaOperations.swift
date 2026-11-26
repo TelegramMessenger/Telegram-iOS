@@ -66,7 +66,8 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
 }
 
 /// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, each in order
-/// (M6b; the adder keeps one `.sync` pending, which ends on a definite answer there, A3); otherwise each runs here.
+/// (M6b; the adder writes a `.sync` after every change and drops only a leading one, so several can be stored, each a
+/// pull the priority hold keeps, `isPull`, and each ends on a definite answer there, A3); otherwise each runs here.
 func managedSynchronizeRecentlyUsedMediaOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, category: RecentlyUsedMediaCategory, revalidationContext: MediaReferenceRevalidationContext, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     if let stateManager, stateManager.usesLeanSyncCore {
         let tag: SyncCoreOutboxTag
@@ -74,7 +75,13 @@ func managedSynchronizeRecentlyUsedMediaOperations(accountPeerId: PeerId, postbo
         case .stickers:
             tag = .recentStickers
         }
-        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: tag, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: tag, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+            // The `.sync` its adder writes after every change, and the launch's (launch sync time, Part 4c).
+            if let operation = contents as? SynchronizeRecentlyUsedMediaOperation, case .sync = operation.content {
+                return true
+            }
+            return false
+        }, run: { transaction, entries, _, attempt in
             guard let entry = entries.first, let operation = entry.contents as? SynchronizeRecentlyUsedMediaOperation else {
                 return .complete()
             }

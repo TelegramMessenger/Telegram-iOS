@@ -6,10 +6,14 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
+import TelegramNotices
 import AccountContext
 import ChatPresentationInterfaceState
 import ChatInputDictation
 import TextFormat
+import GlassBackgroundComponent
+import AlertComponent
+import PremiumAlertController
 
 /// "Always use in this chat" (the AI Editor's switch): a message sent in the chat is rewritten with the saved parameters
 /// first, with a light going through the field and the plane in flight on the send button.
@@ -26,12 +30,20 @@ extension ChatTextInputPanelDictation {
     /// How long the words of a text rewritten on send take to come in, however many there are.
     private static let sendRevealDuration: Double = 0.7
 
-    /// The chat's saved parameters changed (or were read when the chat opened).
-    func alwaysAISettingsUpdated(_ settings: TextProcessingAlwaysUseSettings?) {
+    /// The chat's saved parameters changed, or were read when the chat opened (`isInitial`).
+    func alwaysAISettingsUpdated(_ settings: TextProcessingAlwaysUseSettings?, isInitial: Bool) {
         let isFirst = !self.hasReceivedAlwaysAISettings
         self.hasReceivedAlwaysAISettings = true
         if self.alwaysAISettings == settings && !isFirst {
             return
+        }
+        if !isInitial, self.alwaysAISettings?.mode == nil, settings?.mode != nil {
+            // Just turned on (in the AI Editor): the note over the send button says so, every time, as turning it
+            // off does.
+            self.hasCheckedAlwaysAIHint = false
+            self.isAlwaysAIHintRequested = true
+        } else if settings?.mode == nil {
+            self.isAlwaysAIHintRequested = false
         }
         self.alwaysAISettings = settings
         if settings?.mode == nil {
@@ -94,6 +106,7 @@ extension ChatTextInputPanelDictation {
         sparkles.update(size: bounds.size, color: glyphColor, glyphCenter: CGPoint(x: bounds.midX, y: bounds.midY))
         // Only on a button that is showing (not into one fading out after a send).
         sparkles.setShown(isShown, animated: !sendButtons.sendContainerNode.alpha.isZero)
+        self.showAlwaysAIHintIfNeeded(interfaceState: interfaceState, isShown: isShown)
     }
 
     /// A tap on send in a chat that rewrites what is sent: the plane takes off in the send button with a light running
@@ -101,6 +114,7 @@ extension ChatTextInputPanelDictation {
     /// goes with the plane. Returns true when handled; false lets the
     /// message go as it is.
     func rewriteAndSendIfNeeded() -> Bool {
+        self.dismissAlwaysAINotice()
         if self.isSendingRewritten {
             return false
         }
@@ -295,7 +309,9 @@ extension ChatTextInputPanelDictation {
         let text: String
         switch error {
         case .limitExceeded:
-            text = strings.Chat_AlwaysUseAI_ErrorLimit
+            self.haptic.error()
+            self.presentAlwaysAILimitAlert()
+            return
         case .textTooLong:
             text = strings.Chat_AlwaysUseAI_ErrorTooLong
         case .generic:
@@ -303,6 +319,38 @@ extension ChatTextInputPanelDictation {
         }
         self.haptic.error()
         panel.interfaceInteraction?.displayUndo(.info(title: nil, text: text, timeout: nil, customUndoText: nil))
+    }
+
+    /// The AI limit is reached: an alert with the premium star offers Premium's higher limits, or to turn the chat's
+    /// rewrite off. Closed either way, the text stays and the next tap on send sends it as it is.
+    private func presentAlwaysAILimitAlert() {
+        guard let panel = self.panel, let context = panel.context, let strings = panel.presentationInterfaceState?.strings else {
+            return
+        }
+        let alert = premiumAlertController(
+            context: context,
+            title: strings.Chat_AlwaysUseAI_LimitTitle,
+            text: strings.Chat_AlwaysUseAI_LimitText,
+            actions: [
+                AlertScreen.Action(title: strings.Chat_AlwaysUseAI_LimitGetPremium, type: .default, action: { [weak panel] in
+                    // As the AI Editor does at its limit: the AI tools' page, then the subscription.
+                    var replaceImpl: ((ViewController) -> Void)?
+                    let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .aiTools, forceDark: false, action: {
+                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .aiTools, forceDark: false, dismissed: nil)
+                        replaceImpl?(controller)
+                    }, dismissed: nil)
+                    replaceImpl = { [weak controller] c in
+                        controller?.replace(with: c)
+                    }
+                    panel?.interfaceInteraction?.getNavigationController()?.pushViewController(controller)
+                }),
+                AlertScreen.Action(title: strings.Chat_SendMessageMenu_AIRewriteTurnOff, action: { [weak panel] in
+                    panel?.turnOffAlwaysAI(noticeDelay: 0.3)
+                })
+            ],
+            actionAlignment: .vertical
+        )
+        panel.interfaceInteraction?.presentController(alert, nil)
     }
 
     /// Stops a rewrite on send without sending: the plane lands and the field keeps what it has (a new text that has
@@ -359,3 +407,294 @@ extension ChatTextInputPanelDictation {
         ComponentTransition(animation: .curve(duration: 0.28, curve: .easeInOut)).animateBlur(layer: snapshot.layer, fromRadius: 0.0, toRadius: 6.0)
     }
 }
+
+/// How many times a chat says over its send button that it rewrites what is sent.
+public let chatInputAlwaysAIHintLimit: Int32 = 2
+
+// MARK: - Notes
+
+extension ChatTextInputPanelNode {
+    /// Says over the send button, in a glass note, that the send menu turned the chat's rewrite off and how to turn it
+    /// back on (the hint that it is on, the other way round).
+    /// Turns the chat's "Always use in this chat" off, as the AI Editor's switch does (the chat keeps no style), and the
+    /// note over the send button says so after `noticeDelay`; the hint that it is on is not needed any more.
+    public func turnOffAlwaysAI(noticeDelay: Double) {
+        guard let context = self.context, let peerId = self.presentationInterfaceState?.chatLocation.peerId else {
+            return
+        }
+        Queue.mainQueue().after(noticeDelay) { [weak self] in
+            self?.showAlwaysAITurnedOffNotice()
+        }
+        let _ = context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: nil).startStandalone()
+        let _ = ApplicationSpecificNotice.setAlwaysUseAIHint(accountManager: context.sharedContext.accountManager, peerId: peerId, count: chatInputAlwaysAIHintLimit).startStandalone()
+    }
+
+    /// The AI Editor has put this text into the field, rewritten as the chat's rewrite would: the next tap on send sends
+    /// it as it is, unless it is changed first.
+    public func skipAlwaysAIRewrite(forText plainText: String) {
+        self.dictation.aiSendBypassPlainText = plainText
+    }
+
+    public func showAlwaysAITurnedOffNotice() {
+        guard let interfaceState = self.presentationInterfaceState else {
+            return
+        }
+        let strings = interfaceState.strings
+        self.dictation.showAlwaysAINotice(text: ChatTextInputAlwaysAINoticeView.text(title: strings.Chat_AlwaysUseAI_HintOffTitle, text: strings.Chat_AlwaysUseAI_HintOffText))
+    }
+}
+
+extension ChatTextInputPanelDictation {
+    private static let noticeDuration: Double = 3.5
+    /// How long the send button has been showing before the hint comes, so it does not come with the button.
+    private static let hintDelay: Double = 0.5
+
+    /// The first couple of times a chat that rewrites what is sent shows its send button (once per opening), a note over
+    /// it says so and how to turn it off.
+    func showAlwaysAIHintIfNeeded(interfaceState: ChatPresentationInterfaceState, isShown: Bool) {
+        guard isShown, !self.hasCheckedAlwaysAIHint, let panel = self.panel, panel.view.window != nil, self.alwaysAINotice == nil else {
+            return
+        }
+        if panel.inputTextState.content.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return
+        }
+        guard let context = panel.context, let peerId = interfaceState.chatLocation.peerId else {
+            return
+        }
+        self.hasCheckedAlwaysAIHint = true
+        self.showAlwaysAIHintWhenUncovered(context: context, peerId: peerId)
+    }
+
+    /// Once the send button has been showing for a moment and nothing covers it (the AI Editor turning the rewrite on
+    /// is still over the chat when it does), the hint comes: just turned on, or the chat has not used up its times.
+    private func showAlwaysAIHintWhenUncovered(context: AccountContext, peerId: EnginePeer.Id) {
+        Queue.mainQueue().after(ChatTextInputPanelDictation.hintDelay) { [weak self] in
+            guard let self, let panel = self.panel, let interfaceState = panel.presentationInterfaceState else {
+                return
+            }
+            // Still a send button that rewrites, with nothing else going on.
+            let sendButtons = panel.sendActionButtons
+            guard self.rewritesOnSend(interfaceState: interfaceState), sendButtons.sendContainerNode.alpha > 0.01, self.sendFlight == nil, !self.isDictationOnSendButton, self.alwaysAINotice == nil, let window = panel.view.window else {
+                self.hasCheckedAlwaysAIHint = false
+                return
+            }
+            let button = sendButtons.sendContainerNode.view
+            let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: window)
+            guard let hit = window.hitTest(center, with: nil), hit.isDescendant(of: panel.view) else {
+                self.showAlwaysAIHintWhenUncovered(context: context, peerId: peerId)
+                return
+            }
+            // Turned on just now: it comes whatever the count. Otherwise only the chat's first couple of times.
+            let isRequested = self.isAlwaysAIHintRequested
+            self.isAlwaysAIHintRequested = false
+            let _ = (ApplicationSpecificNotice.incrementAlwaysUseAIHint(accountManager: context.sharedContext.accountManager, peerId: peerId, limit: chatInputAlwaysAIHintLimit, force: isRequested)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] shouldShow in
+                guard let self, shouldShow, let panel = self.panel, let interfaceState = panel.presentationInterfaceState else {
+                    return
+                }
+                let strings = interfaceState.strings
+                self.showAlwaysAINotice(text: ChatTextInputAlwaysAINoticeView.text(title: strings.Chat_AlwaysUseAI_HintTitle, text: strings.Chat_AlwaysUseAI_HintText))
+            })
+        }
+    }
+
+    func showAlwaysAINotice(text: NSAttributedString) {
+        guard let panel = self.panel, let overlay = panel.viewForOverlayContent, overlay.window != nil else {
+            return
+        }
+        self.dismissAlwaysAINotice()
+
+        let notice = ChatTextInputAlwaysAINoticeView(text: text)
+        self.alwaysAINotice = notice
+
+        // Over the send button, the tail on its middle, the plate kept on the screen.
+        let button = panel.sendActionButtons.sendContainerNode.view
+        let buttonFrame = button.convert(button.bounds, to: overlay)
+        let size = notice.measure(maxWidth: min(320.0, overlay.bounds.width - 16.0))
+        var x = buttonFrame.midX - size.width * 0.5
+        x = max(8.0, min(x, overlay.bounds.width - 8.0 - size.width))
+        notice.frame = CGRect(x: x, y: buttonFrame.minY - 6.0 - size.height, width: size.width, height: size.height)
+        notice.tailX = buttonFrame.midX - x
+        overlay.addSubview(notice)
+        notice.animateIn()
+
+        Queue.mainQueue().after(ChatTextInputPanelDictation.noticeDuration) { [weak self, weak notice] in
+            guard let self, let notice, self.alwaysAINotice === notice else {
+                return
+            }
+            self.dismissAlwaysAINotice()
+        }
+    }
+
+    func dismissAlwaysAINotice() {
+        guard let notice = self.alwaysAINotice else {
+            return
+        }
+        self.alwaysAINotice = nil
+        notice.animateOut(completion: { [weak notice] in
+            notice?.removeFromSuperview()
+        })
+    }
+}
+
+/// A glass note with its tail pointing down at what it is about: the dictation hint's glass (a plain glass rectangle
+/// masked to the outline, a light rim along it), materializing out of the tail's tip.
+final class ChatTextInputAlwaysAINoticeView: UIView {
+    private static let font = Font.regular(14.0)
+    private static let boldFont = Font.semibold(14.0)
+    private static let insets = UIEdgeInsets(top: 9.0, left: 14.0, bottom: 9.0, right: 14.0)
+    private static let tailLength: CGFloat = 8.0
+    private static let tailBase: CGFloat = 20.0
+
+    private let glass: GlassBackgroundView
+    private let outlineMaskView: UIView
+    private let maskShape: SimpleShapeLayer
+    private let rimLayer: SimpleShapeLayer
+    private let label: UILabel
+    private var size = CGSize()
+    private var isShown = false
+    /// Where the tail's tip is, from the left edge.
+    var tailX: CGFloat = 0.0 {
+        didSet {
+            self.layoutGlass(transition: .immediate)
+        }
+    }
+
+    /// A dark note in both themes: white text on dark glass.
+    private static let textColor = UIColor.white
+
+    /// A bold title line over a line of text.
+    static func text(title: String, text: String) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: title + "\n", attributes: [
+            .font: ChatTextInputAlwaysAINoticeView.boldFont,
+            .foregroundColor: ChatTextInputAlwaysAINoticeView.textColor
+        ])
+        result.append(NSAttributedString(string: text, attributes: [
+            .font: ChatTextInputAlwaysAINoticeView.font,
+            .foregroundColor: ChatTextInputAlwaysAINoticeView.textColor
+        ]))
+        return result
+    }
+
+    init(text: NSAttributedString) {
+        self.glass = GlassBackgroundView()
+        self.outlineMaskView = UIView()
+        self.maskShape = SimpleShapeLayer()
+        self.maskShape.fillColor = UIColor.white.cgColor
+        self.outlineMaskView.layer.addSublayer(self.maskShape)
+        self.rimLayer = SimpleShapeLayer()
+        self.rimLayer.fillColor = nil
+        self.rimLayer.lineWidth = 1.0
+        self.rimLayer.opacity = 0.0
+        self.rimLayer.strokeColor = UIColor(white: 1.0, alpha: 0.18).cgColor
+        self.label = UILabel()
+        self.label.numberOfLines = 3
+        self.label.alpha = 0.0
+        self.label.attributedText = text
+
+        super.init(frame: CGRect())
+
+        self.isUserInteractionEnabled = false
+        self.addSubview(self.glass)
+        self.glass.mask = self.outlineMaskView
+        self.layer.addSublayer(self.rimLayer)
+        self.addSubview(self.label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The note's size, tail included.
+    func measure(maxWidth: CGFloat) -> CGSize {
+        let insets = ChatTextInputAlwaysAINoticeView.insets
+        let textSize = self.label.sizeThatFits(CGSize(width: maxWidth - insets.left - insets.right, height: .greatestFiniteMagnitude))
+        self.size = CGSize(width: ceil(textSize.width) + insets.left + insets.right, height: ceil(textSize.height) + insets.top + insets.bottom + ChatTextInputAlwaysAINoticeView.tailLength)
+        self.layoutGlass(transition: .immediate)
+        return self.size
+    }
+
+    /// The plate with its tail under it at `tailX`, pointing down: soft shoulders and a rounded tip.
+    private func outline(size: CGSize) -> CGPath {
+        let tail = ChatTextInputAlwaysAINoticeView.tailLength
+        let body = CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height - tail)
+        let radius = min(body.height * 0.5, 16.0)
+        let halfBase = ChatTextInputAlwaysAINoticeView.tailBase * 0.5
+        let midX = max(body.minX + radius + halfBase, min(body.maxX - radius - halfBase, self.tailX))
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: body.minX + radius, y: body.minY))
+        path.addLine(to: CGPoint(x: body.maxX - radius, y: body.minY))
+        path.addArc(withCenter: CGPoint(x: body.maxX - radius, y: body.minY + radius), radius: radius, startAngle: -.pi * 0.5, endAngle: 0.0, clockwise: true)
+        path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - radius))
+        path.addArc(withCenter: CGPoint(x: body.maxX - radius, y: body.maxY - radius), radius: radius, startAngle: 0.0, endAngle: .pi * 0.5, clockwise: true)
+        path.addLine(to: CGPoint(x: midX + halfBase, y: body.maxY))
+        path.addCurve(to: CGPoint(x: midX + 1.2, y: body.maxY + tail - 0.8), controlPoint1: CGPoint(x: midX + halfBase * 0.45, y: body.maxY), controlPoint2: CGPoint(x: midX + 2.6, y: body.maxY + tail * 0.55))
+        path.addQuadCurve(to: CGPoint(x: midX - 1.2, y: body.maxY + tail - 0.8), controlPoint: CGPoint(x: midX, y: body.maxY + tail + 0.6))
+        path.addCurve(to: CGPoint(x: midX - halfBase, y: body.maxY), controlPoint1: CGPoint(x: midX - 2.6, y: body.maxY + tail * 0.55), controlPoint2: CGPoint(x: midX - halfBase * 0.45, y: body.maxY))
+        path.addLine(to: CGPoint(x: body.minX + radius, y: body.maxY))
+        path.addArc(withCenter: CGPoint(x: body.minX + radius, y: body.maxY - radius), radius: radius, startAngle: .pi * 0.5, endAngle: .pi, clockwise: true)
+        path.addLine(to: CGPoint(x: body.minX, y: body.minY + radius))
+        path.addArc(withCenter: CGPoint(x: body.minX + radius, y: body.minY + radius), radius: radius, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+        path.close()
+        return path.cgPath
+    }
+
+    private func layoutGlass(transition: ComponentTransition) {
+        guard self.size.width > 0.0 else {
+            return
+        }
+        let size = self.size
+        let bounds = CGRect(origin: CGPoint(), size: size)
+        let path = self.outline(size: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.outlineMaskView.frame = bounds
+        self.maskShape.frame = bounds
+        self.maskShape.path = path
+        self.rimLayer.frame = bounds
+        self.rimLayer.path = path
+        CATransaction.commit()
+        self.glass.frame = bounds
+        self.glass.update(size: size, cornerRadius: 0.0, isDark: true, tintColor: .init(kind: .custom(style: .default, color: UIColor(white: 0.0, alpha: 0.5))), isVisible: self.isShown, transition: transition)
+        let body = CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height - ChatTextInputAlwaysAINoticeView.tailLength)
+        self.label.frame = body.inset(by: ChatTextInputAlwaysAINoticeView.insets)
+    }
+
+    /// The glass materializes as the note grows out of its tail's tip, and the text and rim come in with it.
+    func animateIn() {
+        self.isShown = true
+        let duration = 0.36
+        self.layoutGlass(transition: ComponentTransition(animation: .curve(duration: duration, curve: .spring)))
+        UIView.animate(withDuration: duration * 0.7, delay: 0.0, options: [.curveEaseOut], animations: {
+            self.label.alpha = 1.0
+        })
+        self.rimLayer.opacity = 1.0
+        self.rimLayer.animateAlpha(from: 0.0, to: 1.0, duration: duration * 0.7)
+        let scale: CGFloat = 0.6
+        self.layer.animateSpring(from: scale as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5, damping: 80.0)
+        // Scaling about the center, the tip would travel: the offset keeps it in place.
+        let tip = CGPoint(x: self.tailX - self.bounds.width * 0.5, y: self.bounds.height * 0.5)
+        self.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: tip.x * (1.0 - scale), y: tip.y * (1.0 - scale))), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: 0.5, damping: 80.0, additive: true)
+    }
+
+    /// The glass dematerializes, and the text and rim fade with it, on one curve.
+    func animateOut(completion: @escaping () -> Void) {
+        guard self.isShown else {
+            completion()
+            return
+        }
+        self.isShown = false
+        let duration = 0.24
+        self.layoutGlass(transition: ComponentTransition(animation: .curve(duration: duration, curve: .easeInOut)))
+        UIView.animate(withDuration: duration, delay: 0.0, options: [.curveEaseInOut, .beginFromCurrentState], animations: {
+            self.label.alpha = 0.0
+        })
+        let rimAlpha = CGFloat(self.rimLayer.presentation()?.opacity ?? self.rimLayer.opacity)
+        self.rimLayer.opacity = 0.0
+        self.rimLayer.animateAlpha(from: rimAlpha, to: 0.0, duration: duration)
+        self.layer.animateScale(from: 1.0, to: 0.9, duration: duration, removeOnCompletion: false, completion: { _ in
+            completion()
+        })
+    }
+}
+

@@ -239,6 +239,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     private(set) var tabContainerData: ([ChatListFilterTabEntry], Bool, Int32?)?
     private var lastCurrentItemFilter: ChatListFilterTabEntryId?
+    // list_view (reads.md N29): only the current tab of the main list reports, while on screen in the foreground.
+    private var isOnScreenForListViews = false
+    private var isInForeground = true
+    private var inForegroundDisposable: Disposable?
+    private weak var listViewsNode: ChatListNode?
     var hasTabs: Bool {
         if let tabContainerData = self.tabContainerData {
             let isEmpty = tabContainerData.0.count <= 1 || tabContainerData.1
@@ -614,6 +619,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 // itself (the mode would have nothing to add) or that has nothing unread.
                 let previousCurrentItemFilter = strongSelf.lastCurrentItemFilter
                 strongSelf.lastCurrentItemFilter = filter
+                strongSelf.updateListViewsNode()
                 let containerNode = strongSelf.chatListDisplayNode.mainContainerNode
                 if previousCurrentItemFilter != filter, containerNode.isUnreadOnly, containerNode.tabShowsOnlyUnread(filter) || containerNode.currentItemIsUnreadOnlyEmpty {
                     strongSelf.setIsUnreadOnly(false)
@@ -666,6 +672,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
         self.passcodeLockTooltipDisposable.dispose()
+        self.inForegroundDisposable?.dispose()
         self.suggestLocalizationDisposable.dispose()
         self.suggestAutoarchiveDisposable.dispose()
         self.dismissAutoarchiveDisposable.dispose()
@@ -2241,8 +2248,31 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     public static var sharedPreviousPowerSavingEnabled: Bool?
     
+    private func updateListViewsNode() {
+        let node: ChatListNode? = self.isOnScreenForListViews && self.isInForeground ? self.chatListDisplayNode.mainContainerNode.currentItemNode : nil
+        if self.listViewsNode !== node {
+            self.listViewsNode?.reportsListViews = false
+            self.listViewsNode = node
+        }
+        node?.reportsListViews = true
+    }
+    
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if case .chatList(.root) = self.location, !self.previewing, !self.isSideList {
+            self.isOnScreenForListViews = true
+            if self.inForegroundDisposable == nil {
+                self.inForegroundDisposable = (self.context.sharedContext.applicationBindings.applicationInForeground
+                |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+                    guard let self else {
+                        return
+                    }
+                    self.isInForeground = value
+                    self.updateListViewsNode()
+                })
+            }
+            self.updateListViewsNode()
+        }
         // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
         // every open of the side list.
         self.updateSideListTopicIcons()
@@ -2727,6 +2757,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.isOnScreenForListViews = false
+        self.updateListViewsNode()
         
         self.chatListDisplayNode.mainContainerNode.updateEnableAdjacentFilterLoading(false)
         
@@ -4870,73 +4902,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     /// Escape on a hardware keyboard, when no screen in front registered its own: the screen on top closes
-    /// (`chatListEscapeAction`). A list missing from the navigation stack only toggles its search, as before.
+    /// (`chatListEscapeResolution`, shared with chat list v2). A list missing from the navigation stack only toggles its
+    /// search, as before.
     private func escapePressed() {
-        guard let navigationController = self.navigationController as? NavigationController else {
+        guard let resolution = chatListEscapeResolution(list: self, isSearchActive: !self.displayNavigationBar, hasInlineList: self.chatListDisplayNode.inlineStackContainerNode != nil) else {
             self.toggleSearch()
             return
         }
-        // The root list is in the stack as the tab bar holding it.
-        let tabBarController = self.parent as? TabBarController
-        let listController: ViewController
-        if let tabBarController {
-            listController = tabBarController
-        } else {
-            listController = self
-        }
-        let controllers = navigationController.viewControllers.compactMap { $0 as? ViewController }
-        guard let index = controllers.firstIndex(where: { $0 === listController }) else {
-            self.toggleSearch()
-            return
-        }
-        
-        let above = controllers[(index + 1)...]
-        let coveringController: ViewController?
-        let besideController: ViewController?
-        if navigationController.isMasterDetailSplit && listController.navigationPresentation == .master {
-            // A list in the master column: the details column (screens neither in the master column nor in a modal)
-            // stays beside it.
-            coveringController = above.last(where: { $0.navigationPresentation == .master || $0._presentedInModal })
-            besideController = controllers.last(where: { $0.navigationPresentation != .master && !$0._presentedInModal })
-        } else {
-            // A phone's single stack, or a list pushed into a split view's details column (a forum opened from a
-            // link): what is above it in its own column covers it.
-            let isSplit = navigationController.isMasterDetailSplit
-            coveringController = above.last(where: { !isSplit || $0.navigationPresentation != .master })
-            besideController = nil
-        }
-        
-        // A screen presented in the window over the navigation, or by one of these screens, that hides what is under
-        // it (the media viewer, a story, a sheet). A toast or a tooltip does not.
-        var isUnderPresentedScreen = false
-        let isCovering: (ContainableController) -> Bool = { controller in
-            return controller.blocksBackgroundWhenInOverlay || controller.isOpaqueWhenInOverlay
-        }
-        self.view.windowHost?.forEachController { controller in
-            if !controllers.contains(where: { $0 === controller }) && isCovering(controller) {
-                isUnderPresentedScreen = true
-            }
-        }
-        for controller in [listController, self, coveringController, besideController] {
-            controller?.forEachController { presented in
-                if isCovering(presented) {
-                    isUnderPresentedScreen = true
-                }
-                return true
-            }
-        }
-        
-        let state = ChatListEscapeState(
-            isUnderPresentedScreen: isUnderPresentedScreen,
-            isSearchActive: !self.displayNavigationBar,
-            hasCoveringScreen: coveringController != nil,
-            hasBesideScreen: besideController != nil,
-            canLeave: self.chatListDisplayNode.inlineStackContainerNode != nil || (tabBarController == nil && index > 0)
-        )
-        switch chatListEscapeAction(state) {
+        switch resolution.action {
         case .closeScreen:
-            if let controller = coveringController ?? besideController {
-                self.closeFromEscape(controller, navigationController: navigationController)
+            if let controller = resolution.target {
+                chatListCloseFromEscape(controller, navigationController: resolution.navigationController)
             }
         case .deactivateSearch:
             self.deactivateSearch(animated: true)
@@ -4959,24 +4935,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             self.activateSearch()
         } else {
             self.deactivateSearch(animated: true)
-        }
-    }
-    
-    /// Through the screen's own Back action: a chat's sends a forum topic shown beside its topic list back to all
-    /// topics, and holds the navigation while a voice message is being recorded. Not `executeBack()`, which without a
-    /// back button runs the left item, in a chat's selection mode its Clear All.
-    private func closeFromEscape(_ controller: ViewController, navigationController: NavigationController) {
-        if let navigationBar = controller.navigationBar {
-            navigationBar.backPressed()
-            return
-        }
-        let close: () -> Void = { [weak navigationController, weak controller] in
-            if let navigationController, let controller {
-                navigationController.filterController(controller, animated: true)
-            }
-        }
-        if controller.attemptNavigation(close) {
-            close()
         }
     }
     
@@ -6426,135 +6384,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
-        let _ = (combineLatest(queue: .mainQueue(),
-            self.context.engine.peers.currentChatListFilters(),
-            chatListFilterItems(context: self.context)
-            |> take(1),
-            context.engine.data.get(
-                TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
-                TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
-                TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
-            )
-        )
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] presetList, filterItemsAndTotalCount, result in
-            guard let strongSelf = self else {
-                return
+        presentChatListTabBarMenu(context: self.context, sourceView: sourceView, gesture: gesture, state: { [weak self] in
+            guard let self else {
+                return nil
             }
-            
-            let (accountPeer, limits, _) = result
-            let isPremium = accountPeer?.isPremium ?? false
-            
-            let _ = strongSelf.context.engine.peers.markChatListFeaturedFiltersAsSeen().startStandalone()
-            let (_, filterItems) = filterItemsAndTotalCount
-            
-            // The list keeps an .allChats entry (the server's dialogFilterDefault) without any folders
-            let hasFolders = presetList.contains(where: { filter in
-                if case .filter = filter {
-                    return true
-                }
-                return false
-            })
-            
-            var items: [ContextMenuItem] = []
-            items.append(.action(ContextMenuActionItem(text: hasFolders ? strongSelf.presentationData.strings.ChatList_EditFolders : strongSelf.presentationData.strings.ChatList_AddFolder, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: hasFolders ? "Chat/Context Menu/EditFolder" : "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-            }, action: { c, f in
-                c?.dismiss(completion: {
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.openFilterSettings()
-                })
-            })))
-            
-            if strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil {
-                items.append(.separator)
-                
-                items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.ChatList_FolderAllChats, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Chats"), color: theme.contextMenu.primaryColor)
-                }, action: { c, f in
-                    f(.dismissWithoutContent)
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.selectTab(id: .all)
-                })))
-            }
-            
-            if hasFolders {
-                if strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter == nil {
-                    items.append(.separator)
-                }
-                
-                var filterCount = 0
-                for case let .filter(id, title, _, data) in presetList {
-                    let filterType = chatListFilterType(data)
-                    var badge: ContextMenuActionBadge?
-                    var isDisabled = false
-                    if !isPremium && filterCount >= limits.maxFoldersCount {
-                        isDisabled = true
-                    }
-                    
-                    for item in filterItems {
-                        if item.0.id == id && item.1 != 0 {
-                            badge = ContextMenuActionBadge(value: "\(item.1)", color: item.2 ? .accent : .inactive)
-                        }
-                    }
-                    items.append(.action(ContextMenuActionItem(text: title.text, entities: title.entities, enableEntityAnimations: title.enableAnimations, badge: badge, icon: { theme in
-                        let imageName: String
-                        if isDisabled {
-                            imageName = "Chat/Context Menu/Lock"
-                        } else {
-                            switch filterType {
-                            case .generic:
-                                imageName = "Chat/Context Menu/List"
-                            case .unmuted:
-                                imageName = "Chat/Context Menu/Unmute"
-                            case .unread:
-                                imageName = "Chat/Context Menu/MarkAsUnread"
-                            case .channels:
-                                imageName = "Chat/Context Menu/Channels"
-                            case .groups:
-                                imageName = "Chat/Context Menu/Groups"
-                            case .bots:
-                                imageName = "Chat/Context Menu/Bots"
-                            case .contacts:
-                                imageName = "Chat/Context Menu/User"
-                            case .nonContacts:
-                                imageName = "Chat/Context Menu/UnknownUser"
-                            }
-                        }
-                        return generateTintedImage(image: UIImage(bundleImageName: imageName), color: theme.contextMenu.primaryColor)
-                    }, action: { _, f in
-                        f(.dismissWithoutContent)
-                        guard let strongSelf = self else {
-                            return
-                        }
-                        if isDisabled {
-                            let context = strongSelf.context
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = PremiumLimitScreen(context: context, subject: .folders, count: strongSelf.foldersCount, action: {
-                                let controller = PremiumIntroScreen(context: context, source: .folders)
-                                replaceImpl?(controller)
-                                return true
-                            })
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {
-                                navigationController.pushViewController(controller)
-                            }
-                        } else {
-                            strongSelf.selectTab(id: .filter(id))
-                        }
-                    })))
-                    
-                    filterCount += 1
-                }
-            }
-            
-            let controller = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .reference(ChatListTabBarContextReferenceContentSource(controller: strongSelf, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
-            strongSelf.context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
+            return (self.presentationData, self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil)
+        }, foldersCount: { [weak self] in
+            return self?.foldersCount ?? 0
+        }, openFilterSettings: { [weak self] in
+            self?.openFilterSettings()
+        }, selectTab: { [weak self] id in
+            self?.selectTab(id: id)
         })
     }
 
@@ -6564,6 +6404,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
 
     override public func tabBarDeactivateSearch() {
         self.deactivateSearch(animated: true)
+    }
+
+    /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
+    /// plain state: both ways without folders, to the previous tab at the first folder and to the next one at the last
+    /// (`ChatListControllerNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded, case .chatList(.root) = self.location, !self.previewing, !self.isSideList, !self.isSearchActive else {
+            return []
+        }
+        return self.chatListDisplayNode.tabBarSwipeAllowedDirections(at: point)
     }
     
     private var playedSignUpCompletedAnimation = false
@@ -6824,15 +6674,152 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
 }
 
+/// The Chats tab icon's long-press menu, shared by both chat list screens (`tabBarItemContextAction`): Edit Folders (Add
+/// Folder without folders), All Chats while a folder is open, and every folder with its unread count, locked past the
+/// free folder limit (its tap opens the Premium limit screen). The screen's state is read when the data arrives; a screen
+/// gone by then (`state` returns nil) shows no menu.
+public func presentChatListTabBarMenu(
+    context: AccountContext,
+    sourceView: ContextExtractedContentContainingView,
+    gesture: ContextGesture,
+    state: @escaping () -> (presentationData: PresentationData, isFolderOpen: Bool)?,
+    foldersCount: @escaping () -> Int32,
+    openFilterSettings: @escaping () -> Void,
+    selectTab: @escaping (ChatListFilterTabEntryId) -> Void
+) {
+    let _ = (combineLatest(queue: .mainQueue(),
+        context.engine.peers.currentChatListFilters(),
+        chatListFilterItems(context: context)
+        |> take(1),
+        context.engine.data.get(
+            TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
+            TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
+            TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
+        )
+    )
+    |> deliverOnMainQueue).startStandalone(next: { presetList, filterItemsAndTotalCount, result in
+        guard let (presentationData, isFolderOpen) = state() else {
+            return
+        }
+        
+        let (accountPeer, limits, _) = result
+        let isPremium = accountPeer?.isPremium ?? false
+        
+        let _ = context.engine.peers.markChatListFeaturedFiltersAsSeen().startStandalone()
+        let (_, filterItems) = filterItemsAndTotalCount
+        
+        // The list keeps an .allChats entry (the server's dialogFilterDefault) without any folders
+        let hasFolders = presetList.contains(where: { filter in
+            if case .filter = filter {
+                return true
+            }
+            return false
+        })
+        
+        var items: [ContextMenuItem] = []
+        items.append(.action(ContextMenuActionItem(text: hasFolders ? presentationData.strings.ChatList_EditFolders : presentationData.strings.ChatList_AddFolder, icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: hasFolders ? "Chat/Context Menu/EditFolder" : "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
+        }, action: { c, f in
+            c?.dismiss(completion: {
+                openFilterSettings()
+            })
+        })))
+        
+        if isFolderOpen {
+            items.append(.separator)
+            
+            items.append(.action(ContextMenuActionItem(text: presentationData.strings.ChatList_FolderAllChats, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Chats"), color: theme.contextMenu.primaryColor)
+            }, action: { c, f in
+                f(.dismissWithoutContent)
+                selectTab(.all)
+            })))
+        }
+        
+        if hasFolders {
+            if !isFolderOpen {
+                items.append(.separator)
+            }
+            
+            var filterCount = 0
+            for case let .filter(id, title, _, data) in presetList {
+                let filterType = chatListFilterType(data)
+                var badge: ContextMenuActionBadge?
+                var isDisabled = false
+                if !isPremium && filterCount >= limits.maxFoldersCount {
+                    isDisabled = true
+                }
+                
+                for item in filterItems {
+                    if item.0.id == id && item.1 != 0 {
+                        badge = ContextMenuActionBadge(value: "\(item.1)", color: item.2 ? .accent : .inactive)
+                    }
+                }
+                items.append(.action(ContextMenuActionItem(text: title.text, entities: title.entities, enableEntityAnimations: title.enableAnimations, badge: badge, icon: { theme in
+                    let imageName: String
+                    if isDisabled {
+                        imageName = "Chat/Context Menu/Lock"
+                    } else {
+                        switch filterType {
+                        case .generic:
+                            imageName = "Chat/Context Menu/List"
+                        case .unmuted:
+                            imageName = "Chat/Context Menu/Unmute"
+                        case .unread:
+                            imageName = "Chat/Context Menu/MarkAsUnread"
+                        case .channels:
+                            imageName = "Chat/Context Menu/Channels"
+                        case .groups:
+                            imageName = "Chat/Context Menu/Groups"
+                        case .bots:
+                            imageName = "Chat/Context Menu/Bots"
+                        case .contacts:
+                            imageName = "Chat/Context Menu/User"
+                        case .nonContacts:
+                            imageName = "Chat/Context Menu/UnknownUser"
+                        }
+                    }
+                    return generateTintedImage(image: UIImage(bundleImageName: imageName), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.dismissWithoutContent)
+                    // Nothing once the screen is gone, as before the menu was shared.
+                    guard state() != nil else {
+                        return
+                    }
+                    if isDisabled {
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = PremiumLimitScreen(context: context, subject: .folders, count: foldersCount(), action: {
+                            let controller = PremiumIntroScreen(context: context, source: .folders)
+                            replaceImpl?(controller)
+                            return true
+                        })
+                        replaceImpl = { [weak controller] c in
+                            controller?.replace(with: c)
+                        }
+                        if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
+                            navigationController.pushViewController(controller)
+                        }
+                    } else {
+                        selectTab(.filter(id))
+                    }
+                })))
+                
+                filterCount += 1
+            }
+        }
+        
+        let controller = makeContextController(context: context, presentationData: presentationData, source: .reference(ChatListTabBarContextReferenceContentSource(sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+        context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
+    })
+}
+
 private final class ChatListTabBarContextReferenceContentSource: ContextReferenceContentSource {
     let keepInPlace: Bool = true
     let actionsHorizontalAlignment: ContextActionsHorizontalAlignment = .center
     
-    private let controller: ChatListController
     private let sourceView: ContextExtractedContentContainingView
     
-    init(controller: ChatListController, sourceView: ContextExtractedContentContainingView) {
-        self.controller = controller
+    init(sourceView: ContextExtractedContentContainingView) {
         self.sourceView = sourceView
     }
     
@@ -7201,9 +7188,11 @@ private final class ChatListLocationContext {
         if let rightButton = self.rightButton {
             result.append(rightButton)
         }
+        #if !targetEnvironment(macCatalyst)
         if let storyButton = self.storyButton {
             result.append(storyButton)
         }
+        #endif
         if let proxyButton = self.proxyButton {
             result.append(proxyButton)
         }

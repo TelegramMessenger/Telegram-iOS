@@ -146,14 +146,19 @@ public enum ProfileAvatarEditMode: Equatable {
     case custom
     case suggest
     case generic
+    /// The account's public photo, which those its photo's privacy hides it from see (today's `.fallback`, from the
+    /// Privacy screen through Settings).
+    case fallback
+    /// A photo another user suggested, accepted from the chat as the account's photo (today's `.accept`).
+    case accept
 
-    /// The upload shows on the avatar under its ring (today's `setupProfilePhotoUpload`): all but a suggestion, which
-    /// shows the global overlay instead.
+    /// The upload shows on the avatar under its ring (today's `setupProfilePhotoUpload`): a custom photo, the peer's own
+    /// photo and an accepted suggestion; a suggestion and the public photo show the global overlay instead.
     public var showsUploadOnAvatar: Bool {
         switch self {
-        case .custom, .generic:
+        case .custom, .generic, .accept:
             return true
-        case .suggest:
+        case .suggest, .fallback:
             return false
         }
     }
@@ -162,7 +167,8 @@ public enum ProfileAvatarEditMode: Equatable {
 /// Whether the emoji editor starts from the current photo's emoji markup: an own bot's, as today's; a contact's custom
 /// photo and a suggestion start empty (slice 3b's ruling).
 public func profileEmojiEditorStartsFromCurrentPhoto(mode: ProfileAvatarEditMode) -> Bool {
-    return mode == .generic
+    // The public photo's too, as today's Settings (it reads the header's current item in every mode).
+    return mode == .generic || mode == .fallback
 }
 
 /// The names card's fields: a user's first and last name, an own bot's name alone (slice 4b).

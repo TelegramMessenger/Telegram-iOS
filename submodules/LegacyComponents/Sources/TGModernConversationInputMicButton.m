@@ -262,6 +262,16 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     _innerIconView.center = center;
 }
 
+- (UIView *)innerIconWrapperView
+{
+    return _innerIconWrapperView;
+}
+
+- (UIImageView *)innerIconView
+{
+    return _innerIconView;
+}
+
 // While the keyboard is up, -[ChatTextInputMediaRecordingButtonPresenter present] parks the overlay
 // container in UIRemoteKeyboardWindow, so the button and the overlay end up in two different windows.
 // On iOS 27 that keyboard window is hosted on a DIFFERENT UIScreen object than the app's window, even
@@ -1042,6 +1052,12 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     
     _yFeedbackOccured = false;
     _yFeedbackOccured = false;
+}
+
+- (void)_commitLockedEndingTouch
+{
+    _processCurrentTouch = false;
+    [self _commitLocked];
 }
 
 - (void)_commitLocked

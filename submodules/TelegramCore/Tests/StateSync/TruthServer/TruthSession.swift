@@ -36,6 +36,14 @@ enum TruthStep: CustomStringConvertible {
     case goOffline
     case goOnline
     case deliverPushes
+    /// A chat's history view at the bottom opens and stays open across steps, or closes (the no-hidden-gap design's R6:
+    /// `judgeHiddenGaps` judges what it shows). A kill closes every view, as the UI's go with the app.
+    case openView(TruthPeer)
+    case closeView(TruthPeer)
+    /// A megagroup's comment thread opens as the app opens one (`.external(.thread)` over `ReplyThreadHoleTracker`'s
+    /// holes, which it fills) and stays open across steps, or closes; `judgeHiddenGaps` judges what it shows.
+    case openThreadView(TruthPeer)
+    case closeThreadView(TruthPeer)
     case restartApp
     case openChat(TruthPeer)
     /// The chat opened at a random message the app has not loaded (a reply or a search result): an around-anchor fill.
@@ -151,6 +159,10 @@ enum TruthStep: CustomStringConvertible {
     case savedReorderElsewhere(lost: Bool)
     case savedPinLocally(Int64)
     case savedReorderLocally
+    /// The refresh machine's entries (launch sync time, Part 4a; `TruthShape.refresh`): an entry changes on the server,
+    /// signalled to the running core-path app by its push (`updateAttachMenuBots`, `updateConfig`; the attach-menu bots and
+    /// the app configuration only) or not. A dropped push of one is a lost session: the server's session reset follows.
+    case refreshChange(TruthRefreshEntry, signalled: Bool)
 
     var description: String {
         switch self {
@@ -170,6 +182,14 @@ enum TruthStep: CustomStringConvertible {
             return "goOnline"
         case .deliverPushes:
             return "deliverPushes"
+        case let .openView(chat):
+            return "openView(\(chat))"
+        case let .closeView(chat):
+            return "closeView(\(chat))"
+        case let .openThreadView(chat):
+            return "openThreadView(\(chat))"
+        case let .closeThreadView(chat):
+            return "closeThreadView(\(chat))"
         case .restartApp:
             return "restartApp"
         case let .openChat(chat):
@@ -290,6 +310,8 @@ enum TruthStep: CustomStringConvertible {
             return "killDuringFollowUp"
         case .killAfterPinnedReorder:
             return "killAfterPinnedReorder"
+        case let .refreshChange(entry, signalled):
+            return "refreshChange(\(entry.rawValue)\(signalled ? ", signalled" : ""))"
         }
     }
 }
@@ -312,7 +334,7 @@ enum TruthStep: CustomStringConvertible {
 /// With `topicListSteps` (on unless `TRUTH_TOPIC_LIST=0`; M5c) and a shape with topic lists (`TruthShape.withTopicLists`)
 /// the topic lists' steps join before one step in five, from a stream of their own (`withTruthTopicListSteps`). A shape
 /// without forums or saved messages draws none, so its sessions are the ones they always were.
-func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn, counterSteps: Bool = truthCountersOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
+func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn, counterSteps: Bool = truthCountersOn, viewSteps: Bool = truthHiddenGapOn, refreshSteps: Bool = truthRefreshOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
     var session = makeTruthSessionSteps(seed: seed, shape: shape)
     if historySteps {
         session.steps = withTruthHistorySteps(session.steps, seed: seed, shape: shape)
@@ -384,7 +406,244 @@ func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: 
     if counterSteps {
         session.steps = withTruthCounterSteps(session.steps, seed: seed, shape: shape)
     }
+    // Open views (the no-hidden-gap design) after them, only while hidden gaps are judged, and the comment threads' views
+    // after those.
+    if viewSteps {
+        session.steps = withTruthViewSteps(session.steps, seed: seed, shape: shape)
+        session.steps = withTruthThreadViewSteps(session.steps, seed: seed, shape: shape)
+    }
+    // The refresh machine's entries (launch sync time, Part 4a) last of all, so every other stream draws over the steps it
+    // always did.
+    if refreshSteps {
+        session.steps = withTruthRefreshSteps(session.steps, seed: seed, shape: shape)
+    }
     return session
+}
+
+/// Whether sessions get the refresh machine's entries (launch sync time, Part 4a): the long runs' worlds take
+/// `TruthShape.withRefresh` and their sessions draw its steps only with `TRUTH_REFRESH=1` (off by default, so every seed
+/// keeps the session it had). The core-path app then runs its refresh machine; the old path's sessions run none of the
+/// loops, so there a change only moves the server's version.
+let truthRefreshOn: Bool = ProcessInfo.processInfo.environment["TRUTH_REFRESH"] == "1"
+
+/// `steps` with the refresh machine's entries' changes drawn from a stream of their own, in a shape with them: before one
+/// step in six, an entry's change on the server, signalled three times in four when the entry has a push. A shape
+/// without them draws none.
+private func withTruthRefreshSteps(_ steps: [TruthStep], seed: UInt64, shape: TruthShape) -> [TruthStep] {
+    guard shape.refresh else {
+        return steps
+    }
+    var random = TruthRandom(seed: seed ^ 0x2ef2e5)
+    func draw(_ count: Int) -> Int {
+        return Int(random.next() % UInt64(count))
+    }
+    let entries = TruthRefreshEntry.allCases
+    var result: [TruthStep] = []
+    for step in steps {
+        if draw(6) == 0 {
+            let entry = entries[draw(entries.count)]
+            let signalled = entry.pushes && draw(4) != 0
+            result.append(.refreshChange(entry, signalled: signalled))
+        }
+        result.append(step)
+    }
+    return result
+}
+
+/// Comment threads' views (rule 31 for `.external(.thread)` views), before one step in ten, from a stream of their own: a
+/// megagroup's thread view opens, or one open closes.
+private func withTruthThreadViewSteps(_ steps: [TruthStep], seed: UInt64, shape: TruthShape) -> [TruthStep] {
+    let megagroups = shape.megagroups.map { TruthPeer.channel($0) }
+    guard !megagroups.isEmpty else {
+        return steps
+    }
+    var random = TruthRandom(seed: seed ^ 0x7e3d1)
+    func draw(_ count: Int) -> Int {
+        return Int(random.next() % UInt64(count))
+    }
+    var result: [TruthStep] = []
+    for step in steps {
+        if draw(10) == 0 {
+            let chat = megagroups[draw(megagroups.count)]
+            result.append(draw(3) == 0 ? .closeThreadView(chat) : .openThreadView(chat))
+        }
+        result.append(step)
+    }
+    return result
+}
+
+/// Open views' steps (the no-hidden-gap design's R6), before one step in eight, from a stream of their own: a chat's
+/// view at the bottom opens, or one open closes.
+private func withTruthViewSteps(_ steps: [TruthStep], seed: UInt64, shape: TruthShape) -> [TruthStep] {
+    let chats: [TruthPeer] = shape.users.prefix(2).map { TruthPeer.user($0) } + shape.basicGroups.prefix(1).map { TruthPeer.chat($0) } + (shape.broadcastChannels.prefix(1) + shape.megagroups.prefix(1)).map { TruthPeer.channel($0) }
+    guard !chats.isEmpty else {
+        return steps
+    }
+    var random = TruthRandom(seed: seed ^ 0x51e3a)
+    func draw(_ count: Int) -> Int {
+        return Int(random.next() % UInt64(count))
+    }
+    var result: [TruthStep] = []
+    for step in steps {
+        if draw(8) == 0 {
+            let chat = chats[draw(chats.count)]
+            result.append(draw(3) == 0 ? .closeView(chat) : .openView(chat))
+        }
+        result.append(step)
+    }
+    return result
+}
+
+/// A chat's history view at the bottom kept open across steps (`TruthStep.openView`), made again on `.FillHole` keeping
+/// what it showed, as `ChatHistoryListNode`'s `applyHole` does (`keptMessageIds`).
+final class TruthOpenView {
+    private let postbox: Postbox
+    private let peerId: PeerId
+    private let lock = NSLock()
+    private var disposable: Disposable?
+    private var shown: [Int32] = []
+    private var emitted = false
+    private var remakes = false
+
+    init(postbox: Postbox, peerId: PeerId) {
+        self.postbox = postbox
+        self.peerId = peerId
+        self.start(kept: Set())
+    }
+
+    private func start(kept: Set<MessageId>) {
+        let previous = self.disposable
+        self.disposable = self.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: self.peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: [], count: 50, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .all, orderStatistics: [], keepingMessageIdsUnderHoles: kept).start(next: { [weak self] value in
+            self?.update(value.0, value.1)
+        })
+        previous?.dispose()
+    }
+
+    private func update(_ view: MessageHistoryView, _ type: ViewUpdateType) {
+        let shown = view.entries.filter { $0.message.id.namespace == Namespaces.Message.Cloud }.map { $0.message.id.id }
+        self.lock.lock()
+        self.shown = shown
+        self.emitted = true
+        if case .FillHole = type {
+            self.remakes = true
+        }
+        if ProcessInfo.processInfo.environment["TRUTH_VIEW_TRACE"] == "1" {
+            let others = view.entries.filter { $0.message.id.namespace != Namespaces.Message.Cloud }.map { "\($0.message.id.namespace):\($0.message.id.id)" }
+            self.trace.append("\(type) \(shown.sorted())\(others.isEmpty ? "" : " +\(others)")\(view.isLoading ? " loading" : "")")
+        }
+        self.lock.unlock()
+    }
+
+    private var trace: [String] = []
+
+    /// `TRUTH_VIEW_TRACE=1`: the view's emissions since the last call.
+    func takeTrace() -> [String] {
+        self.lock.lock()
+        defer {
+            self.trace = []
+            self.lock.unlock()
+        }
+        return self.trace
+    }
+
+    /// What the view shows, ascending (nil before its first emission); after a hole's update the view is made again,
+    /// keeping it, as the chat does.
+    func shownIds() -> [Int32]? {
+        self.lock.lock()
+        let (shown, emitted, remakes) = (self.shown, self.emitted, self.remakes)
+        self.remakes = false
+        self.lock.unlock()
+        if remakes {
+            if ProcessInfo.processInfo.environment["TRUTH_VIEW_TRACE"] == "1" {
+                self.lock.lock()
+                self.trace.append("remake kept \(shown.sorted())")
+                self.lock.unlock()
+            }
+            self.start(kept: Set(shown.map { MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: $0) }))
+        }
+        return emitted ? shown.sorted() : nil
+    }
+
+    func close() {
+        self.disposable?.dispose()
+        self.disposable = nil
+    }
+}
+
+/// A megagroup's comment thread open as the app opens one (`.external(.thread)`: its holes and their fills are
+/// `ReplyThreadHoleTracker`'s, the code `ReplyThreadHistoryContext` runs), at its bottom and kept open across steps
+/// (`TruthStep.openThreadView`); made again on `.FillHole` keeping what it showed, as the chat does.
+final class TruthThreadView {
+    private let postbox: Postbox
+    private let peerId: PeerId
+    private let threadId: Int64
+    private let queue = Queue()
+    private var tracker: ReplyThreadHoleTracker?
+    private let holes = Promise<IndexSet>()
+    private let lock = NSLock()
+    private var disposable: Disposable?
+    private var shown: [Int32] = []
+    private var emitted = false
+    private var remakes = false
+
+    /// `maxMessageId`: the thread's newest comment when it opens, as `getDiscussionMessage` names it.
+    init(postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, threadId: Int64, maxMessageId: MessageId?) {
+        self.postbox = postbox
+        self.peerId = peerId
+        self.threadId = threadId
+        let holes = self.holes
+        self.queue.sync {
+            self.tracker = ReplyThreadHoleTracker(queue: self.queue, postbox: postbox, network: network, accountPeerId: StateSyncFixture.accountPeerId, stateManager: stateManager, pendingReferences: nil, peerId: peerId, threadId: threadId, maxMessage: maxMessageId, initialFilledHoles: IndexSet(), updated: { value in
+                holes.set(.single(value))
+            })
+        }
+        self.start(kept: Set())
+    }
+
+    private func start(kept: Set<MessageId>) {
+        let previous = self.disposable
+        let (peerId, threadId) = (self.peerId, self.threadId)
+        let input = self.holes.get() |> map { indices in
+            return MessageHistoryViewExternalInput(content: .thread(peerId: peerId, id: threadId, holes: [Namespaces.Message.Cloud: indices]), maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil)
+        }
+        self.disposable = self.postbox.aroundMessageHistoryViewForLocation(.thread(peerId: peerId, threadId: threadId, data: input), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: [], count: 50, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .all, orderStatistics: [], keepingMessageIdsUnderHoles: kept).start(next: { [weak self] value in
+            self?.update(value.0, value.1)
+        })
+        previous?.dispose()
+    }
+
+    private func update(_ view: MessageHistoryView, _ type: ViewUpdateType) {
+        let shown = view.entries.filter { $0.message.id.namespace == Namespaces.Message.Cloud }.map { $0.message.id.id }
+        self.lock.lock()
+        self.shown = shown
+        self.emitted = true
+        if case .FillHole = type {
+            self.remakes = true
+        }
+        self.lock.unlock()
+    }
+
+    /// The comments the view shows, ascending, the thread's root left out (nil before its first emission); after a hole's
+    /// update the view is made again, keeping them, as the chat does.
+    func shownIds() -> [Int32]? {
+        self.lock.lock()
+        let (shown, emitted, remakes) = (self.shown, self.emitted, self.remakes)
+        self.remakes = false
+        self.lock.unlock()
+        if remakes {
+            self.start(kept: Set(shown.map { MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: $0) }))
+        }
+        return emitted ? shown.filter { Int64($0) != self.threadId }.sorted() : nil
+    }
+
+    func close() {
+        self.disposable?.dispose()
+        self.disposable = nil
+        self.queue.sync {
+            self.tracker?.dispose()
+            self.tracker = nil
+        }
+    }
 }
 
 /// Whether sessions get unread counters (the unread counters' plan 2a): the long runs' worlds take
@@ -494,20 +753,14 @@ private func withTruthFollowUpKillSteps(_ steps: [TruthStep], seed: UInt64) -> [
 }
 
 /// Whether sessions arrange the chat list (an archive, pinned chats: `TruthWorld.arrangeChatList`) and draw its steps
-/// (M4): on the core path's target, unless `TRUTH_CHAT_LIST=0`; `TRUTH_CHAT_LIST=1` turns them on for the old path's.
-/// Not on the old path by default: a page there writes its channels' pts (C7, which the core path's chat list removes),
-/// raising them past posts it never fetches, which the oracle reports missing once fills run mid-session (seeds 74, 93,
-/// 146 and 299 of 1-300, the M4 ledger's Task 9). A session that flips paths runs the old one too (`TruthFlipTests`).
-let truthChatListOn: Bool = {
-    switch ProcessInfo.processInfo.environment["TRUTH_CHAT_LIST"] {
-    case "0":
-        return false
-    case "1":
-        return true
-    default:
-        return StateSyncFixture.useLeanSyncCore
-    }
-}()
+/// (M4): on both paths' targets, unless `TRUTH_CHAT_LIST=0`. On the old path a page writes its channels' pts (C7, which
+/// the core path's chat list removes); its store holes the history below each top it writes (R2), so a post the page
+/// raised the pts past is a hole to fill, not a missing message.
+let truthChatListOn: Bool = ProcessInfo.processInfo.environment["TRUTH_CHAT_LIST"] != "0"
+
+/// Whether the driver judges G after every step (`judgeHiddenGaps`, the no-hidden-gap design): on unless
+/// `TRUTH_HIDDEN_GAP=0`.
+let truthHiddenGapOn: Bool = ProcessInfo.processInfo.environment["TRUTH_HIDDEN_GAP"] != "0"
 
 /// `steps` with the history's own steps (M5) drawn from a stream of their own: before one step in eight, the preloader
 /// fills a chat's newest hole, never while a fill's request is held.
@@ -1316,6 +1569,10 @@ struct TruthDiscrepancy: CustomStringConvertible, Equatable {
         case validationPending
         /// The texts differ.
         case stale
+        /// After a step (`judgeHiddenGaps`, the no-hidden-gap design's G): a message the server has, below the app's
+        /// newest stored message of its space (the main history, an opened thread, the opened pinned list) and outside
+        /// that space's holes, is not stored: the chat would show its neighbours side by side.
+        case hiddenGap
         /// The server lists the chat; the app's chat list does not.
         case unlisted
         /// The app lists the chat with another top message: `ids` is the app's top, then the server's.
@@ -1401,6 +1658,11 @@ struct TruthDiscrepancy: CustomStringConvertible, Equatable {
         /// A key whose known members outside its holes are not the world's unseen messages there (`ids`: the ids on
         /// one side only).
         case counterMembersWrong
+        /// The refresh machine's entries (launch sync time, Part 4a, core path), with the app at rest: an entry's stored
+        /// copy is older than the version its last trigger owed (`ids`: stored, owed; `note` the entry, the server's
+        /// version and where it was judged). A trigger owes the server's version as the app gets it: every launch (all
+        /// entries), a delivered session reset (the attach-menu bots), a delivered push of the entry.
+        case refreshStale
     }
 
     let kind: Kind
@@ -1448,7 +1710,8 @@ final class TruthSessionDriver {
         "messages.uninstallStickerSet", "messages.toggleStickerSets", "messages.reorderStickerSets",
         "messages.getCustomEmojiDocuments", "stories.getStoriesByID", "stories.getPeerStories", "stories.getPeerMaxIDs",
         "messages.readMessageContents", "channels.readMessageContents", "messages.readMentions", "messages.readReactions",
-        "messages.readPollVotes", "messages.getUnreadMentions", "messages.getUnreadReactions", "messages.getUnreadPollVotes"
+        "messages.readPollVotes", "messages.getUnreadMentions", "messages.getUnreadReactions", "messages.getUnreadPollVotes",
+        "messages.getAvailableReactions", "messages.getAttachMenuBots", "help.getAppConfig", "contacts.getTopPeers"
     ]
 
     let world: TruthWorld
@@ -1476,6 +1739,13 @@ final class TruthSessionDriver {
     /// The held fill: it emits when it ended (the old path's fill, or the history machine's commit of its entry).
     private var heldFill: SignalRecorder<Bool>?
     private(set) var problems: [TruthDiscrepancy] = []
+    /// Whether `run` judges G after every step (`judgeHiddenGaps`), and the gaps reported so far (each once).
+    let judgesHiddenGaps: Bool
+    /// The chats' history views the session keeps open (`openView`), judged by `judgeHiddenGaps`.
+    private var openViews: [TruthPeer: TruthOpenView] = [:]
+    /// The megagroups' comment threads the session keeps open (`openThreadView`), judged by `judgeHiddenGaps`.
+    private var openThreadViews: [TruthPeer: TruthThreadView] = [:]
+    private var reportedHiddenGaps = Set<String>()
     private(set) var log: [String] = []
     /// The session's seed, for lines printed outside its report.
     let seed: UInt64
@@ -1571,6 +1841,17 @@ final class TruthSessionDriver {
     }
     /// The next reply-target request is held (`killDuringFollowUp`), its answer never given.
     private var holdNextFollowUp = false
+    /// The refresh machine's entries (launch sync time, Part 4a, `TruthShape.refresh`, core path): the version each entry's
+    /// latest trigger owed (`judgeRefresh`); whether a refresh push was dropped in the delivery under way (its session
+    /// reset follows the delivery); the stale copies reported so far (each once).
+    private var refreshOwed: [TruthRefreshEntry: Int32] = [:]
+    private var refreshPushDropped = false
+    private var reportedRefresh = Set<String>()
+    /// What the session's refresh line counts (`refreshSummary`): the changes, the refresh pushes delivered and dropped,
+    /// the session resets the running app got (a dropped refresh push's, `serverTooLong`'s).
+    private var refreshCounts = (changes: 0, delivered: 0, dropped: 0, resets: 0)
+    /// The step `run` is performing (its log entry), for the refresh judgment's note.
+    private var currentStep = ""
     /// The reply-target requests the server refused with a definite answer (a channel the account had left): their
     /// sources, by chat. A definite answer ends a follow-up (the standing rule), so `compareReferences` does not count
     /// them.
@@ -1595,8 +1876,9 @@ final class TruthSessionDriver {
     /// (`TruthWorld.arrangeChatList`; by default as `truthChatListOn`, never in a session that flips paths).
     /// `latency` (the timeline's) delivers every answer and push that many seconds late, the same for each.
     /// `freshLogin` (the timeline's) seeds nothing and does not launch: the store is empty, as before authorization.
-    init(world: TruthWorld, limits: TruthLimits = TruthLimits(), ptsTotalLimit: Int32?, seed: UInt64, jitter: Bool = false, flipsImplementation: Bool = false, chatList: Bool? = nil, latency: Double? = nil, freshLogin: Bool = false) throws {
+    init(world: TruthWorld, limits: TruthLimits = TruthLimits(), ptsTotalLimit: Int32?, seed: UInt64, jitter: Bool = false, flipsImplementation: Bool = false, chatList: Bool? = nil, latency: Double? = nil, freshLogin: Bool = false, judgesHiddenGaps: Bool = truthHiddenGapOn) throws {
         self.seed = seed
+        self.judgesHiddenGaps = judgesHiddenGaps
         if chatList ?? (truthChatListOn && !flipsImplementation) {
             world.arrangeChatList(seed: seed)
         }
@@ -1632,6 +1914,8 @@ final class TruthSessionDriver {
         self.network.shouldKeepConnection.set(.single(true))
         if let ptsTotalLimit {
             self.fixture.seedAppConfiguration(["pts_total_limit": Int(ptsTotalLimit)])
+            // The configuration seeded is the server's version 1: every one the server answers carries the same limit.
+            world.appConfigurationPtsTotalLimit = ptsTotalLimit
         }
         self.installAnswers()
         if !freshLogin {
@@ -1641,6 +1925,7 @@ final class TruthSessionDriver {
 
     /// Releases the session. False when the Postbox outlived it, which the caller reports.
     func close() -> Bool {
+        self.closeViews()
         self.topicListHoles?.dispose()
         self.topicListHoles = nil
         self.server.dropHeld()
@@ -1820,6 +2105,7 @@ final class TruthSessionDriver {
         for step in steps {
             // The step and the number of requests before it, to place it among the report's requests.
             self.log.append("\(step.description) @\(self.server.requests.count)")
+            self.currentStep = self.log.last ?? ""
             self.perform(step)
             self.sampleTopicReads(after: step.description)
             self.sampleReadMarks(after: step.description)
@@ -1827,6 +2113,158 @@ final class TruthSessionDriver {
             self.sampleStickerSets()
             self.samplePinnedSaved()
             self.traceCounters(after: step.description)
+            if self.judgesHiddenGaps {
+                self.judgeHiddenGaps(after: step.description)
+            }
+            self.traceViews(after: step.description)
+        }
+    }
+
+    /// `TRUTH_VIEW_TRACE=1` (an investigation aid for `hiddenGap`'s views): after every step, each open view's emissions
+    /// during it and its chat's stored ids, main holes and anchor.
+    private func traceViews(after step: String) {
+        guard ProcessInfo.processInfo.environment["TRUTH_VIEW_TRACE"] == "1" else {
+            return
+        }
+        for (chat, view) in self.openViews.sorted(by: { $0.key.peerId.toInt64() < $1.key.peerId.toInt64() }) {
+            let emissions = view.takeTrace()
+            let peerId = chat.peerId
+            let store = self.fixture.transaction { transaction -> String in
+                var stored: [Int32] = []
+                transaction.withAllMessages(peerId: peerId, namespace: Namespaces.Message.Cloud, { message in
+                    stored.append(message.id.id)
+                    return true
+                })
+                let holes = transaction.getHoles(peerId: peerId, namespace: Namespaces.Message.Cloud).rangeView.map { "\($0.lowerBound)-\($0.upperBound - 1)" }
+                let anchor = transaction.getMessageHistoryAnchor(peerId: peerId, namespace: Namespaces.Message.Cloud).map { "\($0)" } ?? "nil"
+                return "stored \(stored.sorted()) holes \(holes) anchor \(anchor)"
+            } ?? "?"
+            print("TRUTH-TRACE view \(chat) after \(step): \(store); emitted \(emissions)")
+        }
+    }
+
+    /// G (the no-hidden-gap design), after a step: in every space judged, no server message is missing below the app's
+    /// newest stored message of the space, outside the space's holes. The spaces are every chat's main history and the
+    /// threads and pinned lists the session opened (`compareThreadsAndTags`'s): an unopened thread's holes are not read,
+    /// since the first read initializes them. Excused: the app's own deletions and clears (pending or refused: the server
+    /// still has those messages) and channels the account left. Each gap is reported once, at the step that made it.
+    func judgeHiddenGaps(after what: String) {
+        let localDeletions = self.withWorld { self.outboxLocalDeletions() }
+        let excused: (TruthPeer, Int32) -> Bool = { chat, id in
+            return localDeletions[chat].map { $0.ids.contains(id) || id <= $0.upTo } ?? false
+        }
+        let left = self.withWorld { self.world.leftChannels }
+        for chat in self.world.chats() {
+            if case let .channel(channelId) = chat, left.contains(channelId) {
+                continue
+            }
+            let peerId = chat.peerId
+            let (stored, holes) = self.fixture.transaction { transaction -> (Set<Int32>, IndexSet) in
+                var stored = Set<Int32>()
+                transaction.withAllMessages(peerId: peerId, namespace: Namespaces.Message.Cloud, { message in
+                    stored.insert(message.id.id)
+                    return true
+                })
+                return (stored, transaction.getHoles(peerId: peerId, namespace: Namespaces.Message.Cloud))
+            } ?? (Set(), IndexSet())
+            let truth = self.withWorld { self.world.existing(chat).map { $0.id } }
+            self.reportHiddenGaps(chat, space: "main", truth: truth, stored: stored, inHole: { holes.contains(Int($0)) }, excused: excused, after: what)
+        }
+        for chat in self.openedThreads.sorted(by: { $0.peerId.toInt64() < $1.peerId.toInt64() }) {
+            guard let top = self.withWorld({ self.world.threadTops[chat] }) else {
+                continue
+            }
+            let peerId = chat.peerId
+            let (stored, holes) = self.fixture.transaction { transaction -> (Set<Int32>, IndexSet) in
+                let messages = transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: Int64(top), from: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: false, to: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 10000)
+                return (Set(messages.map { $0.id.id }), transaction.getThreadIndexHoles(peerId: peerId, threadId: Int64(top), namespace: Namespaces.Message.Cloud))
+            } ?? (Set(), IndexSet())
+            let truth = self.withWorld { self.world.replies(chat, top: top).map { $0.id } }
+            self.reportHiddenGaps(chat, space: "thread \(top)", truth: truth, stored: stored, inHole: { holes.contains(Int($0)) }, excused: excused, after: what)
+        }
+        for chat in self.openedPinned.sorted(by: { $0.peerId.toInt64() < $1.peerId.toInt64() }) {
+            let peerId = chat.peerId
+            let truth = self.withWorld { self.world.existing(chat).filter { $0.pinned }.map { $0.id } }
+            let (stored, inHole) = self.fixture.transaction { transaction -> (Set<Int32>, Set<Int32>) in
+                var stored = Set<Int32>()
+                transaction.withAllMessages(peerId: peerId, namespace: Namespaces.Message.Cloud, { message in
+                    if message.tags.contains(.pinned) {
+                        stored.insert(message.id.id)
+                    }
+                    return true
+                })
+                var inHole = Set<Int32>()
+                for id in truth where transaction.getHole(containing: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id))[.tag(.pinned)] != nil {
+                    inHole.insert(id)
+                }
+                return (stored, inHole)
+            } ?? (Set(), Set())
+            self.reportHiddenGaps(chat, space: "pinned", truth: truth, stored: stored, inHole: { inHole.contains($0) }, excused: excused, after: what)
+        }
+        // What every open view shows: two ids side by side with a server id between them not shown. The transactions
+        // above ran after every view update of the step, which Postbox emits on its queue as each transaction ends.
+        for chat in self.openViews.keys.sorted(by: { $0.peerId.toInt64() < $1.peerId.toInt64() }) {
+            guard let shown = self.openViews[chat]?.shownIds(), shown.count > 1 else {
+                continue
+            }
+            let truth = self.withWorld { self.world.existing(chat).map { $0.id } }
+            let shownSet = Set(shown)
+            let gaps = truth.filter { id in
+                guard !shownSet.contains(id), !excused(chat, id), let below = shown.last(where: { $0 < id }), shown.contains(where: { $0 > id }) else {
+                    return false
+                }
+                return below < id
+            }.filter { id in
+                return self.reportedHiddenGaps.insert("\(chat) view \(id)").inserted
+            }.sorted()
+            if !gaps.isEmpty {
+                self.problems.append(TruthDiscrepancy(kind: .hiddenGap, chat: chat, ids: gaps, note: "after \(what); view"))
+            }
+        }
+        // What every open comment thread's view shows, by the thread's comments on the server.
+        for chat in self.openThreadViews.keys.sorted(by: { $0.peerId.toInt64() < $1.peerId.toInt64() }) {
+            guard let shown = self.openThreadViews[chat]?.shownIds(), shown.count > 1, let top = self.withWorld({ self.world.threadTops[chat] }) else {
+                continue
+            }
+            let truth = self.withWorld { self.world.replies(chat, top: top).map { $0.id } }
+            let shownSet = Set(shown)
+            let gaps = truth.filter { id in
+                guard !shownSet.contains(id), !excused(chat, id), shown.contains(where: { $0 < id }), shown.contains(where: { $0 > id }) else {
+                    return false
+                }
+                return true
+            }.filter { id in
+                return self.reportedHiddenGaps.insert("\(chat) thread view \(id)").inserted
+            }.sorted()
+            if !gaps.isEmpty {
+                self.problems.append(TruthDiscrepancy(kind: .hiddenGap, chat: chat, ids: gaps, note: "after \(what); thread \(top) view"))
+            }
+        }
+    }
+
+    private func closeViews() {
+        for view in self.openViews.values {
+            view.close()
+        }
+        self.openViews = [:]
+        for view in self.openThreadViews.values {
+            view.close()
+        }
+        self.openThreadViews = [:]
+    }
+
+    /// The server ids of a space below its newest stored id, not stored, outside its holes and not excused, reported once.
+    private func reportHiddenGaps(_ chat: TruthPeer, space: String, truth: [Int32], stored: Set<Int32>, inHole: (Int32) -> Bool, excused: (TruthPeer, Int32) -> Bool, after what: String) {
+        guard let newest = stored.max() else {
+            return
+        }
+        let gaps = truth.filter { id in
+            return id < newest && !stored.contains(id) && !inHole(id) && !excused(chat, id)
+        }.filter { id in
+            return self.reportedHiddenGaps.insert("\(chat) \(space) \(id)").inserted
+        }.sorted()
+        if !gaps.isEmpty {
+            self.problems.append(TruthDiscrepancy(kind: .hiddenGap, chat: chat, ids: gaps, note: "after \(what); \(space)"))
         }
     }
 
@@ -2012,8 +2450,11 @@ final class TruthSessionDriver {
             }
         case .serverTooLong:
             if self.isRunning {
+                // A `.reset` group: on the core path it makes the push-signalled refresh entries due.
+                self.oweRefreshAtSessionReset()
                 self.server.push(.updatesTooLong)
                 self.settle(after: "serverTooLong")
+                self.judgeRefresh(after: "serverTooLong")
             }
         case .goOffline:
             if self.isRunning {
@@ -2025,6 +2466,22 @@ final class TruthSessionDriver {
             }
         case .deliverPushes:
             self.deliverPushes()
+        case let .openView(chat):
+            if self.isRunning && self.openViews[chat] == nil {
+                self.openViews[chat] = TruthOpenView(postbox: self.fixture.postbox, peerId: chat.peerId)
+            }
+        case let .closeView(chat):
+            self.openViews.removeValue(forKey: chat)?.close()
+        case let .openThreadView(chat):
+            if self.isRunning, self.openThreadViews[chat] == nil, let stateManager = self.fixture.stateManager, let top = self.withWorld({ self.world.threadTops[chat] }) {
+                let peerId = chat.peerId
+                let newest = self.withWorld { self.world.replies(chat, top: top).map { $0.id }.max() }
+                self.openThreadViews[chat] = TruthThreadView(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager, peerId: peerId, threadId: Int64(top), maxMessageId: newest.map { MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) })
+                // The view's fills initialize the thread's holes, so the thread's space is judged too.
+                self.openedThreads.insert(chat)
+            }
+        case let .closeThreadView(chat):
+            self.openThreadViews.removeValue(forKey: chat)?.close()
         case .restartApp:
             if self.isRunning {
                 self.kill()
@@ -2304,6 +2761,14 @@ final class TruthSessionDriver {
         case let .counterLocally(read):
             if self.isRunning {
                 self.counterLocally(read)
+            }
+        case let .refreshChange(entry, signalled):
+            // Pushed only to a core-path app running its refresh machine; on the old path the session runs none of the
+            // loops, so the change only moves the server's version.
+            let pushes = signalled && self.refreshRuns
+            self.refreshCounts.changes += 1
+            self.worldEvent { world in
+                return world.changeRefresh(entry, signalled: pushes)
             }
         case let .jumpToUnseen(chat, kind):
             if self.isRunning {
@@ -3350,6 +3815,23 @@ final class TruthSessionDriver {
         }
     }
 
+    /// Every deletion and clear the app made (pending, sent or refused), each chat's ids and the highest id a clear
+    /// reaches: while one is pending or once refused, the server still has the messages the app deleted.
+    private func outboxLocalDeletions() -> [TruthPeer: (ids: Set<Int32>, upTo: Int32)] {
+        var result: [TruthPeer: (ids: Set<Int32>, upTo: Int32)] = [:]
+        for change in self.outboxChanges where change.local {
+            switch change.kind {
+            case let .delete(chat, ids):
+                result[chat, default: ([], 0)].ids.formUnion(ids)
+            case let .clear(chat, maxId):
+                result[chat, default: ([], 0)].upTo = max(result[chat]?.upTo ?? 0, maxId)
+            default:
+                break
+            }
+        }
+        return result
+    }
+
     /// The messages a definitely refused deletion or clear leaves on the server (M6b) though the app deleted them: not
     /// missing. Each chat's ids, and the highest id a refused clear reaches.
     private func outboxRefusedDeletions() -> [TruthPeer: (ids: Set<Int32>, upTo: Int32)] {
@@ -4024,6 +4506,12 @@ final class TruthSessionDriver {
                     }
                 }
             }
+            // The refresh machine's entries (launch sync time, Part 4a): a delivered push makes its entry due, owing the
+            // server's version as it is now.
+            if case let .refresh(entry)? = push.event {
+                self.refreshCounts.delivered += 1
+                self.oweRefresh(entry)
+            }
             self.server.push(push.updates)
         }
         var index = 0
@@ -4031,6 +4519,11 @@ final class TruthSessionDriver {
             let fault = faults.isEmpty ? nil : faults.removeFirst()
             switch fault {
             case .drop:
+                if case .refresh? = pushes[index].event {
+                    // A pts-less push lost is a lost session: the server's session reset follows the delivery.
+                    self.refreshPushDropped = true
+                    self.refreshCounts.dropped += 1
+                }
                 index += 1
             case .duplicate:
                 send(pushes[index])
@@ -4053,14 +4546,120 @@ final class TruthSessionDriver {
                 index += 1
             }
         }
+        if self.refreshPushDropped {
+            // The requests the server still holds stay valid in the new session, as an engine lists its pending ones. The
+            // reset reaches the core's host whatever the account machine does with the pushes, so what it owes is never
+            // excused.
+            self.refreshPushDropped = false
+            self.oweRefreshAtSessionReset()
+            self.server.pushSessionReset(pending: self.server.heldNames)
+        }
         self.settle(after: "deliverPushes")
+        self.judgeRefresh(after: "deliverPushes")
+    }
+
+    // MARK: - The refresh machine's entries (launch sync time, Part 4a)
+
+    /// Whether the running app runs the refresh machine the session scripts: a core-path app in a shape with the entries
+    /// (`launch()` hands it the executors' environment).
+    private var refreshRuns: Bool {
+        return self.isRunning && self.world.shape.refresh && self.fixture.stateManager?.usesLeanSyncCore == true
+    }
+
+    /// A trigger of `entry` the running app gets: it owes the server's version now.
+    private func oweRefresh(_ entry: TruthRefreshEntry) {
+        guard self.refreshRuns else {
+            return
+        }
+        self.withWorld {
+            self.refreshOwed[entry] = self.world.refreshVersion(entry)
+        }
+    }
+
+    /// A session reset (or `updatesTooLong`) the running app gets: the push-signalled entry (the attach-menu bots) is due.
+    /// The app configuration has no reset trigger: a lost `updateConfig` owes nothing until the next launch.
+    private func oweRefreshAtSessionReset() {
+        if self.refreshRuns {
+            self.refreshCounts.resets += 1
+        }
+        self.oweRefresh(.attachMenuBots)
+    }
+
+    /// The session's refresh line (a shape with the refresh entries only): what `refreshCounts` counts and the refresh
+    /// requests the app sent, so a run shows how often each trigger came.
+    var refreshSummary: String? {
+        guard self.world.shape.refresh else {
+            return nil
+        }
+        let names = ["messages.getAvailableReactions", "messages.getAttachMenuBots", "help.getAppConfig", "contacts.getTopPeers"]
+        let requests = self.server.requestNames.filter { names.contains($0) }.count
+        let counts = self.refreshCounts
+        return "changes=\(counts.changes) delivered=\(counts.delivered) dropped=\(counts.dropped) resets=\(counts.resets) requests=\(requests)"
+    }
+
+    /// Each entry's stored copy's version: the available reactions' and the app configuration's hash, the cached
+    /// attach-menu bots' hash (the item cache entry `cachedAttachMenuBots` reads); 0 for none. The recent inline bots keep
+    /// no version.
+    func storedRefreshVersions() -> [TruthRefreshEntry: Int64] {
+        return self.fixture.transaction { transaction -> [TruthRefreshEntry: Int64] in
+            let key = ValueBoxKey(length: 8)
+            key.setInt64(0, value: 0)
+            let bots = transaction.retrieveItemCacheEntry(id: ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.attachMenuBots, key: key))?.get(AttachMenuBots.self)
+            return [
+                .availableReactions: Int64(_internal_cachedAvailableReactions(transaction: transaction)?.hash ?? 0),
+                .attachMenuBots: bots?.hash ?? 0,
+                .appConfiguration: Int64(currentAppConfiguration(transaction: transaction).hash)
+            ]
+        } ?? [:]
+    }
+
+    /// The refresh judgment, with the running app at rest: each entry's stored copy is at least the version its latest
+    /// trigger owed (`refreshOwed`). A refresh still on its way is waited for, at most 15 s: past the priority machine's
+    /// 10 s cap (`SyncCoreHost.priorityCapMillis`), which bounds how long a catch-up holds it, and while a request is held
+    /// the settle does not wait for the core's work. Each stale copy is reported once.
+    ///
+    /// A refresh push delivered while the account waits out a pts gap is dropped with its group (Q5), but the host reads
+    /// the refresh triggers from every group it receives before that (`syncCoreRefreshTriggers`): no delivered push is
+    /// excused.
+    func judgeRefresh(after what: String) {
+        guard self.refreshRuns else {
+            return
+        }
+        let owed = self.withWorld { self.refreshOwed }
+        let judged: [TruthRefreshEntry] = [.availableReactions, .attachMenuBots, .appConfiguration]
+        let behind = { (stored: [TruthRefreshEntry: Int64], owed: [TruthRefreshEntry: Int32]) -> [TruthRefreshEntry] in
+            return judged.filter { entry in
+                guard let version = owed[entry] else {
+                    return false
+                }
+                return (stored[entry] ?? 0) < Int64(version)
+            }
+        }
+        var stored = self.storedRefreshVersions()
+        let deadline = Date().addingTimeInterval(15.0)
+        while !behind(stored, owed).isEmpty && Date() < deadline {
+            usleep(10_000)
+            self.server.flush()
+            stored = self.storedRefreshVersions()
+        }
+        for entry in behind(stored, owed) {
+            let version = owed[entry] ?? 0
+            let key = "\(entry.rawValue) \(version)"
+            if self.reportedRefresh.insert(key).inserted {
+                let server = self.withWorld { self.world.refreshVersion(entry) }
+                self.problems.append(TruthDiscrepancy(kind: .refreshStale, chat: nil, ids: [Int32(truncatingIfNeeded: stored[entry] ?? 0), version], note: "\(entry.rawValue) after \(what) in \(self.currentStep): stored \(stored[entry] ?? 0), owed \(version), server \(server)"))
+            }
+        }
     }
 
     /// The app is killed: its manager goes, and with it its update sink, so nothing reaches it until `launch`. A held
     /// request is answered first (a fill in flight is not left behind).
     func kill() {
+        self.closeViews()
         self.releaseHeld()
         self.settle(after: "kill")
+        self.judgeRefresh(after: "kill")
+        self.refreshPushDropped = false
         self.server.dropUpdateSinks()
         self.topicListHoles?.dispose()
         self.topicListHoles = nil
@@ -4078,6 +4677,17 @@ final class TruthSessionDriver {
         let stateManager = self.fixture.makeStateManager(network: self.network, useLeanSyncCore: flipped ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore)
         // A new core: no entry is paused.
         self.pinnedFillEnded = [:]
+        if self.world.shape.refresh && stateManager.usesLeanSyncCore {
+            // As `AccountTaskManager` hands it over in the main app (launch sync time, Part 4a): the refresh machine's
+            // executors, transcription models off as in every test (`updateConfig` reaches the refresh machine where the host
+            // receives it). The launch makes every entry due: it owes each the server's version now.
+            stateManager.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: refreshPartFourAEntries))
+            self.withWorld {
+                for entry in TruthRefreshEntry.allCases {
+                    self.refreshOwed[entry] = self.world.refreshVersion(entry)
+                }
+            }
+        }
         stateManager.reset()
         if !self.world.topicLists.isEmpty || self.world.shape.readStates || self.world.shape.outbox || self.world.shape.folders || self.world.shape.stickers || self.world.shape.counters {
             let services = DisposableSet()
@@ -4730,7 +5340,7 @@ final class TruthSessionDriver {
                                 return reacted == chat
                             case let .pollVote(voted, _):
                                 return voted == chat
-                            case .chatFolders, .stickerSets, .story, .savedPinnedOrder:
+                            case .chatFolders, .stickerSets, .story, .savedPinnedOrder, .refresh:
                                 return false
                             }
                         }
@@ -4767,6 +5377,8 @@ final class TruthSessionDriver {
                             return "reaction \(id)"
                         case let .pollVote(_, id):
                             return "poll vote \(id)"
+                        case let .refresh(entry):
+                            return "refresh \(entry.rawValue)"
                         }
                     }
                     return "world \(chat): messages [\(messages)] cleared top \(self.world.clearedTop[chat].map { "\($0.id)" } ?? "none") log: \(entries.joined(separator: "; "))"
@@ -4838,6 +5450,7 @@ final class TruthSessionDriver {
     }
 
     func compare() -> [TruthDiscrepancy] {
+        self.judgeRefresh(after: "the comparison")
         var result = self.problems
         let refusedDeletions = self.withWorld { self.outboxRefusedDeletions() }
         for chat in self.world.chats() {
@@ -5549,8 +6162,9 @@ extension TruthLogEntry {
             chat = reacted
         case let .pollVote(voted, _):
             chat = voted
-        case .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder:
-            // The outbox's (M6b), the chat folders' (decision 4) and the sticker sets' (decision 6): the account's.
+        case .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .refresh:
+            // The outbox's (M6b), the chat folders' (decision 4), the sticker sets' (decision 6) and the refresh
+            // machine's entries' (launch sync time, Part 4a): the account's.
             return nil
         }
         if case let .channel(id) = chat {
@@ -5715,5 +6329,9 @@ func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
     case let .savedPinnedOrder(order):
         // Pinned saved chats (decision 7): `updatePinnedSavedDialogs`.
         return StateSyncApi.updates([.updatePinnedSavedDialogs(.init(flags: 1 << 0, order: order.map { .dialogPeer(.init(peer: .peerUser(.init(userId: $0)))) }))], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
+    case let .refresh(entry):
+        // The refresh machine's entries (launch sync time, Part 4a): `updateAttachMenuBots`, `updateConfig`, unsequenced.
+        let update: Api.Update = entry == .appConfiguration ? .updateConfig : .updateAttachMenuBots
+        return StateSyncApi.updates([update], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: 0)
     }
 }

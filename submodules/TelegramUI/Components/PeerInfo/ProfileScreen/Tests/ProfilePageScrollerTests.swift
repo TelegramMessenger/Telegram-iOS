@@ -43,6 +43,67 @@ final class ProfilePageScrollerTests: XCTestCase {
         self.drag(scroller, .ended, -70.0)
     }
 
+    // MARK: The end edge: stops where tabs are pinned there, bounces where the page ends (2026-11-20)
+
+    /// The flight a deceleration from 100 pt above the end plays, fast enough to reach it.
+    private func flightToTheEnd(_ scroller: ProfilePageScroller) -> ScrollFlight? {
+        var flight: ScrollFlight?
+        scroller.onFlightChanged = { value in
+            if let value {
+                flight = value
+            }
+        }
+        scroller.setOffset(scroller.maxOffset - 100.0, notifies: false)
+        scroller.play(.deceleration(velocity: 3000.0))
+        return flight
+    }
+
+    func testAFlingIntoTheEndStopsThereByDefault() {
+        let scroller = self.makeScroller()
+        let flight = self.flightToTheEnd(scroller)
+        XCTAssertNotNil(flight, "a keyframe flight")
+        XCTAssertNotNil(flight?.stopArrival, "a stopping end edge (tabs pinned there)")
+    }
+
+    func testAFlingIntoTheEndBouncesWhereThePageEnds() {
+        let scroller = self.makeScroller()
+        scroller.bouncesAtEnd = true
+        let flight = self.flightToTheEnd(scroller)
+        XCTAssertNotNil(flight, "a keyframe flight")
+        XCTAssertNil(flight?.stopArrival, "no dead stop")
+        XCTAssertNotNil(flight?.edgeArrival, "it reaches the end and bounces back onto it")
+    }
+
+    func testAFlingIntoTheTopBouncesWhereThePageHasNoPull() {
+        // The edit page: no pull owns the top, so a fling up into it bounces as a `UIScrollView`'s does.
+        let scroller = self.makeScroller()
+        scroller.bouncesAtTop = true
+        var flight: ScrollFlight?
+        scroller.onFlightChanged = { value in
+            if let value {
+                flight = value
+            }
+        }
+        scroller.setOffset(100.0, notifies: false)
+        scroller.play(.deceleration(velocity: -3000.0))
+        XCTAssertNotNil(flight, "a keyframe flight")
+        XCTAssertNil(flight?.stopArrival, "no dead stop")
+        XCTAssertNotNil(flight?.edgeArrival, "it reaches the top and bounces back onto it")
+    }
+
+    func testAFlingIntoTheTopStopsThereByDefault() {
+        let scroller = self.makeScroller()
+        var flight: ScrollFlight?
+        scroller.onFlightChanged = { value in
+            if let value {
+                flight = value
+            }
+        }
+        scroller.setOffset(100.0, notifies: false)
+        scroller.play(.deceleration(velocity: -3000.0))
+        XCTAssertNotNil(flight?.stopArrival, "the pull owns the top: a stopping edge")
+    }
+
     // MARK: A drag that starts on a switch or a slider is theirs
 
     func testADragStartingOnASwitchIsTheSwitchs() {

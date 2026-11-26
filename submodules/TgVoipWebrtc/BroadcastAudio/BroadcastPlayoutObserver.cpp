@@ -23,7 +23,7 @@ void PlayoutObserver::OnRenderData(const void *audio_samples, size_t num_samples
     }
 }
 
-rtc::scoped_refptr<webrtc::AudioDeviceModule> wrapWithBroadcastAudio(rtc::scoped_refptr<webrtc::AudioDeviceModule> module, std::shared_ptr<Core> core) {
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> wrapWithBroadcastAudio(webrtc::scoped_refptr<webrtc::AudioDeviceModule> module, std::shared_ptr<Core> core) {
     return webrtc::CreateAudioDeviceWithDataObserver(module, std::make_unique<PlayoutObserver>(std::move(core)));
 }
 

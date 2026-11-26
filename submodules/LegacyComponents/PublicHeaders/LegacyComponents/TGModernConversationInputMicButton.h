@@ -95,6 +95,10 @@
 // How fast the finger was going (points per second, in this button) when the drag reached the dictation target: the
 // target's circle flies on with it.
 @property (nonatomic, readonly) CGPoint dictationCommitVelocity;
+// The icon on the recording's circle (the send glyph once the recording is locked) and the view it is in, nil while no
+// recording is shown: a host may show something of its own in that view instead of the icon.
+@property (nonatomic, readonly) UIView *innerIconWrapperView;
+@property (nonatomic, readonly) UIImageView *innerIconView;
 
 - (void)animateIn;
 - (void)animateOut:(BOOL)toSmallSize;
@@ -109,6 +113,9 @@
 - (void)updateOverlay;
 
 - (void)_commitLocked;
+// Locks as a drag to the lock does, also for the touch still down: its release then sends nothing (a drag to the lock
+// ends its touch; `_commitLocked` alone leaves it processed, so lifting the finger completed the recording).
+- (void)_commitLockedEndingTouch;
 
 - (void)setHidesPanelOnLock;
 - (UIView<TGModernConversationInputMicButtonLockPanelView> *)createLockPanelView;

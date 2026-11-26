@@ -44,6 +44,13 @@ final class ChatListV2PageView: UIView {
     var onFlightChanged: ((ScrollFlight?) -> Void)?
 
     private var layout: (size: CGSize, insets: UIEdgeInsets)?
+    /// The last pass the list was given: its size, its insets and the update whose items it carried (`updateRevision`).
+    /// A layout that changes none of them is not passed on, as ListView returns early from a transaction that changes
+    /// neither its size nor its insets (LV:2009): every pass diffs all the rows, and the screen lays every page out on each
+    /// frame of the inline forum's back swipe, where re-diffing both lists cost about half of each frame (2026-11-27).
+    private var listedPass: (size: CGSize, insets: UIEdgeInsets, revision: Int)?
+    /// Bumped for every update this page is handed (`apply`).
+    private var updateRevision = 0
     var layoutInsets: UIEdgeInsets? {
         return self.layout?.insets
     }
@@ -150,7 +157,8 @@ final class ChatListV2PageView: UIView {
             return
         }
         let viewport = CGRect(x: 0.0, y: layout.insets.top, width: layout.size.width, height: max(0.0, layout.size.height - layout.insets.top - layout.insets.bottom))
-        let visible = self.loadedRows().filter { $0.frame.height > 0.0 && $0.frame.intersects(viewport) }
+        let rows = self.loadedRows()
+        let visible = rows.filter { $0.frame.height > 0.0 && $0.frame.intersects(viewport) }
         guard let first = visible.first?.index, let last = visible.last?.index else {
             return
         }
@@ -166,9 +174,6 @@ final class ChatListV2PageView: UIView {
         for row in visible {
             switch row.entry {
             case let .PeerEntry(peerEntry):
-                if let threadInfo = peerEntry.threadInfo, threadInfo.isHidden {
-                    isHiddenItemVisible = true
-                }
                 if let peer = peerEntry.peer.chatMainPeer, !peerEntry.isContact, case let .user(user) = peer {
                     refreshStoryPeerIds.append(user.id)
                 }
@@ -177,6 +182,19 @@ final class ChatListV2PageView: UIView {
                     counterThreadId = threadId
                 }
                 messageCounterThreads.append((peerEntry.peer.peerId, counterThreadId))
+            default:
+                break
+            }
+        }
+        // A hidden row counts from the row just above the first visible one, collapsed too, as the old list counted it: it
+        // has no height until the page's data catches up with its reveal, and a pass in between undid the reveal
+        // (`chatListV2CountsHiddenRow`).
+        for row in rows where chatListV2CountsHiddenRow(index: row.index, firstVisible: first, lastVisible: last) {
+            switch row.entry {
+            case let .PeerEntry(peerEntry):
+                if let threadInfo = peerEntry.threadInfo, threadInfo.isHidden {
+                    isHiddenItemVisible = true
+                }
             case .GroupReferenceEntry:
                 isHiddenItemVisible = true
             default:
@@ -267,7 +285,14 @@ final class ChatListV2PageView: UIView {
         self.data.updateSideInsets(left: insets.left, right: insets.right)
         // The first layout can come after the first update (whose `apply` had no layout): it takes that update's colour.
         self.listView.topFillColor = self.data.current?.topFillColor
-        self.listView.update(size: size, insets: UIEdgeInsets(top: insets.top, left: 0.0, bottom: insets.bottom, right: 0.0), items: self.data.current?.items ?? [], transition: transition)
+        let listInsets = UIEdgeInsets(top: insets.top, left: 0.0, bottom: insets.bottom, right: 0.0)
+        if let listedPass = self.listedPass, listedPass.size == size, listedPass.insets == listInsets, listedPass.revision == self.updateRevision {
+            // Nothing the list has not laid out already; what follows its reports still takes this layout's transition.
+            self.listView.reportLayout(transition: transition)
+        } else {
+            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition)
+            self.listedPass = (size, listInsets, self.updateRevision)
+        }
         if self.isFirstLayout {
             self.isFirstLayout = false
             // The data usually arrives before the first layout (it starts with the screen).
@@ -278,10 +303,22 @@ final class ChatListV2PageView: UIView {
     }
 
     private func apply(_ update: ChatListV2PageUpdate) {
+        self.updateRevision += 1
         guard let layout = self.layout else {
             return
         }
         let listInsets = UIEdgeInsets(top: layout.insets.top, left: 0.0, bottom: layout.insets.bottom, right: 0.0)
+        defer {
+            self.listedPass = (layout.size, listInsets, self.updateRevision)
+        }
+        #if DEBUG
+        let debugStart = CACurrentMediaTime()
+        defer {
+            if ChatListV2DebugSwitches.scrollTrace {
+                NSLog("CL-WINDOW apply count=%ld hasLater=%d hasEarlier=%d flight=%d ms=%.1f at %.4f", update.items.count, update.hasLater ? 1 : 0, update.hasEarlier ? 1 : 0, self.listView.coreList.isScrollFlightActive ? 1 : 0, (CACurrentMediaTime() - debugStart) * 1000.0, CACurrentMediaTime())
+            }
+        }
+        #endif
         // Before the pass, which lays the fill out against the first row.
         self.listView.topFillColor = update.topFillColor
         if let pendingTopScroll = self.pendingTopScroll, !update.hasLater {
@@ -352,9 +389,12 @@ final class ChatListV2PageView: UIView {
         }
     }
 
-    /// Checks every 0.1 s, so the end of any motion (a drag, a flight, a programmatic scroll) fades it.
+    /// Checks every 0.1 s, so the end of any motion (a drag, a flight, a programmatic scroll) fades it. One timer: every
+    /// offset report and flight tick asks, and a pending check already re-arms itself while the list moves.
     private func scheduleScrollIndicatorHide() {
-        self.scrollIndicatorHideTimer?.invalidate()
+        if self.scrollIndicatorHideTimer != nil {
+            return
+        }
         let timer = Foundation.Timer(timeInterval: 0.1, repeats: false, block: { [weak self] _ in
             guard let self else {
                 return
@@ -646,6 +686,23 @@ final class ChatListV2PageView: UIView {
         }
     }
 
+    /// The inline forum over this list and its slide's progress (CLN:3903-3970): the loaded rows lay themselves out again
+    /// at once, in the turn that moved the forum, as `ChatListNode.updateLayout`'s synchronous `.ForceUpdate` did, so
+    /// they follow a back swipe frame by frame. `animated`: the forum opens, closes or settles, and the rows fold their
+    /// avatars into the column (or back) on ListView's insertion animation, as the old list's `.AnimateInsertion` did.
+    /// Rows made later read the location as they are built. Not through the page's data: its updates land on a later
+    /// main-queue turn, so the rows trailed the forum by a frame or more, and one still on its way at a release laid them
+    /// out closed before the release's animation.
+    func setInlineNavigationLocation(_ location: ChatListHighlightedLocation?, animated: Bool) {
+        guard self.data.setInlineNavigationLocation(location) else {
+            return
+        }
+        let transition: CoreListTransition = animated ? ChatListV2PageView.userChangeTransition : .immediate
+        for view in self.listView.coreList.loadedItemViews {
+            (view as? ListViewItemCoreListView)?.relayout(transition: transition)
+        }
+    }
+
     /// The open chat's highlight changed (`ChatListNode.updateSelectedChatLocation`): the loaded rows redraw theirs.
     func updateHighlightedRows(transition: ContainedViewLayoutTransition) {
         for view in self.listView.coreList.loadedItemViews {
@@ -667,6 +724,11 @@ final class ChatListV2PageView: UIView {
             guard let self, !self.data.isRequestPending else {
                 return
             }
+            #if DEBUG
+            if ChatListV2DebugSwitches.scrollTrace {
+                NSLog("CL-WINDOW request %@ count=%ld loaded=%@ planned=%@ at %.4f", "\(request)", current.items.count, "\(loadedRange)", plannedRestIndex.map { "\($0)" } ?? "nil", CACurrentMediaTime())
+            }
+            #endif
             self.data.request(request)
         }
     }

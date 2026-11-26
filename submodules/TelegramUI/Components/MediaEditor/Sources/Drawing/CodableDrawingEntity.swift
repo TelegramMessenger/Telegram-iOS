@@ -26,6 +26,7 @@ public enum CodableDrawingEntity: Equatable {
     case location(DrawingLocationEntity)
     case link(DrawingLinkEntity)
     case weather(DrawingWeatherEntity)
+    case captions(DrawingCaptionsEntity)
     
     public init?(entity: DrawingEntity) {
         if let entity = entity as? DrawingStickerEntity {
@@ -44,6 +45,13 @@ public enum CodableDrawingEntity: Equatable {
             self = .link(entity)
         } else if let entity = entity as? DrawingWeatherEntity {
             self = .weather(entity)
+        } else if let entity = entity as? DrawingCaptionsEntity {
+            // A pending object (transcription still running) is never persisted: drafts, results and the export all
+            // encode entities through here.
+            if entity.isPending {
+                return nil
+            }
+            self = .captions(entity)
         } else {
             return nil
         }
@@ -66,6 +74,8 @@ public enum CodableDrawingEntity: Equatable {
         case let .link(entity):
             return entity
         case let .weather(entity):
+            return entity
+        case let .captions(entity):
             return entity
         }
     }
@@ -232,6 +242,7 @@ extension CodableDrawingEntity: Codable {
         case location
         case link
         case weather
+        case captions
     }
 
     public init(from decoder: Decoder) throws {
@@ -254,6 +265,8 @@ extension CodableDrawingEntity: Codable {
             self = .link(try container.decode(DrawingLinkEntity.self, forKey: .entity))
         case .weather:
             self = .weather(try container.decode(DrawingWeatherEntity.self, forKey: .entity))
+        case .captions:
+            self = .captions(try container.decode(DrawingCaptionsEntity.self, forKey: .entity))
         }
     }
 
@@ -283,6 +296,9 @@ extension CodableDrawingEntity: Codable {
             try container.encode(payload, forKey: .entity)
         case let .weather(payload):
             try container.encode(EntityType.weather, forKey: .type)
+            try container.encode(payload, forKey: .entity)
+        case let .captions(payload):
+            try container.encode(EntityType.captions, forKey: .type)
             try container.encode(payload, forKey: .entity)
         }
     }

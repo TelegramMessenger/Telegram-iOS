@@ -329,6 +329,12 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
         return false
     }
 
+    /// Whether `point` (in the content node) is on a spoiler its text still conceals, whose tap the text's own recognizer
+    /// takes to reveal it. A host that handles the bubble's gestures (the News feed) leaves such a tap to the bubble.
+    open func hasConcealedSpoiler(at point: CGPoint) -> Bool {
+        return false
+    }
+
     /// The edge of the bubble that stays put on screen when the content's next height change lands (a message widget's
     /// resize anchor), or nil for the list's own placement.
     open var resizeAnchor: ListViewItemResizeAnchor? {

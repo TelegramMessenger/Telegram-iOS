@@ -43,11 +43,12 @@ final class LeanSyncCoreChatListTests: StateSyncTestCase {
     func testAPageAheadOfAChannelsStoreIsNoted() {
         let channel = self.seedChannel(301, pts: 50, storedMessageId: 20)
         let key = MessageCounterKey(peerId: channel, threadId: nil, kind: .mention)
+        self.launchIdle()
+        // The key's state is set during the session, after the launch, as a confirmation on screen would set it.
         self.fixture.transaction { transaction -> Void in
             transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
             transaction.setUnstoredMessageCounterMembership(key, id: 15, isMember: true)
         }
-        self.launchIdle()
         self.pinnedNothing()
         self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs(
             dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(301), topMessage: 20, pts: 70, unreadMentionsCount: 1)],

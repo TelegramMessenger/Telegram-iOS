@@ -1,50 +1,51 @@
 import Foundation
 import TelegramCore
 
-public let newsFeedEnabledAppConfigurationKey = "news_feed_enabled"
+public let newsFeedAppConfigurationKey = "news_feed"
 
-/// The app config's `dev` is 1: dev-only features are gated on it.
-private func isDevAccount(appConfiguration: AppConfiguration) -> Bool {
-    guard let data = appConfiguration.data, let isDev = data["dev"] as? Double else {
-        return false
-    }
-    return isDev == 1.0
+/// Who may use the feed, as the app config's `news_feed` says. The server applies the same rule to every `feed.*`
+/// method: `premium` answers `PREMIUM_ACCOUNT_REQUIRED` to an account without Telegram Premium, `disabled` answers
+/// `ACCESS_DENIED`.
+public enum NewsFeedAccess: Equatable {
+    /// `enabled`: every account.
+    case enabled
+    /// `premium`: accounts with Telegram Premium only.
+    case premium
+    /// `disabled`: no account.
+    case disabled
 }
 
-/// The switch `news_feed_enabled` as the server sent it: a bool, or a number (0 is off); nil when it is missing or of
-/// another type.
-private func newsFeedSwitch(appConfiguration: AppConfiguration) -> Bool? {
-    guard let data = appConfiguration.data, let value = data[newsFeedEnabledAppConfigurationKey] else {
+/// `news_feed` as the server sent it; nil when it is missing, of another type or an unknown string.
+public func newsFeedAccess(appConfiguration: AppConfiguration) -> NewsFeedAccess? {
+    guard let data = appConfiguration.data, let value = data[newsFeedAppConfigurationKey] as? String else {
         return nil
     }
-    if let value = value as? Bool {
-        return value
+    switch value {
+    case "enabled":
+        return .enabled
+    case "premium":
+        return .premium
+    case "disabled":
+        return .disabled
+    default:
+        return nil
     }
-    if let value = value as? Double {
-        return value != 0.0
-    }
-    return nil
 }
 
-/// Whether the server's feed (`feed.getFeed`, `feed.getForYou`) is available to this account. Never while the feed API
-/// is parked (`newsFeedApiIsAvailable`); then for dev accounts only, unless `news_feed_enabled` is false or 0 (a kill
-/// switch there: missing or unparseable means on). `apiIsAvailable` is a parameter only so tests can pin the
-/// app-config rule in either build.
-public func isNewsFeedServerAvailable(appConfiguration: AppConfiguration, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
+/// Whether News is shown (the tab, Add to News) and its feeds (`feed.getFeed`, `feed.getForYou`) are available to this
+/// account. Never while the feed API is parked (`newsFeedApiIsAvailable`); then as `news_feed` says: `enabled` always,
+/// `premium` with Telegram Premium, `disabled` never, and never without a known `news_feed` (missing, another type, an
+/// unknown string). `apiIsAvailable` is a parameter only so tests can pin the app-config rule in either build.
+public func isNewsFeedEnabled(appConfiguration: AppConfiguration, isPremium: Bool, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
     guard apiIsAvailable else {
         return false
     }
-    return isDevAccount(appConfiguration: appConfiguration) && newsFeedSwitch(appConfiguration: appConfiguration) != false
-}
-
-/// Whether News is shown (the tab, Add to News). Never while the feed API is parked (`newsFeedApiIsAvailable`), the
-/// device-built Added feed included; then for dev accounts, and for any account the server turns it on for with
-/// `news_feed_enabled` true or nonzero (missing or unparseable means off). Without the server's feed the Added page is
-/// built on the device from the subscribed channels' posts (`AddedFeedSource.localChannels`). `apiIsAvailable` is a
-/// parameter only so tests can pin the app-config rule in either build.
-public func isNewsFeedEnabled(appConfiguration: AppConfiguration, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
-    guard apiIsAvailable else {
+    switch newsFeedAccess(appConfiguration: appConfiguration) {
+    case .enabled:
+        return true
+    case .premium:
+        return isPremium
+    case .disabled, nil:
         return false
     }
-    return isDevAccount(appConfiguration: appConfiguration) || newsFeedSwitch(appConfiguration: appConfiguration) == true
 }

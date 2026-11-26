@@ -88,35 +88,36 @@ func _internal_savedMusicIds(postbox: Postbox) -> Signal<Set<Int64>?, NoError> {
     }
 }
 
-func _internal_keepSavedMusicIdsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
-    let updateSignal = _internal_savedMusicIds(postbox: postbox)
-    |> take(1)
-    |> mapToSignal { list -> Signal<Never, NoError> in
-        //TODO:release
-        return network.request(Api.functions.account.getSavedMusicIds(hash: 0))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.account.SavedMusicIds?, NoError> in
-            return .single(nil)
+/// One refresh of the saved music ids (launch sync time, Part 4b): `account.getSavedMusicIds` with hash 0 (the list keeps
+/// no hash), stored, then the outcome; an error stores nothing.
+func synchronizeSavedMusicIdsOnce(postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    //TODO:release
+    return refreshAnswer(network.request(Api.functions.account.getSavedMusicIds(hash: 0)))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.account.SavedMusicIds
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
         }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result else {
-                return .complete()
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .savedMusicIds(savedMusicIdsData):
+                let ids = savedMusicIdsData.ids
+                let savedMusicIdsList = SavedMusicIdsList(items: ids)
+                transaction.setPreferencesEntry(key: PreferencesKeys.savedMusicIds(), value: PreferencesEntry(savedMusicIdsList))
+            case .savedMusicIdsNotModified:
+                break
             }
-            return postbox.transaction { transaction in
-                switch result {
-                case let .savedMusicIds(savedMusicIdsData):
-                    let ids = savedMusicIdsData.ids
-                    let savedMusicIdsList = SavedMusicIdsList(items: ids)
-                    transaction.setPreferencesEntry(key: PreferencesKeys.savedMusicIds(), value: PreferencesEntry(savedMusicIdsList))
-                case .savedMusicIdsNotModified:
-                    break
-                }
-            }
-            |> ignoreValues
+            return .answered(nextMillis: nil)
         }
     }
-    
-    return updateSignal
+}
+
+func _internal_keepSavedMusicIdsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+    return synchronizeSavedMusicIdsOnce(postbox: postbox, network: network)
+    |> ignoreValues
 }
 
 func managedSavedMusicIdsUpdates(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {

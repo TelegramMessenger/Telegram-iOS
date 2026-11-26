@@ -57,6 +57,7 @@ swift_library(
     deps = [
         "//submodules/Display",
         "//submodules/ComponentFlow",
+        "//submodules/Components/MultilineTextComponent",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramCore",
         "//submodules/TelegramUIPreferences",
@@ -67,7 +68,7 @@ swift_library(
         "//submodules/MetalEngine",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
-        "//third-party/ZipArchive",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
     ],
     visibility = [
         "//visibility:public",
@@ -82,6 +83,8 @@ swift_library(
     ]),
     deps = [
         ":ChatInputDictation",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/AccountContext",
         "//submodules/TelegramCore",
         "//submodules/TelegramUIPreferences",

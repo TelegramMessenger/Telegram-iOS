@@ -63,7 +63,7 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     /// scaled-up copy of the media filling the letterbox/pillarbox gap (`resizeMode: .blurBackground`) —
     /// instead of the default aspect-FILL (cover + crop). Mirrors the RichText editor's
     /// `RichTextMediaContentComponent` (`usesAspectFit`), so a sent rich message matches its authoring
-    /// preview. Used by single media (whose frame height is capped at `min(1000, boundingWidth)`, so a
+    /// preview. Used by single media (whose frame height is capped at `instantPageV2MediaHeightCap`, so a
     /// tall portrait shows whole + blurred rather than cropped) and by every slideshow page (whose shared
     /// block frame is the tallest page). A landscape image that fills its slot shows no blur
     /// (`aspectFitted == boundingSize`). Honored in `layout()` for image/file media.

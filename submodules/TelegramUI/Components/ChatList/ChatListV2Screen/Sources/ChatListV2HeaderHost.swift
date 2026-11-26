@@ -14,6 +14,7 @@ import ChatListTitleView
 import NavigationBarComponent
 import ChatListV2Model
 import ChatListV2ListHost
+import MotionBake
 import HeaderPanelContainerComponent
 import HorizontalTabsComponent
 import SearchUI
@@ -47,7 +48,7 @@ final class ChatListV2HeaderHost {
 
     private(set) var height: CGFloat = 0.0
     /// The header recorded onto the list's flights; made with the header's view.
-    private(set) var bake: ChatListV2HeaderBake?
+    private(set) var bake: MotionBake?
 
     init(context: AccountContext, model: ChatListV2HeaderModel?, previousItemPresent: @escaping () -> Bool, backPressed: @escaping () -> Void) {
         self.context = context
@@ -79,6 +80,17 @@ final class ChatListV2HeaderHost {
     /// iPhone Duo: the strip beside the status island the header's back and icon buttons go into (CLCN:1820-1826).
     var sideColumn: SideColumnRegion?
     var onOpenSideColumnOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?
+
+    private struct HeaderPassInputs: Equatable {
+        let component: AnyComponent<Empty>
+        let size: CGSize
+        let allowsAvatarsExpansion: Bool
+    }
+
+    private var passInputs = ChatListV2PassInputs<HeaderPassInputs>()
+    /// Whether the last `update` changed what the header's pass draws: a running recording is made again only then
+    /// (`ChatListV2PassInputs`).
+    private(set) var updateChangedPass = true
 
     func update(environment: ViewControllerComponentContainer.Environment, size: CGSize, headerPanels: AnyComponent<Empty>?, searchAccessory: AnyComponent<Empty>? = nil, transition: ComponentTransition) -> CGFloat {
         let theme = environment.theme
@@ -114,9 +126,7 @@ final class ChatListV2HeaderHost {
         default:
             storySubscriptions = self.storySubscriptions ?? EngineStorySubscriptions(accountItem: nil, items: [], hasMoreToken: nil)
         }
-        let headerSize = self.view.update(
-            transition: transition,
-            component: AnyComponent(ChatListNavigationBar(
+        let headerComponent = AnyComponent(ChatListNavigationBar(
                 context: self.context,
                 theme: theme,
                 strings: strings,
@@ -167,15 +177,25 @@ final class ChatListV2HeaderHost {
                 openSideColumnOverflow: { [weak self] sourceView, items in
                     self?.onOpenSideColumnOverflow?(sourceView, items)
                 }
-            )),
+            ))
+        // What the pass draws: the bar's component (closures aside, its `==` compares everything it lays out), its size
+        // and the stories' expansion, which the pass reads beside them.
+        self.updateChangedPass = self.passInputs.update(HeaderPassInputs(component: headerComponent, size: size, allowsAvatarsExpansion: self.currentAllowsAvatarsExpansion))
+        let headerSize = self.view.update(
+            transition: transition,
+            component: headerComponent,
             environment: {},
             containerSize: size
         )
         if let headerView = self.view.view as? ChatListNavigationBar.View {
             transition.setFrame(view: headerView, frame: CGRect(origin: CGPoint(), size: headerSize))
             if self.bake == nil {
-                self.bake = ChatListV2HeaderBake(
-                    root: headerView.layer,
+                self.bake = MotionBake(
+                    roots: { [weak headerView] in headerView.flatMap { [$0.layer] } ?? [] },
+                    // The bar's soft bottom edge fades through a mask (`EdgeEffectView`'s content mask) that the pass
+                    // resizes as the search field folds. Unrecorded, it stayed laid out for where the flight ends, so a
+                    // flight to the top showed the tint at full strength under the folded tabs, ending in a hard line.
+                    captures: [.masks],
                     inputKey: { offset in
                         return chatListV2HeaderInput(.known(offset))
                     },
@@ -209,7 +229,7 @@ final class ChatListV2HeaderHost {
 
     /// The header's pass for the bake. Every apply after a recording, and every recorded vertex, forces the pass: the
     /// header's equal-offset early return would otherwise leave layers where a recording parked them.
-    private func bakePass(offset: CGFloat, mode: ChatListV2HeaderBake.PassMode) -> Bool {
+    private func bakePass(offset: CGFloat, mode: MotionBake.PassMode) -> Bool {
         guard let headerView = self.headerView else {
             return false
         }

@@ -189,6 +189,8 @@ public final class ListActionItemComponent: Component {
     public let titleAlignment: Alignment
     public let verticalAlignment: VerticalAlignment
     public let contentInsets: UIEdgeInsets
+    /// The title takes its own touches (controls inside it); off, they are the row's.
+    public let titleIsInteractive: Bool
     public let separatorInset: CGFloat?
     public let leftIcon: LeftIcon?
     public let icon: Icon?
@@ -208,6 +210,7 @@ public final class ListActionItemComponent: Component {
         titleAlignment: Alignment = .default,
         verticalAlignment: VerticalAlignment = .default,
         contentInsets: UIEdgeInsets = UIEdgeInsets(top: 12.0, left: 0.0, bottom: 12.0, right: 0.0),
+        titleIsInteractive: Bool = false,
         separatorInset: CGFloat? = nil,
         leftIcon: LeftIcon? = nil,
         icon: Icon? = nil,
@@ -226,6 +229,7 @@ public final class ListActionItemComponent: Component {
         self.titleAlignment = titleAlignment
         self.verticalAlignment = verticalAlignment
         self.contentInsets = contentInsets
+        self.titleIsInteractive = titleIsInteractive
         self.separatorInset = separatorInset
         self.leftIcon = leftIcon
         self.icon = icon
@@ -255,6 +259,9 @@ public final class ListActionItemComponent: Component {
             return false
         }
         if lhs.verticalAlignment != rhs.verticalAlignment {
+            return false
+        }
+        if lhs.titleIsInteractive != rhs.titleIsInteractive {
             return false
         }
         if lhs.contentInsets != rhs.contentInsets {
@@ -1206,9 +1213,9 @@ public final class ListActionItemComponent: Component {
             let titleFrame = CGRect(origin: CGPoint(x: contentLeftInset, y: titleY), size: titleSize)
             if let titleView = self.title.view {
                 if titleView.superview == nil {
-                    titleView.isUserInteractionEnabled = false
                     self.button.addSubview(titleView)
                 }
+                titleView.isUserInteractionEnabled = component.titleIsInteractive
                 transition.setFrame(view: titleView, frame: titleFrame)
             }
             

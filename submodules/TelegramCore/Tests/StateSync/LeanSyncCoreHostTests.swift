@@ -449,6 +449,27 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertEqual(names.last, Name.getDifference, "log: \(names)")
     }
 
+    /// Launch sync time, Part 2: a session reset during the first launch's batch is never counted as covered (the batch
+    /// is no running poll): a poll from the installed state follows it, so nothing the reset may have lost is missed.
+    func testAResetDuringTheFirstLaunchBatchIsFollowedByAPoll() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        self.server.pushSessionReset(pending: [Name.getDialogs, Name.getState])
+        self.server.flush()
+        self.managerQueueRoundTrip()
+        let resetAt = self.server.requests.count
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(self.channelPage(pts: 70))))
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        let after = self.server.requests[resetAt...].map { $0.name }
+        XCTAssertTrue(after.contains(Name.getDifference), "no poll after the reset: \(self.server.requestNames)")
+    }
+
     /// M8a, Review Focus 1: a manager released while the first-launch reset's page is in flight writes nothing (the
     /// record keeps no inner state), and the next manager starts the first launch over with getState.
     func testAKillBeforeTheFirstLaunchResetCommitsLeavesAFreshStore() {

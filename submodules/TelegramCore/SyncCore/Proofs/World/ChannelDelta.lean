@@ -1316,6 +1316,11 @@ theorem delta_step {w w' : World} (h : Reachable w) (hwat : w.chan.watches = [])
   · -- extFire
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
     exact same (chMeasure_eq_of rfl rfl rfl)
+  case deliverCoveredReset =>
+    simp only [World.next] at hn; split at hn
+    · simp only [Option.some.injEq] at hn; subst hn
+      exact same (chMeasure_eq_of (by rw [feed_server]) (by rw [feed_store]) (by rw [(feed_chan _ _).1]))
+    · cases hn
   all_goals exact absurd hc (by simp)
 
 end Proofs

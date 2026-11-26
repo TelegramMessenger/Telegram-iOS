@@ -3,10 +3,139 @@
 **Off by default** (the user, 2026-11-17): profiles open on today's `PeerInfoScreenImpl` unless Debug Settings ▸
 "Profile v2" (`ExperimentalUISettings.profileV2`) is on, except a bot whose profile is its widget page, which lives here
 (the user, 2026-11-18: its cached full user has a widget while widgets render and the widget API is not parked, or
-the debug page is armed; a bot not cached yet opens on today's screen). The widget API is parked since 2026-11-18, so
-for now only the debug page routes a bot here. The server's killswitch (`ios_killswitch_disable_profile_v2`) still switches it
-all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
+the debug page is armed; a bot not cached yet opens on today's screen). The server's killswitch
+(`ios_killswitch_disable_profile_v2`) still switches it all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
 on before checking anything here on a simulator or device.
+
+## The page core (2026-11-20)
+
+The page every profile-like screen shares lives in `Sources/PageCore/`, out of the profile's screen view, so the
+Settings tab (Settings v2) draws the same header with the same motion. The design is
+`docs/superpowers/specs/2026-11-20-settings-v2-design.md` §4.2; the move is plan 1 (`…-settings-v2-1-shared-core.md`).
+- **`ProfilePageCore`** (`ProfilePageCore.swift` and its extensions) owns:
+  - **state and views:** the scroller, the backdrop, the header, the photo, the top dimming, the content host
+    (`pageContentView`) and its pocket, the motion clock, the gifts on orbits, the pattern, the music island and the
+    club, the upload and the stories;
+  - **behaviour:**
+    - `+Pass`: the header's per-frame pass, the pattern, the orbits, the content shift, the cards' sampling;
+    - `+Gestures`: the pull, the release, the touches, `pageDidScroll`;
+    - `+Photo`, `+Music`, `+Avatar`;
+    - `+Layout`: the header's layout, the content size, the look's glass, the edit switch's slide and offset.
+- **`ProfilePageMotion`** is the bake's orchestration (flights, brakes, the photo's spring, re-bakes). It is tested on
+  synthetic inputs in `ProfilePageScrollerTests`.
+- **`ProfilePageCoreHost`** is what a screen's view gives: gates (lent, editing, searching, selecting), its tabs' pin
+  and scroll chain, its cards (`ProfilePageCard`), the island's anchor, layout requests, and the calls below.
+  `ProfilePageCoreController` is what a controller gives: gifts, music, avatar setup, menus, the bar's appearance,
+  routing of the core's `ProfileAction`s.
+- **Seams that must stay synchronous and in today's order:**
+  - the cards' sampling runs inside the pass's `CATransaction`, and in `.record` at every vertex;
+  - on each scroll, `pageCoreHoldsScroll()` (the loan's hold) runs before the photo's check and
+    `pageCoreWillApplyScroll()` (the tabs' container) right before the pass;
+  - `layOutHeader` runs where the header's steps ran in `layOutPage`, and the host lays its cards out with its result.
+- **Still the profile's** (they use the core's views through `core.`):
+  - the chat-title expansion's loan;
+  - the hit test;
+  - the status bar;
+  - edit mode's session and its builders;
+  - the action buttons;
+  - the tabs.
+
+  The profile's view keeps forwarding accessors for the moved state (`self.core.x`); unused ones are a pending cleanup.
+- **A new host without tabs, buttons or a loan:**
+  - pinned fraction: the header's own;
+  - pinned offset: nil;
+  - no chain;
+  - no glass views;
+  - an island anchor of nil;
+  - `reservesButtonsBand: false`.
+- **Checked against K2 recordings before and after each move** (`.superpowers/reference/settings-v2-core/`, git-ignored).
+  - The measures: end state, the follow curve against the card, the largest step, and gaps.
+  - When a scenario's end state differs, rebuild the previous commit and record it under the same load before blaming
+    the move. axe's swipe speed changes with the Mac's load, and S6's rest flipped between runs of the same build.
+
+## Settings v2 (2026-11-20)
+
+The Settings tab rebuilt on the page core: `Sources/Settings/` (`SettingsScreen`, `SettingsScreenComponent`), with its
+rules in `submodules/TelegramUI/Components/Settings/SettingsModel` (rows, the suggestion, the Add Account limit, the
+tab's badge, the switch; host tests). The spec is `docs/superpowers/specs/2026-11-20-settings-v2-design.md`, the parity
+list `docs/superpowers/reports/2026-11-10-profile-v2/Q-settings-inventory.md`.
+- **Off by default.** Debug Settings ▸ "Settings v2 [Restart App]" (`ExperimentalUISettings.settingsV2`); the server's
+  `ios_killswitch_disable_settings_v2` switches it off (`SettingsV2Switch`: the remembered killswitch wins until the
+  configuration arrives). Latched once per process at launch (`SharedAccountContextImpl.latchSettingsV2`, as chat list
+  v2's). `TelegramRootController` builds `SettingsScreen` or today's `PeerInfoScreenImpl(isSettings: true)`; the tab is
+  identified by identity (`=== accountSettingsController`), never by class. On a shared simulator use the DEBUG launch
+  override `SIMCTL_CHILD_TG_SETTINGS_V2=1 xcrun simctl launch …` (one launch, no persisted flag). With
+  `SIMCTL_CHILD_TG_SETTINGS_V2_FAKE_ROWS=1` as well (DEBUG) the page adds a password check's notice and this account again
+  as a fake other account whose switch, log out and dismiss only log (`SETTINGS-V2 fake …` through NSLog): the rows a
+  one-account simulator never shows. `…_FAKE_NO_BIRTHDAY=1` starts edit mode as for an account without a birthday (Done
+  then saves nothing), and `…_OFFSCREEN_PHOTO_SETUP=1` calls the chat list's photo suggestion 8 s after launch, while
+  Chats shows (check the picker from the accessibility tree: the chat list is behind it).
+  `…_FAKE_PENDING_UPLOAD=1|early` starts a fake accepted upload (40 %, nothing uploaded, ended after 30 s) 3 s after
+  launch or at once from the screen's init, before its page exists: the avatar's ring once Settings opens.
+  `…_FAKE_EMOJI_PHOTO=1` makes the shown photo one made from an emoji (a green-to-blue background) for the emoji
+  editor's start. Reach the public photo through the Settings row: the `tg://settings/privacy` link's Privacy screen
+  has no Set Public Photo callback (today's too).
+- **A tab off the screen has no navigation and no window.** A tab bar keeps only its shown tab in the hierarchy, so
+  while another tab shows (a chat accepting a suggested photo, the chat list's photo suggestion) Settings v2's
+  `navigationController` and `window` are nil and `push`/`present` do nothing. `ProfileActionEnvironment` falls back to
+  `fallbackNavigationController` (the root controller, `SettingsScreen.parentController`, as today's), and the photo
+  viewer to the main window. Its status bar style also reaches the screen only through the tab bar controller, which
+  copies it on a tab switch alone (`SettingsScreen.applyStatusBarStyle`).
+- **The docked title slides; it is never hidden** (the user, 2026-11-20): it stays centred while it fits the room between
+  the bar's keys and otherwise slides into it (`ProfileCollapse.titleShift`); a status line wider than the whole room
+  shrinks. Settings measures its keys (`SettingsBarKeys.titleRoomInsets`: the text Edit key, the Duo's side column and
+  status island).
+- **Other accounts' rows:** the card row takes the tap (switch) and the long press (the menu over that account's chat
+  list); the hosted `ItemListPeerItem` takes only its swipe (Log Out), and the card's tap gives way while it is revealed
+  (`ProfileInfoRowCustomContent.defersTaps`). An `ItemListPeerItem`'s `action` fires only from a list's selection, so
+  hosted outside a list it never handles a tap itself.
+- **What a host must write into the core itself** (plan 1's review, I-1): `snapshot` (with its own status line),
+  `cardColorAtScreenY` on a coloured look, `pocketHeight`, `avatarActions`, the header pattern (`updateHeaderPattern`),
+  `collapsedScroll`/`hiddenScroll` from `layOutHeader`'s result, and the gifts' gesture (`wireGifts(on:)`).
+  `layOutHeader` does not store the snapshot it is given.
+- **The page:** the cards are one `ProfileSectionStackView` passed to `layOutHeader` as its one leading card, so the
+  content bottom and the collapse stops are the header layout's. Rows come from `settingsSections(settingsFacts(...))`
+  and are drawn by `SettingsRowBuilder` with today's titles, icons and labels; each row's tap is a `SettingsRowAction`
+  (a destination, `switchAccount`, `dismissSuggestion`, `openBot`).
+- **Shared with profile v2, not copied:** My Profile's edit builders (`ProfileMyProfileEditPage`), the photo setup
+  (`ProfileAvatarSetup` over a `ProfileActionEnvironment` whose `hostController` is the Settings screen; with the
+  public photo `.fallback` and the accepted suggestion `.accept` modes), the header taps (`ProfileHeaderTapHandler`),
+  the gifts on orbits (`profileOrbitGiftsSignal`), the disclosure row's title pill, another account's member row.
+- **The chat accepts a suggested photo through `SettingsTabScreen`** (AccountContext), which both Settings tabs adopt;
+  `ChatController` never casts to a concrete class.
+- **Deliberate differences from today's:** the collapsed bar keeps the name and the status line (profile v2's look,
+  not today's fading subtitle); a coloured look colours only the header, as the profile's (below), the cards keeping
+  the standard look, the status bar white over the colour (dark in a regular-width split, as today's: the user's call);
+  the photo setup has no fly-in onto the avatar (profile v2's Decision 3).
+
+## Only the header is coloured (2026-11-26)
+
+The designer's patch (`ProfileColorExtent.header`, the user applied it as delivered): a profile colour or a collectible
+paints the header alone, its gradient fading through a blurred edge (`ProfileHeaderColorFade`, σ 24 pt, its middle
+24 pt below the first card's top) into the standard page; the cards, the tabs and the page under them keep the
+standard look (`profilePageLook`), so the page turns plain while pinned as a standard profile's.
+- **The colours** are `ProfileHeaderColorView` (the core's, at the bottom of the scroller's content: they scroll and
+  stretch with the header) and the pocket's `headerColorPocketView`; the core's pass fades both by
+  `profileHeaderColorPresence` (gone by 90 % of the collapse) at every vertex of a bake.
+- **The header's look** turns standard once less than half of the colours is left (`ProfileHeaderColorLatch`, back
+  above 0.62), by a look switch the scroll dispatches (`updateHeaderColorLook`), and with the photo open, which fades into
+  the standard page (`pageCorePhotoNeedsUpdate` runs the switch as it starts to open or close).
+- **Over the open photo** the titles take white or dark by the photo under them (`titlesOverPhoto`), and the bar's keys
+  and the status bar turn dark over a light top (`ProfilePhotoView.currentPageTopLightness`, sampled once per image,
+  `PeerInfoNavigationGlass.lightTinted`), with no top dimming there.
+- **The action buttons change colour with the switch, as properties** (the user, 2026-11-26): the labels are
+  `ProfileTintText`, the static icons `ProfileTintImageView`, a Lottie icon's layer multiply colour is animated by
+  `setTintColor(layer:)` before its update (the Lottie view's own animated tint change showed the new colour at once in
+  recordings), and each glass's tint is stepped by `ProfileGlassFade`. No snapshots.
+- **The personal channel card's section title is white** while it is the first card under a coloured header (the user,
+  2026-11-26), turning to the cards' label colour with the header's switch.
+- **Settings v2 does the same** (the user's call): `SettingsScreenComponent` mirrors the profile's pieces (the colour view,
+  the pocket's colour, the latch, the photo's switch, the light photo's keys and status bar). Its pattern needs
+  `core.headerColorGradient`: the pattern's icons are tinted from the colour under them (`Inputs.background`), white
+  without it. Its bar fades through the profile's `ProfileBarGlassFade` (glass tint and keys stepped per frame): through
+  the bar's animated update, QR and Edit took the new colour in one frame (the user's report, 2026-11-26).
+- **The pattern** behind the avatar is today's cover's in colour and motion (the rings close in on the shrinking avatar
+  and fade; no spiral, pull spread or photo scatter).
 
 ## The page scrolls on CoreList's engine
 
@@ -15,7 +144,12 @@ The page is not a `UIScrollView`. `ProfilePageScroller` (`Sources/ProfilePageScr
 baked on it, below) and gives the component
 a small scroll-view-like surface: `offset`, `setOffset(_:notifies:)` (an unguarded write reports a scroll, as
 `contentOffset =` did), `scroll(to:)` (UIKit's animated scroll), `play`, `haltMotion`, edges from `contentHeight` and the
-keyboard's `bottomInset` (stopping edges at both ends: the page never bounced), and the drag/release callbacks. Read
+keyboard's `bottomInset`, and the drag/release callbacks. The top edge stops where the pull owns it; in edit mode
+(no pull) it bounces and a drag rubber-bands past it (`bouncesAtTop`, `rubberBandsAtTop`). The end edge stops
+where tabs are pinned there (today's profile turned its bounce off with tabs); where the page ends with its own content
+(Settings v2, the edit page, a profile without tabs) it bounces and a drag rubber-bands past it, as a `UIScrollView`
+does (`bouncesAtEnd`, `profileClampedDragOffset` when the pull is off; set at each drag's begin from the host's
+`pageCorePinnedOffset() == nil`). Read
 `submodules/TelegramUI/Components/CoreList/CLAUDE.md` ("Host primitives", "Gestures and touches") before changing it.
 The facade has its own hosted test target, `//submodules/TelegramUI/Components/PeerInfo/ProfileScreen:ProfilePageScrollerTests`
 (a testonly library compiles `Sources/ProfilePageScroller.swift`, `ProfileMotionWriter.swift` and `ProfileHeaderBake.swift`
@@ -25,8 +159,8 @@ in a logic test trap at exit).
 ## The header baked on the page's motion
 
 The header's per-frame pass,
-`applyHeaderMotion(state:writer:)`, computes everything that follows the page (the header's views and their `+ scroll`
-counter-terms, the photo, the dimming, the pocket, the content shift, the orbit containers' placement, the cards'
+`applyHeaderMotion(state:writer:)`, computes everything that follows the page (the header's views, their counter-term
+to the scroll, the photo, the dimming, the pocket, the content shift, the orbit containers' placement, the cards'
 colours) from a `ProfileMotionState` (offset, `expand`) and writes it through a `ProfileMotionWriter`:
 - `.apply` writes the views at once (a drag, a layout, a step of `TG_PROFILE_STEPPED`);
 - `.record` stores layer values at one vertex of a bake (`MotionRecording`) and writes nothing;
@@ -41,6 +175,29 @@ flight's timeline (`onFlightChanged`), combined with the photo's `expand` spring
 rest is baked alone with the offset held (re-baked if the page is set elsewhere, ended when it lands); a drag ends any
 bake. The header stays in the content host: baked counter-terms cancel the content's flight exactly (same vertices,
 same begin time, both linear), and drags that start on the avatar, name or photo reach the engine's pan only there.
+
+**The header carries the scroll for its children** (2026-11-22, `applyHeaderCarry`): `ProfileHeaderView`'s bounds origin
+is `−scroll` (0 in edit mode), and each direct child (the avatar's container, the suction view, the name and status
+containers, the marks, the badge, the level, the status pill) records its screen pose without the scroll
+(`applyCollapse(childScroll: 0)`). Past the fold those poses hold still, so a recording keeps their keyframes only where
+they change; the header's `bounds` key changes at every vertex instead. The header's frame stays the layout's, so hit
+testing, `convert` (the loan, the expansion renderer, context-menu sources) and the edit switch's dissolve are unchanged.
+- **Invariants no compiler checks.** A direct child of the header written by the pass never adds the scroll; the header's
+  `bounds` key is written at every vertex, right after `applyCollapse` (dropped at some, the header would fly with the
+  content). The layout places the children at rest, so `layOutHeader` resets the origin to 0 before `headerView.update`
+  and the pass that follows carries it again. Anything that reads a header child's `frame` as a place in the page
+  subtracts the header's origin (`contentShiftMinY`, the music island's content shift); read through `convert` instead
+  where possible.
+- **Checked** (an A/B harness in the build, since removed): the pass with the carry off and on over about a thousand
+  states each (offsets −160 to 3,000, the photo's expansion, with and without an island) in Settings v2, Saved Messages
+  and @monk gave the same rect for every header layer on screen (0 pt apart) and the same recorded values key by key.
+  Without an island the hidden suction view's frame differs (the pass leaves it alone then): nothing shows.
+- **Cost, in keyframes** (Settings v2 and @monk, the same recording counted both ways): a fling past the fold 30–41%
+  fewer, the head of a launch from 114 pt 19–25% fewer; a settle inside the header's range 20–31% more and a pull's
+  return 15–27% more (the titles ride the page there, so with the carry they and the header both change); a fling back
+  to the top about the same (+4%). **In time no difference showed** on the iPhone 18 Pro simulator at load 20: the head's
+  ms and the tails' pass, install and commit (three Time Profiler runs per mode, six flights each) overlapped within the
+  runs' ±15%. Unmeasured on a device. `TG_PROFILE_HEADER_CARRY=0` (DEBUG) puts the scroll back on each child, for an A/B.
 
 Plan 3's final review (fix pass, 2026-11-16):
 - **A catch keeps the brake** (`ProfileHeaderBake.settle(at:)`): the engine reports the flight's end right after
@@ -57,8 +214,23 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **The bake's cost** (`SIMCTL_CHILD_TG_PROFILE_BAKE_LOG=1`, DEBUG: each bake's vertices and main-thread ms through
   NSLog, `log stream --predicate 'eventMessage CONTAINS "PROFILE-BAKE"'`): on K2 (debug, `-Onone`) 2.8–5.9 ms for
   84–219 vertices, about half the pass and half building the keyframe animations; a fling bakes once or twice (a
-  splice re-bakes). Unmeasured on a device. If a device drops the lift's frame, halve the vertices (the header's poses
-  are smooth between 120 Hz samples) before anything else.
+  splice re-bakes). Settings v2 on the iPhone 18 Pro simulator, 2026-11-21: 24–46 ms for 215–423 vertices, which held
+  the release turn's commit 35–65 ms and made the content jump at the lift (CoreList's guide, "A flight's LAUNCH is
+  explicit"). **A launch records in two turns** (`MotionBakeStaging`): the head up to 0.25 s past now in the release
+  turn (33 vertices, 4.5–8.3 ms; the turn commits in 7–12 ms), the whole timeline right after that commit (41–72 ms,
+  landing 49–80 ms after the launch), on the same begin time and vertices, so the swap is exact. Splices, brakes and
+  re-records stay whole. `PROFILE-BAKE` reports the head. Unmeasured on a device.
+  A recording leaves out a card (or a section of Settings' stack, `ProfilePageCardParts`) below the gradient's edge at
+  every vertex that shows its below-edge colours (`ProfileCardResampleCache.skipsRecording`; `PROFILE-BAKE-CARDS`
+  counts them). The cache is cleared when the pass's inputs change (`onPassInputsChanged`, a new colour function).
+  Settings v2 has about ten sections; a fling of 1,000 pt leaves out 2–4 in the head and 1–2 in the tail.
+  The cards' colours come from `ProfileCardColorCache` (one `UIColor` per exact colour, whose `CGColor` UIKit keeps).
+  Creating a `CGColor` costs about 0.3 µs with any constructor, mostly Core Graphics' colour-space check. Above the
+  screen and below the edge every stop asks for the same colour, so CGColor creation fell from half the cards' time to
+  about a sixth.
+  Each recorded key keeps keyframes only where its value changes (`MotionRecording.install`: a run of equal values
+  keeps its two ends, on key times of its own). Cards hold their colours outside the band and the header settles past
+  its fold, so the commit that encodes a recording fell from 69 to 25 ms over six Settings v2 flings.
 - The photo's mask path has the same elements at radius 0 (`ProfilePhotoMaskPathTests`): its `path` keyframes
   interpolate through the open spring's overshoot.
 
@@ -81,6 +253,13 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **The pull is the engine's drag mapping** (`pullDragMapping`: `ProfilePull.offset(forRaw:)`/`raw(forOffset:)` over
   the live pull); its photo toggles come from the engine's `proposedDragOffset` on each drag frame (`pullDragged`).
   Without the pull (edit mode, search, a loan, a tab's navigation content) the drag is clamped to the page.
+- **A drag down from the expanded photo opens the gallery** (today's `canOpenAvatarByDragging`; the user, 2026-11-20):
+  armed at the drag's begin only on the expanded photo with a gallery to open (`canOpenGalleryFromPhoto`), it fires
+  once 32 pt of stretch below where the drag began (`ProfilePull.galleryStretch`, `ProfilePullStep.opensGallery`) and
+  is the drag's one action (no toggle at its release); a toggle in the drag disarms it. A medium impact in that frame;
+  the next turn the gallery opens on the shown photo and the drag ends with the finger down
+  (`ProfilePageScroller.endDrag`: the engine's pan off and on), its release returning the stretch to the top. Never end
+  the drag from inside a drag frame: the release would run inside the engine's `.changed`.
 - **One release rule**, `profilePageRelease` (ProfileModel): a stretch or an end overscroll returns from rest on
   `smooth(0.42)`; inside the header's range a settle springs from the release velocity on `smooth(0.45)`; above the
   hidden stop a snap decelerates onto its target keeping the release velocity (no jump at the lift); elsewhere the
@@ -126,6 +305,21 @@ Plan 3's final review (fix pass, 2026-11-16):
   newest messages are loaded (`chainTopIsFinal`). No velocity hand-off (`transferVelocity` is a no-op): the chain
   carries the motion.
 
+## The expanded photo's tail is today's (2026-11-21)
+
+The reflection under the expanded photo and the blur behind the titles are the photo list's own, as in today's profile
+(the user, 2026-11-21: "do the same thing we had in the old profile screen").
+- **The reflection** is the second instance of the list's content node, a `CAReplicatorLayer`
+  (`AvatarListContentNode`; `contentNode.update(size:)` sets its flip, the square's bottom stretched three times under
+  it).
+- **The blur** is the list's `bottomShadowNode`, a live variable blur with today's shading, laid out at the tail's bottom
+  (`ProfilePhotoView.layOutListTail`: 188 pt, 88 in Settings). The pass writes its opacity, the tail's, at every vertex,
+  except while the chat's expansion has the square: its flight drives it then, as one of `lendTail`'s tail layers.
+- **Both are the shown page**: a video avatar plays in them, and a page the gallery hides takes them with it.
+- **What it replaced:** v2 drew two still images from the page (`ProfilePhotoTail.make`, deleted). They stayed behind the
+  gallery and stood still under a video. Only the fade is still drawn (`ProfilePhotoTail.fade`).
+- **A list still loading has no reflection**: the stand-in is outside the replicator, as in today's profile.
+
 ## The suck-in into the island, on layers (2026-11-17)
 
 The avatar drawn into the Dynamic Island is recorded with the header, so it never lags the avatar (the stall proof on
@@ -135,6 +329,14 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   status bar's height, just above the screen's top (`profileIslandRect`): the suck-in runs as over a cutout, its neck
   reaching up to the screen's edge, and the pill itself never shows. The user's reports of 2026-11-18: drawn at the top
   of the screen it showed as a line, as if there were a notch; not drawn at all, there was no suck-in.
+- **On a notch** (the user's iPhone 16e report, 2026-11-26) the black must stay inside the notch until the neck forms.
+  - **Frame:** `DeviceMetrics.cutoutFrame` is the notch's body, measured from the simulators. The old widths were the
+    flare at the screen's edge, about 7 pt wider on each side.
+  - **Outline:** a notch's bottom corners are ~23 pt arcs, more than half its height (`DeviceMetrics.Cutout`). A capsule
+    of its height pokes out of them, so the outline is a capsule two corners tall that shares the notch's bottom
+    (`islandCornerRadius`).
+  - **Which cutout:** the page reads `DeviceMetrics.cutout`, the running model's own, never the profile matched by size.
+    A zoomed 16e (320 × 693) matches the zoomed 14 Pro, whose island the page would draw below the notch.
 - **The shapes** (`profileSuctionPaths`, ProfileModel): the island's capsule and a neck as one black path, the avatar's
   shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
   edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`
@@ -229,6 +431,8 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on K2 at
   250 ms (mid-open: the drops spring from nothing through the hand-off) and 600 ms (after it: they spring in live, no
   frame over 30 ms; with the full page layouts each delivery held the main thread 100–200 ms).
+  `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG) changes the gifts during a page flight ("Gifts changed during a page
+  motion", below).
 
 ## The gifts' baked motion (2026-11-18)
 
@@ -262,6 +466,16 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   header's transaction).
 - **Trap: the expansion's return relayout.** Handed off before the page's return, the live orbit froze for its ~100 ms
   layout (K2, debug) and jumped: the expansion's intro lands after it (`landsOnReturn`, above).
+- **Gifts changed during a page motion** (the final review's I1, fixed 2026-11-20):
+  - **The bake keeps the change** (`ProfileGiftOrbitBake.idsChanges`). A re-record (any layout during the motion) or
+    a brake's truncate applies it again. A re-record from a later begin takes its share (`idsChanges(after:)`).
+  - **`endMotion` gives the live orbit the shown gifts' ids** after restoring the bake's state.
+  - **Before the fix,** the change was lost: the removed gift's drop orbited on for good.
+  - **Reproducing it on a simulator:** `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG). On the first page flight after
+    the intro landed, the last gift is removed 0.1 s in and the page lays out again 0.05 s later.
+- **A grab during a page bake** (I2, fixed 2026-11-20 by inspection): `beginTouch` ends the bake and lays the drops out
+  in one transaction. In a touch's turn no transaction is open, so `endMotion`'s own committed alone and showed the
+  models parked at the bake's end. axe on a loaded Mac cannot time a grab inside a bake.
 - **Cost** (`TG_PROFILE_BAKE_LOG=1`: `drops_ms` beside the bake's `ms`), on K2 at `-Onone` with the Mac at load 600 from
   other builds: ten flings of 87–224 vertices, the bake 6.5–22.6 ms of which the drops 2.3–7.1 ms, a median 0.47 of the
   header's own time (0.43–0.55). Unmeasured on a device; if a device drops the lift's frame, record the drops on every
@@ -322,7 +536,8 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   - The islands' corner masks fade too, and the status bar follows the wallpaper's `contentStats`.
   - The view's own background colour is left: it draws under every subview, the wallpaper included.
 - **The standard look on a pinned chat tab** (`profileShownLook`, the user's decision of 2026-11-17): a coloured profile
-  switches too. This is the one exception to "a coloured profile keeps its look when pinned".
+  switches too. Since only the header is coloured (2026-11-26) a coloured profile's page turns plain while pinned on any
+  tab, as a standard profile's (`profilePageLook`).
 - **Tab changes.**
   - A swipe toward a tab across the chat tabs drives the reveal at once; a swipe that settles back eases it back.
   - A tab change across the chat tabs while pinned runs the look switch (`runLookSwitch`).

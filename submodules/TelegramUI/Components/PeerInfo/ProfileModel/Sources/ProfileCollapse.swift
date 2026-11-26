@@ -54,12 +54,30 @@ public enum ProfileCollapseMetrics {
     public static let titleMaxWidthLimit: CGFloat = 180.0
     /// A right bar key and the gap to the next (not measured on a user's profile, which shows at most one).
     public static let barKeyPitch: CGFloat = 52.0
+    /// The bar's own key metrics, for a bar whose keys are measured (`profileBarKeysExtent`): an icon key's width, a
+    /// text key's inset each side of its 17 pt text (`NavigationButtonComponent`), and UIKit's gap between two right
+    /// pills (`navigationBarInterSectionSpacing`).
+    public static let barIconKeyWidth: CGFloat = 44.0
+    public static let barTextKeyInset: CGFloat = 12.0
+    public static let barKeySpacing: CGFloat = 12.0
     /// The soft edge under the header fades in over 20 pt past the collapsed scroll.
     public static let pocketFade: CGFloat = 20.0
     /// The level badge stops taking taps here.
     public static let levelTapLimit: CGFloat = 30.0
     /// Without a cutout, the stand-in pill's width (the prototype's fallback island, 126 pt).
     public static let pillWidth: CGFloat = 126.0
+}
+
+/// The collapsed title's room between the bar's keys, as insets from the band's edges, when the two sides' keys differ
+/// (Settings: QR on the left, Search and a text Edit key on the right; `profileTitleRoomInsets`).
+public struct ProfileTitleRoomInsets: Equatable {
+    public var left: CGFloat
+    public var right: CGFloat
+
+    public init(left: CGFloat, right: CGFloat) {
+        self.left = left
+        self.right = right
+    }
 }
 
 /// What the scrolled header depends on: the scroll and the rest layout.
@@ -75,6 +93,9 @@ public struct ProfileCollapseInput: Equatable {
     public var nameRestCenter: CGPoint
     /// Where the avatar goes (`profileIslandRect`); nil: it rides the page.
     public var island: CGRect?
+    /// The island's bottom corners where it is a notch (larger than half its height: `DeviceMetrics.Cutout`); nil: a
+    /// capsule. Only the suck-in's black outline reads it (`profileSuctionPaths`).
+    public var islandCornerRadius: CGFloat?
     /// One-line widths: the name at 28 and 17 pt, the status at 17 and 11 pt.
     public var nameWidth: CGFloat
     public var titleNameWidth: CGFloat
@@ -85,8 +106,10 @@ public struct ProfileCollapseInput: Equatable {
     /// The bar's whole room between its keys (`profileTitleRoomWidth`): a one-line name whose window, scaled to the
     /// title's size, fits it only scales.
     public var titleRoomWidth: CGFloat
+    /// Where that room lies when the keys on the two sides differ; nil: centred on the band.
+    public var titleRoomInsets: ProfileTitleRoomInsets?
 
-    public init(scroll: CGFloat, rowCenterY: CGFloat, header: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, nameLineCount: Int, nameRestCenter: CGPoint, island: CGRect?, nameWidth: CGFloat, titleNameWidth: CGFloat, statusWidth: CGFloat, titleStatusWidth: CGFloat, titleMaxWidth: CGFloat, titleRoomWidth: CGFloat) {
+    public init(scroll: CGFloat, rowCenterY: CGFloat, header: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, nameLineCount: Int, nameRestCenter: CGPoint, island: CGRect?, nameWidth: CGFloat, titleNameWidth: CGFloat, statusWidth: CGFloat, titleStatusWidth: CGFloat, titleMaxWidth: CGFloat, titleRoomWidth: CGFloat, titleRoomInsets: ProfileTitleRoomInsets? = nil, islandCornerRadius: CGFloat? = nil) {
         self.scroll = scroll
         self.rowCenterY = rowCenterY
         self.header = header
@@ -101,6 +124,8 @@ public struct ProfileCollapseInput: Equatable {
         self.titleStatusWidth = titleStatusWidth
         self.titleMaxWidth = titleMaxWidth
         self.titleRoomWidth = titleRoomWidth
+        self.titleRoomInsets = titleRoomInsets
+        self.islandCornerRadius = islandCornerRadius
     }
 }
 
@@ -127,6 +152,9 @@ public struct ProfileCollapse: Equatable {
     public let titleLineScale: CGFloat
     public let statusCenter: CGPoint
     public let statusScale: CGFloat
+    /// How far the docked title (name and status) slides off the band's centre into the room between the keys: none
+    /// while it fits centred, the full slide once docked (`titleFraction`). Never hidden instead (the user, 2026-11-20).
+    public let titleShift: CGFloat
     /// The level badge's shown fraction (scale 0.5 → 1 and alpha).
     public let levelFraction: CGFloat
     public let pillsAlpha: CGFloat
@@ -208,7 +236,7 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
     } else {
         nameScale = C.mix(input.titleNameWidth, input.nameWidth, t) / input.nameWidth
     }
-    let nameCenter = CGPoint(x: bandMidX + (nameRest.x - bandMidX) * nameScale, y: max(nameRest.y - scroll, lockY))
+    var nameCenter = CGPoint(x: bandMidX + (nameRest.x - bandMidX) * nameScale, y: max(nameRest.y - scroll, lockY))
     var nameBlockAlpha: CGFloat = 1.0
     var titleLineAlpha: CGFloat = 0.0
     var titleLineScale: CGFloat = 1.0
@@ -219,10 +247,31 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
         titleLineScale = nameScale / fontRatio
     }
 
+    // The docked title keeps to the room between the bar's keys: centred on the band while it fits there, else slid
+    // into the room (a navigation bar's title), and a status line wider than the whole room shrinks to it.
+    let roomMinX: CGFloat
+    let roomMaxX: CGFloat
+    if let insets = input.titleRoomInsets {
+        roomMinX = input.bandMinX + insets.left
+        roomMaxX = input.bandMinX + input.bandWidth - insets.right
+    } else {
+        roomMinX = bandMidX - input.titleRoomWidth / 2.0
+        roomMaxX = bandMidX + input.titleRoomWidth / 2.0
+    }
+    let roomWidth = max(0.0, roomMaxX - roomMinX)
+    // The name block's marks sit beside the text; at rest they shift its centre off the band's by half their width.
+    let dockedMarksWidth = 2.0 * abs(bandMidX - nameRest.x) * fontRatio
+    let dockedNameWidth = usesTitleLine ? min(input.titleNameWidth, input.titleMaxWidth) : input.titleNameWidth + dockedMarksWidth
+    let dockedStatusWidth = min(input.titleStatusWidth, roomWidth)
+    let dockedHalf = max(dockedNameWidth, dockedStatusWidth) / 2.0
+    let dockedCenterX = roomWidth >= dockedHalf * 2.0 ? min(max(bandMidX, roomMinX + dockedHalf), roomMaxX - dockedHalf) : (roomMinX + roomMaxX) / 2.0
+    let titleShift = (dockedCenterX - bandMidX) * titleFraction
+    nameCenter.x += titleShift
+
     // The status follows the name with the title's gap; the level and the pills fade, and it re-centres.
     let statusScale: CGFloat
     if input.statusWidth > 0.0 {
-        statusScale = C.mix(input.titleStatusWidth, input.statusWidth, t) / input.statusWidth
+        statusScale = C.mix(dockedStatusWidth, input.statusWidth, t) / input.statusWidth
     } else {
         statusScale = C.mix(M.titleStatusFontSize / M.statusFontSize, 1.0, t)
     }
@@ -232,7 +281,7 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
     let levelShift = hasLevel ? ProfileHeaderMetrics.levelShift : 0.0
     let pillShift = header.statusShiftX - levelShift
     let statusGap = C.mix(header.statusCenterY - nameRest.y, M.titleStatusOffset - M.titleNameOffset, titleFraction)
-    let statusCenter = CGPoint(x: bandMidX + levelShift * levelFraction + pillShift * pillsAlpha, y: nameCenter.y + statusGap)
+    let statusCenter = CGPoint(x: bandMidX + titleShift + levelShift * levelFraction + pillShift * pillsAlpha, y: nameCenter.y + statusGap)
 
     // The content's top (the buttons') reaches the collapsed header's bottom.
     // The Balance pill's row (shared with the music island) pushes the content down 40.
@@ -259,6 +308,7 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
         titleLineScale: titleLineScale,
         statusCenter: statusCenter,
         statusScale: statusScale,
+        titleShift: titleShift,
         levelFraction: levelFraction,
         pillsAlpha: pillsAlpha,
         isLevelTappable: scroll < M.levelTapLimit,
@@ -302,6 +352,47 @@ public func profileTitleRoomWidth(bandWidth: CGFloat, rowButtonCount: Int) -> CG
     let keys = CGFloat(max(1, rowButtonCount))
     let reserve = 16.0 + 44.0 + ProfileCollapseMetrics.barKeyPitch * (keys - 1.0) + 8.0
     return max(0.0, bandWidth - 2.0 * reserve)
+}
+
+/// The collapsed title's room between measured keys, as insets from the band's edges: each side's keys' reach
+/// (`profileBarKeysExtent`) past the bar's 16 pt edge inset, and 8 pt clear of them.
+public func profileTitleRoomInsets(leftKeysExtent: CGFloat, rightKeysExtent: CGFloat) -> ProfileTitleRoomInsets {
+    return ProfileTitleRoomInsets(left: 16.0 + leftKeysExtent + 8.0, right: 16.0 + rightKeysExtent + 8.0)
+}
+
+/// A text key's width on the bar: its text and the insets, never narrower than an icon key.
+public func profileBarTextKeyWidth(textWidth: CGFloat) -> CGFloat {
+    typealias M = ProfileCollapseMetrics
+    return max(M.barIconKeyWidth, textWidth + M.barTextKeyInset * 2.0)
+}
+
+/// A key of the bar's row, for measuring the title's room: an icon key, or a text key whose 17 pt text is `textWidth`.
+public enum ProfileBarKey: Equatable {
+    case icon
+    case text(textWidth: CGFloat)
+}
+
+/// The widths of the keys the row keeps: on iPhone Duo the bar's column takes the icons and the text keys stay
+/// (`navigationBarIsColumnItem`).
+public func profileBarRowKeyWidths(_ keys: [ProfileBarKey], iconsInSideColumn: Bool) -> [CGFloat] {
+    return keys.compactMap { key -> CGFloat? in
+        switch key {
+        case .icon:
+            return iconsInSideColumn ? nil : ProfileCollapseMetrics.barIconKeyWidth
+        case let .text(textWidth):
+            return profileBarTextKeyWidth(textWidth: textWidth)
+        }
+    }
+}
+
+/// How far one side's keys (separate pills, `widths`) reach in from the bar's edge inset; `trailingInset` is how much
+/// further in the trailing keys stay to clear a status island beside the bar (iPhone Duo unfolded in portrait,
+/// `navigationBarTrailingButtonsInset`).
+public func profileBarKeysExtent(widths: [CGFloat], trailingInset: CGFloat = 0.0) -> CGFloat {
+    guard !widths.isEmpty else {
+        return trailingInset
+    }
+    return trailingInset + widths.reduce(0.0, +) + ProfileCollapseMetrics.barKeySpacing * CGFloat(widths.count - 1)
 }
 
 /// The one-line title's width: the bar's room, never wider than the chat pill's title.

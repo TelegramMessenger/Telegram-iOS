@@ -386,6 +386,18 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
     }
 
+    /// The launch gate (launch sync time, Part 3): on the session's queue, so it reaches the engine before any request
+    /// added after it.
+    func awaitLaunchLead() {
+        self.queue.async { [weak self] in
+            guard let self = self, !self.isStopped.with({ $0 }), let engine = self.engine, self.handle != 0 else {
+                return
+            }
+            rustEngineLog("\(self.logPrefix) awaits the launch lead")
+            mt_session_await_lead(engine, self.handle)
+        }
+    }
+
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
         self.queue.async { [weak self] in
             self?.sinks.append(sink)
@@ -413,7 +425,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
     }
 
     func add(_ request: NetworkEngineRequest) -> Disposable {
-        let flags = rustEngineRequestFlags(wantsQuickAck: request.acknowledged != nil, wantsProgress: request.progress != nil, needsTimeoutTimer: request.options.needsTimeoutTimer, withoutUpdates: self.withoutUpdates)
+        let flags = rustEngineRequestFlags(wantsQuickAck: request.acknowledged != nil, wantsProgress: request.progress != nil, needsTimeoutTimer: request.options.needsTimeoutTimer, withoutUpdates: self.withoutUpdates, isLaunchLead: request.options.isLaunchLead)
         let localId = self.runtime.nextRequestId()
         let pending = RustPendingRequest(request: request, localId: localId, flags: flags, expectedResponseSize: rustEngineExpectedResponseSize(request.options.expectedResponseSize))
         self.queue.async { [weak self] in
@@ -773,9 +785,23 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         case .initHashCleared:
             self.updateContextInitializationHash(nil)
         case .updatesReset:
-            rustEngineLog("\(self.logPrefix) updates reset")
+            // A session change names the engine ids of the requests the new session will answer; the sink gets their
+            // requests' ids (an id no longer pending here, or cancelled, is dropped).
+            let valid: NetworkSessionResetValidRequests
+            if let engineIds = rustEngineUpdatesResetPendingIds(flags: event.flags, payload: event.payload) {
+                var ids = Set<NetworkRequestId>()
+                for engineId in engineIds {
+                    if let pending = self.pendingById[engineId], !pending.isCancelled {
+                        ids.insert(pending.request.metadata.requestId)
+                    }
+                }
+                valid = NetworkSessionResetValidRequests(ids: ids)
+            } else {
+                valid = .none
+            }
+            rustEngineLog("\(self.logPrefix) updates reset, \(valid.ids.count) requests stay valid")
             for sink in self.sinks {
-                sink.networkSessionDidReset()
+                sink.networkSessionDidReset(valid: valid)
             }
         case .update:
             self.noteAnswered()

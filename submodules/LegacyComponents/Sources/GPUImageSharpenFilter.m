@@ -93,6 +93,9 @@ NSString *const kGPUImageSharpenFragmentShaderString = SHADER_STRING
 
 - (void)setupFilterForSize:(CGSize)filterFrameSize;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:filterProgram];
         
@@ -107,6 +110,7 @@ NSString *const kGPUImageSharpenFragmentShaderString = SHADER_STRING
             glUniform1f(imageHeightFactorUniform, 1.0 / filterFrameSize.height);
         }
     });
+#endif
 }
 
 #pragma mark -

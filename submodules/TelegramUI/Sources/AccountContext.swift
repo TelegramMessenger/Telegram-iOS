@@ -3,6 +3,7 @@ import PasscodeUI
 import LocalAuthentication
 import Foundation
 import SwiftSignalKit
+import TelegramAudio
 import UIKit
 import TelegramCore
 import Display
@@ -32,6 +33,7 @@ import AlertUI
 import MetalEngine
 import MessageWidget
 import ChatListV2Model
+import SettingsModel
 
 private final class DeviceSpecificContactImportContext {
     let disposable = MetaDisposable()
@@ -317,7 +319,9 @@ public final class AccountContextImpl: AccountContext {
     
     public let imageCache: AnyObject?
     
-    public init(sharedContext: SharedAccountContextImpl, account: Account, limitsConfiguration: LimitsConfiguration, contentSettings: ContentSettings, appConfiguration: AppConfiguration, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, temp: Bool = false)
+    /// `premium`, the stored account peer's Premium status and the user limits for it, seeds `isPremium` and `userLimits`
+    /// until the account peer's subscription delivers them; without it they start as a non-Premium account's defaults.
+    public init(sharedContext: SharedAccountContextImpl, account: Account, limitsConfiguration: LimitsConfiguration, contentSettings: ContentSettings, appConfiguration: AppConfiguration, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, premium: (isPremium: Bool, userLimits: EngineConfiguration.UserLimits)? = nil, temp: Bool = false)
     {
         self.sharedContextImpl = sharedContext
         self.account = account
@@ -325,10 +329,10 @@ public final class AccountContextImpl: AccountContext {
         
         self.imageCache = DirectMediaImageCache(account: account)
         
-        self.userLimits = EngineConfiguration.UserLimits(UserLimitsConfiguration.defaultValue)
+        self.userLimits = premium?.userLimits ?? EngineConfiguration.UserLimits(UserLimitsConfiguration.defaultValue)
         self.peerNameColors = PeerNameColors.with(availableReplyColors: availableReplyColors, availableProfileColors: availableProfileColors)
         self.audioTranscriptionTrial = AudioTranscription.TrialState.defaultValue
-        self.isPremium = false
+        self.isPremium = premium?.isPremium ?? false
         self.isFrozen = false
         
         self.downloadedMediaStoreManager = DownloadedMediaStoreManagerImpl(postbox: account.postbox, accountManager: sharedContext.accountManager)
@@ -445,6 +449,15 @@ public final class AccountContextImpl: AccountContext {
             // Switches off the on-disk archive of compiled Metal pipelines (now, and on later launches until the key
             // is removed); pipelines are then compiled on first use as before.
             MetalEngine.shared.pipelineCache.setArchiveDisabled(value.data?["ios_killswitch_disable_metal_pipeline_cache"] != nil)
+
+            // The concurrent audio session's killswitch, for the next launch: the session is chosen before any
+            // configuration loads (`ConcurrentAudioSessionSwitch`). A test-server account's configuration is not
+            // production's, and a fresh store's default configuration states nothing.
+            if !temp, !account.testingEnvironment, let killswitch = ConcurrentAudioSessionSwitch.serverKillswitch(hasServerConfiguration: value.data != nil, appConfigurationValue: { key in
+                return value.data?[key]
+            }) {
+                ConcurrentAudioSessionSwitch.rememberKillswitch(killswitch)
+            }
             
             // Chat list v2's killswitch as this account's server stated it, for the launch after a login or Clear
             // Database, whose configuration is the default until the server's arrives (`ChatListV2SwitchMemory`). A
@@ -453,6 +466,12 @@ public final class AccountContextImpl: AccountContext {
                 return value.data?[key]
             }) {
                 ChatListV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
+            }
+            // Settings v2's killswitch, kept the same way (`SettingsV2SwitchMemory`).
+            if !temp, !account.testingEnvironment, let killswitch = SettingsV2Switch.serverKillswitch(hasServerConfiguration: value.data != nil, appConfigurationValue: { key in
+                return value.data?[key]
+            }) {
+                SettingsV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
             }
             
             // Read here once per configuration: bubble layout reads the flags on every pass, on any thread.

@@ -1086,7 +1086,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         var hasRateTranscription = false
-        if hasExpandedAudioTranscription, let audioTranscription = audioTranscription, !didRateAudioTranscription {
+        // A transcription made on the device (`storeLocallyTranscribedAudio`: id 0) has no server record to rate.
+        if hasExpandedAudioTranscription, let audioTranscription = audioTranscription, !didRateAudioTranscription, audioTranscription.id != 0 {
             hasRateTranscription = true
             actions.insert(.custom(ChatRateTranscriptionContextItem(context: context, message: message, action: { [weak context] value in
                 guard let context = context else {
@@ -3613,7 +3614,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         })
     }
 
-    private var validLayout: (calculatedWidth: CGFloat, size: CGSize)?
+    private var validLayout: (calculatedWidth: CGFloat, maximumWidth: CGFloat?, size: CGSize)?
 
     private func timestampText(_ timestamp: Int32, today: @escaping (String) -> String, yesterday: @escaping (String) -> String, date: @escaping (String) -> String) -> String {
         return humanReadableStringForTimestamp(strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat, timestamp: timestamp, alwaysShowTime: true, allowYesterday: true, format: HumanReadableStringFormat(
@@ -3666,17 +3667,27 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.buttonNode.isUserInteractionEnabled = self.item.action != nil && (!stats.peers.isEmpty || stats.reactionCount != 0)
         }
 
-        guard let (calculatedWidth, size) = self.validLayout else {
+        guard let (calculatedWidth, maximumWidth, size) = self.validLayout else {
             return
         }
 
         self.currentStats = stats
 
-        let (_, apply) = self.updateLayout(constrainedWidth: calculatedWidth, constrainedHeight: size.height)
+        let (_, apply) = self.layoutRow(constrainedWidth: calculatedWidth, maximumWidth: maximumWidth, constrainedHeight: size.height)
         apply(size, transition)
     }
 
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
+        return self.layoutRow(constrainedWidth: constrainedWidth, maximumWidth: nil, constrainedHeight: constrainedHeight)
+    }
+
+    func updateLayout(constrainedWidth: CGFloat, maximumWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
+        return self.layoutRow(constrainedWidth: constrainedWidth, maximumWidth: maximumWidth, constrainedHeight: constrainedHeight)
+    }
+
+    /// `maximumWidth`: how wide the menu may grow to show a row about the message itself whole (issue #268), or nil where
+    /// it may not grow.
+    private func layoutRow(constrainedWidth: CGFloat, maximumWidth: CGFloat?, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
         let sideInset: CGFloat = 18.0
         let verticalInset: CGFloat
         let rightTextInset: CGFloat
@@ -3784,7 +3795,18 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.textNode.attributedText = NSAttributedString(string: " ", font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
 
-        let textSize = self.textNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
+        let textOriginX: CGFloat = sideInset + 42.0
+        // A row about the message itself (sent, edited, author) that this width cuts off widens the menu, as far as the
+        // menu fits on screen, to show its text whole; every other row, and text this width shows whole, keeps it.
+        var rowWidth = calculatedWidth
+        var textWidth = calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0
+        if self.item.info != nil, let maximumWidth {
+            let naturalTextWidth = self.textNode.updateLayout(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
+            let widths = chatReadReportInfoRowWidths(standardWidth: calculatedWidth, maximumWidth: maximumWidth, textOriginX: textOriginX, masterTextWidth: textWidth, naturalTextWidth: naturalTextWidth)
+            rowWidth = widths.rowWidth
+            textWidth = widths.textWidth
+        }
+        let textSize = self.textNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
 
         let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
         
@@ -3825,13 +3847,13 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         }
 
         let combinedTextHeight = textSize.height
-        return (CGSize(width: calculatedWidth, height: verticalInset * 2.0 + combinedTextHeight), { size, transition in
-            self.validLayout = (calculatedWidth: calculatedWidth, size: size)
+        return (CGSize(width: rowWidth, height: verticalInset * 2.0 + combinedTextHeight), { size, transition in
+            self.validLayout = (calculatedWidth: calculatedWidth, maximumWidth: maximumWidth, size: size)
             
             let positionTransition: ContainedViewLayoutTransition = animatePositions ? transition : .immediate
             
             let verticalOrigin = floor((size.height - combinedTextHeight) / 2.0)
-            let textFrame = CGRect(origin: CGPoint(x: sideInset + 42.0, y: verticalOrigin), size: textSize)
+            let textFrame = CGRect(origin: CGPoint(x: textOriginX, y: verticalOrigin), size: textSize)
             
             positionTransition.updateFrameAdditive(node: self.textNode, frame: textFrame)
             transition.updateAlpha(node: self.textNode, alpha: self.currentStats == nil ? 0.0 : 1.0)

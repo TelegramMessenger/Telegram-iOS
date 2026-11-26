@@ -58,7 +58,7 @@ final class FeedApiConversionTests: XCTestCase {
     }
 #endif
 
-    func testRanksCountUnstoredAlbumMembersAndSkipInterestBlocks() throws {
+    func testRanksCountAnAlbumAsOneItemAndSkipInterestBlocks() throws {
         let peer = Api.Peer.peerChannel(.init(channelId: 77))
         let makeMessage: (Int32) -> Api.Message = { id in
             .messageEmpty(.init(flags: 1, id: id, peerId: peer))
@@ -71,19 +71,19 @@ final class FeedApiConversionTests: XCTestCase {
         let secondId = try XCTUnwrap(first[1].id())
         let lastId = try XCTUnwrap(last.id())
         XCTAssertEqual(ranks[firstId]?.rank, 1)
-        XCTAssertEqual(ranks[secondId]?.rank, 2)
-        XCTAssertEqual(ranks[lastId]?.rank, 3)
+        XCTAssertEqual(ranks[secondId]?.rank, 1)
+        XCTAssertEqual(ranks[lastId]?.rank, 2)
 
         let stored = [secondId, lastId].map { FeedPageMessage(id: $0, timestamp: 100, groupingKey: nil) }
         let items = forYouItems(from: forYouBatchElements(elements, storedById: Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })), recommendations: ranks)
         guard case let .post(album) = items[0], case let .post(post) = items[2] else {
             return XCTFail("Expected an album, interests and a post")
         }
-        XCTAssertEqual(album.recommendations?.first?.rank, 2)
-        XCTAssertEqual(post.recommendations?.first?.rank, 3)
+        XCTAssertEqual(album.recommendations?.first?.rank, 1)
+        XCTAssertEqual(post.recommendations?.first?.rank, 2)
         XCTAssertEqual(post.recommendations?.first?.id, 551)
         if ProcessInfo.processInfo.environment["NEWS_TELEMETRY_PROOF"] == "1" {
-            print("NEWS_PROOF|Feed 551|Post 9 rank 1; album post 5 rank 2; post 7 rank 3")
+            print("NEWS_PROOF|Feed 551|Album 9, 5 rank 1; post 7 rank 2")
         }
         let cached = CachedForYouFeed(items: items)
         XCTAssertEqual(CodableEntry(cached)?.get(CachedForYouFeed.self), cached)

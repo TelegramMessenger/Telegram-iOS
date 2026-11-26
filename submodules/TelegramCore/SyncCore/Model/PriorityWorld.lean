@@ -175,9 +175,9 @@ def HHeldWorld.next (w : HHeldWorld) : HHChoice → Option HHeldWorld
   | .release => some { w with held := false }
 
 inductive HHReachable : HHeldWorld → Prop
-  | initial (chats : List HChat) (nextId : Nat) : (chats.map (·.peer)).Nodup → 0 < nextId →
-      (∀ c ∈ chats, c.server.Pairwise (· < ·) ∧ ∀ i ∈ c.server, 0 < i ∧ i < nextId ∧ i ≤ History.topId) →
-      HHReachable { h := { chats, nextId, stores := [] } }
+  | initial (chats : List HChat) (nextId : Nat) (spaces : List (Nat × MsgSpaces)) : (chats.map (·.peer)).Nodup →
+      0 < nextId → (∀ c ∈ chats, c.server.Pairwise (· < ·) ∧ ∀ i ∈ c.server, 0 < i ∧ i < nextId ∧ i ≤ History.topId) →
+      HHReachable { h := { chats, nextId, stores := [], spaces } }
   | step : HHReachable w → w.next c = some w' → HHReachable w'
   | kill : HHReachable w → HHReachable { w with h := w.h.killed }
   | launch : HHReachable w → w.h.core = none → HHReachable { w with h := w.h.launched }
@@ -227,9 +227,10 @@ inductive RHQRun : RHeldWorld → RHeldWorld → Prop
   | refl (x : RHeldWorld) : RHQRun x x
   | step : RHQuiescentStep x x₁ → RHQRun x₁ x₂ → RHQRun x x₂
 
-/-- An outbox move that gives the machine a background want: a stored entry of a background tag. -/
+/-- An outbox move that gives the machine a want the hold keeps: a stored pull, or an entry of a tag held whole
+(`Priority.outboxEntryHeld`). -/
 def OWorld.heldBack (w : OWorld) : OChoice → Bool
-  | .ob (.want i) => (w.ob.stored[i]?).any fun e => (Priority.outboxClass e.slot.tag) == .background
+  | .ob (.want i) => (w.ob.stored[i]?).any fun e => Priority.outboxEntryHeld e.slot.tag e.pull
   | _ => false
 
 structure OHeldWorld where

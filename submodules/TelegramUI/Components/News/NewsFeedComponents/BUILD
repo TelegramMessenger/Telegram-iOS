@@ -23,6 +23,7 @@ swift_library(
         "//submodules/TelegramStringFormatting",
         "//submodules/TextFormat",
         "//submodules/PhotoResources",
+        "//submodules/InvisibleInkDustNode",
         "//submodules/ShimmerEffect",
         "//submodules/Components/MultilineTextComponent",
         "//submodules/Components/MultilineTextWithEntitiesComponent",

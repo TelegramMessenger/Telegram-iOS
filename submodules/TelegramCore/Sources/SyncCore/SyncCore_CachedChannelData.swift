@@ -205,10 +205,15 @@ public final class CachedChannelData: CachedPeerData {
             self.isStream = isStream
         }
         
-        /// The call a full peer names by its `inputGroupCall` alone, keeping what is cached about the previous call.
-        /// `isStream` is kept only when it is the same call: the next call of the peer can be the other kind.
+        /// The call a full peer names by its `inputGroupCall` alone, keeping what is cached about that same call. Another
+        /// call keeps nothing of the previous one: its kind (the next call of the peer can be the other kind), title,
+        /// start time and the user's reminder all belong to their own call, and arrive with its update.
         init(fullPeerCallId id: Int64, accessHash: Int64, previous: ActiveCall?) {
-            self.init(id: id, accessHash: accessHash, title: previous?.title, scheduleTimestamp: previous?.scheduleTimestamp, subscribedToScheduled: previous?.subscribedToScheduled ?? false, isStream: previous?.id == id ? previous?.isStream : nil)
+            guard let previous, previous.id == id else {
+                self.init(id: id, accessHash: accessHash, title: nil, scheduleTimestamp: nil, subscribedToScheduled: false, isStream: nil)
+                return
+            }
+            self.init(id: id, accessHash: accessHash, title: previous.title, scheduleTimestamp: previous.scheduleTimestamp, subscribedToScheduled: previous.subscribedToScheduled, isStream: previous.isStream)
         }
         
         public init(decoder: PostboxDecoder) {

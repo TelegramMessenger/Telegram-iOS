@@ -93,6 +93,10 @@ private struct SwitchingState {
     var isPaused = true
     var isOnline = false
     var isStopped = false
+    /// The launch gate (Part 3): told to await a launch lead, and still awaiting (no lead added yet, or one added has
+    /// not ended): a replacement session awaits it too.
+    var awaitsLaunchLead = false
+    var launchLeadsOutstanding = 0
     var sinks: [NetworkEngineUpdateSink] = []
     var dropObservers: [(NetworkEngineConnectionDrop) -> Void] = []
 }
@@ -127,11 +131,54 @@ private final class SwitchingCore {
     func add(_ request: NetworkEngineRequest) -> Disposable {
         self.lock.lock()
         let service = self.state.pointee.isStopped ? nil : self.state.pointee.currentService
+        // A lead seen for the first time (a moved one comes back through here with its hook set) is outstanding until
+        // it completes or its caller cancels it.
+        let tracksLead = service != nil && request.options.isLaunchLead && self.state.pointee.awaitsLaunchLead && request.launchLeadEnded == nil
+        if tracksLead {
+            self.state.pointee.launchLeadsOutstanding += 1
+        }
         self.lock.unlock()
         guard let service = service else {
             return EmptyDisposable
         }
-        return service.add(request)
+        if !tracksLead {
+            return service.add(request)
+        }
+        let ended = Atomic<Bool>(value: false)
+        let end: () -> Void = { [weak self] in
+            if !ended.swap(true) {
+                self?.launchLeadEnded()
+            }
+        }
+        request.launchLeadEnded = end
+        let disposable = service.add(request)
+        return ActionDisposable {
+            disposable.dispose()
+            end()
+        }
+    }
+
+    /// The session awaits a launch lead, and so will every replacement while it is outstanding.
+    func awaitLaunchLead() {
+        self.lock.lock()
+        if self.state.pointee.isStopped {
+            self.lock.unlock()
+            return
+        }
+        self.state.pointee.awaitsLaunchLead = true
+        let session = self.state.pointee.current
+        self.lock.unlock()
+        session?.awaitLaunchLead()
+    }
+
+    private func launchLeadEnded() {
+        self.lock.lock()
+        self.state.pointee.launchLeadsOutstanding -= 1
+        if self.state.pointee.launchLeadsOutstanding <= 0 {
+            self.state.pointee.launchLeadsOutstanding = 0
+            self.state.pointee.awaitsLaunchLead = false
+        }
+        self.lock.unlock()
     }
 
     func switchEngine(to engine: NetworkEngine, drainTimeout: Double) {
@@ -153,6 +200,11 @@ private final class SwitchingCore {
             return
         }
         let previousGeneration = generation - 1
+        // Told to await the lead before it is published: a request another thread adds once it is current must not
+        // reach it ahead of the lead.
+        if self.state.pointee.awaitsLaunchLead {
+            replacement.awaitLaunchLead()
+        }
         self.state.pointee.generation = generation
         self.state.pointee.current = replacement
         self.state.pointee.currentService = replacement.requestService
@@ -192,7 +244,7 @@ private final class SwitchingCore {
 
         session.stop()
         for sink in sinks {
-            sink.networkSessionDidReset()
+            sink.networkSessionDidReset(valid: .none)
         }
     }
 
@@ -342,6 +394,10 @@ final class SwitchingNetworkSession: NetworkEngineSession {
 
     func setOnline(_ online: Bool) {
         self.core.setOnline(online)
+    }
+
+    func awaitLaunchLead() {
+        self.core.awaitLaunchLead()
     }
 
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {

@@ -1,3 +1,9 @@
+#include <TargetConditionals.h>
+#if TARGET_OS_MACCATALYST
+// Catalyst: this file belongs to the OpenGL ES intro renderer; OpenGL ES does not exist on Mac Catalyst, so it is
+// compiled out (RMIntroViewController shows a static logo on Catalyst and never calls into the renderer).
+typedef int rmintro_animations_unused_on_catalyst_t;
+#else
 //
 //  animations.c
 //  IntroOpenGL
@@ -2571,3 +2577,4 @@ void on_draw_frame() {
 
     prev_page = current_page;
 }
+#endif

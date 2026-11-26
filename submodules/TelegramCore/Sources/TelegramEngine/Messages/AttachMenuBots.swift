@@ -2,6 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 
 public final class AttachMenuBots: Equatable, Codable {
     public final class Bot: Equatable, Codable {
@@ -262,7 +263,7 @@ private func cachedAttachMenuBots(transaction: Transaction) -> AttachMenuBots? {
     }
 }
 
-private func setCachedAttachMenuBots(transaction: Transaction, attachMenuBots: AttachMenuBots) {
+func setCachedAttachMenuBots(transaction: Transaction, attachMenuBots: AttachMenuBots) {
     let key = ValueBoxKey(length: 8)
     key.setInt64(0, value: 0)
     
@@ -283,95 +284,103 @@ private func removeCachedAttachMenuBot(postbox: Postbox, botId: PeerId) -> Signa
     }
 }
 
-func managedSynchronizeAttachMenuBots(accountPeerId: PeerId, postbox: Postbox, network: Network, force: Bool = false) -> Signal<Void, NoError> {
-    let poll = Signal<Void, NoError> { subscriber in
-        let signal: Signal<Void, NoError> = cachedAttachMenuBots(postbox: postbox)
-        |> mapToSignal { current in
-            return (network.request(Api.functions.messages.getAttachMenuBots(hash: force ? 0 : (current?.hash ?? 0)))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.AttachMenuBots?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Void, NoError> in
-                guard let result = result else {
-                    return .complete()
-                }
-                return postbox.transaction { transaction -> Void in
-                    switch result {
-                        case let .attachMenuBots(attachMenuBotsData):
-                            let (hash, bots, users) = (attachMenuBotsData.hash, attachMenuBotsData.bots, attachMenuBotsData.users)
-                        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(users: users))
+/// Stores `result` (a list replaces the stored one with its hash; not modified keeps it).
+private func storeAttachMenuBots(transaction: Transaction, accountPeerId: PeerId, result: Api.AttachMenuBots) {
+    switch result {
+        case let .attachMenuBots(attachMenuBotsData):
+            let (hash, bots, users) = (attachMenuBotsData.hash, attachMenuBotsData.bots, attachMenuBotsData.users)
+        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(users: users))
 
-                            var resultBots: [AttachMenuBots.Bot] = []
-                            for bot in bots {
-                                switch bot {
-                                    case let .attachMenuBot(attachMenuBotData):
-                                        let (apiFlags, botId, name, apiPeerTypes, botIcons) = (attachMenuBotData.flags, attachMenuBotData.botId, attachMenuBotData.shortName, attachMenuBotData.peerTypes, attachMenuBotData.icons)
-                                        var icons: [AttachMenuBots.Bot.IconName: TelegramMediaFile] = [:]
-                                        for icon in botIcons {
-                                            switch icon {
-                                                case let .attachMenuBotIcon(attachMenuBotIconData):
-                                                    let (_, name, icon, _) = (attachMenuBotIconData.flags, attachMenuBotIconData.name, attachMenuBotIconData.icon, attachMenuBotIconData.colors)
-                                                    if let iconName = AttachMenuBots.Bot.IconName(string: name), let icon = telegramMediaFileFromApiDocument(icon, altDocuments: []) {
-                                                        icons[iconName] = icon
-                                                    }
-                                            }
-                                        }
-                                        if !icons.isEmpty {
-                                            var peerTypes: AttachMenuBots.Bot.PeerFlags = []
-                                            for apiType in apiPeerTypes ?? [] {
-                                                switch apiType {
-                                                    case .attachMenuPeerTypeSameBotPM:
-                                                        peerTypes.insert(.sameBot)
-                                                    case .attachMenuPeerTypeBotPM:
-                                                        peerTypes.insert(.bot)
-                                                    case .attachMenuPeerTypePM:
-                                                        peerTypes.insert(.user)
-                                                    case .attachMenuPeerTypeChat:
-                                                        peerTypes.insert(.group)
-                                                    case .attachMenuPeerTypeBroadcast:
-                                                        peerTypes.insert(.channel)
-                                                }
-                                            }
-                                            var flags: AttachMenuBots.Bot.Flags = []
-                                            if (apiFlags & (1 << 0)) != 0 {
-                                                flags.insert(.notActivated)
-                                            }
-                                            if (apiFlags & (1 << 1)) != 0 {
-                                                flags.insert(.hasSettings)
-                                            }
-                                            if (apiFlags & (1 << 2)) != 0 {
-                                                flags.insert(.requiresWriteAccess)
-                                            }
-                                            if (apiFlags & (1 << 3)) != 0 {
-                                                flags.insert(.showInAttachMenu)
-                                            }
-                                            if (apiFlags & (1 << 4)) != 0 {
-                                                flags.insert(.showInSettings)
-                                            }
-                                            if (apiFlags & (1 << 5)) != 0 {
-                                                flags.insert(.showInSettingsDisclaimer)
-                                            }
-                                            resultBots.append(AttachMenuBots.Bot(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(botId)), name: name, icons: icons, peerTypes: peerTypes, flags: flags))
-                                        }
+            var resultBots: [AttachMenuBots.Bot] = []
+            for bot in bots {
+                switch bot {
+                    case let .attachMenuBot(attachMenuBotData):
+                        let (apiFlags, botId, name, apiPeerTypes, botIcons) = (attachMenuBotData.flags, attachMenuBotData.botId, attachMenuBotData.shortName, attachMenuBotData.peerTypes, attachMenuBotData.icons)
+                        var icons: [AttachMenuBots.Bot.IconName: TelegramMediaFile] = [:]
+                        for icon in botIcons {
+                            switch icon {
+                                case let .attachMenuBotIcon(attachMenuBotIconData):
+                                    let (_, name, icon, _) = (attachMenuBotIconData.flags, attachMenuBotIconData.name, attachMenuBotIconData.icon, attachMenuBotIconData.colors)
+                                    if let iconName = AttachMenuBots.Bot.IconName(string: name), let icon = telegramMediaFileFromApiDocument(icon, altDocuments: []) {
+                                        icons[iconName] = icon
+                                    }
+                            }
+                        }
+                        if !icons.isEmpty {
+                            var peerTypes: AttachMenuBots.Bot.PeerFlags = []
+                            for apiType in apiPeerTypes ?? [] {
+                                switch apiType {
+                                    case .attachMenuPeerTypeSameBotPM:
+                                        peerTypes.insert(.sameBot)
+                                    case .attachMenuPeerTypeBotPM:
+                                        peerTypes.insert(.bot)
+                                    case .attachMenuPeerTypePM:
+                                        peerTypes.insert(.user)
+                                    case .attachMenuPeerTypeChat:
+                                        peerTypes.insert(.group)
+                                    case .attachMenuPeerTypeBroadcast:
+                                        peerTypes.insert(.channel)
                                 }
                             }
-                            
-                            let attachMenuBots = AttachMenuBots(hash: hash, bots: resultBots)
-                            setCachedAttachMenuBots(transaction: transaction, attachMenuBots: attachMenuBots)
-                        case .attachMenuBotsNotModified:
-                            break
-                    }
-                    return Void()
+                            var flags: AttachMenuBots.Bot.Flags = []
+                            if (apiFlags & (1 << 0)) != 0 {
+                                flags.insert(.notActivated)
+                            }
+                            if (apiFlags & (1 << 1)) != 0 {
+                                flags.insert(.hasSettings)
+                            }
+                            if (apiFlags & (1 << 2)) != 0 {
+                                flags.insert(.requiresWriteAccess)
+                            }
+                            if (apiFlags & (1 << 3)) != 0 {
+                                flags.insert(.showInAttachMenu)
+                            }
+                            if (apiFlags & (1 << 4)) != 0 {
+                                flags.insert(.showInSettings)
+                            }
+                            if (apiFlags & (1 << 5)) != 0 {
+                                flags.insert(.showInSettingsDisclaimer)
+                            }
+                            resultBots.append(AttachMenuBots.Bot(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(botId)), name: name, icons: icons, peerTypes: peerTypes, flags: flags))
+                        }
                 }
-            })
+            }
+            
+            let attachMenuBots = AttachMenuBots(hash: hash, bots: resultBots)
+            setCachedAttachMenuBots(transaction: transaction, attachMenuBots: attachMenuBots)
+        case .attachMenuBotsNotModified:
+            break
+    }
+}
+
+/// One refresh of the attach-menu bots: `messages.getAttachMenuBots` (hash 0 when `force`), stored.
+func synchronizeAttachMenuBotsOnce(accountPeerId: PeerId, postbox: Postbox, network: Network, force: Bool) -> Signal<RefreshOutcome, NoError> {
+    return cachedAttachMenuBots(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshOutcome, NoError> in
+        return refreshAnswer(network.request(Api.functions.messages.getAttachMenuBots(hash: force ? 0 : (current?.hash ?? 0))))
+        |> mapToSignal { result -> Signal<RefreshOutcome, NoError> in
+            switch result {
+            case let .error(error):
+                return .single(refreshOutcome(failure: error))
+            case let .value(answer):
+                return postbox.transaction { transaction -> RefreshOutcome in
+                    storeAttachMenuBots(transaction: transaction, accountPeerId: accountPeerId, result: answer)
+                    return .answered(nextMillis: nil)
+                }
+            }
         }
-                
-        return signal.start(next: { value in
-            subscriber.putNext(value)
-        }, completed: {
-            subscriber.putCompletion()
-        })
+    }
+}
+
+func managedSynchronizeAttachMenuBots(accountPeerId: PeerId, postbox: Postbox, network: Network, force: Bool = false) -> Signal<Void, NoError> {
+    // A value after each store, as before: callers take the first one (a bot just added or removed).
+    let poll = synchronizeAttachMenuBotsOnce(accountPeerId: accountPeerId, postbox: postbox, network: network, force: force)
+    |> mapToSignal { outcome -> Signal<Void, NoError> in
+        if case .answered = outcome {
+            return .single(Void())
+        } else {
+            return .complete()
+        }
     }
     
     return (

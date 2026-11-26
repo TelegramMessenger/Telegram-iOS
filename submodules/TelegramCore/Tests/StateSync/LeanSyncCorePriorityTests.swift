@@ -332,6 +332,42 @@ final class LeanSyncCorePriorityTests: StateSyncTestCase {
         self.stateManager.showPreloadHoles([])
     }
 
+    /// The cap counts from the account's connection (launch sync time, Part 3): offline, what it would release could not
+    /// go anyway, so it waits past its 400 ms; at the connection it runs, and releases the preload.
+    func testTheCapWaitsForTheConnection() {
+        let originalCap = SyncCoreHost.priorityCapMillis
+        self.addTeardownBlock {
+            SyncCoreHost.priorityCapMillis = originalCap
+        }
+        SyncCoreHost.priorityCapMillis = 400
+        self.server.startsOffline = true
+        self.network = Network.makeForTesting(engine: self.server, basePath: self.fixture.basePath + "/network-offline", encryptionProvider: UnusedEncryptionProvider())
+        self.network.shouldKeepConnection.set(.single(true))
+        let peerId = self.seedUserChat(500)
+        self.addHole(peerId)
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .hold)
+        self.server.onWorker(self.getHistory, .result(StateSyncApi.messages([self.incomingMessage(10, from: 500, date: self.baseDate)])))
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+        self.stateManager.showPreloadHoles([self.preloadEntry(peerId)])
+        Thread.sleep(forTimeInterval: 1.0)
+        self.managerQueueRoundTrip()
+        XCTAssertEqual(self.server.workerRequests.count, 0, "offline, the cap does not run")
+        XCTAssertEqual(self.probe().capReleases, 0)
+
+        self.server.setConnected(true)
+        self.fixture.eventually(timeout: 5.0) {
+            return self.fixture.message(self.messageId(peerId, 10)) != nil
+        }
+        XCTAssertEqual(self.probe().capReleases, 1)
+        XCTAssertTrue(self.server.release(Name.getDifference, with: .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10))))
+        self.isUpdating.wait { $0 == [true, false] }
+        self.drainOperationQueue()
+        self.stateManager.showPreloadHoles([])
+    }
+
     /// A first page with no hole above it: the chain's end makes it current at once, the release before any request
     /// beyond the chain's; the cap's timer, firing later, releases nothing.
     func testTheChainsEndReleasesAndTheCapIsStale() {

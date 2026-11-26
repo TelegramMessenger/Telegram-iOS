@@ -5,7 +5,7 @@
 #include "AudioStreamingPartInternal.h"
 
 #include "rtc_base/logging.h"
-#include "rtc_base/third_party/base64/base64.h"
+#include "rtc_base/base64.h"
 
 extern "C" {
 #include <libavutil/timestamp.h>
@@ -13,6 +13,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 }
 
+#include <sstream>
 #include <string>
 #include <bitset>
 #include <set>
@@ -48,9 +49,9 @@ std::vector<std::string> splitString(const std::string &s, char delim) {
     return elems;
 }
 
-static absl::optional<uint32_t> readInt32(std::string const &data, int &offset) {
+static std::optional<uint32_t> readInt32(std::string const &data, int &offset) {
     if (offset + 4 > data.length()) {
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     int32_t value = 0;
@@ -156,10 +157,7 @@ _avIoContext(std::move(fileData)) {
         if (inStream->metadata) {
             AVDictionaryEntry *entry = av_dict_get(inStream->metadata, "TG_META", nullptr, 0);
             if (entry && entry->value) {
-                std::string result;
-                size_t data_used = 0;
-                std::string sourceBase64 = (const char *)entry->value;
-                rtc::Base64::Decode(sourceBase64, rtc::Base64::DO_LAX, &result, &data_used);
+                const std::string result = webrtc::Base64Decode((const char *)entry->value, webrtc::Base64DecodeOptions::kForgiving).value_or(std::string());
 
                 if (result.size() != 0) {
                     int offset = 0;

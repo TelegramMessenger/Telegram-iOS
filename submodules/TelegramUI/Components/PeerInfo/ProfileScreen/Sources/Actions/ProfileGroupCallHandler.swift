@@ -182,7 +182,7 @@ final class ProfileGroupCallHandler: ProfileActionHandler {
                 })))
             }
             if let contextController {
-                contextController.setItems(.single(ContextController.Items(content: .list(items))), minHeight: nil, animated: true)
+                contextController.setItems(.single(ProfileGroupCallHandler.menuItems(items)), minHeight: nil, animated: true)
             } else {
                 self.present(items: items, sourceView: sourceView, gesture: gesture)
             }
@@ -273,11 +273,18 @@ final class ProfileGroupCallHandler: ProfileActionHandler {
                 })))
             }
             if let contextController {
-                contextController.setItems(.single(ContextController.Items(content: .list(items))), minHeight: nil, animated: true)
+                contextController.setItems(.single(ProfileGroupCallHandler.menuItems(items)), minHeight: nil, animated: true)
             } else {
                 self.present(items: items, sourceView: sourceView, gesture: gesture)
             }
         })
+    }
+
+    /// The menus' items, 20 pt wider than a standard menu: some names did not fit in it (the user, 2026-11-26).
+    private static func menuItems(_ items: [ContextMenuItem]) -> ContextController.Items {
+        var result = ContextController.Items(content: .list(items))
+        result.listWidthIncrease = 20.0
+        return result
     }
 
     /// The menu from the button, the other buttons dimmed until it closes.
@@ -292,7 +299,7 @@ final class ProfileGroupCallHandler: ProfileActionHandler {
             highlightedKind = .liveStream
         }
         controller.setHeaderButtonHighlighted(highlightedKind)
-        let contextController = makeContextController(presentationData: self.environment.presentationData, source: .reference(ProfileCallMenuReferenceSource(sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+        let contextController = makeContextController(presentationData: self.environment.presentationData, source: .reference(ProfileCallMenuReferenceSource(sourceView: sourceView)), items: .single(ProfileGroupCallHandler.menuItems(items)), gesture: gesture)
         contextController.dismissed = { [weak controller] in
             controller?.setHeaderButtonHighlighted(nil)
         }

@@ -53,6 +53,12 @@ private final class DelayedNewsServer {
 }
 
 final class NewsTelemetryMockServerTests: XCTestCase {
+
+    // The reporter logs through `Logger.shared`, which traps until a logger is set: do not depend on another class's order.
+    override func setUp() {
+        super.setUp()
+        Logger.setSharedLogger(ReadMetricsContractTests.logger)
+    }
     private let peer = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(77))
     private let inputPeer = Api.InputPeer.inputPeerChannel(.init(channelId: 77, accessHash: 1))
 
@@ -100,7 +106,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
                 XCTAssertEqual(event.msgId, scenario.3)
                 XCTAssertEqual(event.recommendationRole, scenario.2?.rawValue)
                 XCTAssertEqual(event.recommendationId, scenario.2 == nil ? nil : 551)
-                XCTAssertEqual(event.recommendationRank, scenario.2 == nil ? 0 : 2)
+                XCTAssertEqual(event.recommendationRank, scenario.2 == nil ? nil : 2)
                 XCTAssertEqual(event.eventTime, 1_800_000_000)
                 XCTAssertEqual(event.durationMs, offset == 5 ? 1_250 : nil)
                 XCTAssertEqual(event.randomId, Int64(offset + 1))
@@ -162,6 +168,20 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         }
     }
 
+    func testForYouRequestCarriesRefreshOnlyForARefresh() {
+        let cases: [(query: String?, refresh: Bool, flags: Int32)] = [(nil, false, 0), (nil, true, 1 << 1), ("cats", false, 1 << 0)]
+        for (query, refresh, flags) in cases {
+            var sent: (constructor: Int32?, flags: Int32?)?
+            let _ = requestForYouBatch(query: query, limit: 40, refresh: refresh, request: { rpc in
+                let reader = BufferReader(rpc.1)
+                sent = (reader.readInt32(), reader.readInt32())
+                return .complete()
+            }, store: { _ in .single([]) }, onError: { _ in }).start()
+            XCTAssertEqual(sent?.constructor, 0x33b8e5eb)
+            XCTAssertEqual(sent?.flags, flags, "query \(query ?? "none"), refresh \(refresh)")
+        }
+    }
+
     func testDelayedFeedPagesAndPreviewReadUseRealRPCPayloads() throws {
         let server = DelayedNewsServer()
         let read = expectation(description: "preview read acknowledged")
@@ -185,7 +205,8 @@ final class NewsTelemetryMockServerTests: XCTestCase {
             return entry.recommendations ?? []
         }
         let byId = Dictionary(uniqueKeysWithValues: recommendations.map { ($0.messageId.id, $0) })
-        XCTAssertEqual(byId.mapValues(\.rank), [5: 2, 4: 3, 7: 4, 8: 1])
+        // An album is one item of the answer's ranks: 5 and 4 share rank 1, 7 is 2; 8 is the second answer's first.
+        XCTAssertEqual(byId.mapValues(\.rank), [5: 1, 4: 1, 7: 2, 8: 1])
         XCTAssertEqual(byId.mapValues(\.id), [5: 551, 4: 551, 7: 551, 8: 552])
         XCTAssertNil(byId[9])
         let recommendation = try XCTUnwrap(byId[5])
@@ -212,7 +233,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
                 }
                 XCTAssertEqual(decoded.msgId, 5)
                 XCTAssertEqual(decoded.recommendationId, 551)
-                XCTAssertEqual(decoded.recommendationRank, 2)
+                XCTAssertEqual(decoded.recommendationRank, 1)
                 XCTAssertEqual(decoded.recommendationRole, "preview")
                 XCTAssertEqual(decoded.surface, "feed")
                 XCTAssertEqual(decoded.heightToViewportRatioPermille, 2000)
@@ -284,6 +305,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         server.trace("First three request bodies identical · outbox drained")
     }
 
+    // A bad peer is a refusal (reads.md §5): the batch is halved down to the one event, dropped after 3.
     func testDelayedInvalidPeerReplyIsolatesOnlyBadEvent() throws {
         let server = DelayedNewsServer()
         let file = try self.outboxFile()
@@ -291,7 +313,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         try JSONEncoder().encode([self.event(1), self.event(2), self.event(3)]).write(to: file)
         let delivered = Atomic<[Int64]>(value: [])
         let attempts = Atomic<[[Int64]]>(value: [])
-        let reporter = FeedEventReporter(file: file, send: { events in
+        let reporter = FeedEventReporter(file: file, retryDelay: 0.05, send: { events in
             requestFeedEvents(events.map { event in
                 let peer = event.randomId == 2 ? Api.InputPeer.inputPeerChannel(.init(channelId: 999, accessHash: 0)) : self.inputPeer
                 return event.apiEvent(peer: peer)
@@ -312,7 +334,8 @@ final class NewsTelemetryMockServerTests: XCTestCase {
             })
         })
         withExtendedLifetime(reporter) { self.assertOutbox(file, ids: [], timeout: 4) }
-        XCTAssertEqual(attempts.with { $0 }, [[1, 2, 3], [1], [2, 3], [2], [3]])
+        // The order is kept: 2 refused alone three times is dropped before 3 is sent.
+        XCTAssertEqual(attempts.with { $0 }, [[1, 2, 3], [1], [2, 3], [2], [2], [2], [3]])
         XCTAssertEqual(delivered.with { $0 }, [1, 3])
         server.trace("Peer 999 isolated · valid IDs delivered: \(delivered.with { $0 })")
     }
@@ -369,7 +392,7 @@ final class NewsTelemetryMockServerTests: XCTestCase {
         let complete = expectation(description: "For You fetch delivered")
         var result: [EngineForYouItem]?
         let handledError = Atomic(value: false)
-        let disposable = requestForYouBatch(query: nil, limit: 50, request: { rpc in
+        let disposable = requestForYouBatch(query: nil, limit: 50, refresh: false, request: { rpc in
             let reader = BufferReader(rpc.1)
             XCTAssertEqual(reader.readInt32(), 0x33b8e5eb)
             XCTAssertEqual(reader.readInt32(), 0)

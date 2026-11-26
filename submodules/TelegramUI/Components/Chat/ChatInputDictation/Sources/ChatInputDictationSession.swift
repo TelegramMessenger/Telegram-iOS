@@ -1,84 +1,228 @@
 import Foundation
-import Accelerate
 import AVFoundation
-import Speech
 import SwiftSignalKit
 import TelegramAudio
+import ChatInputDictationEngine
 
-/// One dictation into the chat composer: the audio of a voice recording (from its very start, see
-/// `ChatInputDictationRecordingTap`) → speech recognizer → a running transcript, plus a smoothed level of the live
-/// audio for the UI. Every callback is delivered on the main queue.
+/// One dictation into the chat composer or the live card: the audio of a voice recording (from its very start, see
+/// `ChatInputDictationRecordingTap` and its forks) → `DictationCoordinator` (the integration guide's flow: recognition
+/// starts at once on the starting route; tinylid's verdicts confirm or switch it) → a running transcript with each
+/// word's times (seconds from the recording's start), plus a smoothed level of the live audio for the UI. Every
+/// callback is delivered on the main queue.
 ///
-/// On iOS 26+ the on-device `SpeechAnalyzer` + `DictationTranscriber` is used when its model for the locale is
-/// installed (it punctuates and finalizes progressively); otherwise `SFSpeechRecognizer`, which may use Apple's servers
-/// when it has no on-device model for the locale, and the model is downloaded in the background for the next dictation.
+/// On-device only (the user's decisions, 2026-11-17 and 2026-11-18): tinyasr writes the languages the server's packs
+/// list, and nothing else is written; a candidate no pack writes is left out. Apple's recognizers are no route
+/// (`systemLanguages` is empty): only the coordinator's stand-in while a pack downloads, on device
+/// (`makeAppleDictationStandIn`, which never asks for Apple's speech permission: its `SFSpeechRecognizer` path runs only
+/// when it is granted already). The models come from the server (`ChatInputDictationModels.library`): tinylid and the
+/// VAD download before the dictation begins (the audio stays in the recording tap meanwhile), a pack when its route is
+/// made, with `downloadProgressUpdated` reporting it (spec 2026-11-16) unless a stand-in writes meanwhile.
 public final class ChatInputDictationSession {
-    public struct Transcript: Equatable {
-        /// Text the recognizer will not revise any more.
-        public var finalized: String
-        /// The tail it is still unsure about; replaced by the next update.
-        public var volatile: String
-
-        public init(finalized: String, volatile: String) {
-            self.finalized = finalized
-            self.volatile = volatile
-        }
-
-        public var text: String {
-            return self.finalized + self.volatile
-        }
-    }
+    public typealias Transcript = DictationTranscript
 
     public enum Failure {
         case speechDenied
         case unavailable
         case generic
-        /// The speech is clearly in this language (a language code), which no recognizer can write.
-        case unsupportedLanguage(String)
     }
 
-    public var transcriptUpdated: ((Transcript) -> Void)?
+    /// The running transcript. Its words' times (`segments`) are seconds from the recording's start (the source's
+    /// `handedOverStart` added), as the voice draft's trim handles count; `finished`'s too. `replacesText`: Apple's
+    /// stand-in's text gives way to the pack's in one piece (`DictationCoordinator`'s hand-over, once the pack's has caught
+    /// up): shown at once, as a whole, without its words coming in again (the stand-in is transparent to the user).
+    public var transcriptUpdated: ((_ transcript: Transcript, _ replacesText: Bool) -> Void)?
     public var levelUpdated: ((Float) -> Void)?
     /// The recognizer is ready and hearing the recording.
     public var started: (() -> Void)?
     /// The recognizer delivered its last result after `stop()` (or gave up). Not called after `cancel()`.
     public var finished: ((Transcript) -> Void)?
     public var failed: ((Failure) -> Void)?
+    /// 0...1 while a model downloads for this dictation, nil otherwise, and nil while Apple's stand-in writes during that
+    /// download; while one is asked for, as it was (`ChatInputDictationDownloadText.shownProgress`).
+    public var downloadProgressUpdated: ((Double?) -> Void)?
 
-    private let audio: ChatInputDictationRecordingTap
-    private let languages: ChatInputDictationLanguages
-
-    private var recognizer: DictationRecognizer?
-
-    /// The language the speech is heard in: the only one listened for, or the one the languages heard at once were
-    /// narrowed to. Nil before that.
-    public var language: String? {
-        return self.recognizer?.language ?? self.completedLanguage
+    private let audio: ChatInputDictationAudioSource
+    /// The candidates as tinylid labels, in order, and the locale identifier each stands for. At `start()`, only those
+    /// a pack writes stay.
+    private var labels: [String]
+    private var localeByLabel: [String: String]
+    /// Whether tinylid chooses among the candidates (a picked language is written as it is).
+    private let identifiesLanguage: Bool
+    /// The keyboard up and the enabled keyboards, for what tinylid's `other` counts for.
+    private let currentKeyboard: String?
+    private let keyboards: [String]
+    /// The language tinylid was last sure of, as a label: it starts the dictation when a pack writes it.
+    private let remembered: String?
+    /// The pack codes this dictation asks tinyasr for where one language has several (Uzbek's scripts, Arabic's
+    /// dialects): the variants picked in Speech to Text; any other gets the model's default (the guide of 2026-11-24,
+    /// §3.2; `TinyASRLanguageCodes.code`). No keyboard counts.
+    private var preferredPackCodes: [String: String] {
+        return ChatInputDictationModels.speechSettings.variants
     }
-    /// The recognizer's language, which goes with it when the dictation has completed.
-    private var completedLanguage: String?
+
+    private var coordinator: DictationCoordinator?
+    /// The server's list as it was at `start()`: one dictation keeps it, whatever the next poll brings.
+    private var catalog = SpeechModelCatalog(records: [])
+    /// The languages dictation writes, and those tinyasr writes, with that list.
+    private var transcribed: [String] = []
+    private var tinyASRLanguages: Set<String> = []
+    /// The downloads this dictation waits for, until each completes: released (they finish for next time) when it
+    /// ends.
+    private var modelRequests: [SpeechModelRequest] = []
+
+    /// A request's own reference, for its completion (which the library delivers after `ensure` has returned).
+    private final class RequestHolder {
+        var request: SpeechModelRequest?
+    }
     private let levelMeter = LevelMeter()
 
-    private var transcript = Transcript(finalized: "", volatile: "")
+    /// The language the speech is heard in, as the candidate's locale identifier ("ru-RU"): the one confirmed (`other`'s
+    /// fallback included), else the route's first; the live card's language menu checks it. Nil before it is decided.
+    /// What the next dictation leads with is `confirmedLanguage`.
+    public var language: String? {
+        guard let label = self.coordinator?.language ?? self.completedLanguage else {
+            return nil
+        }
+        return self.localeByLabel[label] ?? label
+    }
+    private var completedLanguage: String?
+
+    /// The language tinylid was sure of in this dictation (during the recording, or at the stop over all the speech, sure
+    /// at the live bar for that much of it and its route writing it), as a locale identifier: the next dictation starts
+    /// in it. Nil when none was (Auto-Detect off, or a phrase
+    /// too short or unclear). Never the fallback that a sure `other` confirmed: the
+    /// coordinator doesn't report that one (`languageConfirmed`), as the guide remembers only a language tinylid was sure
+    /// of in the user's own speech.
+    public private(set) var confirmedLanguage: String?
+    /// tinylid was sure of this language (a locale identifier): remembered at once for the next dictation (the user,
+    /// 2026-11-25), not only once the text is sent or kept. Main queue.
+    public var languageConfirmed: ((String) -> Void)?
+
     private var isStopping = false
     private var isFinished = false
     private var isCancelled = false
     private var didReportStart = false
 
-    /// Listens for all of `languages` at once until one is chosen (on iOS 26+; before, for the first of them only).
-    public init(audio: ChatInputDictationRecordingTap, languages: ChatInputDictationLanguages) {
+    /// The recording this session hears, for Debug Settings ▸ "Record Dictation Audio": the live card's sessions of one
+    /// recording share it (a language change, a resume after a pause), so they keep one slot.
+    public var archiveTake: String = UUID().uuidString
+    /// What this session hears and does while "Record Dictation Audio" is on (from `start()`); kept at its first end.
+    private var recording: ChatInputDictationAudioRecording?
+    /// The text as last shown, for a recording that ends without a finished transcript.
+    private var lastText: String = ""
+
+    public init(audio: ChatInputDictationAudioSource, languages: ChatInputDictationLanguages) {
         self.audio = audio
-        self.languages = languages
+        var labels: [String] = []
+        var localeByLabel: [String: String] = [:]
+        for locale in languages.locales {
+            let label = DictationLanguageLabel.label(forIdentifier: locale.identifier)
+            if localeByLabel[label] == nil {
+                labels.append(label)
+                localeByLabel[label] = locale.identifier
+            }
+        }
+        self.labels = labels
+        self.localeByLabel = localeByLabel
+        self.identifiesLanguage = languages.identifiesLanguage
+        self.currentKeyboard = languages.currentKeyboard
+        self.keyboards = languages.keyboards
+        self.remembered = languages.remembered
     }
 
     deinit {
+        self.archiveRecording("ended without a stop or a cancel; the text so far: \(self.lastText)")
         self.audio.detach()
-        self.recognizer?.cancel()
+        self.coordinator?.cancel()
     }
 
-    /// The microphone is already in use by the recording; only the recognizer is prepared.
+    /// The microphone is already in use by the recording; the audio kept so far is handed over once the coordinator is
+    /// made (after tinylid and the VAD are in).
     public func start() {
-        self.prepareRecognizer()
+        if ChatInputDictationAudioArchive.shared.isEnabled {
+            self.recording = ChatInputDictationAudioRecording(header: self.recordingHeader())
+        }
+        ChatInputDictationModels.dictationStarted()
+        self.catalog = ChatInputDictationModels.catalog
+        self.tinyASRLanguages = DictationDeviceCapability.supportsTinyASR ? self.catalog.packLanguages : []
+        // On-device only: the packs' languages are all dictation writes (never Apple's).
+        self.transcribed = ChatInputDictationLanguages.transcribedLanguages(catalog: self.catalog)
+        // A candidate no pack writes is no route. (What tinylid's `other` counts for is worked out in `begin`, from the
+        // keyboards and the system's language, not from the candidates.) None left still dictates with tinylid, on the
+        // first downloaded pack (the guide's §7.1: `SpeechRouting.startingRoute`); no pack at all (the list not known
+        // yet, or this device can't run tinyasr) is unavailable.
+        self.labels = self.labels.filter { self.tinyASRLanguages.contains($0) }
+        guard !self.tinyASRLanguages.isEmpty, let languageIdentifier = self.catalog.languageIdentifier, let voiceActivity = self.catalog.voiceActivity else {
+            Queue.mainQueue().async { [weak self] in
+                self?.fail(.unavailable)
+            }
+            return
+        }
+        logAppleStandInAvailability(candidates: self.labels.map { label in
+            (language: label, locale: Locale(identifier: self.localeByLabel[label] ?? label))
+        })
+        self.prepareLanguageChoice(languageIdentifier: languageIdentifier, voiceActivity: voiceActivity)
+    }
+
+    /// tinylid and the VAD, downloaded when they aren't on the device yet, then tinylid loaded (its first verdict
+    /// doesn't wait for it), then `begin`. The recording tap keeps the audio meanwhile, up to its 150 s.
+    private func prepareLanguageChoice(languageIdentifier: SpeechModelRecord, voiceActivity: SpeechModelRecord) {
+        let holder = RequestHolder()
+        let request = ChatInputDictationModels.library.ensure([languageIdentifier, voiceActivity], progress: { [weak self] value in
+            self?.reportDownload(value)
+        }, completion: { [weak self] success in
+            guard let self, !self.isCancelled, !self.isFinished else {
+                return
+            }
+            self.modelRequests.removeAll(where: { $0 === holder.request })
+            self.reportDownload(nil)
+            guard success else {
+                self.log("tinylid or the VAD couldn't be downloaded")
+                self.fail(.unavailable)
+                return
+            }
+            ChatInputDictationModels.store.languageIdentifier { [weak self] model in
+                Queue.mainQueue().async {
+                    guard let self, !self.isCancelled, !self.isFinished else {
+                        return
+                    }
+                    self.begin(tinylid: model)
+                }
+            }
+        })
+        holder.request = request
+        self.modelRequests.append(request)
+    }
+
+    /// The download as the library reports it, and the coordinator's stand-in (asked for, or writing).
+    private var downloadProgress: Double?
+    private var standInState: DictationCoordinator.StandInState = .none
+    private var lastReportedDownload: Double?
+
+    private func reportDownload(_ value: Double?) {
+        guard !self.isCancelled, !self.isFinished else {
+            return
+        }
+        self.downloadProgress = value
+        self.publishDownload()
+    }
+
+    private func publishDownload() {
+        // While a stand-in is asked for, the line stays as it was (up or not).
+        let shown = ChatInputDictationDownloadText.shownProgress(self.downloadProgress, standIn: self.standInState, isShown: self.lastReportedDownload != nil)
+        guard !self.isCancelled, !self.isFinished, shown != self.lastReportedDownload else {
+            return
+        }
+        self.lastReportedDownload = shown
+        self.downloadProgressUpdated?(shown)
+    }
+
+    /// The downloads go on for next time; this dictation hears no more of them.
+    private func releaseModelRequests() {
+        for request in self.modelRequests {
+            request.release()
+        }
+        self.modelRequests = []
     }
 
     /// Stops listening; the recognizer still finalizes what it heard and then `finished` fires.
@@ -87,28 +231,14 @@ public final class ChatInputDictationSession {
             return
         }
         self.isStopping = true
+        self.log("stop")
         self.levelUpdated?(0.0)
-        if let recognizer = self.recognizer {
-            self.finish(recognizer: recognizer)
+        if self.coordinator != nil {
+            self.finishAudio()
         } else {
-            // The recognizer is still being made (the model loads, the permission prompt is up): what was recorded
-            // stays kept for it, and `recognizerReady` finishes it.
+            // The models are still coming: what was recorded stays kept for `begin`, which finishes it.
             self.audio.stopListening()
         }
-    }
-
-    /// Lets `recognizer` hear the rest of what was recorded, then tells it no more is coming.
-    private func finish(recognizer: DictationRecognizer) {
-        self.audio.detach(completion: { [weak self, weak recognizer] in
-            guard let self, let recognizer, !self.isFinished, !self.isCancelled else {
-                return
-            }
-            recognizer.finish()
-            // A recognizer that heard nothing may never answer; don't keep the UI waiting on it.
-            Queue.mainQueue().after(2.5, { [weak self] in
-                self?.complete()
-            })
-        })
     }
 
     public func cancel() {
@@ -116,128 +246,296 @@ public final class ChatInputDictationSession {
             return
         }
         self.isCancelled = true
+        self.archiveRecording("cancelled; the text so far: \(self.lastText)")
+        self.releaseModelRequests()
         self.audio.detach()
-        self.recognizer?.cancel()
-        self.recognizer = nil
+        self.coordinator?.cancel()
+        self.coordinator = nil
+        ChatInputDictationModels.dictationEnded()
     }
 
     // MARK: - Setup
 
-    private static func requestSpeechRecognitionPermission(_ completion: @escaping (Bool) -> Void) {
-        switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized:
-            completion(true)
-        case .notDetermined:
-            SFSpeechRecognizer.requestAuthorization { status in
-                Queue.mainQueue().async {
-                    completion(status == .authorized)
-                }
-            }
-        default:
-            completion(false)
-        }
+    /// The routes this dictation may take: the packs this device runs, and those downloaded. No system recognizer:
+    /// dictation is on-device only, so a language no pack writes (a sure one, or `other`'s) is no route.
+    private func routing() -> SpeechRouting {
+        let library = ChatInputDictationModels.library
+        let packRecords = DictationDeviceCapability.supportsTinyASR ? self.catalog.packs : []
+        let packs = packRecords.compactMap(\.pack)
+        // On the device: a pack whose file serves it, its own or an older one of its line (`isDownloaded` is only the
+        // newest; a model the background update hasn't replaced yet runs all the same: the review of b71bb46562).
+        let downloaded = Set(packRecords.filter { library.localURL(for: $0) != nil }.compactMap(\.pack))
+        return SpeechRouting(packs: packs, downloaded: downloaded, candidates: self.labels, systemLanguages: [], siblingRule: true, qualities: self.catalog.packQualities, fileLanguages: library.fileLanguages(of: packRecords))
     }
 
-    private func prepareRecognizer() {
-        let handlers = DictationRecognizerHandlers(
-            update: { [weak self] transcript in
+    /// `tinylid`: the loaded model (nil when it couldn't be loaded), for which languages are close.
+    private func begin(tinylid: TinyLIDModel?) {
+        // The list once an hour at most before tinylid runs (the guide's §2.3; a picked language runs none, which costs
+        // nothing here: the request is a no-op within the hour).
+        ChatInputDictationModels.languageIdentifierWillRun()
+        var routing = self.routing()
+        var configuration = DictationCoordinator.Configuration(candidates: self.labels, routing: routing)
+        configuration.remembered = self.remembered
+        // Languages Apple's stand-in can't write in this dictation (neither of its paths: found not on this phone earlier
+        // in the launch, or Speech Recognition not granted now): not asked for. Read (Speech Recognition's status with
+        // it) only when the coordinator first considers a stand-in, which only a pack downloading brings about.
+        let tinyASRLanguages = self.tinyASRLanguages
+        configuration.standInsRuledOut = {
+            return appleStandInsRuledOut(among: tinyASRLanguages)
+        }
+        let store = ChatInputDictationModels.store
+        // Auto-Detect: tinylid restricted to the person's languages (the user, 2026-11-26: the keyboards', the system's and
+        // those of the models on the device; `SpeechRouting.identifiableLanguages(keyboardLanguages:systemLanguage:)`, less
+        // the close folds). Auto-Detect off with several languages checked: tinylid among those
+        // (one language per tinyasr session, the user, 2026-11-24). One checked, or a picked language: none.
+        // With Auto-Detect off, the checked languages a pack writes (`labels`: the candidates as the settings give them);
+        // an empty list counts as Auto-Detect, as `dictationCandidates` does.
+        let speechSettings = ChatInputDictationModels.speechSettings
+        let autoDetect = speechSettings.autoDetect || speechSettings.enabledLanguages.isEmpty
+        let identification = ChatInputDictationLanguages.identification(autoDetect: autoDetect, identifiesLanguage: self.identifiesLanguage, enabledLanguages: autoDetect ? [] : self.labels)
+        let identifier: DictationLanguageIdentifying?
+        switch identification {
+        case .none:
+            identifier = nil
+        case .any:
+            // The user, 2026-11-26: tinylid hears only the keyboards' languages (both of a two-language keyboard: it is two
+            // input modes), the system language and the languages of the models on the device, so a sure verdict, and a
+            // download, is only ever one of those. Then close languages: one with no keyboard that tinylid counts as close
+            // to a keyboard language on a model writing both is left out, so its speech counts as that keyboard language
+            // (Ukrainian with a Russian keyboard is written in Russian; `SpeechRouting.closeFolds`). A remembered language
+            // starts the dictation folded, and only when it is in the list.
+            let keyboardLanguages = ChatInputDictationLanguages.keyboardLanguages(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, written: tinyASRLanguages)
+            let systemLanguage = Locale.preferredLanguages.first.map { DictationLanguageLabel.label(forIdentifier: $0) }
+            guard let list = routing.dictationLanguageList(keyboardLanguages: keyboardLanguages, systemLanguage: systemLanguage, remembered: self.remembered, closeLanguage: tinylid.map { $0.closeLanguage(of:among:) }) else {
+                // None of the person's languages has a model and none is on the device (the review of 0e6f2ae4ad).
+                self.log("no language of the person's has a model (keyboards \(keyboardLanguages), system \(systemLanguage ?? "-"))")
+                self.fail(.unavailable)
+                return
+            }
+            if list.candidates != self.labels {
+                // No candidate: the dictation starts in the list's first language, not on the first model listed.
+                self.labels = list.candidates
+                routing = self.routing()
+                configuration.candidates = self.labels
+                configuration.routing = routing
+            }
+            identifier = TinyLIDIdentifier(store: store, restrictedTo: list.languages)
+            configuration.remembered = list.remembered
+            self.log("tinylid restricted to \(list.languages)\(list.folds.isEmpty ? "" : ", folded \(list.folds)") (keyboards \(keyboardLanguages), system \(systemLanguage ?? "-"))")
+        case let .among(languages):
+            identifier = TinyLIDIdentifier(store: store, restrictedTo: languages)
+            self.log("tinylid among \(languages)")
+        }
+        if identification == .any {
+            // What tinylid's `other` counts for (the user's call, 2026-11-18): the keyboard up's language, else the first
+            // keyboard's, else the system's, the first a pack writes.
+            let fallback = ChatInputDictationLanguages.otherFallback(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, systemLanguage: Locale.preferredLanguages.first, written: tinyASRLanguages)
+            configuration.otherFallback = fallback?.label
+            if let fallback {
+                self.log("other → \(fallback.label) (\(fallback.source.rawValue))")
+            } else {
+                self.log("other → nothing (keyboard up \(self.currentKeyboard ?? "-"), first keyboard \(self.keyboards.first ?? "-"), system \(Locale.preferredLanguages.first ?? "-"))")
+            }
+        }
+        let coordinator = DictationCoordinator(configuration: configuration, identifier: identifier, makeRecognizer: { [weak self] route, callbacks, downloading, completion in
+            guard let self else {
+                completion(.failure(.generic))
+                return {}
+            }
+            return self.makeRecognizer(route: route, callbacks: callbacks, downloading: downloading, completion: completion)
+        }, transcribeFile: { [weak self] route, samples, completion in
+            // Only a pack's: dictation has no system route.
+            guard case let .pack(pack, languages) = route else {
+                completion(nil)
+                return {}
+            }
+            final class Cancelled: @unchecked Sendable {
+                let lock = NSLock()
+                var value = false
+            }
+            let cancelled = Cancelled()
+            let preferredCodes = self?.preferredPackCodes ?? [:]
+            DispatchQueue.global(qos: .userInitiated).async {
+                let transcript = DictationFilePass.run(pack: pack, languages: languages, samples: samples, store: store, beam: DictationDeviceCapability.beamWidth, preferredCodes: preferredCodes, isCancelled: {
+                    cancelled.lock.lock()
+                    defer {
+                        cancelled.lock.unlock()
+                    }
+                    return cancelled.value
+                })
+                completion(transcript)
+            }
+            return {
+                cancelled.lock.lock()
+                cancelled.value = true
+                cancelled.lock.unlock()
+            }
+        }, makeStandIn: { [weak self] language, callbacks, completion in
+            guard let self, !self.isCancelled, !self.isFinished else {
+                completion(nil)
+                return
+            }
+            self.makeStandIn(language: language, callbacks: callbacks, completion: completion)
+        }, queue: DispatchQueue.main)
+        let recording = self.recording
+        coordinator.log = { line in
+            dictationLog(line)
+            recording?.log(line)
+        }
+        coordinator.standInChanged = { [weak self] state in
+            guard let self else {
+                return
+            }
+            self.standInState = state
+            self.publishDownload()
+        }
+        coordinator.transcriptUpdated = { [weak self] transcript, replacesText in
+            guard let self, !self.isCancelled, !self.isFinished else {
+                return
+            }
+            self.lastText = transcript.text
+            self.transcriptUpdated?(self.inRecordingTime(transcript), replacesText)
+        }
+        coordinator.languageConfirmed = { [weak self] label in
+            guard let self else {
+                return
+            }
+            let language = self.localeByLabel[label] ?? label
+            self.confirmedLanguage = language
+            self.languageConfirmed?(language)
+        }
+        coordinator.recognizerStarted = { [weak self] in
+            self?.reportStarted()
+        }
+        coordinator.finished = { [weak self] transcript in
+            self?.complete(transcript)
+        }
+        coordinator.failed = { [weak self] failure in
+            self?.fail(ChatInputDictationSession.failure(failure))
+        }
+        self.coordinator = coordinator
+
+        let levelMeter = self.levelMeter
+        self.audio.attach { [weak self] buffer, isLive in
+            let samples = ChatInputDictationSession.samples(buffer)
+            let level = isLive ? levelMeter.process(buffer) : nil
+            Queue.mainQueue().async {
                 guard let self, !self.isCancelled, !self.isFinished else {
                     return
                 }
-                if self.transcript != transcript {
-                    self.transcript = transcript
-                    self.transcriptUpdated?(transcript)
-                }
-            },
-            completed: { [weak self] in
-                self?.complete()
-            },
-            failed: { [weak self] in
-                guard let self else {
-                    return
-                }
-                if self.isStopping || !self.transcript.text.isEmpty {
-                    self.complete()
-                } else {
-                    self.fail(.generic)
-                }
-            },
-            unsupportedLanguage: { [weak self] language in
-                self?.fail(.unsupportedLanguage(language))
-            }
-        )
-
-        let locale = self.languages.locales.first ?? Locale.current
-        let useSpeechFramework: () -> Void = { [weak self] in
-            ChatInputDictationSession.requestSpeechRecognitionPermission { [weak self] granted in
-                guard let self, !self.isCancelled else {
-                    return
-                }
-                if !granted {
-                    self.fail(.speechDenied)
-                } else if let recognizer = SpeechFrameworkRecognizer(locale: locale, handlers: handlers) {
-                    dictationLog("using SFSpeechRecognizer for \(locale.identifier)")
-                    self.recognizerReady(recognizer)
-                } else {
-                    dictationLog("no SFSpeechRecognizer for \(locale.identifier)")
-                    self.fail(.unavailable)
-                }
-            }
-        }
-
-        if #available(iOS 26.0, *) {
-            let languages = self.languages
-            Task { [weak self] in
-                let recognizer: DictationRecognizer?
-                if languages.locales.count > 1 {
-                    recognizer = await LanguageRaceRecognizer.make(languages: languages, handlers: handlers)
-                } else {
-                    recognizer = await AnalyzerRecognizer.make(locale: locale, handlers: handlers)
-                }
-                Queue.mainQueue().async {
-                    guard let self, !self.isCancelled else {
-                        recognizer?.cancel()
-                        return
-                    }
-                    if let recognizer {
-                        dictationLog("using SpeechAnalyzer for \(languages.locales.map(\.identifier))")
-                        self.recognizerReady(recognizer)
-                    } else {
-                        useSpeechFramework()
-                    }
-                }
-            }
-        } else {
-            useSpeechFramework()
-        }
-    }
-
-    private func recognizerReady(_ recognizer: DictationRecognizer) {
-        guard !self.isStopping else {
-            // Stopped before the recognizer was ready: it still gets what was recorded.
-            self.recognizer = recognizer
-            self.attachAudio(recognizer: recognizer)
-            self.finish(recognizer: recognizer)
-            return
-        }
-        self.recognizer = recognizer
-        self.attachAudio(recognizer: recognizer)
-        self.reportStarted()
-    }
-
-    private func attachAudio(recognizer: DictationRecognizer) {
-        let levelMeter = self.levelMeter
-        self.audio.attach { [weak self, weak recognizer] buffer, isLive in
-            recognizer?.append(buffer)
-            if isLive, let level = levelMeter.process(buffer) {
-                Queue.mainQueue().async {
-                    guard let self, !self.isStopping, !self.isCancelled else {
-                        return
-                    }
+                // Replayed audio (kept before the dictation) arrives faster than real time; the coordinator tells
+                // collapsed language checks from late ones by it.
+                self.recording?.append(samples, isLive: isLive)
+                self.coordinator?.append(samples, isLive: isLive)
+                if let level, !self.isStopping {
                     self.levelUpdated?(level)
                 }
             }
         }
+        if self.isStopping {
+            // Stopped while the models were coming: it still gets what was recorded.
+            self.finishAudio()
+        }
+    }
+
+    /// The coordinator's times count from the first sample the source handed over (a replay after a switch, and the
+    /// stop's file pass, from that sample too); the source says where that was in the recording.
+    private func inRecordingTime(_ transcript: Transcript) -> Transcript {
+        return transcript.offsetting(by: self.audio.handedOverStart)
+    }
+
+    /// The source hands over the rest of what it recorded, then the coordinator hears that no more is coming.
+    private func finishAudio() {
+        self.audio.detach(completion: { [weak self] in
+            guard let self, !self.isFinished, !self.isCancelled else {
+                return
+            }
+            self.coordinator?.finish()
+        })
+    }
+
+    /// Returns the cancel of a pack download it started: the coordinator calls it when a switch makes that pack
+    /// unwanted.
+    private func makeRecognizer(route: SpeechRoute, callbacks: DictationRecognizerCallbacks, downloading: @escaping () -> Void, completion: @escaping (Result<DictationRecognizing, DictationFailure>) -> Void) -> () -> Void {
+        // A language found outside the candidates gets a locale here, which is also what the dictation records as its
+        // language for next time.
+        for label in route.languages where self.localeByLabel[label] == nil {
+            self.localeByLabel[label] = ChatInputDictationLanguages.locale(forLabel: label, transcribed: self.transcribed, region: Locale.current.regionCode)
+        }
+        if case let .pack(pack, languages) = route {
+            self.log("route \(route.firstLanguage): tinyasr \(pack.name)")
+            // The route's pack, downloaded first when it isn't on the device.
+            guard let record = self.catalog.packs.first(where: { $0.pack == pack }) else {
+                self.log("tinyasr: no record for \(pack.name)")
+                completion(.failure(.unavailable))
+                return {}
+            }
+            // Nothing on the device serves the pack yet (only then does `ensure` wait for a download): the coordinator
+            // may have Apple's on-device recognizer stand in meanwhile.
+            if ChatInputDictationModels.library.localURL(for: record) == nil {
+                downloading()
+            }
+            let holder = RequestHolder()
+            let request = ChatInputDictationModels.library.ensure([record], progress: { [weak self] value in
+                self?.reportDownload(value)
+            }, completion: { [weak self] success in
+                guard let self, !self.isCancelled, !self.isFinished else {
+                    completion(.failure(.generic))
+                    return
+                }
+                self.modelRequests.removeAll(where: { $0 === holder.request })
+                self.reportDownload(nil)
+                guard success else {
+                    self.log("tinyasr: \(pack.name) couldn't be downloaded")
+                    completion(.failure(.unavailable))
+                    return
+                }
+                TinyASRRecognizer.make(languages: languages, pack: pack, store: ChatInputDictationModels.store, beam: DictationDeviceCapability.beamWidth, preferredCodes: self.preferredPackCodes, callbacks: callbacks, completion: completion)
+            })
+            holder.request = request
+            self.modelRequests.append(request)
+            return { [weak self] in
+                request.cancel()
+                guard let self else {
+                    return
+                }
+                self.modelRequests.removeAll(where: { $0 === request })
+                // The coordinator asks for the new recognizer first: a download it waits for keeps the line.
+                if self.modelRequests.isEmpty {
+                    self.reportDownload(nil)
+                }
+            }
+        }
+        // A system route: never made (`routing()` has no system languages; on-device only). Apple's recognizers only
+        // stand in while a pack downloads (`makeStandIn`).
+        self.log("no system recognizer: dictation is on-device only (\(route.firstLanguage))")
+        completion(.failure(.unavailable))
+        return {}
+    }
+
+    /// Apple's on-device recognizer in `language` (a tinylid label), standing in while the route's pack downloads
+    /// (`DictationCoordinator`'s stand-in): nil when it can't (no permission, not on device).
+    private func makeStandIn(language: String, callbacks: DictationRecognizerCallbacks, completion: @escaping (DictationRecognizing?) -> Void) {
+        let locale = Locale(identifier: self.localeByLabel[language] ?? language)
+        makeAppleDictationStandIn(language: language, locale: locale, callbacks: callbacks, completion: completion)
+    }
+
+    private static func failure(_ failure: DictationFailure) -> Failure {
+        switch failure {
+        case .speechDenied:
+            return .speechDenied
+        case .unavailable:
+            return .unavailable
+        case .generic:
+            return .generic
+        }
+    }
+
+    private static func samples(_ buffer: AVAudioPCMBuffer) -> [Float] {
+        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
+            return []
+        }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
     }
 
     private func reportStarted() {
@@ -247,31 +545,66 @@ public final class ChatInputDictationSession {
         }
     }
 
-    private func complete() {
+    /// A line of this session's: the debug console, and "Record Dictation Audio"'s note when it is on.
+    private func log(_ line: @autoclosure () -> String) {
+        let text = line()
+        dictationLog(text)
+        self.recording?.log(text)
+    }
+
+    /// What the session was given, at the top of "Record Dictation Audio"'s note.
+    private func recordingHeader() -> [String] {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "-"
+        let build = info?["CFBundleVersion"] as? String ?? "-"
+        let settings = ChatInputDictationModels.speechSettings
+        let variants = settings.variants.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+        let candidates = self.labels.map { "\($0) (\(self.localeByLabel[$0] ?? "-"))" }.joined(separator: ", ")
+        return [
+            "App \(version) (\(build))",
+            "Candidates: \(candidates); tinylid chooses: \(self.identifiesLanguage ? "yes" : "no (picked)")",
+            "Current keyboard: \(self.currentKeyboard ?? "-"); keyboards: \(self.keyboards.joined(separator: ", ")); remembered: \(self.remembered ?? "-"); system: \(Locale.preferredLanguages.first ?? "-")",
+            "Settings: Auto-Detect \(settings.autoDetect ? "on" : "off"); languages: \(settings.enabledLanguages.joined(separator: ", ")); variants: \(variants.isEmpty ? "-" : variants)"
+        ]
+    }
+
+    /// Debug Settings ▸ "Record Dictation Audio": what this session heard, kept at its first end (finished, failed,
+    /// cancelled or let go), as `archiveTake`'s.
+    private func archiveRecording(_ outcome: String) {
+        guard let recording = self.recording else {
+            return
+        }
+        self.recording = nil
+        recording.log("handed over from \(String(format: "%.2f", self.audio.handedOverStart)) s of the recording")
+        ChatInputDictationAudioArchive.shared.store(recording, outcome: outcome, take: self.archiveTake)
+    }
+
+    private func complete(_ transcript: Transcript) {
         guard !self.isFinished, !self.isCancelled else {
             return
         }
         self.isFinished = true
+        self.archiveRecording("finished in \(self.coordinator?.language ?? "-"): \(transcript.text)")
+        self.releaseModelRequests()
         self.audio.detach()
-        self.completedLanguage = self.recognizer?.language
-        // It may still be working (it never answered after `finish`, or failed after hearing something).
-        self.recognizer?.cancel()
-        self.recognizer = nil
-        // Whatever was still volatile is the best we will get.
-        let result = Transcript(finalized: self.transcript.text, volatile: "")
-        self.transcript = result
-        self.finished?(result)
+        self.completedLanguage = self.coordinator?.language
+        self.coordinator = nil
+        ChatInputDictationModels.dictationEnded()
+        self.finished?(self.inRecordingTime(transcript))
     }
 
     private func fail(_ failure: Failure) {
-        dictationLog("failed: \(failure)")
+        self.log("failed: \(failure)")
         guard !self.isFinished, !self.isCancelled else {
             return
         }
         self.isFinished = true
+        self.archiveRecording("failed (\(failure)); the text so far: \(self.lastText)")
+        self.releaseModelRequests()
         self.audio.detach()
-        self.recognizer?.cancel()
-        self.recognizer = nil
+        self.coordinator?.cancel()
+        self.coordinator = nil
+        ChatInputDictationModels.dictationEnded()
         self.failed?(failure)
     }
 }
@@ -312,687 +645,5 @@ private final class LevelMeter {
         let result = self.peak
         self.peak = 0.0
         return result
-    }
-}
-
-// MARK: - Recognizers
-
-private struct DictationRecognizerHandlers {
-    /// Main queue.
-    let update: (ChatInputDictationSession.Transcript) -> Void
-    /// Main queue. The recognizer delivered its final result.
-    let completed: () -> Void
-    /// Main queue.
-    let failed: () -> Void
-    /// Main queue. How well it is hearing the speech, after each result (SpeechAnalyzer only).
-    var heard: ((ChatInputDictationLanguageEvidence) -> Void)? = nil
-    /// Main queue. The speech is in a language that can't be written (a language race only).
-    var unsupportedLanguage: ((String) -> Void)? = nil
-}
-
-private protocol DictationRecognizer: AnyObject {
-    /// Audio thread.
-    func append(_ buffer: AVAudioPCMBuffer)
-    /// No more audio; finalize.
-    func finish()
-    func cancel()
-    /// The language it is hearing the speech in; nil while that is still being decided.
-    var language: String? { get }
-}
-
-private final class SpeechFrameworkRecognizer: DictationRecognizer {
-    /// The task does not keep its recognizer alive.
-    private let recognizer: SFSpeechRecognizer
-    private let request: SFSpeechAudioBufferRecognitionRequest
-    private var task: SFSpeechRecognitionTask?
-    private var isDone = false
-
-    var language: String? {
-        return self.recognizer.locale.identifier
-    }
-
-    init?(locale: Locale, handlers: DictationRecognizerHandlers) {
-        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
-            return nil
-        }
-        self.recognizer = recognizer
-        recognizer.defaultTaskHint = .dictation
-        recognizer.queue = OperationQueue.main
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.taskHint = .dictation
-        if #available(iOS 16.0, *) {
-            request.addsPunctuation = true
-        }
-        // Without the on-device model for the language, the audio goes to Apple's servers.
-        request.requiresOnDeviceRecognition = false
-        self.request = request
-
-        self.task = recognizer.recognitionTask(with: request, resultHandler: { [weak self] result, error in
-            guard let self, !self.isDone else {
-                return
-            }
-            if let result {
-                let text = result.bestTranscription.formattedString
-                if result.isFinal {
-                    handlers.update(ChatInputDictationSession.Transcript(finalized: text, volatile: ""))
-                    self.isDone = true
-                    handlers.completed()
-                } else {
-                    // Partial results re-read the whole utterance; only the last word is really still moving.
-                    let (stable, tail) = splitLastWord(text)
-                    handlers.update(ChatInputDictationSession.Transcript(finalized: stable, volatile: tail))
-                }
-            } else if let error {
-                dictationLog("SFSpeechRecognizer error: \(error)")
-                self.isDone = true
-                handlers.failed()
-            }
-        })
-    }
-
-    func append(_ buffer: AVAudioPCMBuffer) {
-        self.request.append(buffer)
-    }
-
-    func finish() {
-        self.request.endAudio()
-    }
-
-    func cancel() {
-        self.isDone = true
-        self.task?.cancel()
-        self.task = nil
-    }
-}
-
-private func splitLastWord(_ text: String) -> (String, String) {
-    guard let range = text.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards) else {
-        return ("", text)
-    }
-    return (String(text[..<range.upperBound]), String(text[range.upperBound...]))
-}
-
-/// Appended to from the audio queue, finished and cancelled from the main queue, made on a task of its own; its
-/// converter is behind a lock.
-@available(iOS 26.0, *)
-private final class AnalyzerRecognizer: DictationRecognizer, @unchecked Sendable {
-    let locale: Locale
-    var language: String? {
-        return self.locale.identifier
-    }
-    private let transcriber: DictationTranscriber
-    private let analyzer: SpeechAnalyzer
-    private let analyzerFormat: AVAudioFormat
-    private let inputContinuation: AsyncStream<AnalyzerInput>.Continuation
-    private var resultsTask: Task<Void, Never>?
-
-    private let converterLock = NSLock()
-    private var converter: AVAudioConverter?
-    private var converterInputFormat: AVAudioFormat?
-
-    /// Nil when the locale is unsupported or its model is not installed yet (the download is started then).
-    static func make(locale: Locale, handlers: DictationRecognizerHandlers) async -> AnalyzerRecognizer? {
-        guard let supportedLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) else {
-            dictationLog("DictationTranscriber: \(locale.identifier) unsupported")
-            return nil
-        }
-        let transcriber = DictationTranscriber(
-            locale: supportedLocale,
-            contentHints: [],
-            transcriptionOptions: [.punctuation],
-            reportingOptions: [.volatileResults, .frequentFinalization],
-            attributeOptions: [.transcriptionConfidence]
-        )
-        let status = await AssetInventory.status(forModules: [transcriber])
-        dictationLog("DictationTranscriber \(supportedLocale.identifier) assets: \(status)")
-        if status != .installed {
-            if status == .supported {
-                Task.detached {
-                    if let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                        try? await request.downloadAndInstall()
-                    }
-                }
-            }
-            return nil
-        }
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            dictationLog("SpeechAnalyzer: no audio format")
-            return nil
-        }
-        dictationLog("SpeechAnalyzer format: \(format)")
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        do {
-            try await analyzer.prepareToAnalyze(in: format)
-            try await analyzer.start(inputSequence: stream)
-        } catch {
-            dictationLog("SpeechAnalyzer start failed: \(error)")
-            continuation.finish()
-            return nil
-        }
-        return AnalyzerRecognizer(locale: locale, transcriber: transcriber, analyzer: analyzer, format: format, continuation: continuation, handlers: handlers)
-    }
-
-    private init(locale: Locale, transcriber: DictationTranscriber, analyzer: SpeechAnalyzer, format: AVAudioFormat, continuation: AsyncStream<AnalyzerInput>.Continuation, handlers: DictationRecognizerHandlers) {
-        self.locale = locale
-        self.transcriber = transcriber
-        self.analyzer = analyzer
-        self.analyzerFormat = format
-        self.inputContinuation = continuation
-
-        self.resultsTask = Task {
-            var finalized = ""
-            var finalizedEvidence = ChatInputDictationLanguageEvidence()
-            do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
-                    var evidence = finalizedEvidence
-                    for run in result.text.runs {
-                        evidence.textCount += result.text[run.range].characters.count
-                        if let confidence = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] {
-                            let count = result.text[run.range].characters.count
-                            evidence.confidenceTotal += confidence * Double(count)
-                            evidence.characterCount += count
-                        }
-                    }
-                    let end = result.range.end.seconds
-                    if end.isFinite {
-                        evidence.heardUntil = max(evidence.heardUntil, end)
-                    }
-                    let update: ChatInputDictationSession.Transcript
-                    if result.isFinal {
-                        finalized += text
-                        finalizedEvidence = evidence
-                        update = ChatInputDictationSession.Transcript(finalized: finalized, volatile: "")
-                    } else {
-                        // A volatile result's own confidence counts until it is replaced; its time is heard already.
-                        finalizedEvidence.heardUntil = evidence.heardUntil
-                        update = ChatInputDictationSession.Transcript(finalized: finalized, volatile: text)
-                    }
-                    Queue.mainQueue().async {
-                        handlers.heard?(evidence)
-                        handlers.update(update)
-                    }
-                }
-                Queue.mainQueue().async {
-                    handlers.completed()
-                }
-            } catch {
-                dictationLog("SpeechAnalyzer results failed: \(error)")
-                Queue.mainQueue().async {
-                    handlers.failed()
-                }
-            }
-        }
-    }
-
-    func append(_ buffer: AVAudioPCMBuffer) {
-        guard let converted = self.convert(buffer) else {
-            return
-        }
-        self.inputContinuation.yield(AnalyzerInput(buffer: converted))
-    }
-
-    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        let inputFormat = buffer.format
-        if inputFormat == self.analyzerFormat {
-            return buffer
-        }
-        self.converterLock.lock()
-        defer {
-            self.converterLock.unlock()
-        }
-        if self.converter == nil || self.converterInputFormat != inputFormat {
-            self.converter = AVAudioConverter(from: inputFormat, to: self.analyzerFormat)
-            self.converter?.primeMethod = .none
-            self.converterInputFormat = inputFormat
-        }
-        guard let converter = self.converter else {
-            return nil
-        }
-        let ratio = self.analyzerFormat.sampleRate / inputFormat.sampleRate
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 16
-        guard let output = AVAudioPCMBuffer(pcmFormat: self.analyzerFormat, frameCapacity: capacity) else {
-            return nil
-        }
-        var consumed = false
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error, withInputFrom: { _, inputStatus in
-            if consumed {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            inputStatus.pointee = .haveData
-            return buffer
-        })
-        if status == .error || output.frameLength == 0 {
-            return nil
-        }
-        return output
-    }
-
-    func finish() {
-        self.inputContinuation.finish()
-        let analyzer = self.analyzer
-        Task {
-            try? await analyzer.finalizeAndFinishThroughEndOfInput()
-        }
-    }
-
-    func cancel() {
-        self.inputContinuation.finish()
-        self.resultsTask?.cancel()
-        let analyzer = self.analyzer
-        Task {
-            await analyzer.cancelAndFinishNow()
-        }
-    }
-}
-
-/// One recognizer per language of `ChatInputDictationLanguages`, all hearing the same audio. The first one's words are
-/// shown until `ChatInputDictationLanguages.decisionDelay` seconds of the audio have been heard; then the one that hears the speech with the most
-/// confidence goes on alone (and is remembered for the next dictation), its words replacing the leader's if it is
-/// another. A dictation shorter than that is decided once all of them have finished.
-///
-/// When the model is on the device, the choice waits for the 4 seconds of the audio the acoustic language identification
-/// takes (`ChatInputDictationLanguageIdentification`): when it is sure, its language is the one chosen; when it isn't, has
-/// no model, is late or the dictation is shorter than that, the confidence of the recognizers decides. When it is sure
-/// of a language no recognizer exists for, and no recognizer is hearing words clearly, the dictation stops.
-@available(iOS 26.0, *)
-private final class LanguageRaceRecognizer: DictationRecognizer {
-    /// The recognizers report here by index; they are made before the race is.
-    private final class Router {
-        weak var race: LanguageRaceRecognizer?
-    }
-
-    private final class Entry {
-        let recognizer: AnalyzerRecognizer
-        var transcript = ChatInputDictationSession.Transcript(finalized: "", volatile: "")
-        var evidence = ChatInputDictationLanguageEvidence()
-        var isCompleted = false
-        var isFailed = false
-
-        init(recognizer: AnalyzerRecognizer) {
-            self.recognizer = recognizer
-        }
-    }
-
-    /// How long the choice waits for a recognizer that is behind once another has heard enough.
-    private static let laggardGrace: Double = 1.0
-    /// How much longer it waits, once, for a recognizer whose words have no confidence until they are final.
-    private static let confidenceGrace: Double = 2.0
-
-    private let handlers: DictationRecognizerHandlers
-    private let delay: Double
-    /// The language codes recognizers exist for; empty if unknown.
-    private let supportedLanguages: Set<String>
-
-    // Main queue.
-    private let entries: [Entry]
-    private var leader = 0
-    private var isDecided = false
-
-    var language: String? {
-        return self.isDecided ? self.entries[self.leader].recognizer.locale.identifier : nil
-    }
-    private var isFinishing = false
-    private var laggardTimer: SwiftSignalKit.Timer?
-    private var waitedForConfidence = false
-    private var detection = 0
-    /// The identification's answer is still to come, from the start of the race if there is a model.
-    private var isDetecting: Bool
-    /// The audio it takes is still being kept, which no timer hurries.
-    private var isCollectingDetectionAudio: Bool
-    /// The language the acoustic identification is sure of.
-    private var detectedLanguage: String?
-
-    /// The recognizers the audio goes to, and the start of the audio, kept for the acoustic identification.
-    private let audioLock = NSLock()
-    private var listening: [AnalyzerRecognizer]
-    private var detectionSamples: [Float]?
-
-    /// Nil when no recognizer could be made (no language's model is installed).
-    static func make(languages: ChatInputDictationLanguages, handlers: DictationRecognizerHandlers) async -> LanguageRaceRecognizer? {
-        let router = Router()
-        let made = await withTaskGroup(of: (Int, AnalyzerRecognizer?).self) { group -> [(Int, AnalyzerRecognizer)] in
-            for (index, locale) in languages.locales.enumerated() {
-                group.addTask {
-                    let entryHandlers = DictationRecognizerHandlers(
-                        update: { transcript in
-                            router.race?.updated(index, transcript)
-                        },
-                        completed: {
-                            router.race?.completed(index)
-                        },
-                        failed: {
-                            router.race?.failed(index)
-                        },
-                        heard: { evidence in
-                            router.race?.heard(index, evidence)
-                        }
-                    )
-                    return (index, await AnalyzerRecognizer.make(locale: locale, handlers: entryHandlers))
-                }
-            }
-            var made: [(Int, AnalyzerRecognizer)] = []
-            for await (index, recognizer) in group {
-                if let recognizer {
-                    made.append((index, recognizer))
-                }
-            }
-            return made.sorted(by: { $0.0 < $1.0 })
-        }
-        guard !made.isEmpty else {
-            return nil
-        }
-        // The recognizers report by their index among the languages; the race keeps only those it has.
-        let supportedLanguages = await DictationTranscriber.supportedLocales.map(\.identifier)
-        let race = LanguageRaceRecognizer(recognizers: made, delay: ChatInputDictationLanguages.decisionDelay, supportedLanguages: Set(supportedLanguages.map(ChatInputDictationLanguageIdentification.modelLabel)), handlers: handlers)
-        router.race = race
-        return race
-    }
-
-    private var indexMap: [Int: Int] = [:]
-
-    private init(recognizers: [(Int, AnalyzerRecognizer)], delay: Double, supportedLanguages: Set<String>, handlers: DictationRecognizerHandlers) {
-        self.supportedLanguages = supportedLanguages
-        self.entries = recognizers.map { Entry(recognizer: $0.1) }
-        for (position, item) in recognizers.enumerated() {
-            self.indexMap[item.0] = position
-        }
-        self.listening = recognizers.map(\.1)
-        self.delay = delay
-        self.handlers = handlers
-        let identifies = ChatInputDictationLanguageIdentification.isAvailable
-        self.isDetecting = identifies
-        self.isCollectingDetectionAudio = identifies
-        self.detectionSamples = identifies ? [] : nil
-        dictationLog("race: \(recognizers.map(\.1.locale.identifier)), deciding after \(delay)s, identification \(identifies)")
-    }
-
-    func append(_ buffer: AVAudioPCMBuffer) {
-        self.audioLock.lock()
-        let listening = self.listening
-        var detectionSamples: [Float]?
-        var detectionAbandoned = false
-        if self.detectionSamples != nil {
-            detectionSamples = self.keepForDetection(buffer)
-            detectionAbandoned = self.detectionSamples == nil && detectionSamples == nil
-        }
-        self.audioLock.unlock()
-        for recognizer in listening {
-            recognizer.append(buffer)
-        }
-        if let detectionSamples {
-            Queue.mainQueue().async {
-                self.detect(detectionSamples)
-            }
-        } else if detectionAbandoned {
-            Queue.mainQueue().async {
-                self.stopWaitingForDetectionAudio()
-                self.decideIfReady()
-            }
-        }
-    }
-
-    /// Under `audioLock`. Returns the kept samples once there are as many as the identification takes.
-    private func keepForDetection(_ buffer: AVAudioPCMBuffer) -> [Float]? {
-        let sampleRate = buffer.format.sampleRate
-        guard sampleRate == 16000.0, let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
-            // The identification takes 16 kHz.
-            self.detectionSamples = nil
-            return nil
-        }
-        let count = Int(buffer.frameLength)
-        var samples = [Float](repeating: 0.0, count: count)
-        var low: Float = -1.0
-        var high: Float = 1.0
-        vDSP_vclip(channel, 1, &low, &high, &samples, 1, vDSP_Length(count))
-        self.detectionSamples?.append(contentsOf: samples)
-        guard let kept = self.detectionSamples, kept.count >= ChatInputDictationLanguageIdentification.sampleCount else {
-            return nil
-        }
-        self.detectionSamples = nil
-        return Array(kept.prefix(ChatInputDictationLanguageIdentification.sampleCount))
-    }
-
-    /// The audio the identification takes won't come: the recognizers' confidence decides.
-    private func stopWaitingForDetectionAudio() {
-        guard self.isCollectingDetectionAudio else {
-            return
-        }
-        self.isCollectingDetectionAudio = false
-        self.isDetecting = false
-    }
-
-    private func detect(_ samples: [Float]) {
-        guard !self.isDecided, self.isCollectingDetectionAudio else {
-            return
-        }
-        self.isCollectingDetectionAudio = false
-        let candidates = self.entries.filter { !$0.isFailed }.map(\.recognizer.locale.identifier)
-        self.detection += 1
-        let detection = self.detection
-        self.isDetecting = true
-        ChatInputDictationLanguageIdentification.identify(samples, candidates: candidates, supportedLanguages: self.supportedLanguages, completion: { [weak self] language, unsupportedLanguage in
-            guard let self, self.detection == detection, self.isDetecting else {
-                return
-            }
-            self.isDetecting = false
-            if !self.isDecided, let unsupportedLanguage, !self.entries.contains(where: { !$0.isFailed && ChatInputDictationLanguageRace.isHeardClearly($0.evidence) }) {
-                dictationLog("race: stopped, the speech is in \(unsupportedLanguage), which has no recognizer")
-                self.isDecided = true
-                self.laggardTimer?.invalidate()
-                self.laggardTimer = nil
-                self.handlers.unsupportedLanguage?(unsupportedLanguage)
-                return
-            }
-            self.detectedLanguage = language
-            if self.isFinishing {
-                self.decideIfAllFinished()
-            } else {
-                self.decideIfReady()
-            }
-        })
-        // A late answer isn't waited for long.
-        self.decideIfReady()
-    }
-
-    func finish() {
-        self.isFinishing = true
-        self.audioLock.lock()
-        self.detectionSamples = nil
-        self.audioLock.unlock()
-        // A dictation shorter than the identification's audio goes without it: padding it is not how the model was checked.
-        self.stopWaitingForDetectionAudio()
-        if self.isDecided {
-            self.entries[self.leader].recognizer.finish()
-        } else {
-            for entry in self.entries where !entry.isFailed {
-                entry.recognizer.finish()
-            }
-            if self.isDetecting {
-                self.startLaggardTimer()
-            }
-            self.decideIfAllFinished()
-        }
-    }
-
-    func cancel() {
-        self.laggardTimer?.invalidate()
-        self.laggardTimer = nil
-        self.detection += 1
-        self.isDetecting = false
-        self.isCollectingDetectionAudio = false
-        self.audioLock.lock()
-        self.detectionSamples = nil
-        self.audioLock.unlock()
-        self.setListening([])
-        for entry in self.entries {
-            entry.recognizer.cancel()
-        }
-    }
-
-    private func setListening(_ recognizers: [AnalyzerRecognizer]) {
-        self.audioLock.lock()
-        self.listening = recognizers
-        self.audioLock.unlock()
-    }
-
-    // MARK: - Reports
-
-    private func updated(_ index: Int, _ transcript: ChatInputDictationSession.Transcript) {
-        guard let position = self.indexMap[index] else {
-            return
-        }
-        self.entries[position].transcript = transcript
-        if position == self.leader {
-            self.handlers.update(transcript)
-        }
-    }
-
-    private func heard(_ index: Int, _ evidence: ChatInputDictationLanguageEvidence) {
-        guard let position = self.indexMap[index] else {
-            return
-        }
-        self.entries[position].evidence = evidence
-        self.decideIfReady()
-    }
-
-    private func completed(_ index: Int) {
-        guard let position = self.indexMap[index] else {
-            return
-        }
-        self.entries[position].isCompleted = true
-        if self.isDecided {
-            if position == self.leader {
-                self.handlers.completed()
-            }
-        } else if self.isFinishing {
-            self.decideIfAllFinished()
-        }
-    }
-
-    private func failed(_ index: Int) {
-        guard let position = self.indexMap[index] else {
-            return
-        }
-        let entry = self.entries[position]
-        entry.isFailed = true
-        self.setListening(self.entries.filter({ !$0.isFailed && (!self.isDecided || $0 === self.entries[self.leader]) }).map(\.recognizer))
-        if self.isDecided {
-            if position == self.leader {
-                self.handlers.failed()
-            }
-            return
-        }
-        guard let next = self.entries.firstIndex(where: { !$0.isFailed }) else {
-            self.handlers.failed()
-            return
-        }
-        if position == self.leader {
-            self.leader = next
-            self.handlers.update(self.entries[next].transcript)
-        }
-        if self.isFinishing {
-            self.decideIfAllFinished()
-        } else {
-            self.decideIfReady()
-        }
-    }
-
-    // MARK: - Choice
-
-    private func decideIfReady() {
-        guard !self.isDecided, !self.isFinishing else {
-            return
-        }
-        let running = self.entries.filter { !$0.isFailed }
-        let evidence = running.map(\.evidence)
-        if ChatInputDictationLanguageRace.isReady(evidence, delay: self.delay) && !self.isDetecting {
-            self.decide()
-        } else if !self.isCollectingDetectionAudio && evidence.contains(where: { $0.heardUntil >= self.delay && $0.characterCount > 0 }) {
-            // Another has heard enough: don't wait long for one that is behind (or hears no speech at all), nor for
-            // the acoustic identification.
-            self.startLaggardTimer()
-        }
-    }
-
-    private func startLaggardTimer(timeout: Double = LanguageRaceRecognizer.laggardGrace) {
-        guard self.laggardTimer == nil else {
-            return
-        }
-        let timer = SwiftSignalKit.Timer(timeout: timeout, repeat: false, completion: { [weak self] in
-            guard let self, !self.isDecided else {
-                return
-            }
-            self.laggardTimer = nil
-            if !self.isFinishing && !self.waitedForConfidence && self.entries.contains(where: { !$0.isFailed && $0.evidence.isAwaitingConfidence }) {
-                // Its words may be the right ones: a volatile result has no confidence to compare.
-                self.waitedForConfidence = true
-                self.startLaggardTimer(timeout: LanguageRaceRecognizer.confidenceGrace)
-                return
-            }
-            if self.isFinishing {
-                // Only the identification is waited for once the audio has ended.
-                self.isDetecting = false
-                self.decideIfAllFinished()
-            } else {
-                self.decide()
-            }
-        }, queue: Queue.mainQueue())
-        self.laggardTimer = timer
-        timer.start()
-    }
-
-    private func decideIfAllFinished() {
-        guard !self.isDecided, !self.isDetecting, self.entries.allSatisfy({ $0.isCompleted || $0.isFailed }) else {
-            return
-        }
-        self.decide()
-    }
-
-    private func decide() {
-        guard !self.isDecided else {
-            return
-        }
-        self.isDecided = true
-        self.laggardTimer?.invalidate()
-        self.laggardTimer = nil
-
-        let running = self.entries.indices.filter { !self.entries[$0].isFailed }
-        guard let leaderPosition = running.firstIndex(of: self.leader) else {
-            self.handlers.failed()
-            return
-        }
-        var chosen = running[ChatInputDictationLanguageRace.choose(running.map { self.entries[$0].evidence }, leader: leaderPosition)]
-        if let detectedLanguage = self.detectedLanguage, let detected = running.first(where: { ChatInputDictationLanguages.isSameLanguage(self.entries[$0].recognizer.locale.identifier, detectedLanguage) }) {
-            if detected != chosen {
-                dictationLog("race: identification overrides \(self.entries[chosen].recognizer.locale.identifier) with \(detectedLanguage)")
-            }
-            chosen = detected
-        }
-        let report = running.map { position -> String in
-            let entry = self.entries[position]
-            let confidence = entry.evidence.confidence.map { String(format: "%.2f", $0) } ?? "-"
-            return "\(entry.recognizer.locale.identifier) \(confidence) (\(entry.evidence.characterCount)/\(entry.evidence.textCount) chars, \(String(format: "%.1f", entry.evidence.heardUntil))s) \"\(entry.transcript.text)\""
-        }
-        dictationLog("race: " + report.joined(separator: " | ") + " -> \(self.entries[chosen].recognizer.locale.identifier)")
-
-        let winner = self.entries[chosen]
-        self.setListening(self.isFinishing ? [] : [winner.recognizer])
-        for entry in self.entries where entry !== winner {
-            entry.recognizer.cancel()
-        }
-        if chosen != self.leader {
-            self.leader = chosen
-            self.handlers.update(winner.transcript)
-        }
-        if self.isFinishing && winner.isCompleted {
-            self.handlers.completed()
-        }
     }
 }

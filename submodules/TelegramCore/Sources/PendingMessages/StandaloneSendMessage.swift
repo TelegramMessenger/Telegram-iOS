@@ -671,6 +671,7 @@ private func sendUploadedMessageContent(
                 case .acknowledged:
                     return .complete()
                 case let .result(result):
+                    stateManager.subtractPaidMessageStars(attributes: attributes)
                     stateManager.addUpdates(result)
                     return .complete()
                 }
@@ -821,6 +822,9 @@ private func sendUploadedGroupedMessageContent(
 
         return network.request(Api.functions.messages.sendMultiMedia(flags: flags, peer: inputPeer, replyTo: replyTo, multiMedia: singleMedias, scheduleDate: scheduleTime, sendAs: sendAsInputPeer, quickReplyShortcut: nil, effect: nil, allowPaidStars: allowPaidStars))
         |> mapToSignal { result -> Signal<Never, MTRpcError> in
+            for content in contents {
+                stateManager.subtractPaidMessageStars(attributes: content.attributes)
+            }
             stateManager.addUpdates(result)
             return .complete()
         }
@@ -1002,6 +1006,7 @@ private func sendMessageContent(account: Account, peerId: PeerId, attributes: [M
             
             return sendMessageRequest
             |> mapToSignal { result -> Signal<Void, StandaloneSendMessageError> in
+                account.stateManager.subtractPaidMessageStars(attributes: attributes)
                 return .complete()
             }
         } else {

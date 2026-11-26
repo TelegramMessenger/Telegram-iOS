@@ -43,6 +43,16 @@ final class LabEnvironment: BroadcastPlaybackEnvironment {
     private(set) var loadRequests: [(time: Double, request: BroadcastPartRequest)] = []
     private(set) var unifiedPositions: [(time: Double, positionMs: Int64)] = []
     private(set) var rejoinRequests: [Double] = []
+    // Every answer: when it was asked and answered, and whether it carried data.
+    private(set) var answers: [(sentAt: Double, answeredAt: Double, request: BroadcastPartRequest, isData: Bool)] = []
+    // The link busy time each data answer is charged, by `HLSBandwidthStore`'s rule (from the later of the busy period's
+    // start and the previous answer), kept here so the lab sees what the device's store charged whatever the
+    // implementation: other answers and cancels end their load uncharged.
+    private(set) var charges: [(answeredAt: Double, request: BroadcastPartRequest, seconds: Double)] = []
+    private var activeLoads = Set<Int>()
+    private var nextLoadId = 0
+    private var busyStart: Double?
+    private var lastEnd: Double?
 
     init(server: SimulatedBroadcastServer, link: PartLink, format: BroadcastFormat, startServerMs: Int64) {
         self.server = server
@@ -114,6 +124,7 @@ final class LabEnvironment: BroadcastPlaybackEnvironment {
     func loadPart(_ request: BroadcastPartRequest, progress: @escaping (Int64) -> Void, completion: @escaping (BroadcastPartOutcome) -> Void) -> BroadcastCancellable {
         self.loadRequests.append((self.now, request))
         let sentAt = self.now
+        let loadId = self.beginCharge()
         let (outcome, bytes) = self.server.answer(request, serverNowMs: self.serverNowMs)
         let transfer = self.link.transfer(bytes: bytes, sentAt: sentAt)
         var isCancelled = false
@@ -131,16 +142,55 @@ final class LabEnvironment: BroadcastPlaybackEnvironment {
                 received += chunk
             }
         }
-        let _ = self.schedule(after: transfer.finish - self.now, {
+        let _ = self.schedule(after: transfer.finish - self.now, { [weak self] in
             if !isCancelled {
+                if let self {
+                    var isData = false
+                    if case .data = outcome {
+                        isData = true
+                    }
+                    self.answers.append((sentAt, self.now, request, isData))
+                    let seconds = self.endCharge(loadId, isCharged: isData)
+                    if isData {
+                        self.charges.append((self.now, request, seconds))
+                    }
+                }
                 completion(outcome)
             }
         })
         let token = Token()
-        token.onCancel = {
+        token.onCancel = { [weak self] in
             isCancelled = true
+            let _ = self?.endCharge(loadId, isCharged: false)
         }
         return token
+    }
+
+    private func beginCharge() -> Int {
+        let id = self.nextLoadId
+        self.nextLoadId += 1
+        if self.activeLoads.isEmpty {
+            self.busyStart = self.now
+            self.lastEnd = nil
+        }
+        self.activeLoads.insert(id)
+        return id
+    }
+
+    private func endCharge(_ id: Int, isCharged: Bool) -> Double {
+        guard self.activeLoads.contains(id) else {
+            return 0.0
+        }
+        let busyStart = self.busyStart ?? self.now
+        let seconds = max(0.0, self.now - max(busyStart, self.lastEnd ?? busyStart))
+        self.activeLoads.remove(id)
+        if self.activeLoads.isEmpty {
+            self.busyStart = nil
+            self.lastEnd = nil
+        } else if isCharged {
+            self.lastEnd = self.now
+        }
+        return seconds
     }
 
     func deliver(_ segment: BroadcastSegment) {

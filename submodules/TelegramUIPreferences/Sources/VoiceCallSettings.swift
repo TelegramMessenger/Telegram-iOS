@@ -2,25 +2,6 @@ import Foundation
 import TelegramCore
 import SwiftSignalKit
 
-public func effectiveDataSaving(for settings: VoiceCallSettings?, autodownloadSettings: AutodownloadSettings) -> VoiceCallDataSaving {
-    if let settings = settings {
-        if case .default = settings.dataSaving {
-            switch (autodownloadSettings.mediumPreset.lessDataForPhoneCalls, autodownloadSettings.highPreset.lessDataForPhoneCalls) {
-                case (true, true):
-                    return .always
-                case (true, false):
-                    return .cellular
-                default:
-                    return .never
-            }
-        } else {
-            return settings.dataSaving
-        }
-    } else {
-        return .never
-    }
-}
-
 public enum VoiceCallDataSaving: Int32 {
     case never
     case cellular
@@ -29,6 +10,8 @@ public enum VoiceCallDataSaving: Int32 {
 }
 
 public struct VoiceCallSettings: Codable, Equatable {
+    /// The removed "Use Less Data for Calls" setting (no call engine read it): nothing shows or reads it now. Kept, and
+    /// written back as read, because older builds decode `"ds"` unconditionally.
     public var dataSaving: VoiceCallDataSaving
     public var enableSystemIntegration: Bool
     

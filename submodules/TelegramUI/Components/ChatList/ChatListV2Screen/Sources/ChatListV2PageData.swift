@@ -176,9 +176,6 @@ final class ChatListV2PageData {
     /// The rows' side insets, each side its own (iPhone Duo's side strip is on one side only; ListView passes its insets'
     /// left and right to the rows): the list takes none (rows run under them, design section 8).
     private let sideInsets = ValuePromise<ChatListV2RowSideInsets>(ChatListV2RowSideInsets(left: 0.0, right: 0.0), ignoreRepeated: true)
-    /// Bumped to lay every row out again (the rows read state the entries do not carry: the inline forum's highlight).
-    private let rowRevision = ValuePromise<Int>(0, ignoreRepeated: true)
-    private var rowRevisionValue = 0
 
     var onUpdate: ((ChatListV2PageUpdate) -> Void)?
     /// Chats that came into the list since the previous update (none for the first).
@@ -209,10 +206,25 @@ final class ChatListV2PageData {
         // Each view with the request it answers (and so the folder definition it was read with).
         let views = self.locationRequest.get()
         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, Request), NoError> in
-            return chatListViewForLocation(chatListLocation: location, location: request.location, account: account, shouldLoadCanMessagePeer: false, unreadOnly: request.unreadOnly, navigationCount: ChatListV2Window.navigationCount)
+            var navigationCount = ChatListV2Window.navigationCount
+            #if DEBUG
+            // `TG_CHATLIST_WINDOW_COUNT`: smaller moved windows, so one flight crosses several of their ends (scroll trace probe).
+            if let count = ProcessInfo.processInfo.environment["TG_CHATLIST_WINDOW_COUNT"].flatMap(Int.init) {
+                navigationCount = count
+            }
+            #endif
+            let view = chatListViewForLocation(chatListLocation: location, location: request.location, account: account, shouldLoadCanMessagePeer: false, unreadOnly: request.unreadOnly, navigationCount: navigationCount)
             |> map { update -> (ChatListNodeViewUpdate, Request) in
                 return (update, request)
             }
+            #if DEBUG
+            // `TG_CHATLIST_WINDOW_DELAY_MS`: a moved window arrives that much later, as a slow device's would (scroll
+            // trace probe).
+            if let delayMs = ProcessInfo.processInfo.environment["TG_CHATLIST_WINDOW_DELAY_MS"].flatMap(Double.init), case .navigation = request.location {
+                return view |> delay(delayMs / 1000.0, queue: Queue.mainQueue())
+            }
+            #endif
+            return view
         }
         let hideArchivedFolderByDefault = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
         |> map { view -> Bool in
@@ -341,8 +353,8 @@ final class ChatListV2PageData {
         let animationHistory = ChatListV2AnimationHistory()
         let rowRefresh = ChatListV2RowRefresh<ChatListV2RowRefreshInputs>()
         let removingItemId = interactionHost.removingItemId
-        self.disposable = (combineLatest(queue: self.queue, views, hideArchivedFolderByDefault, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, self.rowRevision.get(), extras)
-        |> map { [weak interactionHost] viewAndRequest, hideArchivedFolderByDefault, state, sideInsets, chatListFilters, isPremium, rowRevision, extras -> (ChatListV2PageUpdate, Request)? in
+        self.disposable = (combineLatest(queue: self.queue, views, hideArchivedFolderByDefault, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, extras)
+        |> map { [weak interactionHost] viewAndRequest, hideArchivedFolderByDefault, state, sideInsets, chatListFilters, isPremium, extras -> (ChatListV2PageUpdate, Request)? in
             let (sideListParentPeer, displayArchiveIntro, contacts) = extras
             guard let interaction = interactionHost?.interaction else {
                 return nil
@@ -376,7 +388,7 @@ final class ChatListV2PageData {
                     next: index + 1 < listItems.count ? listItems[index + 1].neighborDescriptor : nil
                 )
                 let entry = displayEntries[index]
-                items.append(ListViewItemCoreListItem(identity: AnyHashable(entry.stableId), content: AnyEquatable(ChatListV2RowContent(entry: entry, revision: rowRevision, refreshRevision: refreshRevision)), listItem: listItems[index], neighbors: neighbors, leftInset: sideInsets.left, rightInset: sideInsets.right))
+                items.append(ListViewItemCoreListItem(identity: AnyHashable(entry.stableId), content: AnyEquatable(ChatListV2RowContent(entry: entry, refreshRevision: refreshRevision)), listItem: listItems[index], neighbors: neighbors, leftInset: sideInsets.left, rightInset: sideInsets.right))
                 switch entry {
                 case let .PeerEntry(data):
                     chatIndices.append(data.index)
@@ -481,15 +493,15 @@ final class ChatListV2PageData {
         }
     }
 
-    /// The inline forum over this list (`ChatListNode.updateLayout`'s `inlineNavigationLocation`): the rows draw the
-    /// forum's row highlighted by the slide's progress, laid out again (`.ForceUpdate`).
-    func setInlineNavigationLocation(_ location: ChatListHighlightedLocation?) {
+    /// The inline forum over this list (`ChatListNode.updateLayout`'s `inlineNavigationLocation`), which the rows read
+    /// from the interaction while they lay out. True when it changed: the page then lays its loaded rows out again
+    /// (`ChatListV2PageView.setInlineNavigationLocation`).
+    func setInlineNavigationLocation(_ location: ChatListHighlightedLocation?) -> Bool {
         guard let interaction = self.interactionHost.interaction, interaction.inlineNavigationLocation != location else {
-            return
+            return false
         }
         interaction.inlineNavigationLocation = location
-        self.rowRevisionValue += 1
-        self.rowRevision.set(self.rowRevisionValue)
+        return true
     }
 
     func updateSideInsets(left: CGFloat, right: CGFloat) {
@@ -756,11 +768,11 @@ private func chatListV2NearestChatIndex(_ indices: [EngineChatList.Item.Index?],
     return nil
 }
 
-/// A row's content: its entry, and the revisions that lay every row out again (`rowRevision`: state the entries do not
-/// carry; `refreshRevision`: the folders and Premium, `ChatListV2RowRefresh`).
+/// A row's content: its entry, and the revision that lays every row out again when the folders or Premium change
+/// (`ChatListV2RowRefresh`). State the rows read that neither carries is laid out by the page at once
+/// (`ChatListV2PageView.setInlineNavigationLocation`).
 private struct ChatListV2RowContent: Equatable {
     let entry: ChatListNodeEntry
-    let revision: Int
     let refreshRevision: Int
 }
 

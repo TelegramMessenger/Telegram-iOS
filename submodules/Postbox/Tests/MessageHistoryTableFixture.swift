@@ -122,15 +122,22 @@ final class MessageHistoryTableFixture {
     /// whose only message it is shows the legacy group's history instead.
     static let peerUpgradeMessageText = "[upgrade]"
 
-    static func makeSeedConfiguration() -> SeedConfiguration {
+    /// `anchoredNamespaces`, `initialAnchor`: the history anchors' seed (`MessageHistoryAnchorTests`); none by default.
+    /// `holeTags`: tag spaces every hole-tracking peer namespace keeps; `threadHoles`: threads keep holes;
+    /// `holePeerNamespaces`: the peer namespaces whose messages keep holes (0 by default).
+    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, holePeerNamespaces: [Int32] = [0]) -> SeedConfiguration {
+        var messageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]] = [:]
+        for peerNamespace in holePeerNamespaces {
+            messageHoles[PeerId.Namespace._internalFromInt32Value(peerNamespace)] = [messageNamespace: holeTags]
+        }
         return SeedConfiguration(
             globalMessageIdsPeerIdNamespaces: [],
             initializeChatListWithHole: (topLevel: nil, groups: nil),
             // Holes are allowed in the message namespace for every peer namespace the
             // tests use; the history-view state asserts this before it will track holes.
-            messageHoles: [PeerId.Namespace._internalFromInt32Value(0): [messageNamespace: Set()]],
+            messageHoles: messageHoles,
             upgradedMessageHoles: [:],
-            messageThreadHoles: { _, _ in nil },
+            messageThreadHoles: { _, _ in threadHoles ? [messageNamespace] : nil },
             existingMessageTags: [],
             messageTagsWithSummary: [],
             existingGlobalMessageTags: [],
@@ -189,7 +196,9 @@ final class MessageHistoryTableFixture {
                     return fixture
                 }
                 return (attributes, seen)
-            }
+            },
+            messageHistoryAnchoredNamespaces: anchoredNamespaces,
+            initialMessageHistoryAnchor: initialAnchor
         )
     }
 

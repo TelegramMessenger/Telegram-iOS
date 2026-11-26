@@ -470,18 +470,21 @@ final class TruthWorldTests: XCTestCase {
         XCTAssertNil(truthError(.getSavedDialogs(parentPeer: nil, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world: world))
     }
 
+    // The streams' tests below draw without the open views' steps (`viewSteps: false`): that stream draws last, over every
+    // other stream's steps, so a stream turned on moves it, as it does the counters' (off by default).
+
     /// Decision 1: monoforums draw from streams of their own, so a world and a session without them are the ones they
     /// always were, and a shape without monoforums draws no monoforum step even with the switch on.
     func testMonoforumsLeaveOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             let shape = TruthShape.small.withTopicLists.withReadStates.withOutbox
-            let plain = makeTruthSession(seed: seed, shape: shape, monoforumSteps: false)
-            let drawn = makeTruthSession(seed: seed, shape: shape, monoforumSteps: true)
+            let plain = makeTruthSession(seed: seed, shape: shape, monoforumSteps: false, viewSteps: false)
+            let drawn = makeTruthSession(seed: seed, shape: shape, monoforumSteps: true, viewSteps: false)
             XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
             // Without topic lists no other step fails a saved-dialogs request, so the monoforum's steps can be told apart.
             let noLists = TruthShape.small.withReadStates.withOutbox
-            let without = makeTruthSession(seed: seed, shape: noLists, monoforumSteps: true)
-            let with = makeTruthSession(seed: seed, shape: noLists.withMonoforums, monoforumSteps: true)
+            let without = makeTruthSession(seed: seed, shape: noLists, monoforumSteps: true, viewSteps: false)
+            let with = makeTruthSession(seed: seed, shape: noLists.withMonoforums, monoforumSteps: true, viewSteps: false)
             XCTAssertEqual(with.steps.filter { !Self.isMonoforumStep($0) }.map { $0.description }, without.steps.map { $0.description }, "seed \(seed): the monoforum steps moved the others")
             XCTAssertEqual(with.ptsTotalLimit, without.ptsTotalLimit)
             // The other chats of a world with a monoforum start as they always did.
@@ -551,10 +554,10 @@ final class TruthWorldTests: XCTestCase {
     func testChatFoldersLeaveOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums] {
-                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: false)
-                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true)
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, viewSteps: false)
                 XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
-                let with = makeTruthSession(seed: seed, shape: base.withFolders, monoforumSteps: true, folderSteps: true)
+                let with = makeTruthSession(seed: seed, shape: base.withFolders, monoforumSteps: true, folderSteps: true, viewSteps: false)
                 XCTAssertEqual(with.steps.filter { !Self.isChatFolderStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the folder steps moved the others")
                 XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
                 let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
@@ -652,10 +655,10 @@ final class TruthWorldTests: XCTestCase {
     func testStickersLeaveOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders] {
-                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: false)
-                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true)
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, viewSteps: false)
                 XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
-                let with = makeTruthSession(seed: seed, shape: base.withStickers, monoforumSteps: true, folderSteps: true, stickerSteps: true)
+                let with = makeTruthSession(seed: seed, shape: base.withStickers, monoforumSteps: true, folderSteps: true, stickerSteps: true, viewSteps: false)
                 XCTAssertEqual(with.steps.filter { !Self.isStickerStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the sticker steps moved the others")
                 XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
                 let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
@@ -723,10 +726,10 @@ final class TruthWorldTests: XCTestCase {
     func testStoriesLeaveOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers] {
-                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: false)
-                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true)
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, viewSteps: false)
                 XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
-                let with = makeTruthSession(seed: seed, shape: base.withStoryReplies, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true)
+                let with = makeTruthSession(seed: seed, shape: base.withStoryReplies, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, viewSteps: false)
                 XCTAssertEqual(with.steps.filter { !Self.isStoryStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the story steps moved the others")
                 XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
                 let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
@@ -752,10 +755,10 @@ final class TruthWorldTests: XCTestCase {
     func testDraftsLeaveOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers.withStoryReplies] {
-                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: false)
-                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true)
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, viewSteps: false)
                 XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without drafts drew draft steps")
-                let with = makeTruthSession(seed: seed, shape: base.withDrafts, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true)
+                let with = makeTruthSession(seed: seed, shape: base.withDrafts, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, viewSteps: false)
                 XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
                 // `plain` is `with` without the drafts' own steps: a subsequence, every other step a draft's.
                 var index = 0
@@ -779,15 +782,84 @@ final class TruthWorldTests: XCTestCase {
         }
     }
 
+    /// The refresh machine's entries (launch sync time, Part 4a) off: every session and world is the one it was, with the
+    /// view steps and the counters on (as the long runs draw them); on, their steps are drawn over the others without
+    /// moving them, and the world starts as it did.
+    func testRefreshLeavesOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withCounters.withDifferenceCarries] {
+                let plain = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without the refresh entries drew their steps")
+                let with = makeTruthSession(seed: seed, shape: base.withRefresh, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                var index = 0
+                var drawnRefresh = 0
+                for step in with.steps {
+                    if index < plain.steps.count && step.description == plain.steps[index].description {
+                        index += 1
+                    } else if case .refreshChange = step {
+                        drawnRefresh += 1
+                    } else {
+                        XCTFail("seed \(seed): \(step) is no refresh step")
+                    }
+                }
+                XCTAssertEqual(index, plain.steps.count, "seed \(seed): the refresh steps moved the others")
+                XCTAssertGreaterThan(drawnRefresh, 0, "seed \(seed): no refresh step drawn")
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withRefresh)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.seq, new.seq)
+            }
+        }
+    }
+
+    /// The refresh machine's entries' answers: each hashed one carries the entry's version, not modified when asked with
+    /// it; a change moves the version and pushes only a signalled entry that has a push; the app configuration carries the
+    /// session's `pts_total_limit`.
+    func testRefreshAnswersCarryTheVersion() {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate, shape: TruthShape.small.withRefresh)
+        world.appConfigurationPtsTotalLimit = 25
+        guard case .availableReactionsNotModified? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNil(world.changeRefresh(.availableReactions, signalled: true), "the reactions have no push")
+        guard case let .availableReactions(reactions)? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("a changed list is answered")
+        }
+        XCTAssertEqual(reactions.hash, 2)
+        guard case let .attachMenuBots(bots)? = truthAnswer(.getAttachMenuBots(hash: 0), world: world, limits: TruthLimits()) as? Api.AttachMenuBots else {
+            return XCTFail("the bots are answered to hash 0")
+        }
+        XCTAssertEqual(bots.hash, 1)
+        guard case .refresh(.attachMenuBots)? = world.changeRefresh(.attachMenuBots, signalled: true)?.event else {
+            return XCTFail("a signalled change of the bots pushes")
+        }
+        XCTAssertNil(world.changeRefresh(.appConfiguration, signalled: false), "an unsignalled change pushes nothing")
+        guard case let .appConfig(config)? = truthAnswer(.getAppConfig(hash: 1), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("a changed configuration is answered")
+        }
+        XCTAssertEqual(config.hash, 2)
+        XCTAssertEqual(JSON(apiJson: config.config)?["pts_total_limit"] as? Double, 25.0)
+        guard case .appConfigNotModified? = truthAnswer(.getAppConfig(hash: 2), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNotNil(truthAnswer(.getTopPeers(flags: 1 << 2, hash: 0), world: world, limits: TruthLimits()) as? Api.contacts.TopPeers)
+    }
+
     /// Pinned saved chats (decision 7) off: every session and world is the one it was, with the other features on and off;
     /// on, its steps are drawn over the others without moving them.
     func testPinnedSavedLeavesOtherSeedsAsTheyWere() {
         for seed in UInt64(1) ... 20 {
             for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers.withStoryReplies.withDrafts.withDifferenceCarries] {
-                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: false)
-                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true)
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true, viewSteps: false)
                 XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without pinned saved chats drew their steps")
-                let with = makeTruthSession(seed: seed, shape: base.withPinnedSaved, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true)
+                let with = makeTruthSession(seed: seed, shape: base.withPinnedSaved, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true, viewSteps: false)
                 XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
                 var index = 0
                 for step in with.steps {

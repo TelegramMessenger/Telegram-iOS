@@ -311,7 +311,7 @@ theorem pw_report_sound {w w' : PWorld} {c : PChoice} (hi : PInv w) (h : w.next 
 
 theorem hh_reachable {w : HHeldWorld} (h : HHReachable w) : HReachable w.h := by
   induction h with
-  | initial chats nextId h1 h2 h3 => exact .initial chats nextId h1 h2 h3
+  | initial chats nextId spaces h1 h2 h3 => exact .initial chats nextId spaces h1 h2 h3
   | @step w c w' _ hn ih =>
     cases c with
     | inner c =>

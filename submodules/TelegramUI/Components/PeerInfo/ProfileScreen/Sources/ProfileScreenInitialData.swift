@@ -68,8 +68,13 @@ final class ProfileScreenInitialData {
     let firstStoryState: PeerExpiringStoryListContext.State?
     /// The first presentation data: the chat theme applied when the theme list is cached.
     let presentationData: PresentationData
+    /// The name's custom-emoji marks (the emoji status, the verifier's icon) as the database has them, by file id: the
+    /// header draws them in its first layout (`ProfileHeaderView.markFiles`). Resolved by id there, they came a lookup and
+    /// a first frame late, after the chat's own marks had faded out of the chat → profile expansion (the user's report of
+    /// 2026-11-26: the emoji status appeared with a delay).
+    let markFiles: [Int64: TelegramMediaFile]
 
-    private init(sources: Sources, firstData: PeerInfoScreenData, firstStoryState: PeerExpiringStoryListContext.State?, presentationData: PresentationData) {
+    private init(sources: Sources, firstData: PeerInfoScreenData, firstStoryState: PeerExpiringStoryListContext.State?, presentationData: PresentationData, markFiles: [Int64: TelegramMediaFile]) {
         self.entryArguments = sources.entryArguments
         self.chatLocation = sources.chatLocation
         self.chatLocationContextHolder = sources.chatLocationContextHolder
@@ -80,6 +85,27 @@ final class ProfileScreenInitialData {
         self.firstData = firstData
         self.firstStoryState = firstStoryState
         self.presentationData = presentationData
+        self.markFiles = markFiles
+    }
+
+    /// The file ids of `peer`'s custom-emoji marks: its emoji status and its verifier's icon.
+    static func markFileIds(peer: EnginePeer?) -> [Int64] {
+        guard let peer else {
+            return []
+        }
+        var fileIds: [Int64] = []
+        if let emojiStatus = peer.emojiStatus {
+            switch emojiStatus.content {
+            case let .emoji(fileId):
+                fileIds.append(fileId)
+            case let .starGift(_, fileId, _, _, _, _, _, _, _):
+                fileIds.append(fileId)
+            }
+        }
+        if let fileId = peer.verificationIconFileId {
+            fileIds.append(fileId)
+        }
+        return fileIds
     }
 
     /// The sources' first values, awaited together: the profile data (local first, its tabs all or nothing), the story
@@ -107,7 +133,9 @@ final class ProfileScreenInitialData {
         }
 
         let (firstData, firstStoryState, firstPresentationData) = await profileFirstValue(combineLatest(sources.screenData.get(), storyState, presentationData))
-        return ProfileScreenInitialData(sources: sources, firstData: firstData, firstStoryState: firstStoryState, presentationData: firstPresentationData)
+        // One database read, never the network: a mark not stored yet is resolved by the header as before.
+        let markFiles = await profileFirstValue(context.engine.stickers.resolveInlineStickersLocal(fileIds: ProfileScreenInitialData.markFileIds(peer: firstData.peer)))
+        return ProfileScreenInitialData(sources: sources, firstData: firstData, firstStoryState: firstStoryState, presentationData: firstPresentationData, markFiles: markFiles)
     }
 
     private struct Sources {

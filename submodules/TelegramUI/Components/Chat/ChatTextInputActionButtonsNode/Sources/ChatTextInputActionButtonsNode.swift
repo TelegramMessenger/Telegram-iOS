@@ -146,6 +146,9 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     
     public let sendContainerNode: ASDisplayNode
     public let sendButtonBackgroundView: UIImageView
+    /// The send button is tinted glass: its light, drawn (it sits in the field's glass, where real glass shows nothing).
+    /// It goes with `sendButtonBackgroundView`, so the live glass of bubble-free mode, which hides that, has none.
+    private let sendButtonHighlightLayer: TintedGlassHighlightLayer
     // Bubble mode off: the send button is a blue glass circle, in a glass container of its own (the panel's would fuse
     // it into the input field's glass, smearing the blue over the field's gray). Made lazily; the flat
     // `sendButtonBackgroundView` stays for the paid (stars) button.
@@ -245,6 +248,8 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         self.sendButtonBackgroundView = UIImageView()
         // The image is (re)generated in `updateLayout` for the frame's `min(width, height)`, so the capsule's
         // radius is always half its shorter side rather than a baked-in constant.
+        self.sendButtonHighlightLayer = TintedGlassHighlightLayer()
+        self.sendButtonBackgroundView.layer.addSublayer(self.sendButtonHighlightLayer)
         self.sendButton = HighlightTrackingButtonNode(pointerStyle: nil)
         
         self.textNode = ImmediateAnimatedCountLabelNode()
@@ -582,6 +587,10 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         
         ComponentTransition(transition).setPosition(view: self.sendButtonBackgroundView, position: sendButtonBackgroundFrame.center)
         ComponentTransition(transition).setBounds(view: self.sendButtonBackgroundView, bounds: CGRect(origin: CGPoint(), size: sendButtonBackgroundFrame.size))
+        transition.updateFrame(layer: self.sendButtonHighlightLayer, frame: CGRect(origin: CGPoint(), size: sendButtonBackgroundFrame.size))
+        self.sendButtonHighlightLayer.update(size: sendButtonBackgroundFrame.size, transition: transition)
+        // A disabled button is a flat grey one, with no light on it.
+        transition.updateAlpha(layer: self.sendButtonHighlightLayer, alpha: self.isSendDisabled ? 0.0 : 1.0)
         var sendButtonBackgroundScale: CGFloat = 1.0
         if sendSlowmodeTimerTimestamp != nil, let image = self.sendButtonBackgroundView.image {
             sendButtonBackgroundScale = (image.size.height - slowmodeInset * 2.0) / image.size.height

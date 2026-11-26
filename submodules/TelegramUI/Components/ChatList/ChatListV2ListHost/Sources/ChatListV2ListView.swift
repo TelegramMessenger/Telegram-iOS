@@ -16,6 +16,8 @@ public final class ChatListV2ListView: UIView {
     /// The stories pull's temporary top inset.
     public private(set) var storiesInset: CGFloat = 0.0
     public private(set) var isTracking = false
+    /// A flight ended under a finger that has not dragged (a catch): `onScrollingEnded` waits for the lift.
+    private var scrollEndAwaitsTouchUp = false
     /// Tests only: a logic test cannot drag or fling.
     public var isMovingOverride: Bool?
 
@@ -70,6 +72,9 @@ public final class ChatListV2ListView: UIView {
         self.addSubview(self.topFillMirror)
         self.addSubview(self.coreList)
         self.coreList.addContentMotionMirror(self.topFillMirror)
+        #if DEBUG
+        ChatListV2ScrollTraceProbe.register(self)
+        #endif
 
         self.coreList.onVisibleWindowChanged = { [weak self] in
             guard let self else {
@@ -80,6 +85,9 @@ public final class ChatListV2ListView: UIView {
             } else {
                 self.onOffsetChanged?(self.offset, .immediate)
             }
+            #if DEBUG
+            ChatListV2ScrollTraceProbe.noteLoadedRange(self)
+            #endif
             // The first row loaded or unloaded by a scroll.
             self.updateTopFill(copiesSlide: false)
             self.scheduleLoadedRangeReport()
@@ -89,6 +97,8 @@ public final class ChatListV2ListView: UIView {
                 return
             }
             self.isTracking = true
+            // The drag's end reports the scroll's end.
+            self.scrollEndAwaitsTouchUp = false
             self.settledReportGeneration += 1
             self.onDragBegan?()
         }
@@ -107,7 +117,23 @@ public final class ChatListV2ListView: UIView {
             guard let self else {
                 return
             }
-            // Also fires for a caught flight, after the catch's drag began.
+            if self.isTracking {
+                return
+            }
+            // A touch that catches a flight ends it at touch-down, before any drag begins (and the pager or the pop
+            // recognizer can hold the drag's begin while the finger stays down): the end waits for the lift, or the
+            // screen would snap the list to the header's folds under the finger. A drag that follows reports it.
+            if self.coreList.physicsScrollEngine?.isTouchDown == true {
+                self.scrollEndAwaitsTouchUp = true
+                return
+            }
+            self.onScrollingEnded?()
+        }
+        self.coreList.physicsScrollEngine?.onTouchUp = { [weak self] in
+            guard let self, self.scrollEndAwaitsTouchUp else {
+                return
+            }
+            self.scrollEndAwaitsTouchUp = false
             if !self.isTracking {
                 self.onScrollingEnded?()
             }
@@ -177,8 +203,9 @@ public final class ChatListV2ListView: UIView {
         self.topFillMirror.frame = self.coreList.frame
         // A list shorter than the screen still scrolls far enough to fold the search field, and no further: its rows
         // never go under the header (`ChatListNode.keepMinimalScrollHeightWithTopInset` made the content the viewport's
-        // height, so such a list scrolled by both insets). The resting insets: the stories pull adds nothing.
-        self.coreList.minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + ChatListV2HeaderMetrics.searchFold) : 0.0
+        // height, so such a list scrolled by both insets). The resting insets: the stories pull adds nothing. Handed to
+        // the pass, which reads it with the size and insets it applies.
+        let minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + ChatListV2HeaderMetrics.searchFold) : 0.0
         self.items = items
         self.insets = insets
         let target: CoreListScrollTarget?
@@ -192,6 +219,7 @@ public final class ChatListV2ListView: UIView {
             newSize: size,
             newInsets: self.coreListInsets,
             scrollTo: target,
+            minimumContentHeight: minimumContentHeight,
             transition: transition
         )
         self.reportPass(transition: transition)
@@ -221,6 +249,22 @@ public final class ChatListV2ListView: UIView {
         }
         self.coreList.applyChanges(scrollTo: self.scrollTarget(toOffset: offset), transition: transition)
         self.reportPass(transition: transition)
+    }
+
+    /// Scrolls to the reference offset `offset` as UIKit's animated `setContentOffset` (0.3 s), played by the engine
+    /// (`ScrollMotion.scroll`) while the first row is loaded, the engine's offset being the reference's less the resting
+    /// top inset only then; otherwise as a pass. In `.stepped` mode the engine reports every frame (`onOffsetChanged`,
+    /// `.immediate`), so what follows the offset frame by frame follows the scroll, as with ListView's animated scroll
+    /// (`scrollToOffsetFromTop(_:animated: true)`): the header's stories strip animates only when driven every frame.
+    public func animateScroll(toOffset offset: CGFloat) {
+        guard !self.items.isEmpty else {
+            return
+        }
+        guard let engine = self.coreList.physicsScrollEngine, let range = self.coreList.loadedIndexRange, range.first == 0 else {
+            self.scroll(toOffset: offset, transition: .uiKitScroll(duration: 0.3))
+            return
+        }
+        engine.play(.scroll(target: offset - self.insets.top))
     }
 
     /// The status VoiceOver announces after a page (`ListView.accessibilityPageScrolledString`): row, count.
@@ -314,6 +358,14 @@ public final class ChatListV2ListView: UIView {
         // The target's offset is from CoreList's top inset edge, which the stories inset moves down.
         let pointOffset = -(offset + self.storiesInset)
         return CoreListScrollTarget(index: 0, direction: direction, pinsRow: false, resolve: { _, _ in pointOffset })
+    }
+
+    /// Reports the offset as a pass does, without one: a host layout that changed nothing the list holds is not passed
+    /// on (`ChatListV2PageView`), but what follows the list's reports (the screen's header and its pinned tint) still
+    /// takes that layout's transition, as it did from the pass. Without it the header lost the animation of a forum
+    /// opening or closing inline: the forum's own first report, immediate, came first.
+    public func reportLayout(transition: CoreListTransition) {
+        self.reportPass(transition: transition)
     }
 
     private func reportPass(transition: CoreListTransition) {

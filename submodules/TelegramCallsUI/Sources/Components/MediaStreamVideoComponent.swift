@@ -222,6 +222,7 @@ public final class MediaStreamVideoComponent: Component {
         private var didRequestBringBack = false
         
         private weak var state: State?
+        private var isUpdating: Bool = false
         
         private var lastPresentation: UIView?
         private var pipTrackDisplayLink: CADisplayLink?
@@ -381,6 +382,11 @@ public final class MediaStreamVideoComponent: Component {
         }
         
         func update(component: MediaStreamVideoComponent, availableSize: CGSize, state: State, transition: ComponentTransition) -> CGSize {
+            self.isUpdating = true
+            defer {
+                self.isUpdating = false
+            }
+            
             self.state = state
             self.component = component
             self.onVideoPlaybackChange = component.onVideoPlaybackLiveChange
@@ -397,6 +403,9 @@ public final class MediaStreamVideoComponent: Component {
                 })
             }
             
+            // A call that already has its stream player (a live story opened by its link) and a stream whose aspect is
+            // already known deliver at once, inside this update: the values are read below, and an update requested
+            // from inside this one would re-enter its host view and trap there (#277).
             if self.streamPlayerDisposable == nil {
                 self.streamPlayerDisposable = (component.call.streamPlayer
                 |> deliverOnMainQueue).start(next: { [weak self] streamPlayer in
@@ -410,7 +419,9 @@ public final class MediaStreamVideoComponent: Component {
                             return
                         }
                         self.streamVideoAspect = aspect
-                        self.state?.updated(transition: .immediate)
+                        if !self.isUpdating {
+                            self.state?.updated(transition: .immediate)
+                        }
                     })
                     self.streamPlayerStatusDisposable = (streamPlayer.status
                     |> deliverOnMainQueue).start(next: { [weak self] status in
@@ -426,7 +437,9 @@ public final class MediaStreamVideoComponent: Component {
                             self.onVideoPlaybackChange(!isStalled)
                         }
                     })
-                    self.state?.updated(transition: .immediate)
+                    if !self.isUpdating {
+                        self.state?.updated(transition: .immediate)
+                    }
                 })
             }
 

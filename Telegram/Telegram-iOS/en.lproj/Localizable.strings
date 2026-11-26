@@ -2610,6 +2610,7 @@ Unused sets are archived when you add more.";
 
 "Call.PhoneCallInProgressMessage" = "You can’t place a Telegram call if you’re already on a phone call.";
 "Call.RecordingDisabledMessage" = "Please end your call before recording a voice message.";
+"Call.VideoMessageRecordingDisabledMessage" = "Please end your call before recording a video message.";
 
 "Call.EmojiDescription" = "If these emoji are the same on %@'s screen, this call is 100%% secure.";
 
@@ -6035,6 +6036,8 @@ Sorry for the inconvenience.";
 
 "Conversation.VoiceChatMediaRecordingRestricted" = "You can't record voice and video messages during a voice chat.";
 "Conversation.LiveStreamMediaRecordingRestricted" = "You can't record voice and video messages during a live stream.";
+"Conversation.VoiceChatVideoMessageRecordingRestricted" = "You can't record video messages during a voice chat.";
+"Conversation.LiveStreamVideoMessageRecordingRestricted" = "You can't record video messages during a live stream.";
 
 "CallList.ActiveVoiceChatsHeader" = "ACTIVE VOICE CHATS";
 "CallList.RecentCallsHeader" = "RECENT CALLS";
@@ -7904,6 +7907,9 @@ Sorry for the inconvenience.";
 "Chat.AudioTranscriptionFeedbackTip" = "Thank you for your feedback.";
 "Message.AudioTranscription.ErrorEmpty" = "No speech detected";
 "Message.AudioTranscription.ErrorTooLong" = "This voice message is too long to transcribe";
+"Message.AudioTranscription.ErrorLanguage" = "%@ can't be transcribed on this phone yet.";
+"Message.AudioTranscription.ErrorLanguageUnknown" = "This language can't be transcribed on this phone yet.";
+"Message.AudioTranscription.ErrorOnDevice" = "Couldn't transcribe this on your phone.";
 
 "WebApp.SelectChat" = "Select Chat";
 
@@ -9757,6 +9763,14 @@ Sorry for the inconvenience.";
 "Story.Editor.MediaUnavailable" = "This media isn't stored on your device and couldn't be downloaded from iCloud. Check your connection and try again.";
 "Story.Editor.MediaUnavailableSomeSkipped" = "Some media isn't stored on your device and couldn't be downloaded from iCloud. Only the available items will be posted.";
 "Story.Editor.DownloadingMedia" = "Downloading from iCloud...";
+
+"Story.Editor.Captions.Title" = "Captions";
+"Story.Editor.Captions.Transcribing" = "Transcribing audio…";
+"Story.Editor.Captions.Downloading" = "Downloading…";
+"Story.Editor.Captions.NoSpeech" = "No speech detected";
+"Story.Editor.Captions.UnsupportedLanguage" = "Captions aren't available for this language";
+"Story.Editor.Captions.EditHint" = "Tap a word to edit";
+"Story.Editor.Captions.Clear" = "Clear";
 
 "Story.Editor.DraftDiscardMedia" = "Discard Media?";
 "Story.Editor.DraftDiscardDraft" = "Discard Draft?";
@@ -17322,8 +17336,6 @@ Error: %8$@";
 "News.Refresh" = "Refresh";
 "News.Swipe.Interesting" = "Interesting";
 "News.Swipe.NotInterested" = "Not Interested";
-"News.Swipe.Expand" = "Expand";
-"News.Swipe.Collapse" = "Collapse";
 "News.Feedback.Hidden" = "Post hidden. Tell us more?";
 "News.Feedback.HideChannel" = "Don't show posts from %@";
 "News.Feedback.FewerLikeThis" = "Don't show posts like this";
@@ -17476,11 +17488,12 @@ Error: %8$@";
 "Chat.Dictation.Hint" = "Swipe here to convert speech to text";
 "Chat.Dictation.ConvertToText" = "Convert to Text";
 "Chat.Dictation.Listening" = "Listening…";
+"Chat.Dictation.Downloading" = "Downloading… %@";
+"Chat.Dictation.DownloadingModels" = "Downloading models… %@";
 "Chat.Dictation.Stop" = "Stop Dictation";
 "Chat.Dictation.ErrorSpeechDenied" = "Allow Speech Recognition for Telegram in Settings to dictate.";
 "Chat.Dictation.ErrorUnavailable" = "Dictation is not available for this language right now.";
 "Chat.Dictation.ErrorGeneric" = "Couldn't recognize speech. Please try again.";
-"Chat.Dictation.ErrorUnsupportedLanguage" = "Dictation doesn't support %@ yet.";
 "Chat.Dictation.Enhance" = "Enhance";
 "Chat.Dictation.Enhancing" = "Enhancing…";
 "Chat.Dictation.AllStyles" = "All Styles";
@@ -17500,9 +17513,17 @@ Error: %8$@";
 "TextProcessing.AlwaysUseSummaryEmoji" = "Emoji";
 "TextProcessing.AlwaysUseSummaryFix" = "Fix grammar";
 
-"Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.HintTitle" = "Auto-Rewrite is ON";
+"Chat.AlwaysUseAI.HintText" = "Tap and hold to turn it off.";
+"Chat.AlwaysUseAI.HintOffTitle" = "Auto-Rewrite is OFF";
+"Chat.AlwaysUseAI.HintOffText" = "Tap and hold to turn it on.";
+"Chat.SendMessageMenu.RewriteWithAI" = "Rewrite with AI";
+"Chat.SendMessageMenu.AIRewriteTurnOff" = "Turn Off Auto-Rewrite";
+"Chat.AlwaysUseAI.LimitTitle" = "AI Limit Reached";
+"Chat.AlwaysUseAI.LimitText" = "Auto-Rewrite can't rewrite more messages for now, so this one wasn't sent. Get Telegram Premium for higher AI limits, or turn Auto-Rewrite off to send messages as you write them.";
+"Chat.AlwaysUseAI.LimitGetPremium" = "Get Premium";
 
 "PeerInfo.GroupsInCommon.CreateGroup" = "Create Group with %@";
 
@@ -17649,3 +17670,42 @@ Error: %8$@";
 "Conversation.BotInvite.InvitedBy" = "%@ invited you to use this chatbot";
 "Conversation.BotInvite.ReportSpamAndBlock" = "Report Spam and Block";
 "Chat.BotInvite.OwnedBy" = "%1$@ is owned by %2$@";
+"SpeechToText.Title" = "Dictation";
+"SpeechToText.IntroText" = "Voice messages you dictate are transcribed on this phone. It's fully private.";
+"SpeechToText.LearnMore" = "Learn More";
+"SpeechToText.ActionDownload" = "Download";
+"SpeechToText.ActionUpdate" = "Update";
+"SpeechToText.ActionPause" = "Pause";
+"SpeechToText.ActionVariants" = "Choose Variant";
+"SpeechToText.LiveText" = "Live Text While Recording";
+"SpeechToText.LiveTextInfo" = "Lets you send text instead of a voice message. Transcription is done on your device.";
+"SpeechToText.VoiceTranscription" = "On-Device Voice Transcription";
+"SpeechToText.VoiceTranscriptionInfo" = "Voice messages are transcribed on this phone. Private: nothing leaves it.";
+"SpeechToText.LanguagesHeader" = "Languages";
+"SpeechToText.AutoDetect" = "Auto-Detect";
+"SpeechToText.DownloadProgress" = "%1$@ / %2$@";
+"SpeechToText.UpdateSize" = "Update available · %@";
+"SpeechToText.VariantMixed" = "%@ (Mixed)";
+"SpeechToText.DeleteAllModels" = "Delete All Models";
+"SpeechToText.DeleteAllModelsText" = "Delete the downloaded speech models? They download again when you need them.";
+"SpeechToTextInfo.Title" = "Private by Design";
+"SpeechToTextInfo.Description" = "Voice messages turn into text right here, on your phone.";
+"SpeechToTextInfo.Private.Title" = "Fully Private";
+"SpeechToTextInfo.Private.Text" = "Nothing leaves the phone. Transcription is done on your device.";
+"SpeechToTextInfo.Models.Title" = "Models by Telegram";
+"SpeechToTextInfo.Models.Text" = "Custom speech-to-text AI models trained in-house by Telegram.";
+"SpeechToTextInfo.Compact.Title" = "Compact Languages";
+"SpeechToTextInfo.Compact.Text" = "Only 30 MB per language group. Keep only the ones you need.";
+"SpeechToTextInfo.Sample" = "Hey! Running ten minutes late, see you at the café near the station";
+"SpeechToTextInfo.Understood" = "Understood";
+
+"Chat.SpamBadge" = "Spam";
+"Conversation.AutoSpamInfo" = "This message was automatically marked as spam.";
+"Conversation.NotSpam" = "Not Spam";
+"Conversation.NotSpamDone.Title" = "Noted!";
+
+"Gift.StarsResaleTon.Title" = "Not Enough Stars";
+"Gift.StarsResaleTon.Text" = "You can pay **%1$@** from your wallet to buy **%2$@** for %3$@.";
+"Gift.StarsResaleTon.Pay_1" = "Pay %@ Gram";
+"Gift.StarsResaleTon.Pay_any" = "Pay %@ Grams";
+"Gift.StarsResaleTon.BuyStars" = "Buy Stars";

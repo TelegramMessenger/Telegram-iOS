@@ -328,7 +328,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.voipConfiguration),
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration)
                     ) |> take(1),
-                    accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1)
+                    accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1)
                 )
                 |> deliverOnMainQueue).start(next: { [weak self] preferences, sharedData in
                     guard let strongSelf = self else {
@@ -339,7 +339,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
 
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
-                    let autodownloadSettings = sharedData.entries[SharedDataKeys.autodownloadSettings]?.get(AutodownloadSettings.self) ?? .defaultSettings
                     let experimentalSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) ?? .defaultSettings
                     let appConfiguration = preferences.1?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
 
@@ -349,7 +348,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         callSessionManager: firstState.0.account.callSessionManager,
                         callKitIntegration: enableCallKit ? callKitIntegrationIfEnabled(strongSelf.callKitIntegration, settings: strongSelf.callSettings) : nil,
                         serializedData: configuration.serializedData,
-                        dataSaving: effectiveDataSaving(for: strongSelf.callSettings, autodownloadSettings: autodownloadSettings),
                         getDeviceAccessData: strongSelf.getDeviceAccessData,
                         initialState: nil,
                         internalId: firstState.2.id,
@@ -377,7 +375,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.voipConfiguration),
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration)
                     ) |> take(1),
-                    accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1)
+                    accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1)
                 )
                 |> deliverOnMainQueue).start(next: { [weak self] preferences, sharedData in
                     guard let strongSelf = self else {
@@ -388,7 +386,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
 
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
-                    let autodownloadSettings = sharedData.entries[SharedDataKeys.autodownloadSettings]?.get(AutodownloadSettings.self) ?? .defaultSettings
                     let experimentalSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) ?? .defaultSettings
                     let appConfiguration = preferences.1?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
                     
@@ -398,7 +395,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         callSessionManager: firstState.0.account.callSessionManager,
                         callKitIntegration: enableCallKit ? callKitIntegrationIfEnabled(strongSelf.callKitIntegration, settings: strongSelf.callSettings) : nil,
                         serializedData: configuration.serializedData,
-                        dataSaving: effectiveDataSaving(for: strongSelf.callSettings, autodownloadSettings: autodownloadSettings),
                         getDeviceAccessData: strongSelf.getDeviceAccessData,
                         initialState: nil,
                         internalId: firstState.2.id,
@@ -655,7 +651,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.voipConfiguration),
                     TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration)
                 ) |> take(1),
-                accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1),
+                accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings]) |> take(1),
                 areVideoCallsAvailable
             )
             |> deliverOnMainQueue
@@ -666,7 +662,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
 
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
-                    let autodownloadSettings = sharedData.entries[SharedDataKeys.autodownloadSettings]?.get(AutodownloadSettings.self) ?? .defaultSettings
                     let appConfiguration = preferences.1?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
                     
                     let isVideoPossible: Bool = areVideoCallsAvailable
@@ -682,7 +677,6 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                             settings: strongSelf.callSettings
                         ),
                         serializedData: configuration.serializedData,
-                        dataSaving: effectiveDataSaving(for: strongSelf.callSettings, autodownloadSettings: autodownloadSettings),
                         getDeviceAccessData: strongSelf.getDeviceAccessData,
                         initialState: nil,
                         internalId: internalId,

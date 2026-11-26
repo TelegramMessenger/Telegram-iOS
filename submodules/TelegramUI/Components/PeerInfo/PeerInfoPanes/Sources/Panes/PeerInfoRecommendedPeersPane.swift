@@ -130,8 +130,10 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
     private var unlockBackground: EdgeEffectView?
     private var unlockText: ComponentView<Empty>?
     private var unlockButton: ComponentView<Empty>?
+    // What the list keeps clear under the unlock panel, home indicator included; nil without the panel.
+    private var unlockListBottomInset: CGFloat?
     
-    private var currentParams: (size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, presentationData: PresentationData)?
+    private var currentParams: (size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, presentationData: PresentationData)?
     
     private let presentationDataPromise = Promise<PresentationData>()
     
@@ -224,7 +226,7 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
     public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         let isFirstLayout = self.currentParams == nil
         let previousVisibleHeight = self.currentParams?.visibleHeight
-        self.currentParams = (size, sideInset, bottomInset, visibleHeight, isScrollingLockedAtTop, presentationData)
+        self.currentParams = (size, topInset, sideInset, bottomInset, visibleHeight, isScrollingLockedAtTop, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
         transition.updateFrame(node: self.listNode, frame: CGRect(origin: CGPoint(), size: size))
@@ -239,7 +241,7 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 scrollToItem = ListViewScrollToItem(index: 0, position: .top(0.0), animated: true, curve: .Spring(duration: duration), directionHint: .Up)
             }
         }
-        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: scrollToItem, updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: size, insets: UIEdgeInsets(top: topInset, left: sideInset, bottom: bottomInset, right: sideInset), duration: duration, curve: curve), stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: scrollToItem, updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: size, insets: UIEdgeInsets(top: topInset, left: sideInset, bottom: self.unlockListBottomInset ?? bottomInset, right: sideInset), duration: duration, curve: curve), stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
         
         self.listNode.scrollEnabled = !isScrollingLockedAtTop
         
@@ -370,9 +372,6 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 return nil
             })
             
-            // Pinned to the bottom of the screen (the pane may extend below it), not to the end of a short list.
-            let scrollOffset: CGFloat = min(0.0, max(0.0, currentParams.visibleHeight) - size.height)
-            
             let unlockSize = unlockText.update(
                 transition: .immediate,
                 component: AnyComponent(
@@ -386,14 +385,6 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 environment: {},
                 containerSize: CGSize(width: size.width - 32.0, height: 200.0)
             )
-            if let view = unlockText.view {
-                if view.superview == nil {
-                    view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.unlockPressed)))
-                    self.view.addSubview(view)
-                }
-                transition.updateFrame(view: view, frame: CGRect(origin: CGPoint(x: floor((size.width - unlockSize.width) / 2.0), y: size.height - bottomInset - unlockSize.height - 13.0 + scrollOffset), size: unlockSize))
-            }
-            
             let buttonForegroundColor = presentationData.theme.list.itemCheckColors.foregroundColor
             let buttonSideInset = sideInset + 30.0
             let buttonSize = unlockButton.update(
@@ -424,10 +415,20 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 environment: {},
                 containerSize: CGSize(width: size.width - buttonSideInset * 2.0, height: 52.0)
             )
-            let buttonFrame = CGRect(origin: CGPoint(x: buttonSideInset, y: size.height - bottomInset - unlockSize.height - buttonSize.height - 26.0 + scrollOffset), size: buttonSize)
             
-            let edgeEffectInset: CGFloat = 24.0
-            let edgeEffectFrame = CGRect(x: 0.0, y: buttonFrame.minY - edgeEffectInset, width: size.width, height: size.height + scrollOffset - buttonFrame.minY + edgeEffectInset)
+            // Pinned to the bottom of the screen (the pane may extend below it), not to the end of a short list.
+            let panelLayout = peerInfoUnlockPanelLayout(size: size, paneMinY: self.frame.minY, contentTopInset: currentParams.topInset, visibleHeight: currentParams.visibleHeight, bottomInset: bottomInset, sideInset: sideInset, buttonSize: buttonSize, textSize: unlockSize)
+            
+            if let view = unlockText.view {
+                if view.superview == nil {
+                    view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.unlockPressed)))
+                    self.view.addSubview(view)
+                }
+                transition.updateFrame(view: view, frame: panelLayout.textFrame)
+            }
+            
+            let edgeEffectInset = panelLayout.edgeEffectInset
+            let edgeEffectFrame = panelLayout.backgroundFrame
             transition.updateFrame(view: unlockBackground, frame: edgeEffectFrame)
             unlockBackground.update(
                 content: presentationData.theme.list.plainBackgroundColor,
@@ -443,8 +444,10 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                 if buttonView.superview == nil {
                     self.view.addSubview(buttonView)
                 }
-                transition.updateFrame(view: buttonView, frame: buttonFrame)
+                transition.updateFrame(view: buttonView, frame: panelLayout.buttonFrame)
             }
+            
+            self.updateUnlockListBottomInset(panelLayout.listBottomInset)
         } else {
             self.unlockBackground?.removeFromSuperview()
             self.unlockBackground = nil
@@ -454,7 +457,20 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
                         
             self.unlockText?.view?.removeFromSuperview()
             self.unlockText = nil
+            
+            self.updateUnlockListBottomInset(nil)
         }
+    }
+    
+    private func updateUnlockListBottomInset(_ value: CGFloat?) {
+        guard self.unlockListBottomInset != value else {
+            return
+        }
+        self.unlockListBottomInset = value
+        guard let currentParams = self.currentParams else {
+            return
+        }
+        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: nil, updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: currentParams.size, insets: UIEdgeInsets(top: currentParams.topInset, left: currentParams.sideInset, bottom: value ?? currentParams.bottomInset, right: currentParams.sideInset), duration: 0.0, curve: .Default(duration: nil)), stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
     }
     
     private func dequeueTransaction() {

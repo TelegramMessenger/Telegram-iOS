@@ -13,6 +13,7 @@ import PeerInfoPanes
 import PeerInfoCommon
 import StoryContainerScreen
 import ProfileModel
+import PresentationDataUtils
 
 /// A group's members (slice 5b, M §3): the short list's rows and the Members tab's, today's `openPeerInfo(isMember:)`,
 /// `performMemberAction` (`PeerInfoScreen.swift:4497-4646`), `openMemberContextMenu` (`PeerInfoScreenOpenMember.swift`)
@@ -63,7 +64,7 @@ final class ProfileMemberHandler: ProfileActionHandler {
                 self.restrict(member: member)
             }
         case let .memberRemove(id):
-            self.environment.data?.members?.membersContext.removeMember(memberId: EnginePeer.Id(id))
+            self.removeMember(EnginePeer.Id(id))
         case .addMembers:
             self.openAddMembers()
         default:
@@ -85,7 +86,7 @@ final class ProfileMemberHandler: ProfileActionHandler {
         case .editRank:
             self.editRank(member: member)
         case .remove:
-            self.environment.data?.members?.membersContext.removeMember(memberId: member.id)
+            self.removeMember(member.id)
         case let .openStories(sourceView):
             self.openStories(memberId: member.id, sourceView: sourceView)
         case let .openContextMenu(sourceNode, gesture):
@@ -147,6 +148,23 @@ final class ProfileMemberHandler: ProfileActionHandler {
             anchor = .button(sourceNode.view)
         }
         self.menuPresenter.present(entries, anchor: anchor, gesture: gesture, dismissed: {})
+    }
+
+    // MARK: - Remove
+
+    /// A refused removal says so: the row comes back (issue #266, where it came back with nothing said).
+    private func removeMember(_ memberId: EnginePeer.Id) {
+        let environment = self.environment
+        let context = environment.context
+        environment.data?.members?.membersContext.removeMember(memberId: memberId, failed: { [weak environment] in
+            guard let environment else {
+                return
+            }
+            let strings = environment.presentationData.strings
+            environment.present(textAlertController(context: context, updatedPresentationData: environment.updatedPresentationData, title: nil, text: strings.Login_UnknownError, actions: [
+                TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+            ]), in: .window(.root))
+        })
     }
 
     // MARK: - Rank, Promote, Restrict

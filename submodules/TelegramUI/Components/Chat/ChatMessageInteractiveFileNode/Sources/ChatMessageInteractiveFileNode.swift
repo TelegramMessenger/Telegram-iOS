@@ -22,6 +22,8 @@ import AudioWaveformComponent
 import ShimmerEffect
 import ConvertOpusToAAC
 import LocalAudioTranscription
+import ChatMessageLocalTranscription
+import ChatInputDictationEngine
 import TextSelectionNode
 import AudioTranscriptionPendingIndicatorComponent
 import UndoUI
@@ -36,6 +38,7 @@ import AudioWaveform
 import DeviceProximity
 import ShimmeringLinkNode
 import StaticGlassBackground
+import ChatInputDictation
 
 private struct FetchControls {
     let fetch: (Bool) -> Void
@@ -134,6 +137,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     
     public var audioTranscriptionButton: ComponentHostView<Empty>?
     private var transcriptionPendingIndicator: ComponentHostView<Empty>?
+    /// The on-device transcription's model download for this message (`LocalMessageTranscription`), shown as
+    /// "Downloading… N%" in place of the text until there is some.
+    private var transcriptionDownloadProgress: Double?
+    private var transcriptionDownloadMessageId: EngineMessage.Id?
+    private var transcriptionDownloadDisposable: Disposable?
     public let textNode: TextNode
     public let textClippingNode: ASDisplayNode
     private var textSelectionNode: TextSelectionNode?
@@ -166,9 +174,26 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     self.stopTimer()
                 }
                 self.updateStatus(animated: true)
+                self.updateWordHighlight()
             }
         }
     }
+
+    /// An on-device transcription's words, highlighted while the message plays: the text as last laid out, with what
+    /// recoloring it needs (same font and width, so the size never changes).
+    private struct WordHighlight {
+        let timings: TranscriptionWordTimings
+        let ranges: [NSRange]
+        let string: String
+        let font: UIFont
+        let color: UIColor
+        let accentColor: UIColor
+        let width: CGFloat
+    }
+    private var wordHighlight: WordHighlight?
+    /// What the text node shows now; nil: the plain text.
+    private var wordHighlightPosition: (current: Int?, spoken: Int)?
+    private var wordHighlightTimer: SwiftSignalKit.Timer?
     
     private var inputAudioLevel: CGFloat = 0.0
     private var currentAudioLevel: CGFloat = 0.0
@@ -286,12 +311,31 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         self.addSubnode(self.statusContainerNode)
     }
     
+    private func observeTranscriptionDownload(messageId: EngineMessage.Id) {
+        guard self.transcriptionDownloadMessageId != messageId else {
+            return
+        }
+        self.transcriptionDownloadMessageId = messageId
+        self.transcriptionDownloadProgress = nil
+        self.transcriptionDownloadDisposable?.dispose()
+        self.transcriptionDownloadDisposable = (LocalMessageTranscription.shared.downloadProgress(messageId: messageId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] progress in
+            guard let self, self.transcriptionDownloadProgress != progress else {
+                return
+            }
+            self.transcriptionDownloadProgress = progress
+            self.requestUpdateLayout(true)
+        })
+    }
+
     deinit {
         self.statusDisposable.dispose()
         self.playbackStatusDisposable.dispose()
+        self.wordHighlightTimer?.invalidate()
         self.fetchDisposable.dispose()
         self.audioLevelEventsDisposable.dispose()
         self.transcribeDisposable?.dispose()
+        self.transcriptionDownloadDisposable?.dispose()
         self.compactThumbnailRedrawDisposable?.dispose()
     }
     
@@ -362,8 +406,54 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
     }
     
+    /// Whether the server's transcription may be used now: Premium and group boosts always; without them the free
+    /// trial, else nothing. When it may not, this shows why (the cooldown note, or the Premium offer) and answers false.
+    private func serverTranscriptionAllowed() -> Bool {
+        guard let arguments = self.arguments, let context = self.context else {
+            return false
+        }
+        if arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+            return true
+        }
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
+        if premiumConfiguration.audioTransciptionTrialCount > 0 {
+            if !arguments.associatedData.isPremium {
+                if self.presentAudioTranscriptionTooltip(finished: false) {
+                    return false
+                }
+            }
+        } else {
+            guard arguments.associatedData.isPremium else {
+                if self.hapticFeedback == nil {
+                    self.hapticFeedback = HapticFeedback()
+                }
+                self.hapticFeedback?.impact(.medium)
+                
+                let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
+                    if case .undo = action {
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
+                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
+                            replaceImpl?(controller)
+                        }, dismissed: nil)
+                        replaceImpl = { [weak controller] c in
+                            controller?.replace(with: c)
+                        }
+                        arguments.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
+                        
+                        let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: context.sharedContext.accountManager).startStandalone()
+                    }
+                    return false })
+                arguments.controllerInteraction.presentControllerInCurrent(tipController, nil)
+                return false
+            }
+        }
+        return true
+    }
+
     private func transcribe() {
-        guard let arguments = self.arguments, let context = self.context, let message = self.message else {
+        guard self.arguments != nil, let context = self.context, let message = self.message else {
             return
         }
         
@@ -371,43 +461,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             return
         }
         
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-        
         let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
-        if transcriptionText == nil && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-            if premiumConfiguration.audioTransciptionTrialCount > 0 {
-                if !arguments.associatedData.isPremium {
-                    if self.presentAudioTranscriptionTooltip(finished: false) {
-                        return
-                    }
-                }
-            } else {
-                guard arguments.associatedData.isPremium else {
-                    if self.hapticFeedback == nil {
-                        self.hapticFeedback = HapticFeedback()
-                    }
-                    self.hapticFeedback?.impact(.medium)
-                    
-                    let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
-                        if case .undo = action {
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
-                                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
-                                replaceImpl?(controller)
-                            }, dismissed: nil)
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            arguments.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
-                            
-                            let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: context.sharedContext.accountManager).startStandalone()
-                        }
-                        return false })
-                    arguments.controllerInteraction.presentControllerInCurrent(tipController, nil)
-                    return
-                }
-            }
+        // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
+        // transcription passes the trial check first (here, or before the device hands a message to the server).
+        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && !self.serverTranscriptionAllowed() {
+            return
         }
         
         var shouldBeginTranscription = false
@@ -424,6 +482,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 } else {
                     shouldBeginTranscription = true
                 }
+                // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
+                // only when nothing starts anyway (the server's question shows Premium's tooltip).
+                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(message), context: context, serverAllowed: self.serverTranscriptionAllowed()) {
+                    shouldBeginTranscription = true
+                }
             } else {
                 shouldBeginTranscription = true
             }
@@ -434,8 +497,26 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                if context.sharedContext.immediateExperimentalUISettings.localTranscription {
-                    let appLocale = presentationData.strings.baseLanguageCode
+                if LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) {
+                    // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node.
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message))
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.transcribeDisposable?.dispose()
+                        strongSelf.transcribeDisposable = nil
+                        switch outcome {
+                        case .local, .failed:
+                            break
+                        case .cancelled:
+                            strongSelf.audioTranscriptionState = .collapsed
+                            strongSelf.requestUpdateLayout(true)
+                        }
+                    })
+                } else if context.sharedContext.immediateExperimentalUISettings.localTranscription {
+                    let appLocale = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
                     
                     let signal: Signal<LocallyTranscribedAudio?, NoError> = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: message.id))
                     |> mapToSignal { message -> Signal<String?, NoError> in
@@ -489,6 +570,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable = nil
                     })
                 } else {
+                    LocalMessageTranscription.forgetOnDevice(context: context, messageId: message.id)
                     self.transcribeDisposable = (context.engine.messages.transcribeAudio(messageId: message.id)
                     |> deliverOnMainQueue).startStrict(next: { [weak self] result in
                         guard let strongSelf = self else {
@@ -587,6 +669,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let currentMessage = self.message
         let audioTranscriptionState = self.audioTranscriptionState
         let forcedAudioTranscriptionText = self.forcedAudioTranscriptionText
+        let transcriptionDownloadProgress = self.transcriptionDownloadProgress
         
         return { [weak self] arguments in
             return (CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize in
@@ -787,9 +870,16 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 var displayTranscribe = false
                 if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
                     displayTranscribe = false
-                } else if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat && !isViewOnceMessage && !arguments.presentationData.isPreview {
+                } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-                    if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                    if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                        // A secret chat's are transcribed on the device only, and offered only where it can (the guide of
+                        // 2026-11-24, §8.3; before, never offered).
+                        displayTranscribe = LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(arguments.message))
+                    } else if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        displayTranscribe = true
+                    } else if LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) {
+                        // Transcribed on the device: offered without Premium.
                         displayTranscribe = true
                     } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
                         if arguments.incoming {
@@ -818,7 +908,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 let currentTime = Int32(Date().timeIntervalSince1970)
-                if transcribedText == nil, let cooldownUntilTime = arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, cooldownUntilTime > currentTime {
+                if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                     updatedAudioTranscriptionState = .locked
                 }
                 
@@ -852,14 +942,36 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     case let .error(error):
                         let errorTextFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 15.0 / 17.0))
                         let errorText: String
-                        switch error {
-                        case .generic:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
-                        case .tooLong:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                        if let failure = LocalMessageTranscription.failure(EngineMessage(arguments.message)) {
+                            // Not transcribed on the device, and not sent to the server: why.
+                            let strings = arguments.presentationData.strings
+                            switch failure {
+                            case .noSpeech:
+                                errorText = strings.Message_AudioTranscription_ErrorEmpty
+                            case let .language(language):
+                                if language != "other", let name = Locale(identifier: strings.baseLanguageCode).localizedString(forLanguageCode: language) {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguage(name.prefix(1).uppercased() + name.dropFirst()).string
+                                } else {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguageUnknown
+                                }
+                            case .tooLong:
+                                errorText = strings.Message_AudioTranscription_ErrorTooLong
+                            case .failed:
+                                errorText = strings.Message_AudioTranscription_ErrorOnDevice
+                            }
+                        } else {
+                            switch error {
+                            case .generic:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
+                            case .tooLong:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                            }
                         }
                         textString = NSAttributedString(string: errorText, font: errorTextFont, textColor: messageTheme.secondaryTextColor)
                     }
+                } else if transcribedText == nil, case .inProgress = effectiveAudioTranscriptionState, let progress = transcriptionDownloadProgress {
+                    // The speech models download first (spec 2026-11-16): said where the text will be.
+                    textString = NSAttributedString(string: LocalMessageTranscription.downloadText(progress: progress, format: { arguments.presentationData.strings.Chat_Dictation_Downloading($0).string }), font: textFont, textColor: messageTheme.secondaryTextColor)
                 } else {
                     textString = nil
                 }
@@ -867,6 +979,13 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 let horizontalInset: CGFloat = (arguments.layoutConstants.bubble.edgeInset + arguments.layoutConstants.bubble.borderInset) * 2.0
                 let inlineTextConstrainedSize = CGSize(width: constrainedSize.width, height: constrainedSize.height)
                 let (textLayout, textApply) = textAsyncLayout(TextNodeLayoutArguments(attributedString: textString, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: inlineTextConstrainedSize.width - horizontalInset, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+
+                // Only a final on-device transcription has word times, and only when the text shown is it (not a
+                // translation).
+                var wordHighlight: WordHighlight?
+                if let transcribedText, case .expanded = effectiveAudioTranscriptionState, case let .success(text, isPending) = transcribedText, !isPending, let shownString = textString?.string, shownString == text, let timings = LocalMessageTranscription.wordTimings(EngineMessage(arguments.message)), let ranges = timings.ranges(in: shownString) {
+                    wordHighlight = WordHighlight(timings: timings, ranges: ranges, string: shownString, font: textFont, color: messageTheme.primaryTextColor, accentColor: messageTheme.mediaActiveControlColor, width: inlineTextConstrainedSize.width - horizontalInset)
+                }
                 
                 let minVoiceWidth: CGFloat = 120.0
                 let maxVoiceWidth = constrainedSize.width - 36.0
@@ -1100,6 +1219,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             strongSelf.presentationData = arguments.presentationData
                             strongSelf.message = arguments.message
                             strongSelf.arguments = arguments
+                            strongSelf.observeTranscriptionDownload(messageId: arguments.message.id)
                             strongSelf.file = arguments.file
                             
                             let _ = titleApply()
@@ -1599,6 +1719,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             }
                             
                             strongSelf.updateIsTranslating(isTranslating)
+
+                            strongSelf.wordHighlight = wordHighlight
+                            strongSelf.wordHighlightPosition = nil
+                            strongSelf.updateWordHighlight()
                         }
                     })
                 })
@@ -2218,6 +2342,55 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private func stopTimer() {
         self.playerUpdateTimer?.invalidate()
         self.playerUpdateTimer = nil
+    }
+
+    /// While the message plays with its on-device transcription expanded: the word being said in the accent color,
+    /// earlier words as usual, later ones dimmed. Otherwise the plain text. Recolors only the text node, and only when
+    /// the word changes.
+    private func updateWordHighlight() {
+        guard let highlight = self.wordHighlight, case .expanded = self.audioTranscriptionState, let status = self.playerStatus, case .playing = status.status else {
+            self.wordHighlightTimer?.invalidate()
+            self.wordHighlightTimer = nil
+            if self.wordHighlightPosition != nil {
+                self.wordHighlightPosition = nil
+                if let highlight = self.wordHighlight {
+                    self.applyWordHighlight(highlight, position: nil)
+                }
+            }
+            return
+        }
+        if self.wordHighlightTimer == nil {
+            let timer = SwiftSignalKit.Timer(timeout: 1.0 / 30.0, repeat: true, completion: { [weak self] in
+                self?.updateWordHighlight()
+            }, queue: Queue.mainQueue())
+            self.wordHighlightTimer = timer
+            timer.start()
+        }
+        let time = status.timestamp + (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
+        let position = highlight.timings.position(at: time)
+        if let current = self.wordHighlightPosition, current == position {
+            return
+        }
+        self.wordHighlightPosition = position
+        self.applyWordHighlight(highlight, position: position)
+    }
+
+    private func applyWordHighlight(_ highlight: WordHighlight, position: (current: Int?, spoken: Int)?) {
+        let string = NSMutableAttributedString(string: highlight.string, font: highlight.font, textColor: highlight.color)
+        if let position {
+            let length = (highlight.string as NSString).length
+            // Everything after the last word said is still to come.
+            let reached = position.current.map { $0 + 1 } ?? position.spoken
+            let dimFrom = reached > 0 && reached <= highlight.ranges.count ? highlight.ranges[reached - 1].upperBound : (reached == 0 ? 0 : length)
+            if dimFrom < length {
+                string.addAttribute(.foregroundColor, value: highlight.color.withMultipliedAlpha(0.5), range: NSRange(location: dimFrom, length: length - dimFrom))
+            }
+            if let current = position.current, current < highlight.ranges.count {
+                string.addAttribute(.foregroundColor, value: highlight.accentColor, range: highlight.ranges[current])
+            }
+        }
+        let (_, apply) = TextNode.asyncLayout(self.textNode)(TextNodeLayoutArguments(attributedString: string, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: highlight.width, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let _ = apply()
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

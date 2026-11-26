@@ -289,6 +289,7 @@ extension MediaEditorScreenImpl {
             let videoResult: Signal<MediaResult.VideoResult, NoError>
             var videoIsMirrored = false
             let duration: Double
+            var renderedCollageFrame: UIImage?
             switch subject {
             case let .empty(dimensions):
                 let image = generateImage(dimensions.cgSize, opaque: false, scale: 1.0, rotatedContext: { size, context in
@@ -370,10 +371,8 @@ extension MediaEditorScreenImpl {
                 default:
                     fatalError()
                 }
-                let image = generateImage(storyDimensions, opaque: false, scale: 1.0, rotatedContext: { size, context in
-                    context.clear(CGRect(origin: .zero, size: size))
-                })!
-                firstFrame = .single((image, nil))
+                firstFrame = .single((nil, nil))
+                renderedCollageFrame = self.currentCoverImage ?? mediaEditor.resultImage
                 if let videoTrimRange = mediaEditor.values.videoTrimRange {
                     duration = videoTrimRange.upperBound - videoTrimRange.lowerBound
                 } else {
@@ -528,7 +527,7 @@ extension MediaEditorScreenImpl {
             .start(next: { [weak self] images, videoResult in
                 if let self {
                     let (image, additionalImage) = images
-                    var currentImage = mediaEditor.resultImage
+                    var currentImage = renderedCollageFrame ?? mediaEditor.resultImage
                     if let image {
                         mediaEditor.replaceSource(
                             image,

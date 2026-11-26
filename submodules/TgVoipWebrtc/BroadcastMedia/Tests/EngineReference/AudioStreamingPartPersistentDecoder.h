@@ -5,7 +5,7 @@
 #ifndef ENGINE_REFERENCE_AUDIO_STREAMING_PART_PERSISTENT_DECODER_H
 #define ENGINE_REFERENCE_AUDIO_STREAMING_PART_PERSISTENT_DECODER_H
 
-#include "absl/types/optional.h"
+#include <optional>
 #include <vector>
 #include <string>
 #include <map>

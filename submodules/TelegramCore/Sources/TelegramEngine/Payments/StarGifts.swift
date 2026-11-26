@@ -1520,38 +1520,42 @@ func _internal_cachedStarGifts(postbox: Postbox) -> Signal<StarGiftsList?, NoErr
     }
 }
 
-func _internal_keepCachedStarGiftsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
-    let updateSignal = _internal_cachedStarGifts(postbox: postbox)
+/// One refresh of the star gift catalogue (launch sync time, Part 4b): `payments.getStarGifts` with the stored hash when
+/// `sendsHash`, the answer's peers and list stored, then the outcome; an error stores nothing.
+func synchronizeStarGiftsOnce(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedStarGifts(postbox: postbox)
     |> take(1)
-    |> mapToSignal { list -> Signal<Never, NoError> in
-        return network.request(Api.functions.payments.getStarGifts(hash: list?.hashValue ?? 0))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.payments.StarGifts?, NoError> in
-            return .single(nil)
+    |> mapToSignal { list -> Signal<RefreshAnswer<Api.payments.StarGifts>, NoError> in
+        return refreshAnswer(network.request(Api.functions.payments.getStarGifts(hash: sendsHash ? (list?.hashValue ?? 0) : 0)))
+    }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.payments.StarGifts
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
         }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result else {
-                return .complete()
-            }
-            
-            return postbox.transaction { transaction in
-                switch result {
-                case let .starGifts(starGiftsData):
-                    let (hash, gifts, chats, users) = (starGiftsData.hash, starGiftsData.gifts, starGiftsData.chats, starGiftsData.users)
-                    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .starGifts(starGiftsData):
+                let (hash, gifts, chats, users) = (starGiftsData.hash, starGiftsData.gifts, starGiftsData.chats, starGiftsData.users)
+                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
 
-                    let starGiftsLists = StarGiftsList(items: gifts.compactMap { StarGift(apiStarGift: $0) }, hashValue: hash)
-                    transaction.setPreferencesEntry(key: PreferencesKeys.starGifts(), value: PreferencesEntry(starGiftsLists))
-                case .starGiftsNotModified:
-                    break
-                }
+                let starGiftsLists = StarGiftsList(items: gifts.compactMap { StarGift(apiStarGift: $0) }, hashValue: hash)
+                transaction.setPreferencesEntry(key: PreferencesKeys.starGifts(), value: PreferencesEntry(starGiftsLists))
+            case .starGiftsNotModified:
+                break
             }
-            |> ignoreValues
+            return .answered(nextMillis: nil)
         }
     }
-    
-    return updateSignal
+}
+
+func _internal_keepCachedStarGiftsUpdated(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+    return synchronizeStarGiftsOnce(postbox: postbox, network: network, accountPeerId: accountPeerId, sendsHash: true)
+    |> ignoreValues
 }
 
 func managedStarGiftsUpdates(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
@@ -2792,7 +2796,9 @@ private final class ProfileGiftsContextImpl {
     }
     
     func removeStarGifts(references: [StarGiftReference]) {
-        self.gifts.removeAll(where: { gift in
+        // A gift matches by its reference or, for a `.slug` reference, by its slug: the caller (crafting) may
+        // only know a gift by slug, or under another reference kind than the list's.
+        let matches: (ProfileGiftsContext.State.StarGift) -> Bool = { gift in
             if let reference = gift.reference, references.contains(reference) {
                 return true
             }
@@ -2802,32 +2808,29 @@ private final class ProfileGiftsContextImpl {
                 }
             }
             return false
-        })
+        }
+        // Both lists: with a filter or a sorting other than by date the screen shows `filteredGifts`.
+        let previousCount = self.gifts.count
+        self.gifts.removeAll(where: matches)
+        if let count = self.count {
+            self.count = max(Int32(self.gifts.count), count - Int32(previousCount - self.gifts.count))
+        }
+        let previousFilteredCount = self.filteredGifts.count
+        self.filteredGifts.removeAll(where: matches)
+        if let filteredCount = self.filteredCount {
+            self.filteredCount = max(Int32(self.filteredGifts.count), filteredCount - Int32(previousFilteredCount - self.filteredGifts.count))
+        }
         self.pushState()
         
         let peerId = self.peerId
         let collectionId = self.collectionId
         self.cacheDisposable.set(self.account.postbox.transaction { transaction in
-            var updatedGifts: [ProfileGiftsContext.State.StarGift] = []
-            var updatedCount: Int32 = 0
-            if let cachedGifts = transaction.retrieveItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId))?.get(CachedProfileGifts.self) {
-                updatedGifts = cachedGifts.gifts
-                updatedCount = cachedGifts.count
-            } else {
-                updatedGifts = []
+            guard let cachedGifts = transaction.retrieveItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId))?.get(CachedProfileGifts.self) else {
+                return
             }
-            updatedGifts.removeAll(where: { gift in
-                if let reference = gift.reference, references.contains(reference) {
-                    return true
-                }
-                for reference in references {
-                    if case let .slug(slug) = reference, case let .unique(uniqueGift) = gift.gift, uniqueGift.slug == slug {
-                        return true
-                    }
-                }
-                return false
-            })
-            updatedCount -= Int32(references.count)
+            var updatedGifts = cachedGifts.gifts
+            updatedGifts.removeAll(where: matches)
+            let updatedCount = max(Int32(updatedGifts.count), cachedGifts.count - Int32(cachedGifts.gifts.count - updatedGifts.count))
             if let entry = CodableEntry(CachedProfileGifts(gifts: updatedGifts, count: updatedCount, notificationsEnabled: nil)) {
                 transaction.putItemCacheEntry(id: giftsEntryId(peerId: peerId, collectionId: collectionId), entry: entry)
             }

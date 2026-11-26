@@ -47,6 +47,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     }
     
     public var customDismiss: (() -> Void)?
+    public var didDisappear: (() -> Void)?
     
     private var peerSelectionNode: PeerSelectionControllerNode {
         return super.displayNode as! PeerSelectionControllerNode
@@ -95,6 +96,10 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     private let filterDisposable = MetaDisposable()
     
     private var validLayout: ContainerViewLayout?
+    
+    /// `PeerSelectionControllerNode.pinnedHeaderDisplayFractionUpdated`'s last value, and the bar's colour made of it.
+    private var pinnedHeaderDisplayFraction: CGFloat = 0.0
+    private var navigationBarEdgeEffectColor: UIColor?
     
     public init(_ params: PeerSelectionControllerParams) {
         self.context = params.context
@@ -263,11 +268,23 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     
     private func updateThemeAndStrings() {
         self.statusBar.statusBarStyle = self.presentationData.theme.rootController.statusBarStyle.style
-        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(presentationData: self.presentationData), transition: .immediate)
+        self.updateNavigationBarPresentationData(force: true, transition: .immediate)
         self.searchContentNode?.updateThemeAndPlaceholder(theme: self.presentationData.theme, placeholder: self.presentationData.strings.Common_Search)
         self.title = self.customTitle ?? self.presentationData.strings.Conversation_ForwardTitle
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
         self.peerSelectionNode.updatePresentationData(self.presentationData)
+    }
+
+    /// The bar takes the pinned chats' colour while they are under it, as the chat list's header does
+    /// (`ChatListNavigationBar`): a forward picker lists chats as the chat list's rows, pinned ones on their own background.
+    private func updateNavigationBarPresentationData(force: Bool, transition: ContainedViewLayoutTransition) {
+        let theme = self.presentationData.theme
+        let edgeEffectColor = theme.list.plainBackgroundColor.mixedWith(theme.chatList.pinnedItemBackgroundColor, alpha: self.pinnedHeaderDisplayFraction)
+        if !force, let navigationBarEdgeEffectColor = self.navigationBarEdgeEffectColor, navigationBarEdgeEffectColor.isEqual(edgeEffectColor) {
+            return
+        }
+        self.navigationBarEdgeEffectColor = edgeEffectColor
+        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: false, hideBadge: false, edgeEffectColor: edgeEffectColor), transition: transition)
     }
 
     private func openPeerForSelection(_ peer: EnginePeer, threadId: Int64?) {
@@ -391,6 +408,14 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         
         self.peerSelectionNode.navigationBar = self.navigationBar
         
+        self.peerSelectionNode.pinnedHeaderDisplayFractionUpdated = { [weak self] fraction, transition in
+            guard let self else {
+                return
+            }
+            self.pinnedHeaderDisplayFraction = fraction
+            self.updateNavigationBarPresentationData(force: false, transition: transition)
+        }
+        
         self.peerSelectionNode.requestSend = { [weak self] peers, peerMap, text, mode, forwardOptionsState, messageEffect in
             self?.multiplePeersSelected?(peers, peerMap, text, mode, forwardOptionsState, messageEffect)
         }
@@ -452,6 +477,12 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         if !self.hasFilters {
             self._ready.set(self.peerSelectionNode.ready)
         }
+    }
+    
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        
+        self.didDisappear?()
     }
     
     public override func viewDidAppear(_ animated: Bool) {

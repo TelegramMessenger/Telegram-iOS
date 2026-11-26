@@ -20,6 +20,18 @@ import ProfileModel
 final class ProfileActionEnvironment {
     let context: AccountContext
     weak var controller: ProfileScreen?
+    /// Another screen that hosts handlers over this environment (Settings v2's photo setup); the generic presentation
+    /// helpers (`push`, `present`, `toast`, `navigationController`, `viewController`) use it when there is no profile.
+    weak var hostController: ViewController?
+    /// The root navigation, for a host that is off the screen while it acts: Settings v2 while another tab shows (a tab
+    /// bar keeps only its shown tab in the hierarchy), accepting a chat's suggested photo or the chat list's photo
+    /// suggestion. Today's falls back to its `parentController` there; nil: the host's own navigation only.
+    weak var fallbackNavigationController: NavigationController?
+
+    /// The screen the generic presentation helpers present from: the profile, else the host.
+    var viewController: ViewController? {
+        return self.controller ?? self.hostController
+    }
     /// The screen's peer: a secret chat's own id, where the data's `peer` is its user.
     let chatPeerId: EnginePeer.Id
     let entry: ProfileEntry
@@ -228,20 +240,43 @@ final class ProfileActionEnvironment {
     }
 
     var navigationController: NavigationController? {
-        return self.controller?.navigationController as? NavigationController
+        return (self.viewController?.navigationController as? NavigationController) ?? self.fallbackNavigationController
+    }
+
+    /// The screen to present from: the host while it is in its navigation, else the root navigation's top screen.
+    private var presentingController: ViewController? {
+        if let viewController = self.viewController, viewController.navigationController != nil {
+            return viewController
+        }
+        return (self.fallbackNavigationController?.topViewController as? ViewController) ?? self.viewController
     }
 
     func push(_ controller: ViewController) {
-        self.controller?.push(controller)
+        if let viewController = self.viewController, viewController.navigationController != nil {
+            viewController.push(controller)
+        } else if let fallbackNavigationController = self.fallbackNavigationController {
+            fallbackNavigationController.pushViewController(controller)
+        } else {
+            self.viewController?.push(controller)
+        }
     }
 
     func present(_ controller: ViewController, in context: PresentationContextType = .window(.root)) {
-        self.controller?.present(controller, in: context)
+        self.presentingController?.present(controller, in: context)
     }
 
     /// Today's toast form (report I §1).
     func toast(_ content: UndoOverlayContent, animateInAsReplacement: Bool = false, elevatedLayout: Bool = false, in context: PresentationContextType = .current, action: @escaping (UndoOverlayAction) -> Bool = { _ in false }) {
-        self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: elevatedLayout, animateInAsReplacement: animateInAsReplacement, action: action), in: context)
+        self.presentingController?.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: elevatedLayout, animateInAsReplacement: animateInAsReplacement, action: action), in: context)
+    }
+
+    /// The overlay form of `present` (a status spinner): over the screen on top of the navigation.
+    func presentInGlobalOverlay(_ controller: ViewController) {
+        if let topController = self.navigationController?.topViewController as? ViewController {
+            topController.presentInGlobalOverlay(controller)
+        } else {
+            self.viewController?.presentInGlobalOverlay(controller)
+        }
     }
 
     /// Today's frozen-account check (`PeerInfoScreenImpl.presentAccountFrozenInfoIfNeeded`, copied): a frozen account sees

@@ -175,13 +175,14 @@ final class NewsFeedSupportTests: XCTestCase {
         XCTAssertNil(newsNewestFullyVisiblePosition(rows: rows, viewport: viewport))
     }
 
-    // MARK: dev gate and the news_feed_enabled switch
+    // MARK: the news_feed switch and Premium
 
+    // `dev` stays in the fixture to show the gate does not read it.
     private func configuration(_ value: JSON?, dev: Double? = 1.0) -> AppConfiguration {
         var configuration = AppConfiguration.defaultValue
         var data: [String: JSON] = [:]
         if let value {
-            data[newsFeedEnabledAppConfigurationKey] = value
+            data[newsFeedAppConfigurationKey] = value
         }
         if let dev {
             data["dev"] = .number(dev)
@@ -192,56 +193,91 @@ final class NewsFeedSupportTests: XCTestCase {
         return configuration
     }
 
-    // The app-config rules, as they apply once the feed API is compiled in.
-    private func isEnabled(_ configuration: AppConfiguration) -> Bool {
-        return isNewsFeedEnabled(appConfiguration: configuration, apiIsAvailable: true)
+    // The app-config rule, as it applies once the feed API is compiled in.
+    private func isEnabled(_ configuration: AppConfiguration, isPremium: Bool = false) -> Bool {
+        return isNewsFeedEnabled(appConfiguration: configuration, isPremium: isPremium, apiIsAvailable: true)
     }
 
-    private func isServerAvailable(_ configuration: AppConfiguration) -> Bool {
-        return isNewsFeedServerAvailable(appConfiguration: configuration, apiIsAvailable: true)
+    private let devValues: [Double?] = [nil, 0.0, 1.0]
+
+    func testTheKeyIsNewsFeed() {
+        XCTAssertEqual(newsFeedAppConfigurationKey, "news_feed")
     }
 
-    func testServerFeedIsForDevOnly() {
-        XCTAssertFalse(self.isServerAvailable(AppConfiguration.defaultValue))
-        XCTAssertFalse(self.isServerAvailable(self.configuration(nil, dev: nil)))
-        XCTAssertFalse(self.isServerAvailable(self.configuration(nil, dev: 0.0)))
-        XCTAssertTrue(self.isServerAvailable(self.configuration(nil, dev: 1.0)))
-        // The kill switch alone does not enable it.
-        XCTAssertFalse(self.isServerAvailable(self.configuration(.bool(true), dev: nil)))
+    func testAccessParsesTheThreeStrings() {
+        XCTAssertEqual(newsFeedAccess(appConfiguration: self.configuration(.string("enabled"))), .enabled)
+        XCTAssertEqual(newsFeedAccess(appConfiguration: self.configuration(.string("premium"))), .premium)
+        XCTAssertEqual(newsFeedAccess(appConfiguration: self.configuration(.string("disabled"))), .disabled)
+        XCTAssertNil(newsFeedAccess(appConfiguration: AppConfiguration.defaultValue))
+        XCTAssertNil(newsFeedAccess(appConfiguration: self.configuration(nil)))
+        XCTAssertNil(newsFeedAccess(appConfiguration: self.configuration(.string("Enabled"))))
+        XCTAssertNil(newsFeedAccess(appConfiguration: self.configuration(.string("beta"))))
+        XCTAssertNil(newsFeedAccess(appConfiguration: self.configuration(.bool(true))))
+        XCTAssertNil(newsFeedAccess(appConfiguration: self.configuration(.number(1.0))))
     }
 
-    func testNewsIsForDevOrTheSwitch() {
-        XCTAssertFalse(self.isEnabled(AppConfiguration.defaultValue))
-        XCTAssertFalse(self.isEnabled(self.configuration(nil, dev: nil)))
-        XCTAssertTrue(self.isEnabled(self.configuration(nil, dev: 1.0)))
-        XCTAssertTrue(self.isEnabled(self.configuration(.bool(false), dev: 1.0)))
+    // `enabled`: every account, Premium or not, dev or not.
+    func testEnabledIsForEveryAccount() {
+        for dev in self.devValues {
+            for isPremium in [false, true] {
+                XCTAssertTrue(self.isEnabled(self.configuration(.string("enabled"), dev: dev), isPremium: isPremium))
+            }
+        }
     }
 
-    func testSwitchFollowsABool() {
-        XCTAssertFalse(self.isEnabled(self.configuration(.bool(false), dev: nil)))
-        XCTAssertTrue(self.isEnabled(self.configuration(.bool(true), dev: nil)))
-        // For dev accounts it is the server feed's kill switch.
-        XCTAssertFalse(self.isServerAvailable(self.configuration(.bool(false), dev: 1.0)))
+    // `premium`: Premium accounts only, dev ones as any other.
+    func testPremiumIsForPremiumAccounts() {
+        for dev in self.devValues {
+            let configuration = self.configuration(.string("premium"), dev: dev)
+            XCTAssertTrue(self.isEnabled(configuration, isPremium: true))
+            XCTAssertFalse(self.isEnabled(configuration, isPremium: false))
+        }
     }
 
-    func testSwitchParsesNumbersAndIgnoresOtherTypes() {
-        XCTAssertFalse(self.isEnabled(self.configuration(.number(0.0), dev: nil)))
-        XCTAssertTrue(self.isEnabled(self.configuration(.number(1.0), dev: nil)))
-        XCTAssertFalse(self.isEnabled(self.configuration(.string("true"), dev: nil)))
-        XCTAssertTrue(self.isServerAvailable(self.configuration(.string("false"), dev: 1.0)))
+    // `disabled`: no account, dev ones included.
+    func testDisabledIsForNobody() {
+        for dev in self.devValues {
+            for isPremium in [false, true] {
+                XCTAssertFalse(self.isEnabled(self.configuration(.string("disabled"), dev: dev), isPremium: isPremium))
+            }
+        }
     }
 
-    // With the feed API parked News stays off, the device-built Added feed included, whatever the app config says.
+    // Without a known `news_feed`: no account, dev ones included.
+    func testWithoutTheSwitchItIsOff() {
+        let unknown: [JSON?] = [nil, .string("beta"), .string(""), .bool(true), .number(1.0)]
+        for value in unknown {
+            for dev in self.devValues {
+                for isPremium in [false, true] {
+                    XCTAssertFalse(self.isEnabled(self.configuration(value, dev: dev), isPremium: isPremium))
+                }
+            }
+        }
+        XCTAssertFalse(self.isEnabled(AppConfiguration.defaultValue, isPremium: true))
+    }
+
+    // The old key is not read any more.
+    func testTheOldKeyIsIgnored() {
+        for dev in self.devValues {
+            var data: [String: JSON] = ["news_feed_enabled": .bool(true)]
+            if let dev {
+                data["dev"] = .number(dev)
+            }
+            var configuration = AppConfiguration.defaultValue
+            configuration.data = .dictionary(data)
+            XCTAssertFalse(self.isEnabled(configuration, isPremium: true))
+        }
+    }
+
+    // With the feed API parked News stays off, whatever the app config says.
     func testNewsIsOffWhileTheFeedApiIsParked() {
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(nil, dev: 1.0), apiIsAvailable: false))
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.bool(true), dev: nil), apiIsAvailable: false))
-        XCTAssertFalse(isNewsFeedServerAvailable(appConfiguration: self.configuration(nil, dev: 1.0), apiIsAvailable: false))
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: 1.0), isPremium: true, apiIsAvailable: false))
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("premium"), dev: nil), isPremium: true, apiIsAvailable: false))
     }
 
-    // Call sites pass no argument: the gates follow the build's feed API.
-    func testTheGatesFollowTheBuildsFeedApi() {
-        XCTAssertEqual(isNewsFeedEnabled(appConfiguration: self.configuration(.bool(true), dev: 1.0)), newsFeedApiIsAvailable)
-        XCTAssertEqual(isNewsFeedServerAvailable(appConfiguration: self.configuration(nil, dev: 1.0)), newsFeedApiIsAvailable)
+    // Call sites pass no `apiIsAvailable`: the gate follows the build's feed API.
+    func testTheGateFollowsTheBuildsFeedApi() {
+        XCTAssertEqual(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: nil), isPremium: false), newsFeedApiIsAvailable)
     }
 
     // MARK: preview text

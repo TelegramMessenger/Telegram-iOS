@@ -97,7 +97,7 @@ public:
             return _history.update(false);
         }
 
-        auto result = _vadWithLevel.Analyze(frameView);
+        auto result = _vadWithLevel.Analyze(webrtc::DeinterleavedView<const float>(buffer->channels(), buffer->num_frames(), buffer->num_channels()));
 
         return _history.update(result);
     }

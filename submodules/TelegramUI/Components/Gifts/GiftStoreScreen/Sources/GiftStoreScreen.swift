@@ -286,6 +286,11 @@ public final class GiftStoreContentComponent: Component {
                                                 getController: controller,
                                                 updateProgress: { _ in },
                                                 updateIsBalanceVisible: { _ in },
+                                                purchaseSentFromWallet: { [weak self] in
+                                                    // Paid with Grams from the wallet, not through the context's
+                                                    // buyStarGift: the lot leaves the list here.
+                                                    self?.starGiftsContext?.removeStarGift(gift: .unique(uniqueGift))
+                                                },
                                                 completion: { [weak self] in
                                                     if let self, let component = self.component {
                                                         if uniqueGift.flags.contains(.isOnchainSale) {
@@ -319,6 +324,20 @@ public final class GiftStoreContentComponent: Component {
                                                     subject: .uniqueGift(uniqueGift, component.peerId),
                                                     allSubjects: allSubjects,
                                                     index: index,
+                                                    allSubjectsUpdates: self.starGiftsContext.flatMap { starGiftsContext in
+                                                        starGiftsContext.state
+                                                        |> map { state -> [GiftViewScreen.Subject] in
+                                                            return state.gifts.compactMap { gift in
+                                                                if case let .unique(uniqueGift) = gift {
+                                                                    return .uniqueGift(uniqueGift, component.peerId)
+                                                                }
+                                                                return nil
+                                                            }
+                                                        }
+                                                    },
+                                                    loadMoreSubjects: { [weak self] in
+                                                        self?.starGiftsContext?.loadMore()
+                                                    },
                                                     buyGift: { slug, peerId, price, hideName, text, entities in
                                                         return self.starGiftsContext?.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities) ?? .complete()
                                                     },

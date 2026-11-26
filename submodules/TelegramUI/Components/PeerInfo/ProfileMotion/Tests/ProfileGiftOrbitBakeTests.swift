@@ -153,6 +153,44 @@ final class ProfileGiftOrbitBakeTests: XCTestCase {
         XCTAssertEqual(bake.vertices.last?.t ?? 0.0, 0.5, accuracy: 1e-9)
     }
 
+    /// Gifts changed during a page motion, then the motion recorded again from its start (a layout): the new bake, made
+    /// with the first one's id changes, applies them where the first did (the final review's I1, 2026-11-19).
+    func test_aBakeCarryingItsIdsChangesMatchesTheResimulatedOne() {
+        let times = (0 ... 60).map { Double($0) / 120.0 }
+        let first = self.bakeOf(ids: ["a", "b", "c"], times: times)
+        first.resimulate(from: 0.25, ids: ["a", "b", "c", "d"])
+        XCTAssertEqual(first.idsChanges, [ProfileGiftIdsChange(t: 0.25, ids: ["a", "b", "c", "d"])])
+        let second = ProfileGiftOrbitBake(orbit: self.makeOrbit(ids: ["a", "b", "c"]).snapshot(), flights: [:], orbitTime: 0.0, pulse: .silence, idsChanges: first.idsChanges)
+        for t in times {
+            second.append(t: t, inputs: self.inputsAt())
+        }
+        XCTAssertEqual(second.vertices.map(\.drops), first.vertices.map(\.drops))
+    }
+
+    /// A brake cut the bake before the gifts' change: the vertices recorded after the cut apply it again.
+    func test_aTruncatedBakeAppliesALaterIdsChangeAgain() {
+        let times = (0 ... 60).map { Double($0) / 120.0 }
+        let bake = self.bakeOf(ids: ["a", "b", "c"], times: times)
+        bake.resimulate(from: 0.4, ids: ["a", "b", "c", "d"])
+        bake.truncate(to: 31)
+        for t in times.dropFirst(31) {
+            bake.append(t: t, inputs: self.inputsAt())
+        }
+        XCTAssertTrue(bake.vertices.last?.drops.contains(where: { $0.moment.id == "d" }) ?? false)
+        XCTAssertEqual(bake.idsChanges.count, 1)
+    }
+
+    /// A motion recorded again from a later begin takes the changes after it, on its own clock.
+    func test_idsChangesAfterATimeAreOnTheLaterBakesClock() {
+        let bake = self.bakeOf(ids: ["a", "b", "c"], times: (0 ... 60).map { Double($0) / 120.0 })
+        bake.resimulate(from: 0.4, ids: ["a", "b"])
+        let carried = bake.idsChanges(after: 0.1)
+        XCTAssertEqual(carried.count, 1)
+        XCTAssertEqual(carried.first?.t ?? 0.0, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(carried.first?.ids, ["a", "b"])
+        XCTAssertTrue(bake.idsChanges(after: 0.45).isEmpty)
+    }
+
     /// One drop placed just before its crossing to the near half: its side changes once inside the bake.
     func test_arrangementChangesListEveryContainerAndOrderChange() {
         let bake = self.bakeOf(ids: ["a"], angles: ["a": -0.05], times: (0 ... 120).map { Double($0) / 120.0 })

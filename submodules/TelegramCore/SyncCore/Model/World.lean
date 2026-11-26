@@ -14,6 +14,16 @@ within its session, and a lost session reaches the client as `networkSessionDidR
 requests may fail transiently; an answer is computed when the server answers and delivered later. A kill drops the
 core and everything in flight; a launch starts a new core from the store.
 
+An owed reset may instead reach the app as `[.coveredReset]` (launch sync time, Part 2) while the app's core runs a
+getDifference whose answer the server computes after the latest drop (`coveredResetReady`): one the server has not
+answered yet (`pollUnanswered`, its request still in `requests`) or one sent after the drop (`pollAfterDrop`). The
+engine answers every request still pending in it from the new session, so that poll's answer covers whatever the drop
+lost. The ghosts `dropToken` (the app's core's next token at the latest drop) and `dropMark` (the server's account pts
+then) say which requests came after it and which entries it can have lost. A poll whose answer was computed before the
+drop and is still on its way is not admitted: the engines never let an answer to a message the notice invalidated
+cover a reset (MtProtoKit drops it and sends the request again; the Rust engine, taking one in the notice's own packet,
+takes the request off that reset's list).
+
 Channels (M3): the app runs the channel machine beside the account's, launched and killed with it. A channel's log
 entries are pushed as channel groups; its requests are answered by the server's channel answers; the channels a
 difference names too long (`updateChannelTooLong`) are reset as soon as the slice that names them commits, beside the
@@ -136,6 +146,12 @@ structure World where
   first). -/
   rejections : Nat
   chan : ChannelWorld := {}
+  /-- The app's core's next token at the latest drop of a push (0 without a core, and after a kill; a ghost): a token at
+  or above it was emitted after that drop. -/
+  dropToken : Nat := 0
+  /-- The server's account pts at the latest drop of a push (0 after a kill; a ghost): every entry a drop can have lost
+  is at or below it. -/
+  dropMark : Nat := 0
   deriving Repr, Inhabited
 
 /-- The server made from the shape, a store holding its state and no message (its snapshot), the core not launched. -/
@@ -354,7 +370,35 @@ def World.killed (w : World) : World :=
   { w with core := none, effects := [], requests := [], inbox := [], timers := [], pushes := [], owedResets := 0,
            accountResets := [], accountResetAnswers := [], firstLaunches := [], batchPages := [],
            firstLaunchAnswers := [],
-           chan := { left := w.chan.left } }
+           chan := { left := w.chan.left }, dropToken := 0, dropMark := 0 }
+
+/-- The app's core's next token, 0 without a core: what a drop records as `dropToken`. -/
+def World.coreToken (w : World) : Nat := (w.core.map (·.nextToken)).getD 0
+
+/-- The app's core's head runs a getDifference sent after the latest drop (its token at or above `dropToken`), on its
+way or answered: the engine answers it from the new session, so its answer is computed after the drop. -/
+def World.pollAfterDrop (w : World) : Bool :=
+  match w.core with
+  | some core =>
+    match (core.queue.head?).bind (·.running) with
+    | some (.request t (.getDifference ..) _) => decide (w.dropToken ≤ t.n)
+    | _ => false
+  | none => false
+
+/-- The app's core's head runs a getDifference the server has not answered yet (its request still in `requests`),
+whenever it was sent: still pending in the engine at the reset, it is answered from the new session, after the drop. -/
+def World.pollUnanswered (w : World) : Bool :=
+  match w.core with
+  | some core =>
+    match (core.queue.head?).bind (·.running) with
+    | some (.request t (.getDifference ..) _) => w.requests.any (·.1 == t)
+    | _ => false
+  | none => false
+
+/-- An owed reset may reach the app as a covered one: its running poll is answered after the latest drop, unanswered
+yet or sent after it, as the host covers any poll still pending in the engine at the reset. -/
+def World.coveredResetReady (w : World) : Bool :=
+  (w.pollUnanswered || w.pollAfterDrop) && 0 < w.owedResets
 
 /-- The reset's write of the channels its answer names: a listed one's state, top and hole (`resetChannel`), one the
 page leaves out under its hole, its state kept (`resetUnlisted`). -/
@@ -453,9 +497,16 @@ inductive Choice where
   it (as the truth oracle's `converge()`: pushes delivered to a core that was killed before it wrote them are lost to
   every sync path until the chat is opened). -/
   | openChannel (channel : Nat)
+  /-- An owed reset reaches the app as one the running poll will answer (`[.coveredReset]`, launch sync time, Part 2):
+  its head runs a getDifference the server has not answered yet, or one sent after the latest drop
+  (`coveredResetReady`). -/
+  | deliverCoveredReset
+  /-- A push of a kind this world does not model is lost (a refresh push, launch sync time Part 4: the refresh world's
+  `i`-th): as `chDropPush`, it owes a session reset; no push of this world's goes. -/
+  | dropOther (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-def Choice.kinds : Nat := 41
+def Choice.kinds : Nat := 43
 
 def Choice.kind : Choice → Nat
   | .mutate _ => 0
@@ -499,15 +550,17 @@ def Choice.kind : Choice → Nat
   | .openChannel _ => 38
   | .answerFirstPages _ => 39
   | .commitFirstLaunch _ => 40
+  | .deliverCoveredReset => 41
+  | .dropOther _ => 42
 
 /-- What a quiescent world still does: no mutation, no fault, the app launched. -/
 def Choice.quiescent : Choice → Bool
-  | .deliverPush _ | .deliverReset | .perform _ | .answer _ | .deliver _ | .fire _ | .launch
+  | .deliverPush _ | .deliverReset | .deliverCoveredReset | .perform _ | .answer _ | .deliver _ | .fire _ | .launch
   | .answerAccountReset _ | .commitAccountReset _ | .answerFirstPages _ | .commitFirstLaunch _ => true
   -- The extension's running poll ends; no new extension launch, fault or local change.
   | .extPerform _ | .extAnswer _ | .extDeliver _ | .extFire _ => true
   | .extLaunch | .extKill | .extFail _ | .foreground | .addCustom | .addBarrier | .removeBarrier _ | .addPrebuilt => false
-  | .mutate _ | .duplicatePush _ | .dropPush _ | .fail _ | .kill => false
+  | .mutate _ | .duplicatePush _ | .dropPush _ | .dropOther _ | .fail _ | .kill => false
   -- The channel machine's work ends and views stop watching (a quiescent world watches nothing); no new watch, fault
   -- or membership change.
   | .chDeliverPush _ | .chPerform _ | .chAnswer _ | .chDeliver _ | .chFire _ | .unwatch _ | .openChannel _ => true
@@ -517,12 +570,18 @@ def World.next (w : World) : Choice → Option World
   | .mutate m => some (w.mutated m)
   | .duplicatePush i => w.pushes[i]?.map fun push => { w with pushes := w.pushes ++ [push] }
   | .dropPush i => w.pushes[i]?.map fun _ =>
-    { w with pushes := w.pushes.eraseIdx i, owedResets := w.owedResets + 1 }
+    { w with pushes := w.pushes.eraseIdx i, owedResets := w.owedResets + 1, dropToken := w.coreToken,
+             dropMark := w.server.pts }
+  | .dropOther _ =>
+    some { w with owedResets := w.owedResets + 1, dropToken := w.coreToken, dropMark := w.server.pts }
   | .deliverPush i =>
     if w.core.isSome then w.pushes[i]?.map fun push => { w with pushes := w.pushes.eraseIdx i }.feed (.pushed push ())
     else none
   | .deliverReset =>
     if w.core.isSome && 0 < w.owedResets then some ({ w with owedResets := w.owedResets - 1 }.feed (.pushed #[.reset] ()))
+    else none
+  | .deliverCoveredReset =>
+    if w.coveredResetReady then some ({ w with owedResets := w.owedResets - 1 }.feed (.pushed #[.coveredReset] ()))
     else none
   | .perform i => w.effects[i]?.map fun effect => { w with effects := w.effects.eraseIdx i }.performEffect effect
   | .answer i =>
@@ -616,7 +675,8 @@ def World.next (w : World) : Choice → Option World
   | .addPrebuilt => if w.core.isSome then some (w.feed (.prebuiltAdded ())) else none
   | .chDuplicatePush i => w.chan.pushes[i]?.map fun push => { w with chan := { w.chan with pushes := w.chan.pushes ++ [push] } }
   | .chDropPush i => w.chan.pushes[i]?.map fun _ =>
-    { w with chan := { w.chan with pushes := w.chan.pushes.eraseIdx i }, owedResets := w.owedResets + 1 }
+    { w with chan := { w.chan with pushes := w.chan.pushes.eraseIdx i }, owedResets := w.owedResets + 1,
+             dropToken := w.coreToken, dropMark := w.server.pts }
   | .chDeliverPush i =>
     if w.chan.core.isSome then w.chan.pushes[i]?.map fun push =>
       let c := push.1

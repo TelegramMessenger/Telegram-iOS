@@ -176,20 +176,18 @@ final class BroadcastLabTests: XCTestCase {
         labPrint("streams: the gate's player (0.2 s), today's (\"/1s\"), a 1 s start buffer (\"/start1s\"), the old engine (\"/old\"), medians\n" + BroadcastLab.table(rows, keys: BroadcastLabTests.gateKeys))
     }
 
-    // Time-only abandon (whole responses), ranged loads whose progress the abandon rule reads (64 KB), and no abandon at
-    // all, in that order per cell.
-    func testRangedProgressAgainstTimeOnly() {
+    // The late-part rule's worth: the controller, and the controller with the late (and refused-level) rule off
+    // (\"/none\": only the stall rule steps down), in that order per cell.
+    func testTheLateRuleAgainstNone() {
         var rows: [(LabCell, [String: LabSummary])] = []
-        var noAbandon = BroadcastPlaybackController.Configuration()
-        noAbandon.abandonPollInterval = .infinity
+        var noLate = BroadcastPlaybackController.Configuration()
+        noLate.latePollInterval = .infinity
         for cell in BroadcastLab.cells {
             rows.append((cell, BroadcastLab.summarize(cell, BroadcastLabTests.controller)))
-            let ranged = BroadcastLab.summarize(cell, .controller(BroadcastPlaybackController.Configuration(), progressChunk: 65_536))
-            rows.append((LabCell(scenario: cell.scenario, profile: LabProfile(name: cell.profile.name + "/ranged", steps: cell.profile.steps, roundTrip: cell.profile.roundTrip), hasEvents: cell.hasEvents), ranged))
-            let none = BroadcastLab.summarize(cell, .controller(noAbandon, progressChunk: nil))
+            let none = BroadcastLab.summarize(cell, .controller(noLate, progressChunk: nil))
             rows.append((LabCell(scenario: cell.scenario, profile: LabProfile(name: cell.profile.name + "/none", steps: cell.profile.steps, roundTrip: cell.profile.roundTrip), hasEvents: cell.hasEvents), none))
         }
-        labPrint("time-only, ranged (\"/ranged\") and no abandon (\"/none\"), medians\n" + BroadcastLab.table(rows, keys: BroadcastLabTests.gateKeys))
+        labPrint("the controller and no late rule (\"/none\"), medians\n" + BroadcastLab.table(rows, keys: BroadcastLabTests.gateKeys))
     }
 
     func testBaselineTable() {

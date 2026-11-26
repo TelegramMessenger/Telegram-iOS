@@ -42,6 +42,85 @@ public enum LoadedStickerPack {
     case result(info: StickerPackCollectionInfo.Accessor, items: [StickerPackItem], installed: Bool)
 }
 
+/// A `messages.getStickerSet` answer's pack: its info (namespaced by its kind) and items with their index keys; nil for
+/// not modified.
+func parsedRemoteStickerPack(_ result: Api.messages.StickerSet) -> (StickerPackCollectionInfo, [StickerPackItem])? {
+    let info: StickerPackCollectionInfo
+    var items: [StickerPackItem] = []
+    switch result {
+    case .stickerSetNotModified:
+        return nil
+    case let .stickerSet(stickerSetData):
+        let (set, packs, keywords, documents) = (stickerSetData.set, stickerSetData.packs, stickerSetData.keywords, stickerSetData.documents)
+        let namespace: ItemCollectionId.Namespace
+        switch set {
+            case let .stickerSet(stickerSetData):
+                let flags = stickerSetData.flags
+                if (flags & (1 << 3)) != 0 {
+                    namespace = Namespaces.ItemCollection.CloudMaskPacks
+                } else if (flags & (1 << 7)) != 0 {
+                    namespace = Namespaces.ItemCollection.CloudEmojiPacks
+                } else {
+                    namespace = Namespaces.ItemCollection.CloudStickerPacks
+                }
+        }
+        info = StickerPackCollectionInfo(apiSet: set, namespace: namespace)
+        var indexKeysByFile: [MediaId: [MemoryBuffer]] = [:]
+        for pack in packs {
+            switch pack {
+                case let .stickerPack(stickerPackData):
+                    let (text, fileIds) = (stickerPackData.emoticon, stickerPackData.documents)
+                    let key = ValueBoxKey(text).toMemoryBuffer()
+                    for fileId in fileIds {
+                        let mediaId = MediaId(namespace: Namespaces.Media.CloudFile, id: fileId)
+                        if indexKeysByFile[mediaId] == nil {
+                            indexKeysByFile[mediaId] = [key]
+                        } else {
+                            indexKeysByFile[mediaId]!.append(key)
+                        }
+                    }
+            }
+        }
+        for keyword in keywords {
+            switch keyword {
+            case let .stickerKeyword(stickerKeywordData):
+                let (documentId, texts) = (stickerKeywordData.documentId, stickerKeywordData.keyword)
+                for text in texts {
+                    let key = ValueBoxKey(text).toMemoryBuffer()
+                    let mediaId = MediaId(namespace: Namespaces.Media.CloudFile, id: documentId)
+                    if indexKeysByFile[mediaId] == nil {
+                        indexKeysByFile[mediaId] = [key]
+                    } else {
+                        indexKeysByFile[mediaId]!.append(key)
+                    }
+                }
+            }
+        }
+        
+        for apiDocument in documents {
+            if let file = telegramMediaFileFromApiDocument(apiDocument, altDocuments: []), let id = file.id {
+                let fileIndexKeys: [MemoryBuffer]
+                if let indexKeys = indexKeysByFile[id] {
+                    fileIndexKeys = indexKeys
+                } else {
+                    fileIndexKeys = []
+                }
+                items.append(StickerPackItem(index: ItemCollectionItemIndex(index: Int32(items.count), id: id.id), file: file, indexKeys: fileIndexKeys))
+            }
+        }
+    }
+    
+    return (info, items)
+}
+
+/// What a fetched pack writes: an installed copy's items, and the pack cached by id and short name.
+func storeRemoteStickerPack(transaction: Transaction, info: StickerPackCollectionInfo, items: [StickerPackItem]) {
+    if transaction.getItemCollectionInfo(collectionId: info.id) != nil {
+        transaction.replaceItemCollectionItems(collectionId: info.id, items: items)
+    }
+    cacheStickerPack(transaction: transaction, info: info, items: items)
+}
+
 func updatedRemoteStickerPack(postbox: Postbox, network: Network, reference: StickerPackReference) -> Signal<(StickerPackCollectionInfo, [StickerPackItem])?, NoError> {
     return network.request(Api.functions.messages.getStickerSet(stickerset: reference.apiInputStickerSet, hash: 0))
         |> map(Optional.init)
@@ -52,77 +131,11 @@ func updatedRemoteStickerPack(postbox: Postbox, network: Network, reference: Sti
             guard let result = result else {
                 return .single(nil)
             }
-            
-            let info: StickerPackCollectionInfo
-            var items: [StickerPackItem] = []
-            switch result {
-            case .stickerSetNotModified:
+            guard let (info, items) = parsedRemoteStickerPack(result) else {
                 return .complete()
-            case let .stickerSet(stickerSetData):
-                let (set, packs, keywords, documents) = (stickerSetData.set, stickerSetData.packs, stickerSetData.keywords, stickerSetData.documents)
-                let namespace: ItemCollectionId.Namespace
-                switch set {
-                    case let .stickerSet(stickerSetData):
-                        let flags = stickerSetData.flags
-                        if (flags & (1 << 3)) != 0 {
-                            namespace = Namespaces.ItemCollection.CloudMaskPacks
-                        } else if (flags & (1 << 7)) != 0 {
-                            namespace = Namespaces.ItemCollection.CloudEmojiPacks
-                        } else {
-                            namespace = Namespaces.ItemCollection.CloudStickerPacks
-                        }
-                }
-                info = StickerPackCollectionInfo(apiSet: set, namespace: namespace)
-                var indexKeysByFile: [MediaId: [MemoryBuffer]] = [:]
-                for pack in packs {
-                    switch pack {
-                        case let .stickerPack(stickerPackData):
-                            let (text, fileIds) = (stickerPackData.emoticon, stickerPackData.documents)
-                            let key = ValueBoxKey(text).toMemoryBuffer()
-                            for fileId in fileIds {
-                                let mediaId = MediaId(namespace: Namespaces.Media.CloudFile, id: fileId)
-                                if indexKeysByFile[mediaId] == nil {
-                                    indexKeysByFile[mediaId] = [key]
-                                } else {
-                                    indexKeysByFile[mediaId]!.append(key)
-                                }
-                            }
-                    }
-                }
-                for keyword in keywords {
-                    switch keyword {
-                    case let .stickerKeyword(stickerKeywordData):
-                        let (documentId, texts) = (stickerKeywordData.documentId, stickerKeywordData.keyword)
-                        for text in texts {
-                            let key = ValueBoxKey(text).toMemoryBuffer()
-                            let mediaId = MediaId(namespace: Namespaces.Media.CloudFile, id: documentId)
-                            if indexKeysByFile[mediaId] == nil {
-                                indexKeysByFile[mediaId] = [key]
-                            } else {
-                                indexKeysByFile[mediaId]!.append(key)
-                            }
-                        }
-                    }
-                }
-                
-                for apiDocument in documents {
-                    if let file = telegramMediaFileFromApiDocument(apiDocument, altDocuments: []), let id = file.id {
-                        let fileIndexKeys: [MemoryBuffer]
-                        if let indexKeys = indexKeysByFile[id] {
-                            fileIndexKeys = indexKeys
-                        } else {
-                            fileIndexKeys = []
-                        }
-                        items.append(StickerPackItem(index: ItemCollectionItemIndex(index: Int32(items.count), id: id.id), file: file, indexKeys: fileIndexKeys))
-                    }
-                }
             }
-            
             return postbox.transaction { transaction -> (StickerPackCollectionInfo, [StickerPackItem])? in
-                if transaction.getItemCollectionInfo(collectionId: info.id) != nil {
-                    transaction.replaceItemCollectionItems(collectionId: info.id, items: items)
-                }
-                cacheStickerPack(transaction: transaction, info: info, items: items)
+                storeRemoteStickerPack(transaction: transaction, info: info, items: items)
                 
                 return (info, items)
             }

@@ -572,6 +572,9 @@ public final class StoryItemSetContainerComponent: Component {
         private var viewListSwipeRecognizer: InteractiveTransitionGestureRecognizer?
         
         private var verticalPanState: PanState?
+        /// The recognizer whose pan began last (`viewListDismissPanGesture`): the story's own, or one beside the story
+        /// (`StoryContainerScreen`, #269). While it drives, no other one starts (`isDismissPanDriven(elsewhereThan:)`).
+        private weak var verticalPanDriver: UIGestureRecognizer?
         
         private var isAnimatingOut: Bool = false
         
@@ -741,34 +744,12 @@ public final class StoryItemSetContainerComponent: Component {
                 guard let self else {
                     return []
                 }
-                
-                if let component = self.component, component.isEmbeddedInCamera {
+                // Not while a finger beside the story drives the pan (#269). While this recognizer drives, a second
+                // finger on the story gets the answer it always did.
+                if self.isDismissPanDriven(elsewhereThan: self) {
                     return []
                 }
-                
-                for (_, viewList) in self.viewLists {
-                    if let view = viewList.view.view, view.hitTest(self.convert(point, to: view), with: nil) != nil {
-                        return [.down]
-                    }
-                }
-                
-                if self.reactionContextNode != nil {
-                    return []
-                }
-                if hasFirstResponder(self) {
-                    return []
-                }
-                
-                if self.itemsContainerView.frame.contains(point) {
-                    if self.viewListDisplayState != .hidden {
-                    } else {
-                        if !self.isPointInsideContentArea(point: point) {
-                            return []
-                        }
-                    }
-                }
-                
-                return [.down]
+                return self.dismissPanAllowedDirections(point: point)
             })
             verticalPanRecognizer.delegate = self
             self.addGestureRecognizer(verticalPanRecognizer)
@@ -997,6 +978,47 @@ public final class StoryItemSetContainerComponent: Component {
                 return false
             }
             return true
+        }
+        
+        /// The directions the dismiss pan (down closes the viewer, up opens the view lists or the reply input) may start
+        /// in at `point`, in this view's coordinates. Also asked by the views beside the story whose touches never reach
+        /// this view, the backdrop beside the card and iPhone Duo's side strip (`StoryContainerScreen`, #269). Asked for
+        /// every finger that lands, also while the pan drives: an empty answer then fails the driving recognizer.
+        func dismissPanAllowedDirections(point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+            if let component = self.component, component.isEmbeddedInCamera {
+                return []
+            }
+            
+            for (_, viewList) in self.viewLists {
+                if let view = viewList.view.view, view.hitTest(self.convert(point, to: view), with: nil) != nil {
+                    return [.down]
+                }
+            }
+            
+            if self.reactionContextNode != nil {
+                return []
+            }
+            if hasFirstResponder(self) {
+                return []
+            }
+            
+            if self.itemsContainerView.frame.contains(point) {
+                if self.viewListDisplayState != .hidden {
+                } else {
+                    if !self.isPointInsideContentArea(point: point) {
+                        return []
+                    }
+                }
+            }
+            
+            return [.down]
+        }
+        
+        /// Whether a finger on another view than `view` drives the dismiss pan now, so that the pan recognizer on `view`
+        /// must not start (`storyViewerDismissPanIsDrivenElsewhere`, #269): this view for the story's own, the backdrop
+        /// or the Duo strip for the one beside the story.
+        func isDismissPanDriven(elsewhereThan view: UIView) -> Bool {
+            return storyViewerDismissPanIsDrivenElsewhere(driverView: self.verticalPanDriver?.view, driverState: self.verticalPanDriver?.state ?? .possible, view: view)
         }
         
         func allowsVerticalPanGesture() -> Bool {
@@ -1272,12 +1294,16 @@ public final class StoryItemSetContainerComponent: Component {
             }
         }
         
-        @objc private func viewListDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
+        /// The dismiss pan, of this view's recognizer or of a view beside the story (`StoryContainerScreen`, #269).
+        @objc func viewListDismissPanGesture(_ recognizer: UIPanGestureRecognizer) {
             guard let component = self.component else {
                 return
             }
             switch recognizer.state {
             case .began, .changed:
+                if case .began = recognizer.state {
+                    self.verticalPanDriver = recognizer
+                }
                 let translation = recognizer.translation(in: self)
                 let fraction = max(-1.0, min(1.0, translation.y / self.bounds.height))
                 

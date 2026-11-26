@@ -47,7 +47,7 @@ enum MosaicCellDiff {
 
 /// The photo/video cell frames of a mosaic container `size` wide: the album engine packed within
 /// `width × min(1000, width)` (the cap `MediaBlockBox.mosaicSize` reserves), then scaled to fit and centred
-/// when the width-driven pack still exceeds the cap. Needs >= 2 items (the engine has no 1-item case).
+/// when the width-driven pack still exceeds the cap.
 enum MosaicCellFrames {
     static func frames(itemSizes: [CGSize], size: CGSize) -> [CGRect] {
         let cap = min(1000.0, size.width)

@@ -20,7 +20,7 @@ import DeviceAccess
 import LibYuvBinding
 import TelegramUIPreferences
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -84,6 +84,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
+    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on, and
+    /// the output it was made for.
+    private var loggedVideoAudioOutputDecision: (decision: CallVideoAudioOutputDecision, output: AudioSessionOutput)?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -222,6 +225,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteAudioMuted: false,
             localVideo: nil,
             remoteVideo: nil,
+            isRemoteVideoPaused: false,
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
@@ -249,7 +253,11 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        // Its delegate is the node's (`gestureRecognizerShouldBegin` below): this node's view is not an `_ASDisplayView`,
+        // which would ask the node, so without a delegate nothing would.
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
 
         if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
             let videoDebugOverlay = CallVideoDebugOverlayView()
@@ -684,6 +692,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
+            callScreenState.isRemoteVideoPaused = self.remoteVideo != nil && callState.remoteVideoState.isPaused
             callScreenState.localVideo = self.localVideo
             
             switch callState.remoteBatteryLevel {
@@ -735,13 +744,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             return
         }
         if callScreenState.localVideo != nil || callScreenState.remoteVideo != nil {
-            switch currentAudioOutput {
-            case .headphones, .speaker:
-                break
-            case let .port(port) where port.type == .bluetooth || port.type == .wired:
-                break
-            default:
-                self.setCurrentAudioOutput?(.speaker)
+            let availableAudioOutputs = self.availableAudioOutputs ?? []
+            let decision = CallVideoAudioOutputDecision(hasVideo: true, currentOutput: currentAudioOutput, availableOutputs: availableAudioOutputs)
+            if self.loggedVideoAudioOutputDecision?.decision != decision || self.loggedVideoAudioOutputDecision?.output != currentAudioOutput {
+                self.loggedVideoAudioOutputDecision = (decision, currentAudioOutput)
+                Logger.shared.log("CallControllerNodeV2", "video audio output: \(decision); current \(currentAudioOutput.callLogDescription), available [\(availableAudioOutputs.map(\.callLogDescription).joined(separator: ", "))]")
+            }
+            if let output = decision.output {
+                self.setCurrentAudioOutput?(output)
             }
             
             if self.audioOutputCheckTimer == nil {
@@ -753,6 +763,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 })
             }
         } else {
+            self.loggedVideoAudioOutputDecision = nil
             if let audioOutputCheckTimer = self.audioOutputCheckTimer {
                 self.audioOutputCheckTimer = nil
                 audioOutputCheckTimer.invalidate()
@@ -861,6 +872,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     }
     
     func expandFromPipIfPossible() {
+    }
+    
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
+            return false
+        }
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
     }
     
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {

@@ -12,6 +12,10 @@
 
 GLuint setup_texture(NSString *fileName, UIColor *color)
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; the intro renderer is compiled out, so there is no texture to create.
+    return 0;
+#else
     CGImageRef spriteImage = [[UIImage imageNamed:fileName] CGImage];
     if (!spriteImage) {
         NSLog(@"Failed to load image %@", fileName);
@@ -55,6 +59,7 @@ GLuint setup_texture(NSString *fileName, UIColor *color)
     
     free(spriteData);
     return texName;
+#endif
 }
 
 

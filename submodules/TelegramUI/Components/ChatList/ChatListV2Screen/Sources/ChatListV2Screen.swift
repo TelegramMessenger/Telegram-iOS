@@ -141,6 +141,34 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         self.donePressed()
     }
 
+    /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
+    /// plain state, as on the old screen (`ChatListControllerImpl.tabBarSwipeAllowedDirections`): both ways without
+    /// folders, to the previous tab at the first folder and to the next one at the last.
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        // Not while the folders are reordered (Reorder Tabs), as the old screen's `isReorderingFilters`.
+        guard self.isNodeLoaded, case .chatList(.root) = self.location, !self.previewing, !self.isSideList, !self.isSearchActive, !self.isReorderingFolders, let componentView = self.componentView else {
+            return []
+        }
+        return componentView.tabBarSwipeAllowedDirections(at: self.view.convert(point, to: componentView))
+    }
+
+    /// The Chats tab icon's long-press menu, ChatListUI's, as on the old screen: Edit Folders, All Chats while a folder is
+    /// open, and the folders with their unread counts.
+    override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
+        presentChatListTabBarMenu(context: self.context, sourceView: sourceView, gesture: gesture, state: { [weak self] in
+            guard let self else {
+                return nil
+            }
+            return (self.presentationData, self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil)
+        }, foldersCount: { [weak self] in
+            return self?.foldersCount ?? 0
+        }, openFilterSettings: { [weak self] in
+            self?.openFilterSettings()
+        }, selectTab: { [weak self] id in
+            self?.selectTab(id: id)
+        })
+    }
+
     override public func toolbarActionSelected(action: ToolbarActionOption) {
         self.v2ToolbarActionSelected(action: action)
     }
@@ -187,6 +215,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             chatListNotices: chatListNotices
         )
         super.init(context: context, component: ChatListV2ScreenComponent(context: context, location: location, shared: shared), navigationBarAppearance: .none)
+
+        // The Chats tab icon's long-press menu (CLC:370, `tabBarItemContextAction`).
+        self.tabBarItemContextActionType = .always
 
         self.globalControlPanelsContextStateDisposable = (self.globalControlPanelsContext.state
         |> deliverOnMainQueue).startStrict(next: { [weak self] state in

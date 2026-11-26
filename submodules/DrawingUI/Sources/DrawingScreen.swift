@@ -23,6 +23,7 @@ import EntityKeyboard
 import TelegramUIPreferences
 import FastBlur
 import MediaEditor
+import StoryCaptionsModel
 import MediaEditorBottomControls
 import StickerPickerScreen
 import ImageObjectSeparation
@@ -3360,6 +3361,12 @@ public final class DrawingToolsInteraction {
     private let textEditAccessoryView: UIInputView
     private let textEditAccessoryHost: ComponentView<Empty>
     
+    /// Where the captions' style panel goes while a captions object is selected; supplied by the editor.
+    public var captionsSettingsContainer: UIView?
+    private let captionsSettingsHost = ComponentView<Empty>()
+    /// Opens the captions' word correction; a tap on selected captions calls it.
+    public var editCaptions: ((DrawingCaptionsEntity) -> Void)?
+    
     private var currentEyedropperView: EyedropperView?
     private weak var currentMenuController: ContextMenuController?
     
@@ -3424,6 +3431,13 @@ public final class DrawingToolsInteraction {
         self.entitiesView.selectionContainerView = self.selectionContainerView
         self.entitiesView.selectionChanged = { [weak self] entity in
             if let self {
+                if let entity = entity as? DrawingCaptionsEntity, let captionsView = self.entitiesView.getView(for: entity.uuid) as? DrawingCaptionsEntityView {
+                    captionsView.requestEdit = { [weak self, weak entity] in
+                        if let self, let entity {
+                            self.editCaptions?(entity)
+                        }
+                    }
+                }
                 self.updateSelectedEntity(entity)
             }
         }
@@ -3454,6 +3468,7 @@ public final class DrawingToolsInteraction {
             var isMessage = false
             var isLink = false
             var isWeather = false
+            let isCaptions = entityView.entity is DrawingCaptionsEntity
             if let entity = entityView.entity as? DrawingStickerEntity {
                 if case let .dualVideoReference(isAdditionalValue) = entity.content {
                     isVideo = true
@@ -3491,6 +3506,15 @@ public final class DrawingToolsInteraction {
                         self.entitiesView.selectEntity(entityView.entity)
                     }
                 }))
+            } else if let entityView = entityView as? DrawingCaptionsEntityView {
+                // No Edit while the transcription runs (`isPending`): there are no words to edit yet.
+                if !entityView.captionsEntity.isPending {
+                    actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Paint_Edit, accessibilityLabel: presentationData.strings.Paint_Edit), action: { [weak self, weak entityView] in
+                        if let self, let entityView, let entity = entityView.entity as? DrawingCaptionsEntity {
+                            self.editCaptions?(entity)
+                        }
+                    }))
+                }
             } else if let entityView = entityView as? DrawingTextEntityView {
                 actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Paint_Edit, accessibilityLabel: presentationData.strings.Paint_Edit), action: { [weak self, weak entityView] in
                     if let self, let entityView {
@@ -3513,7 +3537,7 @@ public final class DrawingToolsInteraction {
                     }
                 }))
             }
-            if !isVideo && !isMessage && !isLink && !isWeather {
+            if !isVideo && !isMessage && !isLink && !isWeather && !isCaptions {
                 if let stickerEntity = entityView.entity as? DrawingStickerEntity, case let .file(_, type) = stickerEntity.content, case .reaction = type {
                     
                 } else {
@@ -3603,12 +3627,29 @@ public final class DrawingToolsInteraction {
                 }
             } else {
                 if self.isVideo {
-                    entityView.seek(to: 0.0)
+                    self.seekNewEntityView(entityView)
                     entityView.play()
                 }
                 
                 entityView.animateInsertion()
             }
+        }
+    }
+    
+    /// A new object starts at time 0, except captions: they show the phrase at the editor's playback time from the
+    /// first frame, not the phrase at 0 until the first tick.
+    private func seekNewEntityView(_ entityView: DrawingEntityView) {
+        if let captionsView = entityView as? DrawingCaptionsEntityView {
+            captionsView.seek(to: captionsView.currentPlaybackTime?() ?? 0.0)
+        } else {
+            entityView.seek(to: 0.0)
+        }
+    }
+    
+    /// Removes the entity through the same gate as the context menu's Delete.
+    public func removeEntityIfAllowed(_ entity: DrawingEntity, animated: Bool = true) {
+        if self.shouldDeleteEntity(entity) {
+            self.entitiesView.remove(uuid: entity.uuid, animated: animated)
         }
     }
     
@@ -3618,7 +3659,7 @@ public final class DrawingToolsInteraction {
         
         if let entityView = self.entitiesView.getView(for: newEntity.uuid) {
             if self.isVideo {
-                entityView.seek(to: 0.0)
+                self.seekNewEntityView(entityView)
                 entityView.play()
             }
             
@@ -3636,6 +3677,10 @@ public final class DrawingToolsInteraction {
         if let selectedEntityView = self.entitiesView.selectedEntityView {
             if let textEntity = selectedEntityView.entity as? DrawingTextEntity {
                 textEntity.fontSize = size
+            } else if let captionsEntity = selectedEntityView.entity as? DrawingCaptionsEntity, let captionsView = selectedEntityView as? DrawingCaptionsEntityView {
+                captionsEntity.payload.fontSize = size
+                captionsView.updateContent()
+                return
             } else {
                 selectedEntityView.entity.lineWidth = size
             }
@@ -3818,6 +3863,17 @@ public final class DrawingToolsInteraction {
         })
     }
     
+    private static let pickerFonts: [DrawingTextFont] = [
+        .sanFrancisco,
+        .other("AmericanTypewriter", "Typewriter"),
+        .other("AvenirNext-DemiBoldItalic", "Avenir Next"),
+        .other("CourierNewPS-BoldMT", "Courier New"),
+        .other("Noteworthy-Bold", "Noteworthy"),
+        .other("Georgia-Bold", "Georgia"),
+        .other("Papyrus", "Papyrus"),
+        .other("SnellRoundhand-Bold", "Snell Roundhand")
+    ]
+    
     private weak var currentFontPicker: ContextController?
     func presentFontPicker(sourceView: UIView) {
         guard !self.dismissFontPicker(), let validLayout = self.validLayout else {
@@ -3830,21 +3886,22 @@ public final class DrawingToolsInteraction {
             }
         }
         
-        let fonts: [DrawingTextFont] = [
-            .sanFrancisco,
-            .other("AmericanTypewriter", "Typewriter"),
-            .other("AvenirNext-DemiBoldItalic", "Avenir Next"),
-            .other("CourierNewPS-BoldMT", "Courier New"),
-            .other("Noteworthy-Bold", "Noteworthy"),
-            .other("Georgia-Bold", "Georgia"),
-            .other("Papyrus", "Papyrus"),
-            .other("SnellRoundhand-Bold", "Snell Roundhand")
-        ]
+        let fonts = DrawingToolsInteraction.pickerFonts
         
         var items: [ContextMenuItem] = []
         for font in fonts {
             items.append(.action(ContextMenuActionItem(text: font.title, textFont: .custom(font: font.uiFont(size: 17.0), height: 42.0, verticalOffset: font.title == "Noteworthy" ? -6.0 : nil), icon: { _ in return nil }, animationName: nil, action: { [weak self] f in
                 f.dismissWithResult(.default)
+                if let strongSelf = self, let captionsView = strongSelf.entitiesView.selectedEntityView as? DrawingCaptionsEntityView, let captionsEntity = captionsView.entity as? DrawingCaptionsEntity {
+                    switch font {
+                    case .sanFrancisco:
+                        captionsEntity.payload.fontName = nil
+                    case let .other(fontName, _):
+                        captionsEntity.payload.fontName = fontName
+                    }
+                    strongSelf.captionsSettingsChanged(captionsView)
+                    return
+                }
                 guard let strongSelf = self, let entityView = strongSelf.entitiesView.selectedEntityView as? DrawingTextEntityView, let textEntity = entityView.entity as? DrawingTextEntity else {
                     return
                 }
@@ -4078,5 +4135,194 @@ public final class DrawingToolsInteraction {
                 }
             }
         }
+        
+        self.updateCaptionsSettings()
+    }
+    
+    private func captionsSettingsChanged(_ captionsView: DrawingCaptionsEntityView) {
+        captionsView.updateContent()
+        self.updateCaptionsSettings()
+    }
+    
+    /// The captions' style panel: shown in `captionsSettingsContainer` while a captions object is selected, without a
+    /// keyboard; every button acts on the selected captions at once.
+    private func updateCaptionsSettings() {
+        guard let container = self.captionsSettingsContainer, let captionsView = self.entitiesView.selectedEntityView as? DrawingCaptionsEntityView, let captionsEntity = captionsView.entity as? DrawingCaptionsEntity else {
+            self.captionsSettingsHost.view?.removeFromSuperview()
+            return
+        }
+        let payload = captionsEntity.payload
+        
+        let style: DrawingTextStyle
+        switch payload.background {
+        case .regular:
+            style = .regular
+        case .filled:
+            style = .filled
+        case .semi:
+            style = .semi
+        case .stroke:
+            style = .stroke
+        }
+        let alignment: DrawingTextAlignment
+        switch payload.alignment {
+        case .left:
+            alignment = .left
+        case .center:
+            alignment = .center
+        case .right:
+            alignment = .right
+        }
+        var font: DrawingTextFont = .sanFrancisco
+        if let fontName = payload.fontName {
+            font = DrawingToolsInteraction.pickerFonts.first(where: { value in
+                if case let .other(name, _) = value {
+                    return name == fontName
+                }
+                return false
+            }) ?? .other(fontName, fontName)
+        }
+        let showsFont: Bool
+        switch payload.animation {
+        case .words, .typewriter:
+            showsFont = false
+        case .phrases, .highlight, .wordHighlight:
+            showsFont = true
+        }
+        
+        let size = self.captionsSettingsHost.update(
+            transition: .immediate,
+            component: AnyComponent(
+                TextSettingsComponent(
+                    color: captionsEntity.color,
+                    style: style,
+                    animation: .none,
+                    alignment: alignment,
+                    font: font,
+                    isEmojiKeyboard: false,
+                    tag: nil,
+                    fontTag: captionsFontTag,
+                    presentColorPicker: { [weak self] in
+                        guard let self, let captionsView = self.entitiesView.selectedEntityView as? DrawingCaptionsEntityView else {
+                            return
+                        }
+                        self.presentColorPicker(initialColor: captionsView.entity.color)
+                    },
+                    presentFastColorPicker: { [weak self] buttonTag in
+                        if let self, let buttonView = self.captionsSettingsHost.findTaggedView(tag: buttonTag) {
+                            self.presentFastColorPicker(sourceView: buttonView)
+                        }
+                    },
+                    updateFastColorPickerPan: { [weak self] point in
+                        self?.updateFastColorPickerPan(point)
+                    },
+                    dismissFastColorPicker: { [weak self] in
+                        self?.dismissFastColorPicker()
+                    },
+                    toggleStyle: { [weak self] in
+                        guard let self, let captionsView = self.entitiesView.selectedEntityView as? DrawingCaptionsEntityView, let captionsEntity = captionsView.entity as? DrawingCaptionsEntity else {
+                            return
+                        }
+                        self.dismissFontPicker()
+                        switch captionsEntity.payload.background {
+                        case .regular:
+                            captionsEntity.payload.background = .filled
+                        case .filled:
+                            captionsEntity.payload.background = .semi
+                        case .semi:
+                            captionsEntity.payload.background = .stroke
+                        case .stroke:
+                            captionsEntity.payload.background = .regular
+                        }
+                        self.captionsSettingsChanged(captionsView)
+                    },
+                    toggleAnimation: { [weak self] in
+                        guard let self, let captionsView = self.entitiesView.selectedEntityView as? DrawingCaptionsEntityView, let captionsEntity = captionsView.entity as? DrawingCaptionsEntity else {
+                            return
+                        }
+                        self.dismissFontPicker()
+                        let all = CaptionsAnimation.allCases
+                        let index = all.firstIndex(of: captionsEntity.payload.animation) ?? 0
+                        captionsEntity.payload.animation = all[(index + 1) % all.count]
+                        self.captionsSettingsChanged(captionsView)
+                    },
+                    toggleAlignment: { [weak self] in
+                        guard let self, let captionsView = self.entitiesView.selectedEntityView as? DrawingCaptionsEntityView, let captionsEntity = captionsView.entity as? DrawingCaptionsEntity else {
+                            return
+                        }
+                        self.dismissFontPicker()
+                        switch captionsEntity.payload.alignment {
+                        case .left:
+                            captionsEntity.payload.alignment = .center
+                        case .center:
+                            captionsEntity.payload.alignment = .right
+                        case .right:
+                            captionsEntity.payload.alignment = .left
+                        }
+                        self.captionsSettingsChanged(captionsView)
+                    },
+                    presentFontPicker: { [weak self] in
+                        if let self, let buttonView = self.captionsSettingsHost.findTaggedView(tag: captionsFontTag) {
+                            self.presentFontPicker(sourceView: buttonView)
+                        }
+                    },
+                    toggleKeyboard: nil,
+                    animationIcon: captionsAnimationIcons[payload.animation],
+                    showsFont: showsFont
+                )
+            ),
+            environment: {},
+            forceUpdate: true,
+            containerSize: CGSize(width: container.bounds.width, height: 44.0)
+        )
+        if let componentView = self.captionsSettingsHost.view {
+            if componentView.superview !== container {
+                container.addSubview(componentView)
+            }
+            componentView.frame = CGRect(origin: CGPoint(x: floor((container.bounds.width - size.width) / 2.0), y: floor((container.bounds.height - size.height) / 2.0)), size: size)
+        }
     }
 }
+
+private let captionsFontTag = GenericComponentViewTag()
+
+/// The animation button's icons: one SF Symbol per caption animation (with a fallback name), made once.
+/// The animation button's icons, drawn like the panel's other buttons: `TextSettingsComponent` shows every icon through
+/// `Image` filling a 30×30 pt slot, so each symbol is drawn centred into a 30×30 canvas (a bare symbol image would be
+/// stretched to 30×30) and scaled to fit 20×18 pt: about the alignment icon's height (18 pt) and a little above the
+/// style icon's "A" (≈15 pt of ink in its 30 pt image), the same box for all five symbols.
+private let captionsAnimationIconCanvas = CGSize(width: 30.0, height: 30.0)
+private let captionsAnimationIconBox = CGSize(width: 20.0, height: 18.0)
+
+private let captionsAnimationIcons: [CaptionsAnimation: UIImage] = {
+    let configuration = UIImage.SymbolConfiguration(pointSize: 17.0, weight: .semibold)
+    var result: [CaptionsAnimation: UIImage] = [:]
+    for animation in CaptionsAnimation.allCases {
+        let names: [String]
+        switch animation {
+        case .words:
+            names = ["textformat.size.larger", "textformat.size"]
+        case .typewriter:
+            names = ["character.cursor.ibeam", "keyboard"]
+        case .phrases:
+            names = ["captions.bubble", "text.bubble"]
+        case .highlight:
+            names = ["highlighter", "pencil.tip"]
+        case .wordHighlight:
+            names = ["text.word.spacing", "character.textbox", "textformat"]
+        }
+        for name in names {
+            if let symbol = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(.white, renderingMode: .alwaysOriginal), symbol.size.width > 0.0, symbol.size.height > 0.0 {
+                let fit = min(captionsAnimationIconBox.width / symbol.size.width, captionsAnimationIconBox.height / symbol.size.height)
+                let size = CGSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
+                let format = UIGraphicsImageRendererFormat()
+                format.opaque = false
+                result[animation] = UIGraphicsImageRenderer(size: captionsAnimationIconCanvas, format: format).image { _ in
+                    symbol.draw(in: CGRect(x: (captionsAnimationIconCanvas.width - size.width) / 2.0, y: (captionsAnimationIconCanvas.height - size.height) / 2.0, width: size.width, height: size.height))
+                }
+                break
+            }
+        }
+    }
+    return result
+}()

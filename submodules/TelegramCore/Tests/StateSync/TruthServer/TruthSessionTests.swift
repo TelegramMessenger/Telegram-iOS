@@ -32,6 +32,9 @@ final class TruthSessionTests: XCTestCase {
         let found = driver.compare()
         let requests = driver.server.requestNames
         print("TRUTH waits seed=\(seed) \(driver.waitsSummary)")
+        if let refresh = driver.refreshSummary {
+            print("TRUTH refresh seed=\(seed) \(refresh)")
+        }
         // `TRUTH_REPORT_ALL=1` writes the report of a seed that passed too, to compare two runs of it.
         let reportsAll = ProcessInfo.processInfo.environment["TRUTH_REPORT_ALL"] == "1"
         if !found.isEmpty || reportsAll {
@@ -50,6 +53,130 @@ final class TruthSessionTests: XCTestCase {
     }
 
     // MARK: - The oracle
+
+    /// G after every step (the no-hidden-gap design): a message the server has, below the app's newest stored message of
+    /// its space and outside the space's holes, is a hidden gap. Here the app's store is given one directly: channel 302
+    /// has 1...5 on the server, the app 1, 2, 3 and 5 with no hole.
+    func testAStoredMessageAboveAMissingOneIsAHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 5 ... 5, baseDate: self.baseDate)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        let peerId = TruthPeer.channel(302).peerId
+        driver.fixture.removeAllHoles(peerId: peerId)
+        for id: Int32 in [1, 2, 3, 5] {
+            driver.fixture.storeMessage(peerId: peerId, id: id, timestamp: self.baseDate - 100 + id, authorId: StateSyncFixture.userPeerId(201), text: "m\(id)", location: .Random)
+        }
+
+        driver.run([.deliverPushes])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap }
+        XCTAssertEqual(gaps.map { $0.ids }, [[4]])
+        XCTAssertEqual(gaps.first?.chat, .channel(302))
+        XCTAssertTrue(gaps.first?.note.hasSuffix("main") ?? false, "\(gaps)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same of what an open view shows: channel 302 has 1...3 (the launch's chat-list page stored its top, 3; the rest
+    /// is stored by hand, no hole); a view at the bottom opens with no gap. Then 4 and 5 are made on the server (no push)
+    /// and 5 alone is stored, its hole then removed by hand (a hole under it would hold it back from the open view, R6):
+    /// the view shows 3 and 5 side by side, a hidden gap of the view (as of the removal).
+    func testAnOpenViewShowingAMissingMessagesNeighboursIsAHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        let peerId = TruthPeer.channel(302).peerId
+        driver.fixture.removeAllHoles(peerId: peerId)
+        for id: Int32 in [1, 2, 3] {
+            driver.fixture.storeMessage(peerId: peerId, id: id, timestamp: self.baseDate - 100 + id, authorId: StateSyncFixture.userPeerId(201), text: "m\(id)", location: .Random)
+        }
+        driver.run([.openView(.channel(302))])
+        XCTAssertTrue(driver.problems.filter { $0.kind == .hiddenGap }.isEmpty, "\(driver.problems)")
+
+        driver.withWorld {
+            world.receive(in: .channel(302), from: nil, text: "m4")
+            world.receive(in: .channel(302), from: nil, text: "m5")
+        }
+        driver.fixture.storeMessage(peerId: peerId, id: 5, timestamp: self.baseDate - 95, authorId: StateSyncFixture.userPeerId(201), text: "m5", location: .Random)
+        driver.fixture.removeAllHoles(peerId: peerId)
+        driver.run([.deliverPushes])
+
+        let viewGaps = driver.problems.filter { $0.kind == .hiddenGap && $0.note.hasSuffix("view") }
+        XCTAssertEqual(viewGaps.map { $0.ids }, [[4]], "\(driver.problems)")
+        driver.run([.closeView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    // MARK: - The hidden gap incident (the no-hidden-gap design), until each rule lands
+
+    /// Channel 302 (archived) has its history filled; 4 and 5 are made, their pushes not delivered; opening the archive
+    /// stores 302's top, 5, from its dialog page. 4 must be under a hole, never shown between 3 and 5. The old path's page
+    /// jumps the channel's pts, so nothing brings 4 in; on the core path the page's too-long hint polls the channel at
+    /// once, so that poll is held, as an answer that never parses would leave it (the incident).
+    func testAChannelPagesNewerTopShowsNoHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .receive(.channel(302)), .receive(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same in private chat 202 (archived): two messages made, their pushes not delivered (so the account's
+    /// difference is not asked); the archive's page stores the chat's top.
+    func testAPrivateChatPagesNewerTopShowsNoHiddenGap() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.user(202)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.user(202)), .receive(.user(202)), .receive(.user(202)), .openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .user(202) }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The channel scenario with 302's view open at the bottom before the archive's page stores 5: the view must not
+    /// show 3 and 5 side by side (R6: it holds 5 back until 4's hole fills).
+    func testAnOpenChatShowsNoHiddenGapWhenANewerTopIsStored() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .openView(.channel(302)), .receive(.channel(302)), .receive(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) && $0.note.hasSuffix("view") }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        driver.run([.closeView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The same in a comment thread's view (`.external(.thread)`, its holes `ReplyThreadHoleTracker`'s): megagroup 302
+    /// (archived) has two replies in its thread delivered, the thread opened and its view open at the bottom; two more
+    /// replies are made, their pushes not delivered, and opening the archive stores 302's top, the second of them, holed
+    /// below in the thread. The view must not show it beside the last reply it loaded.
+    func testAnOpenCommentThreadShowsNoHiddenGapWhenANewerReplyIsStored() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 3, baseDate: self.baseDate)
+        world.archived = [.channel(302)]
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: 1, chatList: false, judgesHiddenGaps: true)
+        driver.run([.openChat(.channel(302)), .receiveInThread(.channel(302)), .receiveInThread(.channel(302)), .deliverPushes, .openThread(.channel(302)), .openThreadView(.channel(302))])
+        XCTAssertTrue(driver.problems.isEmpty, "\(driver.problems)")
+        driver.run([.receiveInThread(.channel(302)), .receiveInThread(.channel(302))])
+        if StateSyncFixture.useLeanSyncCore {
+            driver.server.on("updates.getChannelDifference", .hold)
+        }
+        driver.run([.openArchive(count: 2)])
+
+        let gaps = driver.problems.filter { $0.kind == .hiddenGap && $0.chat == .channel(302) && $0.note.hasSuffix("view") && $0.note.contains("thread") }
+        XCTAssertEqual(gaps.map { $0.ids }, [], "\(driver.problems)")
+        driver.run([.closeThreadView(.channel(302))])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
 
     /// M4: with an archived chat and two pinned ones, the app lists the archived chat in the archive and the pinned ones
     /// in the server's order once the archive is opened and the list scrolled; a chat moved to the root list by hand
@@ -1072,6 +1199,129 @@ final class TruthSessionTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
+    // MARK: - The refresh machine's entries (launch sync time, Part 4a)
+
+    private static let refreshRequests = ["messages.getAvailableReactions", "messages.getAttachMenuBots", "help.getAppConfig", "contacts.getTopPeers"]
+
+    /// A session of the small world with the refresh entries, launched: every entry fetched at its version 1.
+    private func refreshSession(seed: UInt64 = 1, file: StaticString = #filePath, line: UInt = #line) throws -> (world: TruthWorld, driver: TruthSessionDriver) {
+        let world = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: TruthShape.small.withRefresh)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: seed)
+        XCTAssertEqual(driver.storedRefreshVersions(), [.availableReactions: 1, .attachMenuBots: 1, .appConfiguration: 1], "the launch stored every entry", file: file, line: line)
+        for name in TruthSessionTests.refreshRequests {
+            XCTAssertTrue(driver.server.requestNames.contains(name), "\(name) not asked at the launch", file: file, line: line)
+        }
+        return (world, driver)
+    }
+
+    /// The refresh requests sent since `count` requests.
+    private func refreshRequests(_ driver: TruthSessionDriver, since count: Int) -> [String] {
+        return driver.server.requestNames.dropFirst(count).filter { TruthSessionTests.refreshRequests.contains($0) }
+    }
+
+    /// A signalled change delivered (`updateAttachMenuBots`, `updateConfig`): the entry is fetched again at once, and
+    /// only that entry; the new configuration keeps the session's `pts_total_limit`.
+    func testASignalledRefreshChangeIsFetchedAgain() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let (world, driver) = try self.refreshSession()
+        let before = driver.server.requests.count
+        driver.run([.refreshChange(.attachMenuBots, signalled: true), .refreshChange(.appConfiguration, signalled: true), .deliverPushes])
+        XCTAssertEqual(driver.storedRefreshVersions(), [.availableReactions: 1, .attachMenuBots: 2, .appConfiguration: 2])
+        XCTAssertEqual(Set(self.refreshRequests(driver, since: before)), Set(["messages.getAttachMenuBots", "help.getAppConfig"]), "\(driver.server.requestNames.dropFirst(before))")
+        XCTAssertEqual(driver.fixture.transaction { currentPtsTotalLimit(transaction: $0) } ?? nil, 10000, "the new configuration dropped the session's limit")
+        XCTAssertEqual(world.refreshVersion(.attachMenuBots), 2)
+        XCTAssertEqual(driver.problems.filter { $0.kind == .refreshStale }, [])
+        driver.converge()
+        XCTAssertEqual(driver.compare(), [])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// A signalled change whose push is dropped: a lost session, so the server's session reset follows the delivery, and
+    /// the reset makes the attach-menu bots due. A dropped `updateConfig` has no such trigger: the configuration is
+    /// fetched again at the next launch, and owed nothing before it.
+    func testADroppedRefreshPushIsFetchedAtTheSessionReset() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let (_, driver) = try self.refreshSession()
+        var before = driver.server.requests.count
+        driver.run([.dropNextPush, .refreshChange(.attachMenuBots, signalled: true), .deliverPushes])
+        XCTAssertEqual(driver.storedRefreshVersions()[.attachMenuBots], 2, "the session reset did not fetch the bots")
+        XCTAssertEqual(self.refreshRequests(driver, since: before), ["messages.getAttachMenuBots"])
+        XCTAssertTrue(driver.server.requestNames.dropFirst(before).contains("updates.getDifference"), "no reset's catch-up: \(driver.server.requestNames.dropFirst(before))")
+
+        before = driver.server.requests.count
+        driver.run([.dropNextPush, .refreshChange(.appConfiguration, signalled: true), .deliverPushes])
+        XCTAssertEqual(driver.storedRefreshVersions()[.appConfiguration], 1, "nothing triggers the configuration")
+        XCTAssertFalse(self.refreshRequests(driver, since: before).contains("help.getAppConfig"))
+        XCTAssertEqual(driver.problems.filter { $0.kind == .refreshStale }, [])
+        driver.run([.restartApp])
+        XCTAssertEqual(driver.storedRefreshVersions()[.appConfiguration], 2, "the launch did not fetch the configuration")
+        driver.converge()
+        XCTAssertEqual(driver.compare(), [])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// An unsignalled change (the available reactions have no push; the bots and the configuration changed without one):
+    /// nothing is fetched until the next launch, which fetches every entry.
+    func testAnUnsignalledRefreshChangeWaitsForTheNextLaunch() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let (_, driver) = try self.refreshSession()
+        let before = driver.server.requests.count
+        driver.run([.refreshChange(.availableReactions, signalled: true), .refreshChange(.attachMenuBots, signalled: false), .refreshChange(.appConfiguration, signalled: false), .deliverPushes])
+        XCTAssertEqual(driver.storedRefreshVersions(), [.availableReactions: 1, .attachMenuBots: 1, .appConfiguration: 1])
+        XCTAssertEqual(self.refreshRequests(driver, since: before), [])
+        XCTAssertEqual(driver.problems.filter { $0.kind == .refreshStale }, [])
+        driver.run([.goOffline, .goOnline])
+        XCTAssertEqual(driver.storedRefreshVersions(), [.availableReactions: 2, .attachMenuBots: 2, .appConfiguration: 2])
+        driver.converge()
+        XCTAssertEqual(driver.compare(), [])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The oracle judges the refresh entries: an app that does not act on a delivered `updateConfig` (its wiring cut) is
+    /// reported with the configuration it stored and the version the push owed.
+    func testTheOracleJudgesRefreshedCopies() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let (_, driver) = try self.refreshSession()
+        // The app's request is refused (a definite answer: nothing stored), so the copy stays behind what the push owed.
+        driver.server.on("help.getAppConfig", .error(code: 400, text: "CONFIG_REFUSED"))
+        driver.run([.refreshChange(.appConfiguration, signalled: true), .deliverPushes])
+        let stale = driver.problems.filter { $0.kind == .refreshStale }
+        XCTAssertEqual(stale.map { $0.ids }, [[1, 2]], "\(driver.problems)")
+        XCTAssertTrue(stale.first?.note.hasPrefix("appConfiguration after deliverPushes") ?? false, "\(stale)")
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// A refresh push delivered while the app waits out a pts gap (the first of two messages' pushes dropped, so the
+    /// delivery starts a poll): its group is dropped (Q5), but the host took its trigger first, so it is fetched and the
+    /// judgment finds nothing.
+    func testARefreshPushLostToAPollIsStillFetched() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let (_, driver) = try self.refreshSession()
+        let before = driver.server.requests.count
+        driver.run([.receive(.user(201)), .receive(.user(201)), .dropNextPush, .refreshChange(.appConfiguration, signalled: true), .deliverPushes])
+        XCTAssertTrue(driver.server.requestNames.dropFirst(before).contains("updates.getDifference"), "no poll: \(driver.server.requestNames.dropFirst(before))")
+        XCTAssertTrue(driver.server.requestNames.dropFirst(before).contains("help.getAppConfig"), "\(driver.server.requestNames.dropFirst(before))")
+        XCTAssertEqual(driver.problems.filter { $0.kind == .refreshStale }, [])
+        driver.converge()
+        XCTAssertEqual(driver.compare(), [])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
+    /// The refresh entries (launch sync time, Part 4a): seeds 1…5 of the small world with them and their steps.
+    func testRefreshSessionsSmoke() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        var failures: [String] = []
+        let shape = TruthShape.small.withRefresh
+        for seed in UInt64(1) ... 5 {
+            let session = makeTruthSession(seed: seed, shape: shape, refreshSteps: true)
+            let result = self.session(seed: seed, steps: session.steps, ptsTotalLimit: session.ptsTotalLimit, shape: shape)
+            if result.found.contains(where: { $0.kind != .validationPending }) {
+                failures.append("seed \(seed): \(result.found.prefix(3))")
+            }
+        }
+        XCTAssertEqual(failures, [])
+    }
+
     /// The long run (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`): seeds
     /// `TRUTH_SEEDS=<first>-<last>` from the test environment, skipped without it. One line per seed,
     /// `TRUTH seed=<n> steps=<k> result=ok|<discrepancies>`, then a summary; fails when a seed found anything but
@@ -1084,7 +1334,8 @@ final class TruthSessionTests: XCTestCase {
     /// (`truthFoldersOn`, decision 4) the account's chat folders and their steps (`TruthShape.withFolders`), with
     /// `TRUTH_STICKERS=1` (`truthStickersOn`, decision 6) installed sets, custom emoji and their steps
     /// (`TruthShape.withStickers`), with `TRUTH_STORIES=1` (`truthStoriesOn`, decision 5) stories, messages that are
-    /// their media, and their steps (`TruthShape.withStories`).
+    /// their media, and their steps (`TruthShape.withStories`), with `TRUTH_REFRESH=1` (`truthRefreshOn`, launch sync
+    /// time Part 4a) the refresh machine's entries, their changes and the refresh judgment (`TruthShape.withRefresh`).
     func testRandomSessionsLong() throws {
         let range = ProcessInfo.processInfo.environment["TRUTH_SEEDS"]?.split(separator: "-").compactMap { UInt64($0) } ?? []
         try XCTSkipIf(range.count != 2 || range[0] > range[1], "TRUTH_SEEDS=<first>-<last> is not set")
@@ -1123,6 +1374,10 @@ final class TruthSessionTests: XCTestCase {
         // Unread counters (plan 2a) unless `TRUTH_COUNTERS=0`.
         if truthCountersOn {
             shape = shape.withCounters
+        }
+        // The refresh machine's entries (launch sync time, Part 4a) only with `TRUTH_REFRESH=1`.
+        if truthRefreshOn {
+            shape = shape.withRefresh
         }
         let jitter = ProcessInfo.processInfo.environment["TRUTH_TIMING"] == "jitter"
         var counts: [String: Int] = [:]

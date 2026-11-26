@@ -61,6 +61,12 @@ func _internal_importNoPaidMessagesToken(account: Account, peerId: PeerId, token
         |> mapToSignal { user -> Signal<EnginePeer, ImportNoPaidMessagesTokenError> in
             return account.postbox.transaction { transaction -> EnginePeer? in
                 updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: AccumulatedPeers(users: [user]))
+                transaction.updatePeerCachedData(peerIds: Set([user.peerId]), update: { _, cachedData in
+                    guard let cachedData = cachedData as? CachedUserData, cachedData.sendPaidMessageStars != nil else {
+                        return cachedData
+                    }
+                    return cachedData.withUpdatedSendPaidMessageStars(nil)
+                })
                 return transaction.getPeer(user.peerId).flatMap(EnginePeer.init)
             }
             |> castError(ImportNoPaidMessagesTokenError.self)

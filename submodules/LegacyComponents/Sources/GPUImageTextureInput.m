@@ -35,6 +35,9 @@
     }
     textureSize = ciImage.extent.size;
     
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         EAGLContext *context = [[GPUImageContext sharedImageProcessingContext] context];
         [EAGLContext setCurrentContext:context];
@@ -72,6 +75,7 @@
         [GPUImageContext useImageProcessingContext];
         outputFramebuffer = [[GPUImageFramebuffer alloc] initWithSize:ciImage.extent.size overridenFramebuffer:defaultFramebuffer overriddenTexture:outputTexture];
     });
+#endif
     
     return self;
 }
@@ -81,6 +85,9 @@
 }
 
 - (void)setCIImage:(CIImage *)ciImage {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         EAGLContext *context = [[GPUImageContext sharedImageProcessingContext] context];
         [EAGLContext setCurrentContext:context];
@@ -113,6 +120,7 @@
 
         [ciContext drawImage:updatedCIImage inRect:updatedCIImage.extent fromRect:updatedCIImage.extent];
     });
+#endif
 }
 
 - (void)processTextureWithFrameTime:(CMTime)frameTime synchronous:(bool)synchronous completion:(void (^)(void))completion

@@ -662,11 +662,82 @@ func historyFillFilledRange(answer: HistoryFillAnswer, accountPeerId: PeerId, pe
     return (filledRange, strictFilledIndices)
 }
 
+/// The newest id stored in a fill's space: the main history's, a thread's, or a tag's (nil for a custom tag, whose fills
+/// keep nothing below a newer message).
+func historyFillSpaceNewestId(transaction: Transaction, peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace) -> MessageId.Id? {
+    switch space {
+    case .everywhere:
+        if let threadId {
+            return transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: [namespace])?.id.id
+        }
+        return transaction.getTopPeerMessageIndex(peerId: peerId, namespace: namespace)?.id.id
+    case let .tag(tag):
+        guard threadId == nil else {
+            return nil
+        }
+        return transaction.messageIndicesWithTag(peerId: peerId, namespace: namespace, tag: tag, range: 1 ... (Int32.max - 1), limit: 1, fromUpperBound: true).first?.id.id
+    case .customTag:
+        return nil
+    }
+}
+
+/// The newest id a fill's space proves (I-2's measure of what happened while a fill was in flight): its newest stored
+/// message, or the highest of the raises that outlive their pages when higher: the chat's anchor (another fill's raise
+/// to the top, whose page may be deleted since) and, in a thread's own space, the thread's fill mark (another fill of
+/// the thread raised it over comments it left under the thread's hole, its page perhaps deleted since:
+/// `testAThreadsFillMarkOverADeletedPageLeavesNoCommentUnheld`). Nil for a custom tag, whose fills keep nothing.
+func historyFillSpaceProvenTop(transaction: Transaction, peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace) -> MessageId.Id? {
+    if case .customTag = space {
+        return nil
+    }
+    var proven = historyFillSpaceNewestId(transaction: transaction, peerId: peerId, threadId: threadId, namespace: namespace, space: space)
+    if namespace == Namespaces.Message.Cloud, let anchor = historyAnchorId(transaction: transaction, peerId: peerId) {
+        proven = max(proven ?? anchor, anchor)
+    }
+    if let threadId, case .everywhere = space, let mark = transaction.getMessageHistoryThreadFillMark(peerId: peerId, threadId: threadId, namespace: namespace), mark < Int32.max {
+        proven = max(proven ?? mark, mark)
+    }
+    return proven
+}
+
+/// The holes a fill keeps below a newer message stored while it was in flight (the no-hidden-gap design, rule 31's R2):
+/// its answer knows nothing above its own newest message of what was made after it. With the newest id its space proves
+/// (`historyFillSpaceProvenTop`) risen above that one since the fill went out (above `newestAtSend`: a message stored out
+/// of order, as a chat-list page's or a counter confirmation's top, another fill's page, or that fill's raise of the
+/// anchor to the top, its page deleted since), whatever of its closed range lay under a hole of the space between them
+/// stays one: an id there under no hole is stored already (delivered in order, say), so the fill holes nothing that was
+/// not (two fills of one chat's top in flight on the old path, the preloader's and the view's:
+/// `testAFillAnsweredBeforeAnotherFillsPageKeepsTheHoleBelowIt`,
+/// `testAFillAnsweredBeforeAnotherFillsRaiseKeepsTheHoleBelowTheAnchor`). An empty answer knows nothing above its closed
+/// range's lower bound, as if its newest message were just below it. A newest id proven before the fill went out keeps
+/// nothing: the answer was taken after it, so it saw every id below it (a fill below it answered empty closes).
+func historyFillHolesKeptBelowNewerStore(transaction: Transaction, peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, answerIds: [MessageId.Id], closedRange: ClosedRange<MessageId.Id>, newestAtSend: MessageId.Id?) -> IndexSet {
+    let answerTop = answerIds.max() ?? (closedRange.lowerBound - 1)
+    guard let newest = historyFillSpaceProvenTop(transaction: transaction, peerId: peerId, threadId: threadId, namespace: namespace, space: space), newest > (newestAtSend ?? 0), newest > answerTop + 1 else {
+        return IndexSet()
+    }
+    let lower = max(answerTop + 1, closedRange.lowerBound)
+    let upper = min(newest - 1, closedRange.upperBound)
+    guard lower <= upper else {
+        return IndexSet()
+    }
+    let holeSpace: MessageHistoryHoleSpace
+    switch space {
+    case .everywhere:
+        holeSpace = .everywhere
+    case let .tag(tag):
+        holeSpace = .tag(tag)
+    case .customTag:
+        return IndexSet()
+    }
+    return transaction.getHoles(peerId: peerId, threadId: threadId, namespace: namespace, space: holeSpace, in: lower ... upper)
+}
+
 /// A history fill's write (`fetchMessageHistoryHole`'s, unchanged): the store that, given the confirmation of the
 /// stored messages the answer left out (if any), stores the answer, applies the confirmation, closes `closedRange`, and
 /// fetches what the stored messages reference. Made in a transaction after the answer arrived; its signal writes later.
 /// `writeGuard` (the core path's) runs first in the write's transaction: false writes nothing and the store is nil.
-func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchMessageHistoryHoleSource, accountPeerId: PeerId, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, answer: HistoryFillAnswer, filledRange: ClosedRange<MessageId.Id>, closedRange: ClosedRange<MessageId.Id>, closedStrictFilledIndices: IndexSet, reconciliation: HistoryFillReconciliation?, sentAt: Double, answeredAt: Double, pendingReferences: PendingMessageReferences?, writeGuard: ((Transaction) -> Bool)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> (StoredMessageConfirmation?) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
+func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchMessageHistoryHoleSource, accountPeerId: PeerId, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, answer: HistoryFillAnswer, filledRange: ClosedRange<MessageId.Id>, closedRange: ClosedRange<MessageId.Id>, closedStrictFilledIndices: IndexSet, reconciliation: HistoryFillReconciliation?, sentAt: Double, answeredAt: Double, newestAtSend: MessageId.Id?, pendingReferences: PendingMessageReferences?, writeGuard: ((Transaction) -> Bool)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> (StoredMessageConfirmation?) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
     let storeMessages = answer.storeMessages
     let parsedPeers = answer.parsedPeers
     let ids = answer.ids
@@ -710,8 +781,20 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         } else {
             answerToStore = answerCurrent
         }
-        let _ = transaction.addMessages(answerToStore, location: .Random)
-        
+        // The page is stored as a fill of its own space over what it closes (the no-hidden-gap design's R2 for fills): its
+        // own space gets no hole below it, since the fill closes its own holes; a main fill holes the other spaces only
+        // below its closed range, any other fill holes the main history and its messages' other spaces below each of them.
+        // A comment thread fetched by its channel post (`.threadFromChannel`) closes no hole, so it proves nothing in its
+        // own space and stores as any other store does.
+        let location: AddMessagesLocation
+        switch peerInput {
+        case let .direct(_, threadId):
+            location = .Fill(space, threadId: threadId, range: closedRange)
+        case .threadFromChannel:
+            location = .Random
+        }
+        let _ = transaction.addMessages(answerToStore, location: location)
+
         // A candidate the server answered as gone but written again while the confirmation was in
         // flight is left stored: the newer write wins (`applyStoredMessageConfirmation`). It is not
         // confirmed either, so the hole is opened again over it alone, and the next fill that reaches
@@ -722,9 +805,21 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
             reopenedIds = transaction.filterStoredMessageIds(confirmation.missing).filter { closedRange.contains($0.id) }.sorted()
         }
 
+        // The holes kept below a newer message stored while the fill was in flight: the close skips them.
+        var keptBelowNewer = IndexSet()
         switch peerInput {
         case let .direct(peerId, threadId):
-            transaction.removeHole(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: closedRange)
+            keptBelowNewer = historyFillHolesKeptBelowNewerStore(transaction: transaction, peerId: peerId, threadId: threadId, namespace: namespace, space: space, answerIds: ids, closedRange: closedRange, newestAtSend: newestAtSend)
+            let closed = IndexSet(integersIn: Int(closedRange.lowerBound) ... Int(closedRange.upperBound)).subtracting(keptBelowNewer)
+            for part in closed.rangeView {
+                transaction.removeHole(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: Int32(part.lowerBound) ... Int32(part.upperBound - 1))
+            }
+            if !keptBelowNewer.isEmpty {
+                Logger.shared.log("fetchMessageHistoryHole", "fetch for \(peerInput) space \(space): \(keptBelowNewer.rangeView.map { $0.lowerBound ... ($0.upperBound - 1) }) stays a hole below a newer message stored while the fill was in flight")
+            }
+            if let threadId, case .everywhere = space, namespace == Namespaces.Message.Cloud {
+                raiseHistoryThreadFillMark(transaction: transaction, peerId: peerId, threadId: threadId, closed: closed, answerIds: ids)
+            }
             // What a partial close leaves of the filled range holds candidates not yet confirmed.
             // It is a hole afterwards, also where it was none: an earlier fill may have closed part
             // of it over messages the server has since deleted (one held across a cleared history,
@@ -747,17 +842,32 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
             break
         }
         
-        // A fill that reached the top of a channel's history knows that history is
-        // contiguous up to its newest id: the poll's next too-long answer seeds its gap
-        // hole from this value, and a stale one re-covered a range the fill had closed
-        // (measured 2026-10-13). Only an existing state is advanced; a state is never
-        // made up here, because its pts is the poll's to set.
-        if case let .direct(peerId, threadId) = peerInput, threadId == nil, case .everywhere = space, namespace == Namespaces.Message.Cloud, peerId.namespace == Namespaces.Peer.CloudChannel, filledRange.upperBound == Int32.max - 1, let maxId = ids.max() {
-            if let current = transaction.getPeerChatState(peerId) as? ChannelState, (current.synchronizedUntilMessageId ?? 0) < maxId {
-                transaction.setPeerChatState(peerId, state: current.withUpdatedSynchronizedUntilMessageId(maxId))
+        // A fill that reached the top of a channel's history knows everything below the newest message it stored is
+        // stored or under a hole of the main history, which goes into every space before the anchor every space shares
+        // passes it (the no-hidden-gap design's R1, `raiseHistoryAnchorOverMainHoles`): it raises the anchor there (raise
+        // only), so the poll's next too-long answer seeds its gap hole from it; a stale one re-covered a range the fill
+        // had closed (measured 2026-10-13). Not to its answer's newest: one deleted since is not stored, and below it may lie a message
+        // neither this fill nor another closing meanwhile stored, under no hole once the anchor stands above it.
+        // Any other main fill may have raised Postbox's anchor to just below its lowest hole, which the channel's
+        // state mirrors. A state is never made up here: its pts is the poll's to set.
+        if case let .direct(peerId, threadId) = peerInput, threadId == nil, case .everywhere = space, namespace == Namespaces.Message.Cloud, peerId.namespace == Namespaces.Peer.CloudChannel {
+            let newestStored = answerToStore.compactMap { message -> MessageId.Id? in
+                if case let .Id(id) = message.id, id.peerId == peerId, id.namespace == Namespaces.Message.Cloud {
+                    return id.id
+                }
+                return nil
+            }.max()
+            if filledRange.upperBound == Int32.max - 1, let maxId = newestStored {
+                raiseHistoryAnchorOverMainHoles(transaction: transaction, peerId: peerId, to: maxId)
+            } else {
+                syncChannelAnchorMirror(transaction: transaction, peerId: peerId)
             }
         }
-        
+        // A sent message kept for its Cloud id takes it once the fill closed what lay before it (R6).
+        if case .direct(_, nil) = peerInput, case .everywhere = space, namespace == Namespaces.Message.Cloud {
+            applyDeferredCloudIds(transaction: transaction)
+        }
+
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: peers)
 
         var removedIndices = IndexSet(integersIn: Int(closedRange.lowerBound) ... Int(closedRange.upperBound))
@@ -766,6 +876,8 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
             removedIndices.remove(Int(id.id))
             strictRemovedIndices.remove(Int(id.id))
         }
+        removedIndices.subtract(keptBelowNewer)
+        strictRemovedIndices.subtract(keptBelowNewer)
         return FetchMessageHistoryHoleResult(
             removedIndices: removedIndices,
             strictRemovedIndices: strictRemovedIndices,
@@ -1388,20 +1500,23 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
     }
     |> take(1)
     |> mapToSignal { _ -> Signal<FetchMessageHistoryHoleResult?, NoError> in
-        return postbox.transaction { transaction -> (Peer?, Int64, Peer?) in
+        // The newest id the space proves before the request goes out (`historyFillHolesKeptBelowNewerStore`): read before
+        // any attempt is sent, so a message stored (or an anchor raised) after it counts as in flight.
+        return postbox.transaction { transaction -> (Peer?, Int64, Peer?, MessageId.Id?) in
             switch peerInput {
-            case let .direct(peerId, _):
+            case let .direct(peerId, threadId):
                 let peer = transaction.getPeer(peerId)
                 var subPeerId: PeerId?
                 if let peer {
                     subPeerId = peerInput.requestSubPeerId(accountPeerId: accountPeerId, peer: peer)
                 }
-                return (peer, 0, subPeerId.flatMap(transaction.getPeer))
+                let newestAtSend = historyFillSpaceProvenTop(transaction: transaction, peerId: peerId, threadId: threadId, namespace: namespace, space: space)
+                return (peer, 0, subPeerId.flatMap(transaction.getPeer), newestAtSend)
             case let .threadFromChannel(channelMessageId):
-                return (transaction.getPeer(channelMessageId.peerId), 0, nil)
+                return (transaction.getPeer(channelMessageId.peerId), 0, nil, nil)
             }
         }
-        |> mapToSignal { (peer, hash, subPeer) -> Signal<FetchMessageHistoryHoleResult?, NoError> in
+        |> mapToSignal { (peer, hash, subPeer, newestAtSend) -> Signal<FetchMessageHistoryHoleResult?, NoError> in
             guard let peer = peer else {
                 return .single(FetchMessageHistoryHoleResult(removedIndices: IndexSet(), strictRemovedIndices: IndexSet(), actualPeerId: nil, actualThreadId: nil, ids: []))
             }
@@ -1460,7 +1575,7 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
                         closedStrictFilledIndices = strictFilledIndices.intersection(IndexSet(integersIn: Int(closedRange.lowerBound) ... Int(closedRange.upperBound)))
                     }
                     
-                    let store = historyFillStore(transaction: transaction, postbox: postbox, source: source, accountPeerId: accountPeerId, peer: peer, peerInput: peerInput, namespace: namespace, space: space, answer: answer, filledRange: filledRange, closedRange: closedRange, closedStrictFilledIndices: closedStrictFilledIndices, reconciliation: reconciliation, sentAt: sentAt, answeredAt: answeredAt, pendingReferences: pendingReferences)
+                    let store = historyFillStore(transaction: transaction, postbox: postbox, source: source, accountPeerId: accountPeerId, peer: peer, peerInput: peerInput, namespace: namespace, space: space, answer: answer, filledRange: filledRange, closedRange: closedRange, closedStrictFilledIndices: closedStrictFilledIndices, reconciliation: reconciliation, sentAt: sentAt, answeredAt: answeredAt, newestAtSend: newestAtSend, pendingReferences: pendingReferences)
                     
                     guard let confirming = reconciliation else {
                         return store(nil)
@@ -1533,7 +1648,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             }
             |> ignoreValues
         }
-        return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+        return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages + fetchedChats.topicTopMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
             // Answers older than the record of recent deletions keeps one may predate a deletion it has already
             // forgotten (FetchedAnswerAge): they write nothing, the hole stays, and the fill starts again below.
             if FetchedAnswerAge.isTooOldToStore(answeredAt: fetchStartedAt) {
@@ -1603,13 +1718,17 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     // were in flight is stored as its edit (owner decision 2026-10-25).
     let topMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "chat list hole fill, top messages"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, top messages")
     let _ = transaction.addMessages(topMessages, location: .UpperHistoryBlock)
-    refreshStoredForumTopics(transaction: transaction, topics: fetchedChats.forumTopics, messages: topMessages)
+    // A forum's topic tops are not its top: stored apart, under R2's hole, they clear none (R3).
+    let topicTopMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.topicTopMessages, logTag: "State", logPrefix: "chat list hole fill, topic tops"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, topic tops")
+    let _ = transaction.addMessages(topicTopMessages, location: .Random)
+    refreshStoredForumTopics(transaction: transaction, topics: fetchedChats.forumTopics, messages: topMessages + topicTopMessages)
     let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: additionalMessages, logTag: "State", logPrefix: "chat list hole fill, reply targets"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, reply targets"), location: .Random)
     // The stored messages above a private chat's or basic group's top stay (this fill moves no pts, so one may
-    // have arrived while the page was in flight; owner, 2026-10-24), but under a hole, which the top's
-    // `.UpperHistoryBlock` store just removed: the chat's next history fill asks the server about them and
-    // deletes only those it no longer has (owner, 2026-10-25). After an account reset, a chat beyond its
-    // first page is where a message deleted during the gap waits. A channel's revalidation covers its own.
+    // have arrived while the page was in flight; owner, 2026-10-24), but under a hole from the lowest of them up
+    // (the top's `.UpperHistoryBlock` store clears none while they are stored above it): the chat's next history
+    // fill asks the server about them and deletes only those it no longer has (owner, 2026-10-25). After an
+    // account reset, a chat beyond its first page is where a message deleted during the gap waits. A channel's
+    // revalidation covers its own.
     var lowestAboveTop: [PeerId: MessageId.Id] = [:]
     for id in storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats) where id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
         lowestAboveTop[id.peerId] = min(lowestAboveTop[id.peerId] ?? id.id, id.id)
@@ -1620,6 +1739,8 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     if !lowestAboveTop.isEmpty {
         Logger.shared.log("State", "chat list hole fill: stored messages above the top of \(lowestAboveTop.keys.sorted()) left under a hole for their next history fill")
     }
+    // A private chat or basic group without an anchor takes its dialog's top (R1).
+    setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: fetchedChats.topMessageIds.compactMapValues { $0.namespace == Namespaces.Message.Cloud ? $0.id : nil })
     // A local read the server has not got yet is kept, and pushed (R-3).
     resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, fetchedChats.readStates, context: "chat list hole fill")
     
@@ -1651,6 +1772,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
             })
         }
     }
+    applyFetchedDialogSpamMarks(transaction: transaction, spamMarks: fetchedChats.spamMarks)
     
     transaction.replaceChatListHole(groupId: groupId, index: hole.index, hole: fetchedChats.lowerNonPinnedIndex.flatMap(ChatListHole.init))
     
@@ -1687,16 +1809,28 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     
     for (peerId, pts) in fetchedChats.channelStates where writesChannelStates {
         if let current = transaction.getPeerChatState(peerId) as? ChannelState {
-            // A page that moves a channel's pts also raises its invalidatedPts, so the messages stored
+            // A page that moves a channel's pts forward also raises its invalidatedPts, so the messages stored
             // before it are revalidated (HistoryViewStateValidation), as after channelDifferenceTooLong.
             // It never lowers it: an older page's lower pts would stop the revalidation of what the higher
-            // one marks. A channel whose pts did not move is left alone.
-            if current.pts != pts {
+            // one marks. A page below the stored pts is older than what the channel delivered: its pts, invalidatedPts
+            // and anchor stay (the no-hidden-gap design's R4 never lowers a pts). A channel whose pts did not move is
+            // left alone.
+            if pts > current.pts {
                 transaction.setPeerChatState(peerId, state: current.withUpdatedPts(pts).withUpdatedInvalidatedPts(max(current.invalidatedPts ?? pts, pts)))
+                // A pts jump is a reset (R4): what the channel delivered in between is holed in every space below the
+                // dialog's top, which is the anchor; in-order delivery from the new pts would clear R2's hole, made in
+                // the top's own spaces only, otherwise.
+                setHistoryAnchorForPtsJump(transaction: transaction, peerId: peerId, topMessageId: fetchedChats.topMessageIds[peerId]?.id)
             }
         } else {
-            // The dialog's top is the channel's anchor: every message above it is newer than the dialog's pts (F-1).
+            // The dialog's top is the channel's anchor: every message above it is newer than the dialog's pts (F-1), its
+            // history below unknown (R1).
             transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: fetchedChats.topMessageIds[peerId]?.id))
+            if let top = fetchedChats.topMessageIds[peerId]?.id {
+                setHistoryAnchorFromDialogTop(transaction: transaction, peerId: peerId, topMessageId: top)
+            } else {
+                setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .none)
+            }
         }
     }
     

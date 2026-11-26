@@ -191,6 +191,9 @@ public final class AccountStateManager {
         /// instead of resetting a torn-down account's storage. `reset()` leaves it running, because it keeps the
         /// running poll at the head of the queue and only the reset's completion removes that poll.
         let accountResetDisposable = MetaDisposable()
+        /// What an account reset leaves running after its write (the confirmation of what it keeps above a chat's top
+        /// past the answer), not awaited by the poll; disposed in `deinit`, so it ends with the account.
+        let accountResetFollowUps = DisposableSet()
         /// The account resets the core path has committed, counted inside each reset's transaction: a chat-list page
         /// sent before one commits writes nothing (the reset put its holes back, possibly at the same index).
         let chatListResetEpoch = Atomic<Int>(value: 0)
@@ -214,6 +217,11 @@ public final class AccountStateManager {
         /// `docs/state-sync.md`); nil on the old path. Ingress then goes to it instead of the operation queue, which
         /// stays empty.
         let core: SyncCoreHost?
+        /// What the refresh machine's executors need (`setRefreshEnvironment`); nil: the core runs no refresh.
+        private(set) var refreshEnvironment: SyncCoreRefreshEnvironment?
+        /// The transcription models' attempts on the refresh machine.
+        let transcriptionModelsSchedule = TranscriptionModelsSchedule()
+        private let transcriptionModelsRefreshDisposable = MetaDisposable()
         /// On the core path, the notification extension's core (`standalonePollDifference`, `.notificationExtension`),
         /// made by its first poll and replaced after a poll disposed before its end.
         var extensionCore: SyncCoreHost?
@@ -238,6 +246,11 @@ public final class AccountStateManager {
         }
         public var isUpdating: Signal<Bool, NoError> {
             return self.isUpdatingValue.get()
+        }
+        /// True once the first `reset()` has launched the account (the core's `launch`, or the old path's first poll).
+        private let hasLaunchedValue = ValuePromise<Bool>(false, ignoreRepeated: true)
+        var hasLaunched: Signal<Bool, NoError> {
+            return self.hasLaunchedValue.get()
         }
         /// On the core path, the priority machine's phase (M7 decision 4): true until the catch-up's first chat-list
         /// page is current (`chatListCurrent`), then false; true again when the next chain starts.
@@ -459,12 +472,42 @@ public final class AccountStateManager {
             self.core?.impl = self
         }
         
+        /// The main app's account hands over what the refresh machine's executors need: on the core path its pull syncs
+        /// run on the machine from the core's launch (launch sync time, Part 4).
+        func setRefreshEnvironment(_ environment: SyncCoreRefreshEnvironment) {
+            assert(self.queue.isCurrent())
+            guard let core = self.core, self.refreshEnvironment == nil else {
+                return
+            }
+            self.refreshEnvironment = environment
+            let schedule = self.transcriptionModelsSchedule
+            self.transcriptionModelsRefreshDisposable.set((transcriptionModelsRefreshRequests.signal()
+            |> deliverOn(self.queue)).start(next: { [weak core] _ in
+                schedule.requestRefresh()
+                core?.feedRefresh(.due(entry: .transcriptionModels))
+            }))
+            core.enableRefresh()
+        }
+        
+        /// A refresh entry due now, for a state event without an update of its own: the account's premium changing
+        /// (top reactions), the proxy changing (promo data), a chat-list group flagged for its stats (archive stats), and
+        /// tests. The pushed triggers are the host's (`syncCoreRefreshTriggers`). Nothing without the refresh environment,
+        /// so nothing on the old path.
+        func refreshDue(_ entry: SyncCoreRefreshEntry) {
+            assert(self.queue.isCurrent())
+            if self.refreshEnvironment != nil {
+                self.core?.feedRefresh(.due(entry: entry))
+            }
+        }
+        
         deinit {
+            self.transcriptionModelsRefreshDisposable.dispose()
             self.core?.tearDown()
             self.extensionCore?.tearDown()
             self.updateServiceDisposable.dispose()
             self.appliedQtsDisposable.dispose()
             self.accountResetDisposable.dispose()
+            self.accountResetFollowUps.dispose()
         }
         
         public func reset() {
@@ -479,11 +522,22 @@ public final class AccountStateManager {
                     self.network.addUpdateSink(self.updateService!)
                 }
                 if let core = self.core {
-                    core.launch(foreground: self.applicationInForeground)
+                    // The priority cap counts from the account's connection (launch sync time, Part 3).
+                    let connected = self.network.connectionStatus
+                    |> map { status -> Bool in
+                        switch status {
+                        case .updating, .online:
+                            return true
+                        case .waitingForNetwork, .connecting:
+                            return false
+                        }
+                    }
+                    core.launch(foreground: self.applicationInForeground, connected: connected)
                 } else {
                     self.replaceOperations(with: .fetchDifference(self.getNextId(), AccountFinalStateEvents()))
                     self.startFirstOperation()
                 }
+                self.hasLaunchedValue.set(true)
                 
                 let network = self.network
                 self.appliedQtsDisposable.set((combineLatest(queue: self.queue, self.shouldKeepOnlinePresence, self.appliedQtsPromise.get())
@@ -524,12 +578,6 @@ public final class AccountStateManager {
                     self.audioFileTranscriptionUpdatesPipe.putNext(result)
                 }
                 #endif
-                if groups.contains(where: { if case .reset = $0 { return true } else { return false } }) {
-                    // Both paths: a channel's counters may have missed updates without a pts (confirmed means exact).
-                    let _ = self.postbox.transaction { transaction -> Void in
-                        forgetChannelMessageCountersAfterSessionReset(transaction: transaction)
-                    }.start()
-                }
                 if let core = self.core {
                     core.pushed(groups)
                 } else if self.operations.absorbUpdateGroups(groups) {
@@ -786,7 +834,8 @@ public final class AccountStateManager {
                             }
                         }
                     } else {
-                        let appliedState = network.request(Api.functions.updates.getState())
+                        // A fresh login's first sync request on the old path: the launch lead (launch sync time, Part 3).
+                        let appliedState = network.request(Api.functions.updates.getState(), asLaunchLead: true)
                         |> retryRequest
                         |> mapToSignal { state in
                             return postbox.transaction { transaction -> DifferenceOutcome in
@@ -1151,6 +1200,16 @@ public final class AccountStateManager {
         }
     }
 
+    /// True once the first `reset()` has launched the account, on the manager's queue after the core's `launch` (false
+    /// before): an account the app never launches (one it drops as a duplicate) never reports it. The main app's
+    /// `AccountTaskManager` starts the Outbox's loops and the edit tasks there on the core path (launch sync time,
+    /// Part 4d).
+    var hasLaunched: Signal<Bool, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            return impl.hasLaunched.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
     /// What the "Updating…" title waits for (`Account.networkState`): on the core path `isUpdating` until the
     /// catch-up's first chat-list page is current (M7 decision 4: the remaining channel resets run unseen), on the old
     /// path `isUpdating`.
@@ -1359,6 +1418,32 @@ public final class AccountStateManager {
     var updateConfigRequested: (() -> Void)?
     var isPremiumUpdated: (() -> Void)?
     
+    /// The main app's account hands over what the refresh machine's executors need (`AccountTaskManager`); on the old
+    /// path nothing.
+    func setRefreshEnvironment(_ environment: SyncCoreRefreshEnvironment) {
+        self.impl.with { impl in
+            impl.setRefreshEnvironment(environment)
+        }
+    }
+    
+    /// A refresh entry due now (tests, state events without an update of their own): fetched again by the refresh
+    /// machine on the core path; nothing on the old path.
+    func refreshDue(_ entry: SyncCoreRefreshEntry) {
+        self.impl.with { impl in
+            impl.refreshDue(entry)
+        }
+    }
+
+    /// Whether the refresh machine runs the pull syncs (the core path, the main app's environment handed over,
+    /// `setRefreshEnvironment`), as it stands when asked; `refreshDue` does nothing otherwise.
+    var refreshesOnCore: Signal<Bool, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            subscriber.putNext(impl.refreshEnvironment != nil)
+            subscriber.putCompletion()
+            return EmptyDisposable
+        }
+    }
+    
     let messagesRemovedContext = MessagesRemovedContext()
     /// The core path's follow-up skeletons (M7b), shared with its host, for writers outside the host's commits.
     let refsSkeletons = SyncCoreRefsSkeletons()
@@ -1377,6 +1462,9 @@ public final class AccountStateManager {
     /// This manager's registration with `StoredMessageConfirmationDeletionReporters` (owner decision D1),
     /// disposed in `deinit`.
     private var storedMessageConfirmationDeletionsRegistration: Disposable?
+    /// The network's launch timeline (`LaunchSyncTimeline`) fed with `isUpdatingChatList` and the first idle, disposed in
+    /// `deinit`.
+    private let launchTimelineDisposables = DisposableSet()
     
     public weak var starsContext: StarsContext?
     public weak var tonContext: StarsContext?
@@ -1453,10 +1541,23 @@ public final class AccountStateManager {
         self.storedMessageConfirmationDeletionsRegistration = StoredMessageConfirmationDeletionReporters.shared.register(mediaBox: postbox.mediaBox, report: { [weak self] ids, transaction in
             self?.noteStoredMessageConfirmationDeletions(ids, transaction: transaction)
         })
+
+        if let launchTimeline = network.launchTimeline {
+            launchTimeline.setPath(useLeanSyncCore ? "core" : "old")
+            self.launchTimelineDisposables.add(self.isUpdatingChatList.start(next: { isUpdating in
+                launchTimeline.noteChatListUpdating(isUpdating)
+            }))
+            self.launchTimelineDisposables.add((self.isUpdating
+            |> filter { !$0 }
+            |> take(1)).start(next: { _ in
+                launchTimeline.mark(.idle)
+            }))
+        }
     }
 
     deinit {
         self.storedMessageConfirmationDeletionsRegistration?.dispose()
+        self.launchTimelineDisposables.dispose()
     }
     
     func reset() {

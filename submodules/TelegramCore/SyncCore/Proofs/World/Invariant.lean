@@ -18,6 +18,47 @@ open Model SyncCore SyncCore.Account SyncCore.Account.ReplyProofs
 /-- The head's running state. -/
 def _root_.SyncCore.Account.State.running? (c : State H) : Option (Running H) := (c.queue.head?).bind (·.running)
 
+/-- A covered reset's guard, its sent-after-the-drop half (`World.pollAfterDrop`): the app's core runs a getDifference
+whose token is at or above `dropToken`. -/
+theorem pollAfterDrop_spec {w : World} (h : w.pollAfterDrop = true) :
+    ∃ c t b l f, w.core = some c ∧ c.running? = some (.request t (.getDifference b l) f) ∧ w.dropToken ≤ t.n := by
+  unfold World.pollAfterDrop at h
+  split at h
+  · rename_i c hc
+    split at h
+    · rename_i t b l f hr
+      exact ⟨c, t, b, l, f, hc, hr, by simpa using h⟩
+    · cases h
+  · cases h
+
+/-- Its unanswered half (`World.pollUnanswered`): the app's core runs a getDifference whose request is on its way. -/
+theorem pollUnanswered_spec {w : World} (h : w.pollUnanswered = true) :
+    ∃ c t b l f r, w.core = some c ∧ c.running? = some (.request t (.getDifference b l) f) ∧ (t, r) ∈ w.requests := by
+  unfold World.pollUnanswered at h
+  split at h
+  · rename_i c hc
+    split at h
+    · rename_i t b l f hr
+      simp only [List.any_eq_true, beq_iff_eq] at h
+      obtain ⟨x, hx, hxt⟩ := h
+      subst hxt
+      exact ⟨c, x.1, b, l, f, x.2, hc, hr, hx⟩
+    · cases h
+  · cases h
+
+/-- A covered reset's guard (`World.coveredResetReady`): a reset is owed, and the app's core runs a getDifference whose
+request is on its way or whose token is at or above `dropToken`. -/
+theorem coveredResetReady_spec {w : World} (h : w.coveredResetReady = true) :
+    0 < w.owedResets ∧ ∃ c t b l f, w.core = some c ∧ c.running? = some (.request t (.getDifference b l) f) ∧
+      ((∃ r, (t, r) ∈ w.requests) ∨ w.dropToken ≤ t.n) := by
+  unfold World.coveredResetReady at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨h1 | h1, h2⟩ := h
+  · obtain ⟨c, t, b, l, f, r, hc, hr, hm⟩ := pollUnanswered_spec h1
+    exact ⟨h2, c, t, b, l, f, hc, hr, .inl ⟨r, hm⟩⟩
+  · obtain ⟨c, t, b, l, f, hc, hr, hd⟩ := pollAfterDrop_spec h1
+    exact ⟨h2, c, t, b, l, f, hc, hr, .inr hd⟩
+
 /-- The groups a queue holds, in batches waiting or being processed. -/
 def Entry.groups? (e : Entry Unit) : Option (Array (UpdateGroup Unit)) :=
   match e.op with
@@ -1479,9 +1520,10 @@ theorem genuine_extend {s s' : Server} {gs : Array (UpdateGroup Unit)} (h : Genu
     Genuine s' gs := by
   obtain ⟨more, hm⟩ := he
   intro g hg
-  rcases h g hg with h | ⟨e, he, rfl⟩
+  rcases h g hg with h | h | ⟨e, he, rfl⟩
   · exact .inl h
-  · exact .inr ⟨e, by rw [hm]; simp [he], rfl⟩
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨e, by rw [hm]; simp [he], rfl⟩)
 
 theorem LogChain.split_append {p q : Nat} {l1 l2 : List LogEntry} (h : LogChain p (l1 ++ l2) q) :
     ∃ q1, LogChain p l1 q1 ∧ LogChain q1 l2 q := by
@@ -2632,9 +2674,9 @@ theorem inv_mutate {w : World} (inv : Inv w) (m : Mutation) : Inv (w.mutated m) 
       intro g hg
       have hg' : g = e.group := by simpa using hg
       subst hg'
-      exact .inr ⟨e, by
+      exact .inr (.inr ⟨e, by
         show e ∈ (w.server.mutate m).1.accountLog
-        rw [hlog]; simp [Mutation.accountEntry, hacc, he], rfl⟩
+        rw [hlog]; simp [Mutation.accountEntry, hacc, he], rfl⟩)
   · exact base
 
 theorem inv_feed {w : World} (inv : Inv w) {c : State Unit} (hcore : w.core = some c) (i : Input Unit)
@@ -3145,6 +3187,19 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
         (by simp [Input.isCommitted])
         (fun q hq => hq)
     · cases h
+  | deliverCoveredReset =>
+    simp only [World.next] at h
+    split at h
+    · rename_i hcs
+      obtain ⟨_, c, _, _, _, _, hcore, _, _⟩ := coveredResetReady_spec hcs
+      simp only [Option.some.injEq] at h
+      subst h
+      exact inv_feed inv hcore (.pushed #[.coveredReset] ()) w.inbox w.pushes (w.owedResets - 1) w.nextLegacyId
+        (fun gs src hgs => by cases hgs; intro g hg; simp at hg; exact .inr (.inl hg))
+        (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun x hx => hx)
+        (by simp [Input.isCommitted])
+        (fun q hq => hq)
+    · cases h
   | perform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨e, he, rfl⟩ := h
@@ -3321,6 +3376,10 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
   | chDropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
+    exact ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext, inv.resets⟩
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h
+    subst h
     exact ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext, inv.resets⟩
   | chDeliverPush i =>
     simp only [World.next] at h

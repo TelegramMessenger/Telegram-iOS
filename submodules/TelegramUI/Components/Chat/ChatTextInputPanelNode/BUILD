@@ -39,6 +39,7 @@ swift_library(
         "//submodules/TextInputMenu",
         "//submodules/Pasteboard",
         "//submodules/ChatPresentationInterfaceState",
+        "//submodules/ChatInterfaceState:ChatInterfaceState",
         "//submodules/ManagedAnimationNode",
         "//submodules/TelegramUI/Components/EditableChatTextNode",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
@@ -60,6 +61,8 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatOverscrollIsland",
         "//submodules/TelegramNotices",
+        "//submodules/TelegramUI/Components/PremiumAlertController",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/AnimatedCountLabelNode",
         "//submodules/TelegramStringFormatting",
         "//submodules/TelegramUI/Components/TextNodeWithEntities",
@@ -105,6 +108,7 @@ swift_library(
         "//submodules/Display",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode",
         "//submodules/LegacyComponents",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
     ],
 )
 

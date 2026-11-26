@@ -63,8 +63,9 @@ final class ResetCharacterizationTests: StateSyncTestCase {
 
     /// invalidatedPts only rises: a reset whose dialog reports a channel's pts below the stored one (60 under 80,
     /// an older page) leaves its invalidatedPts at 80, so the messages it marks for revalidation stay marked.
-    /// Before the fix it followed the page's pts down to 60. On the old path the pts itself still follows the page; on
-    /// the core path a channel's pts is never lowered (M4 decision 3), so the reset leaves the channel as it was.
+    /// Before the fix it followed the page's pts down to 60. A channel's pts is never lowered either (the core path's M4
+    /// decision 3; the no-hidden-gap design's R4 on both paths: the old path's pts followed the page until then), so the
+    /// reset leaves the channel as it was.
     func testResetNeverLowersAChannelsInvalidatedPts() {
         let channelId = StateSyncFixture.channelPeerId(300)
         self.fixture.seedChannel(StateSyncFixture.makeChannel(id: channelId, accessHash: 1, title: "C300"), state: ChannelState(pts: 80, invalidatedPts: 80, synchronizedUntilMessageId: nil))
@@ -78,9 +79,9 @@ final class ResetCharacterizationTests: StateSyncTestCase {
 
         self.drainOperationQueue()
 
-        // On the core path the reset leaves the channel (its pts above the page's), so nothing polls it.
+        // The reset leaves the channel (its pts above the page's), so nothing polls it.
         XCTAssertEqual(self.server.requestNames.count, 4, "log: \(self.server.requestNames)")
-        XCTAssertEqual(self.fixture.channelState(channelId)?.pts, StateSyncFixture.useLeanSyncCore ? 80 : 60)
+        XCTAssertEqual(self.fixture.channelState(channelId)?.pts, 80, "the reset lowered the channel's pts")
         XCTAssertEqual(self.fixture.channelState(channelId)?.invalidatedPts, 80, "the reset lowered invalidatedPts")
     }
 }

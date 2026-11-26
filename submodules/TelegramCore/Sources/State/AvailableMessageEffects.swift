@@ -71,26 +71,23 @@ public final class AvailableMessageEffects: Equatable, Codable {
             self.isPremium = try container.decodeIfPresent(Bool.self, forKey: .isPremium) ?? false
             self.emoticon = try container.decode(String.self, forKey: .emoticon)
             
-            if let staticIconData = try container.decodeIfPresent(Data.self, forKey: .staticIconData) {
-                var byteBuffer = ByteBuffer(data: staticIconData)
-                self.staticIcon = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, staticIconData)
+            if let staticIcon = try container.decodeSerializedMediaFileIfPresent(forKey: .staticIconData, in: "AvailableMessageEffects.MessageEffect") {
+                self.staticIcon = staticIcon
             } else if let staticIconData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .staticIcon) {
                 self.staticIcon = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: staticIconData.data))))
             } else {
                 self.staticIcon = nil
             }
             
-            if let effectStickerData = try container.decodeIfPresent(Data.self, forKey: .effectStickerData) {
-                var byteBuffer = ByteBuffer(data: effectStickerData)
-                self.effectSticker = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, effectStickerData)
+            if let effectSticker = try container.decodeSerializedMediaFileIfPresent(forKey: .effectStickerData, in: "AvailableMessageEffects.MessageEffect") {
+                self.effectSticker = effectSticker
             } else {
                 let effectStickerData = try container.decode(AdaptedPostboxDecoder.RawObjectData.self, forKey: .effectSticker)
                 self.effectSticker = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: effectStickerData.data))))
             }
             
-            if let effectAnimationData = try container.decodeIfPresent(Data.self, forKey: .effectAnimationData) {
-                var byteBuffer = ByteBuffer(data: effectAnimationData)
-                self.effectAnimation = TelegramMediaFile.Accessor(FlatBuffers_getRoot(byteBuffer: &byteBuffer) as TelegramCore_TelegramMediaFile, effectAnimationData)
+            if let effectAnimation = try container.decodeSerializedMediaFileIfPresent(forKey: .effectAnimationData, in: "AvailableMessageEffects.MessageEffect") {
+                self.effectAnimation = effectAnimation
             } else if let effectAnimationData = try container.decodeIfPresent(AdaptedPostboxDecoder.RawObjectData.self, forKey: .effectAnimation) {
                 self.effectAnimation = TelegramMediaFile.Accessor(TelegramMediaFile(decoder: PostboxDecoder(buffer: MemoryBuffer(data: effectAnimationData.data))))
             } else {
@@ -219,94 +216,60 @@ func _internal_setCachedAvailableMessageEffects(transaction: Transaction, availa
     }
 }
 
-func managedSynchronizeAvailableMessageEffects(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedAvailableMessageEffects(postbox: postbox)
-        |> mapToSignal { current in
-            let sourceHash: Int32
-            #if DEBUG
-            sourceHash = 0
-            #else
-            sourceHash = current?.hash ?? 0
-            #endif
-            return (network.request(Api.functions.messages.getAvailableEffects(hash: sourceHash))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.messages.AvailableEffects?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
-                        return .complete()
-                    }
-                    switch result {
-                    case let .availableEffects(availableEffectsData):
-                        let (hash, effects, documents) = (availableEffectsData.hash, availableEffectsData.effects, availableEffectsData.documents)
-                        var files: [Int64: TelegramMediaFile] = [:]
-                        for document in documents {
-                            if let file = telegramMediaFileFromApiDocument(document, altDocuments: []) {
-                                files[file.fileId.id] = file
-                            }
-                        }
-                        
-                        var parsedEffects: [AvailableMessageEffects.MessageEffect] = []
-                        for effect in effects {
-                            if let parsedEffect = AvailableMessageEffects.MessageEffect(apiMessageEffect: effect, files: files) {
-                                parsedEffects.append(parsedEffect)
-                            }
-                        }
-                        _internal_setCachedAvailableMessageEffects(transaction: transaction, availableMessageEffects: AvailableMessageEffects(
-                            hash: hash,
-                            messageEffects: parsedEffects
-                        ))
-                    case .availableEffectsNotModified:
-                        break
-                    }
-                    
-                    /*var signals: [Signal<Never, NoError>] = []
-                    
-                    if let availableMessageEffects = _internal_cachedAvailableMessageEffects(transaction: transaction) {
-                        var resources: [MediaResource] = []
-                        
-                        for messageEffect in availableMessageEffects.messageEffects {
-                            if let staticIcon = messageEffect.staticIcon {
-                                resources.append(staticIcon.resource)
-                            }
-                            if messageEffect.effectSticker.isPremiumSticker {
-                                if let effectFile = messageEffect.effectSticker.videoThumbnails.first {
-                                    resources.append(effectFile.resource)
-                                }
-                            } else {
-                                if let effectAnimation = messageEffect.effectAnimation {
-                                    resources.append(effectAnimation.resource)
-                                }
-                            }
-                        }
-                        
-                        for resource in resources {
-                            signals.append(
-                                fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: resource))
-                                |> ignoreValues
-                                |> `catch` { _ -> Signal<Never, NoError> in
-                                    return .complete()
-                                }
-                            )
-                        }
-                    }
-                    
-                    return combineLatest(signals)
-                    |> ignoreValues*/
-                    
-                    return .complete()
-                }
-                |> switchToLatest
-            })
-        }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
+/// One refresh of the available message effects (launch sync time, Part 4b): `messages.getAvailableEffects` with the
+/// stored hash when `sendsHash` (a debug build asks with 0, as the loop always did), the answer stored, then the outcome;
+/// an error stores nothing.
+func synchronizeMessageEffectsOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedAvailableMessageEffects(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.messages.AvailableEffects>, NoError> in
+        let sourceHash: Int32
+        #if DEBUG
+        sourceHash = 0
+        #else
+        sourceHash = sendsHash ? (current?.hash ?? 0) : 0
+        #endif
+        return refreshAnswer(network.request(Api.functions.messages.getAvailableEffects(hash: sourceHash)))
     }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.messages.AvailableEffects
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
+        }
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .availableEffects(availableEffectsData):
+                let (hash, effects, documents) = (availableEffectsData.hash, availableEffectsData.effects, availableEffectsData.documents)
+                var files: [Int64: TelegramMediaFile] = [:]
+                for document in documents {
+                    if let file = telegramMediaFileFromApiDocument(document, altDocuments: []) {
+                        files[file.fileId.id] = file
+                    }
+                }
+                
+                var parsedEffects: [AvailableMessageEffects.MessageEffect] = []
+                for effect in effects {
+                    if let parsedEffect = AvailableMessageEffects.MessageEffect(apiMessageEffect: effect, files: files) {
+                        parsedEffects.append(parsedEffect)
+                    }
+                }
+                _internal_setCachedAvailableMessageEffects(transaction: transaction, availableMessageEffects: AvailableMessageEffects(
+                    hash: hash,
+                    messageEffects: parsedEffects
+                ))
+            case .availableEffectsNotModified:
+                break
+            }
+            return .answered(nextMillis: nil)
+        }
+    }
+}
+
+func managedSynchronizeAvailableMessageEffects(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    let poll = synchronizeMessageEffectsOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
     
     return (
     	poll

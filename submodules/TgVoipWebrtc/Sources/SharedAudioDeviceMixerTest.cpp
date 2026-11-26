@@ -17,12 +17,6 @@
 #include <thread>
 #include <vector>
 
-// The host webrtc build leaves out audio_device_impl.cc (see BroadcastPlayoutObserverTest.cpp).
-namespace webrtc {
-rtc::scoped_refptr<AudioDeviceModule> AudioDeviceModule::Create(AudioDeviceModule::AudioLayer, TaskQueueFactory *) {
-    return nullptr;
-}
-} // namespace webrtc
 
 namespace {
 
@@ -273,8 +267,8 @@ size_t transportCount(tgcalls_ios::SharedAudioDeviceMixer &mixer) {
 void TestUnregisteringTheBroadcastModuleLeavesTheMix() {
     tgcalls_ios::SharedAudioDeviceMixer mixer;
     auto core = std::make_shared<broadcast_audio::Core>([] { return (int64_t)0; });
-    auto child = rtc::make_ref_counted<MixerChild>(mixer);
-    auto module = rtc::make_ref_counted<tgcalls_ios::BroadcastAudioChildModule>(child, core);
+    auto child = webrtc::make_ref_counted<MixerChild>(mixer);
+    auto module = webrtc::make_ref_counted<tgcalls_ios::BroadcastAudioChildModule>(child, core);
     ConstantTransport voiceEngine(1234, 1);
     module->Init();
     module->RegisterAudioCallback(&voiceEngine);
