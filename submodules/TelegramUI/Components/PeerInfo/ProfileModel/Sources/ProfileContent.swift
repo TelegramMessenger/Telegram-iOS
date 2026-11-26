@@ -20,6 +20,16 @@ public enum ProfileButtonKind: Equatable {
     case discussion
 }
 
+/// Whether a header button's animated icon plays as its kind changes from `previous` (nil: a new button), rather than
+/// showing its last frame: a mute button whose state flips plays the new state's animation once (`anim_profilemute` or
+/// `anim_profileunmute`), as today's `PeerInfoHeaderButtonNode` does.
+public func profileButtonIconPlays(from previous: ProfileButtonKind?, to kind: ProfileButtonKind) -> Bool {
+    if case let .mute(wasMuted)? = previous, case let .mute(isMuted) = kind {
+        return wasMuted != isMuted
+    }
+    return false
+}
+
 /// The mark after the name.
 public enum ProfileBadge: Equatable {
     case premium
