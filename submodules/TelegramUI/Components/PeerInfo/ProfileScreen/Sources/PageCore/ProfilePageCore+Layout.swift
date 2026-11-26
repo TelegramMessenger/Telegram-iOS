@@ -136,10 +136,21 @@ extension ProfilePageCore {
             colors = ProfileHeaderView.Colors(name: theme.list.itemPrimaryTextColor, status: theme.list.itemSecondaryTextColor, premiumBadge: theme.list.itemAccentColor, levelBackground: theme.list.itemCheckColors.fillColor, levelForeground: theme.list.itemCheckColors.foregroundColor, pillFill: theme.list.itemBlocksBackgroundColor, pillText: theme.list.itemPrimaryTextColor, pillIcon: theme.list.itemAccentColor, pillGlass: .glass(tint: nil, isDark: theme.overallDarkAppearance))
             ink = theme.list.itemPrimaryTextColor
         }
-        if self.isOverPhoto {
-            // Over the expanded photo the level is white with its number cut out (today's).
-            colors.levelBackground = .white
-            colors.levelForeground = .clear
+        if self.photoOpensIntoStandardPage ? (self.isPhotoExpanded || self.isOverPhoto) : self.isOverPhoto {
+            if case .standard = look {
+                // The photo fades into the standard page under the titles (a standard profile's, or a coloured one's
+                // with its colours gone): each line white or dark, whichever reads better over what lies behind it (the
+                // theme's grey vanished on the photo's haze). The level keeps its own colours.
+                let titles = self.titlesOverPhoto(page: theme.list.blocksBackgroundColor)
+                colors.name = titles.nameOnDark ? .white : .black
+                colors.status = titles.statusOnDark ? UIColor(white: 1.0, alpha: 0.75) : UIColor(white: 0.0, alpha: 0.6)
+                colors.pillText = titles.statusOnDark ? .white : .black
+                colors.pillGlass = .glass(tint: nil, isDark: titles.statusOnDark)
+            } else {
+                // Over the expanded photo the level is white with its number cut out (today's).
+                colors.levelBackground = .white
+                colors.levelForeground = .clear
+            }
         }
         var pills = ProfileHeaderView.Pills()
         if let statusBadgeTitle {
@@ -168,7 +179,10 @@ extension ProfilePageCore {
         self.headerView.updateStoryRing(self.isEditing ? nil : self.storyRing, colors: profileStoryRingColors(context: context, theme: theme, peer: self.peer), isLoading: self.isLoadingStories, transition: transition)
         // The rest geometry the per-scroll pass reads (`applyHeaderMotion`). The island: the screen's cutout, else a
         // status-bar pill just above the screen's top where the page reaches it (spec §4.4).
-        let island = profileIslandRect(cutout: page.deviceMetrics.cutoutFrame, statusBarHeight: page.statusBarHeight, reachesScreenTop: page.reachesScreenTop, bandMinX: bandMinX, bandWidth: bandWidth)
+        // The cutout of the phone itself (`DeviceMetrics.cutout`: under Display Zoom the profile matched by size can be
+        // another model's), with a notch's corners for the black's outline.
+        let cutout = page.deviceMetrics.cutout
+        let island = profileIslandRect(cutout: cutout?.frame, statusBarHeight: page.statusBarHeight, reachesScreenTop: page.reachesScreenTop, bandMinX: bandMinX, bandWidth: bandWidth)
         let restGeometry = ProfileCollapseInput(
             scroll: 0.0,
             rowCenterY: rowCenterY,
@@ -184,7 +198,8 @@ extension ProfilePageCore {
             titleStatusWidth: ProfileHeaderView.statusWidth(snapshot, fontSize: ProfileCollapseMetrics.titleStatusFontSize),
             titleMaxWidth: titleMaxWidth,
             titleRoomWidth: titleRoomWidth,
-            titleRoomInsets: page.titleRoomInsets
+            titleRoomInsets: page.titleRoomInsets,
+            islandCornerRadius: cutout?.bottomCornerRadius
         )
         self.headerView.restGeometry = restGeometry
         self.screenCornerRadius = page.deviceMetrics.screenCornerRadius
@@ -192,7 +207,7 @@ extension ProfilePageCore {
         self.photoView.accessibilityLabel = strings.Privacy_ProfilePhoto
         self.photoView.updateStories(self.photoStoryParams(peer: self.peer))
         let reachesScreenTop = page.reachesScreenTop
-        self.photoView.update(context: context, peer: self.peer, width: bandWidth, statusBarHeight: page.statusBarHeight, cutoutBottom: reachesScreenTop ? page.deviceMetrics.cutoutFrame?.maxY : nil, isExpanded: self.isPhotoExpanded)
+        self.photoView.update(context: context, peer: self.peer, width: bandWidth, statusBarHeight: page.statusBarHeight, cutoutBottom: reachesScreenTop ? cutout?.frame.maxY : nil, isExpanded: self.isPhotoExpanded)
         self.updateAvatarHasMenu()
         self.photoView.listContainer?.view.isUserInteractionEnabled = self.isPhotoExpanded
         let restCollapse = profileCollapse(restGeometry)
@@ -204,6 +219,33 @@ extension ProfilePageCore {
         self.updateMusicIsland(frame: layout.musicIslandFrame, content: musicContent, gradient: gradient, ink: ink, theme: theme, strings: strings, transition: transition)
         self.updateBalancePill(frame: layout.balancePillFrame, balance: balance, gradient: gradient, isDark: theme.overallDarkAppearance, transition: transition)
         return ProfilePageHeaderResult(layout: layout, colors: colors, ink: ink, restGeometry: restGeometry, collapsedScroll: collapsedScroll, hiddenScroll: hiddenScroll)
+    }
+
+    /// Whether the open photo is dark behind the name and behind the status: the photo's bottom (`currentPageTopLightness`)
+    /// rows faded into the page's colour as its tail draws it, about 35 % of the page's colour behind the name and 55 %
+    /// behind the status (measured on light and dark photos in both themes). Dark where white text has the higher
+    /// contrast (relative luminance under 0.179).
+    func titlesOverPhoto(page: UIColor) -> (nameOnDark: Bool, statusOnDark: Bool) {
+        let photo = self.photoView.currentPageTopLightness()
+        var pr: CGFloat = 0.0, pg: CGFloat = 0.0, pb: CGFloat = 0.0, pa: CGFloat = 0.0
+        if !page.getRed(&pr, green: &pg, blue: &pb, alpha: &pa) {
+            var white: CGFloat = 0.0
+            page.getWhite(&white, alpha: &pa)
+            pr = white
+            pg = white
+            pb = white
+        }
+        func isDark(pageShare w: CGFloat) -> Bool {
+            func linear(_ c: CGFloat) -> CGFloat {
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            let r = photo.bottomRed + (pr - photo.bottomRed) * w
+            let g = photo.bottomGreen + (pg - photo.bottomGreen) * w
+            let b = photo.bottomBlue + (pb - photo.bottomBlue) * w
+            let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            return luminance < 0.179
+        }
+        return (isDark(pageShare: 0.35), isDark(pageShare: 0.55))
     }
 
     /// The page's content size: the scroller's content height (a write guarded as a layout's, `isUpdating`) and the

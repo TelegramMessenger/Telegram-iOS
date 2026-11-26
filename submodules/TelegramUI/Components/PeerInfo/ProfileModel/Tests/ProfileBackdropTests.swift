@@ -133,4 +133,70 @@ final class ProfileBackdropTests: XCTestCase {
         // To the plain page otherwise: re-adapting as Edit left flashed the back button light for two frames (K2).
         XCTAssertFalse(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 0.0, revealTo: 0.0))
     }
+
+    /// The header-only variant: only the header is coloured, the page under it keeps the standard look.
+    func test_headerExtent_paintsThePageInTheStandardLook() {
+        let colorful: ProfileLook = .colorful(self.electricPurple)
+        XCTAssertEqual(profilePageLook(colorful, extent: .header), .standard)
+        XCTAssertEqual(profilePageLook(colorful, extent: .page), colorful)
+        XCTAssertEqual(profilePageLook(.standard, extent: .header), .standard)
+    }
+
+    /// Its page turns plain while pinned and pinning animates, as a standard profile's.
+    func test_headerExtent_pageTurnsPlainWhenPinned() {
+        let page = profilePageLook(.colorful(self.electricPurple), extent: .header)
+        XCTAssertTrue(profilePageIsPlain(look: page, tabsPinned: true))
+        XCTAssertFalse(profilePageIsPlain(look: page, tabsPinned: false))
+        XCTAssertTrue(profilePinSwitchesLook(look: page, onChatTab: false))
+    }
+
+    func test_headerColorFade_isABlurredEdgeBehindTheFirstCard() {
+        let fade = ProfileHeaderColorFade(firstCardMinY: 400.0)
+        XCTAssertEqual(fade.middleY, 424.0)
+        XCTAssertEqual(fade.alpha(atY: 424.0), 0.5, accuracy: 0.0001)
+        // Behind the buttons' labels, 17 pt above the card: still the header's colour.
+        XCTAssertGreaterThan(fade.alpha(atY: 383.0), 0.95)
+        // The card's top: mostly colour; 48 pt into it: mostly page.
+        XCTAssertEqual(fade.alpha(atY: 400.0), 0.8413, accuracy: 0.001)
+        XCTAssertEqual(fade.alpha(atY: 448.0), 0.1587, accuracy: 0.001)
+        XCTAssertEqual(fade.startY, 352.0)
+        XCTAssertEqual(fade.endY, 496.0)
+    }
+
+    /// The colours are gone by the time the name is the bar's title.
+    func test_headerColorPresence_fadesOverTheCollapse() {
+        XCTAssertEqual(profileHeaderColorPresence(collapseProgress: -0.3), 1.0)
+        XCTAssertEqual(profileHeaderColorPresence(collapseProgress: 0.4), 1.0)
+        XCTAssertEqual(profileHeaderColorPresence(collapseProgress: 0.65), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(profileHeaderColorPresence(collapseProgress: 0.9), 0.0)
+        XCTAssertEqual(profileHeaderColorPresence(collapseProgress: 1.4), 0.0)
+        XCTAssertGreaterThan(profileHeaderColorPresence(collapseProgress: 0.5), profileHeaderColorPresence(collapseProgress: 0.6))
+    }
+
+    func test_headerColorLatch_leavesAtHalfTheColoursAndComesBackAbove() {
+        var latch = ProfileHeaderColorLatch()
+        XCTAssertFalse(latch.update(presence: 1.0))
+        XCTAssertFalse(latch.update(presence: 0.51))
+        XCTAssertTrue(latch.update(presence: 0.5))
+        // Resting near the line keeps the standard look.
+        XCTAssertTrue(latch.update(presence: 0.6))
+        XCTAssertTrue(latch.update(presence: 0.62))
+        XCTAssertFalse(latch.update(presence: 0.63))
+        XCTAssertTrue(latch.update(presence: 0.0))
+        latch.reset()
+        XCTAssertFalse(latch.hasLeft)
+    }
+
+    func test_headerColorFade_stopsRunFromOpaqueToClear() {
+        let stops = ProfileHeaderColorFade(firstCardMinY: 400.0).stops(count: 13)
+        XCTAssertEqual(stops.count, 13)
+        XCTAssertEqual(stops.first?.y, 352.0)
+        XCTAssertEqual(stops.first?.alpha, 1.0)
+        XCTAssertEqual(stops.last?.y, 496.0)
+        XCTAssertEqual(stops.last?.alpha, 0.0)
+        XCTAssertEqual(stops[6].alpha, 0.5, accuracy: 0.0001)
+        for index in 1 ..< stops.count {
+            XCTAssertLessThan(stops[index].alpha, stops[index - 1].alpha)
+        }
+    }
 }

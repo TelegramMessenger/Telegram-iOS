@@ -3,7 +3,9 @@
 #import "GPUImageContext.h"
 #import "GPUImageFilter.h"
 
+#if !TARGET_OS_MACCATALYST // Catalyst: no OpenGL ES headers on Mac Catalyst
 #import <OpenGLES/EAGLDrawable.h>
+#endif
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -52,11 +54,19 @@
 
 + (Class)layerClass
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: CAEAGLLayer does not exist on Mac Catalyst; use a plain CALayer (nothing is rendered into it).
+    return [CALayer class];
+#else
     return [CAEAGLLayer class];
+#endif
 }
 
 - (void)commonInit
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if ([self respondsToSelector:@selector(setContentScaleFactor:)])
         self.contentScaleFactor = [[UIScreen mainScreen] scale];
     
@@ -105,6 +115,7 @@
         [self setBackgroundColorRed:0.0 green:0.0 blue:0.0 alpha:1.0];
         [self createDisplayFramebuffer];
     });
+#endif
 }
 
 - (void)layoutSubviews
@@ -133,6 +144,9 @@
 
 - (void)createDisplayFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [GPUImageContext useImageProcessingContext];
     
     glGenFramebuffers(1, &displayFramebuffer);
@@ -164,10 +178,14 @@
     NSAssert(framebufferCreationStatus == GL_FRAMEBUFFER_COMPLETE, @"Failure with display framebuffer generation for display of size: %f, %f", self.bounds.size.width, self.bounds.size.height);
     #endif
     boundsSizeAtFrameBufferEpoch = self.bounds.size;
+#endif
 }
 
 - (void)destroyDisplayFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [GPUImageContext useImageProcessingContext];
     
     if (displayFramebuffer)
@@ -181,10 +199,14 @@
         glDeleteRenderbuffers(1, &displayRenderbuffer);
         displayRenderbuffer = 0;
     }
+#endif
 }
 
 - (void)setDisplayFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (!displayFramebuffer)
     {
         [self createDisplayFramebuffer];
@@ -193,12 +215,17 @@
     glBindFramebuffer(GL_FRAMEBUFFER, displayFramebuffer);
     
     glViewport(0, 0, (GLint)_sizeInPixels.width, (GLint)_sizeInPixels.height);
+#endif
 }
 
 - (void)presentFramebuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glBindRenderbuffer(GL_RENDERBUFFER, displayRenderbuffer);
     [[GPUImageContext sharedImageProcessingContext] presentBufferForDisplay];
+#endif
 }
 
 #pragma mark -
@@ -315,6 +342,9 @@
 
 - (void)newFrameReadyAtTime:(CMTime)__unused frameTime atIndex:(NSInteger)__unused textureIndex
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^
     {
         [GPUImageContext setActiveShaderProgram:displayProgram];
@@ -336,6 +366,7 @@
         [inputFramebufferForDisplay unlock];
         inputFramebufferForDisplay = nil;
     });
+#endif
 }
 
 - (NSInteger)nextAvailableTextureIndex

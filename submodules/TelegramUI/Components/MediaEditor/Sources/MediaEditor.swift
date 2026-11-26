@@ -317,6 +317,11 @@ public final class MediaEditor {
         return self.player != nil
     }
     
+    /// The main video's asset as it plays (asset time is its own), nil without a video.
+    public var mainVideoAsset: AVAsset? {
+        return self.player?.currentItem?.asset
+    }
+    
     public var resultIsVideo: Bool {
         if self.values.entities.contains(where: { $0.entity.isAnimated }) {
             return true

@@ -49,57 +49,57 @@ def go (w : OutboxWorld) : List ObChoice → OutboxWorld
 def done (w : OutboxWorld) : Bool := OutboxSynced.b w && quiet w
 
 -- A local change reaches the server and leaves the outbox.
-def one := quiesce 100 (go start [.change consume])
-#guard one.server == [⟨consume, 0⟩] && one.stored == [] && done one
+def one := quiesce 100 (go start [.change consume false])
+#guard one.server == [⟨consume, 0, false⟩] && one.stored == [] && done one
 -- Nothing is asked without a stored entry.
 #guard (quiesce 100 start).requests == [] && quiet (quiesce 100 start)
 
 -- Coalesced changes go out in one request: pinned chats' two changes within the delay carry both entries.
-def pinning := go start [.change pinned, .change pinned, .want 0, .want 1, .perform 0, .fire 0, .deliver 0, .perform 0]
-#guard pinning.requests == [(⟨1⟩, [⟨pinned, 0⟩, ⟨pinned, 1⟩])]
-#guard (quiesce 100 pinning).server == [⟨pinned, 0⟩, ⟨pinned, 1⟩] && done (quiesce 100 pinning)
+def pinning := go start [.change pinned false, .change pinned false, .want 0, .want 1, .perform 0, .fire 0, .deliver 0, .perform 0]
+#guard pinning.requests == [(⟨1⟩, [⟨pinned, 0, false⟩, ⟨pinned, 1, false⟩])]
+#guard (quiesce 100 pinning).server == [⟨pinned, 0, false⟩, ⟨pinned, 1, false⟩] && done (quiesce 100 pinning)
 
 -- A commit removes only what its request carried: a change made after the send stays, and goes next.
-def sent := go start [.change consume, .want 0, .perform 0]
-def between := go sent [.change consume, .answer 0, .deliver 0]
+def sent := go start [.change consume false, .want 0, .perform 0]
+def between := go sent [.change consume false, .answer 0, .deliver 0]
 #guard between.effects == [.commit ⟨1⟩ ⟨0⟩ (.applied ⟨consume, 0, 0⟩ ⟨0⟩)]
-#guard (go between [.perform 0]).stored == [⟨consume, 1⟩]
-#guard (quiesce 100 between).server == [⟨consume, 0⟩, ⟨consume, 1⟩] && done (quiesce 100 between)
+#guard (go between [.perform 0]).stored == [⟨consume, 1, false⟩]
+#guard (quiesce 100 between).server == [⟨consume, 0, false⟩, ⟨consume, 1, false⟩] && done (quiesce 100 between)
 
 -- A superseded request (viewed stories) is cancelled; its entry goes with the newer one.
-def marking := go start [.change (viewed 7), .want 0, .perform 0, .change (viewed 7), .want 1]
+def marking := go start [.change (viewed 7) false, .want 0, .perform 0, .change (viewed 7) false, .want 1]
 #guard marking.effects == [.cancel ⟨0⟩, .send ⟨1⟩ ⟨viewed 7, 0, 1⟩]
 #guard (go marking [.perform 0]).requests == []
-#guard (quiesce 100 marking).server == [⟨viewed 7, 0⟩, ⟨viewed 7, 1⟩] && done (quiesce 100 marking)
+#guard (quiesce 100 marking).server == [⟨viewed 7, 0, false⟩, ⟨viewed 7, 1, false⟩] && done (quiesce 100 marking)
 -- O-1: another thread's mark-read is its own request, never folded into this one.
-#guard (go start [.change (viewed 7), .change (viewed 8), .want 0, .want 1]).effects ==
+#guard (go start [.change (viewed 7) false, .change (viewed 8) false, .want 0, .want 1]).effects ==
   [.send ⟨0⟩ ⟨viewed 7, 0, 0⟩, .send ⟨1⟩ ⟨viewed 8, 1, 1⟩]
 
 -- A failing request backs off and is asked again; the change still reaches the server.
 def failed := go sent [.fail 0, .deliver 0]
-#guard failed.effects == [.startTimer ⟨1⟩ 200] && failed.stored == [⟨consume, 0⟩]
-#guard (quiesce 100 failed).server == [⟨consume, 0⟩] && done (quiesce 100 failed)
+#guard failed.effects == [.startTimer ⟨1⟩ 200] && failed.stored == [⟨consume, 0, false⟩]
+#guard (quiesce 100 failed).server == [⟨consume, 0, false⟩] && done (quiesce 100 failed)
 -- A definite answer ends the entry: removed, logged as rejected; nothing is asked again.
 def refused := quiesce 100 (go sent [.reject 0])
-#guard refused.stored == [] && refused.rejected == [⟨consume, 0⟩] && refused.server == [] && done refused
+#guard refused.stored == [] && refused.rejected == [⟨consume, 0, false⟩] && refused.server == [] && done refused
 
 -- At most three requests at once across slots.
-def four := go start [.change consume, .change removes, .change (viewed 7), .change (viewed 8),
+def four := go start [.change consume false, .change removes false, .change (viewed 7) false, .change (viewed 8) false,
   .want 0, .want 1, .want 2, .want 3, .perform 0, .perform 0, .perform 0]
 #guard four.requests.length == 3 && four.effects == []
 #guard done (quiesce 200 four)
 
 -- Append: deletions go each in order.
-#guard (quiesce 100 (go start [.change removes, .change removes])).server == [⟨removes, 0⟩, ⟨removes, 1⟩]
+#guard (quiesce 100 (go start [.change removes false, .change removes false])).server == [⟨removes, 0, false⟩, ⟨removes, 1, false⟩]
 
 -- A background tag waits while another entry is queued or running.
-def pull := go start [.change consume, .change stories, .want 0, .want 1, .perform 0]
+def pull := go start [.change consume false, .change stories false, .want 0, .want 1, .perform 0]
 #guard pull.requests.map (·.1) == [⟨0⟩] && pull.effects == []
-#guard done (quiesce 100 pull) && (quiesce 100 pull).server == [⟨consume, 0⟩, ⟨stories, 1⟩]
+#guard done (quiesce 100 pull) && (quiesce 100 pull).server == [⟨consume, 0, false⟩, ⟨stories, 1, false⟩]
 
 -- A kill drops what is in flight and keeps the operation logs; the entry is fed again after the launch.
-def killed := (go start [.change drafts, .want 0, .perform 0, .fire 0]).killed.launched
-#guard killed.requests == [] && killed.stored == [⟨drafts, 0⟩]
+def killed := (go start [.change drafts false, .want 0, .perform 0, .fire 0]).killed.launched
+#guard killed.requests == [] && killed.stored == [⟨drafts, 0, false⟩]
 #guard done (quiesce 100 killed)
 
 /-- One random step: a kill, a launch, or an outbox choice drawn at random. -/
@@ -112,7 +112,9 @@ def randomStep (w : OutboxWorld) (r : Rng) : OutboxWorld × Rng :=
   let w' := match kind.value with
     | 0 => if n == 0 then w.killed else w
     | 1 | 2 | 3 => if w.core.isNone then w.launched else w
-    | 4 | 5 | 6 | 7 | 8 => (w.next (.change k)).getD w
+    | 4 | 5 | 6 | 7 => (w.next (.change k false)).getD w
+    -- A pull its adder writes (launch sync time, Part 4c): the kind only the hold reads.
+    | 8 => (w.next (.change k true)).getD w
     | 9 | 10 => (w.next (.fail (within w.requests.length))).getD w
     | 11 => (w.next (.reject (within w.requests.length))).getD w
     | 12 | 13 | 14 | 15 | 16 => (w.next (.answer (within w.requests.length))).getD w

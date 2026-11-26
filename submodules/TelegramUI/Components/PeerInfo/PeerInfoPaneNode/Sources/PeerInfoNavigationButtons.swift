@@ -162,6 +162,8 @@ public struct PeerInfoPaneSetLatch {
 public enum PeerInfoNavigationGlass: Equatable {
     case plain
     case tinted(UIColor)
+    /// Over a light photo: dark glyphs on glass lightened by the colour (Profile v2's open photo, 2026-11-17).
+    case lightTinted(UIColor)
 }
 
 /// The profile bar's theme: `base` (the regular bar's) without an edge effect, its glyphs and glass by `glass`.
@@ -174,6 +176,9 @@ public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: Nav
         glassTintColor = nil
     case let .tinted(color):
         buttonColor = .white
+        glassTintColor = color
+    case let .lightTinted(color):
+        buttonColor = .black
         glassTintColor = color
     }
     return peerInfoNavigationBarTheme(glassTintColor: glassTintColor, buttonColor: buttonColor, base: base)

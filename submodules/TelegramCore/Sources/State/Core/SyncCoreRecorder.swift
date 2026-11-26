@@ -150,6 +150,8 @@ final class SyncCoreRecorder {
             return .withDate(updates: updates.map(self.recorded), date: date, peers: self.handle(peers))
         case .reset:
             return .reset
+        case .coveredReset:
+            return .coveredReset
         case let .updatePts(span, peers):
             return .updatePts(span: span, peers: self.handle(peers))
         }

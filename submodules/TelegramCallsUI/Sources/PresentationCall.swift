@@ -40,7 +40,6 @@ public final class PresentationCallImpl: PresentationCall {
     public let peer: EnginePeer?
     
     private let serializedData: String?
-    private let dataSaving: VoiceCallDataSaving
     private let proxyServer: ProxyServerSettings?
     private let auxiliaryServers: [OngoingCallContext.AuxiliaryServer]
     private let currentNetworkType: NetworkType
@@ -91,6 +90,9 @@ public final class PresentationCallImpl: PresentationCall {
     
     private let isMutedPromise = ValuePromise<Bool>(false)
     private var isMutedValue = false
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
     }
@@ -188,7 +190,6 @@ public final class PresentationCallImpl: PresentationCall {
         callSessionManager: CallSessionManager,
         callKitIntegration: CallKitIntegration?,
         serializedData: String?,
-        dataSaving: VoiceCallDataSaving,
         getDeviceAccessData: @escaping () -> (presentationData: PresentationData, present: (ViewController, Any?) -> Void, openSettings: () -> Void),
         initialState: CallSession?,
         internalId: CallSessionInternalId,
@@ -252,7 +253,6 @@ public final class PresentationCallImpl: PresentationCall {
         }
         
         self.serializedData = serializedData
-        self.dataSaving = dataSaving
         self.proxyServer = proxyServer
         self.currentNetworkType = currentNetworkType
         self.updatedNetworkType = updatedNetworkType
@@ -361,6 +361,20 @@ public final class PresentationCallImpl: PresentationCall {
             self.sharedAudioContext = SharedCallAudioContext.get(audioSession: audioSession, callKitIntegration: callKitIntegration, defaultToSpeaker: startWithVideo || initialState?.type == .video, legacyBehavior: legacyAudioDeviceBehavior)
         }
         
+        self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+            guard let self else {
+                return
+            }
+            if self.conferenceCallContext != nil || self.conferenceCallImpl != nil || self.isMovedToConference {
+                // The conference is a group call, which mutes itself while the voice message records.
+                return
+            }
+            if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue) {
+                self.applyIsMuted(isMuted)
+            }
+        })
+
         if let _ = self.sharedAudioContext {
         } else {
             self.audioSessionDisposable = audioSession.push(audioSessionType: .voiceCall, manualActivate: { [weak self] control in
@@ -461,6 +475,7 @@ public final class PresentationCallImpl: PresentationCall {
     deinit {
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.sessionStateDisposable?.dispose()
         self.ongoingContextStateDisposable?.dispose()
         self.receptionDisposable?.dispose()
@@ -1239,7 +1254,21 @@ public final class PresentationCallImpl: PresentationCall {
                                 contextAudioSessionActive = self.audioSessionActive.get()
                             }
                             
-                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: dataSaving, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: customParameters, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
+                            // Opus DRED (CallDredSettings): the Debug override goes into the parameters the engine
+                            // reads; the weights only when cached (a 1:1 call never waits), else they are downloaded
+                            // for the next call. Read once: weights landing mid-call serve the next call.
+                            let dredOverride = self.context.sharedContext.immediateExperimentalUISettings.callDredOverride
+                            let contextCustomParameters = CallDredSettings.customParameters(customParameters, debugOverride: dredOverride)
+                            var opusDnnWeights: Data?
+                            if CallDredSettings.requested(customParameters: customParameters, debugOverride: dredOverride) {
+                                opusDnnWeights = OpusDredWeightsLoader.shared.cachedWeights()
+                                if opusDnnWeights == nil {
+                                    OpusDredWeightsLoader.shared.prefetch(fetch: OpusDredWeightsLoader.channelPostFetch(engine: self.context.engine))
+                                }
+                            }
+                            Logger.shared.log("PresentationCall", CallDredSettings.logLine(customParameters: customParameters, debugOverride: dredOverride, weightsSize: opusDnnWeights?.count))
+
+                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
                             self.ongoingContext = ongoingContext
                             ongoingContext.setIsMuted(self.isMutedValue)
                             if let requestedVideoAspect = self.requestedVideoAspect {
@@ -1602,6 +1631,14 @@ public final class PresentationCallImpl: PresentationCall {
     }
     
     public func setIsMuted(_ value: Bool) {
+        if self.isMovedToConference {
+            return
+        }
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyIsMuted(value)
+    }
+
+    private func applyIsMuted(_ value: Bool) {
         if self.isMovedToConference {
             return
         }

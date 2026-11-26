@@ -3,8 +3,8 @@
 The controller that replaced group-call broadcast playback inside tgcalls (the old engine's `StreamingMediaContext`,
 since removed). It decides what a
 large chat's listener or an RTMP stream's viewer fetches and when it plays: live position, segment scheduling, part
-statuses, rejoin and per-channel quality. It is ported from hls.js 1.7.3 wherever hls.js has a rule, and reuses
-`HLSPlayback`'s estimator, shared store and ABR. Foundation-only, so the testbench runs it on the Mac. Host tests:
+statuses, rejoin and per-channel quality. Live position and scheduling are ported from hls.js 1.7.3 wherever hls.js has
+a rule; quality is its own (the requested level first, a step down on evidence, below). Foundation-only, so the testbench runs it on the Mac. Host tests:
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/BroadcastPlayback:BroadcastPlaybackTests` (about 70 s, most of
 it the lab; tables print with `--test_output=all`).
 
@@ -13,7 +13,7 @@ it the lab; tables print with `--test_output=all`).
 - **Threading.** Every call and callback happens on the environment's one thread.
 - **Response timestamps.** `responseTimestamp` is the server's answer time in **seconds**, everywhere.
 - **Progress.** `loadPart`'s `progress` is called only by ranged loads. The app's whole-response loads never call it,
-  and the abandon rule then runs time-only (hls.js's "no first byte" branch).
+  and the controller reads none (its quality rules judge time only).
 - **Mapping.** A loaded audio part's `BroadcastPartInfo` carries its endpoint → video channel mapping and its audio
   length. The environment reads them; the controller never parses parts.
 - **Delivery.** `deliver` hands over a complete segment. A segment delivered again (a part re-fetched at a raised
@@ -74,31 +74,47 @@ it the lab; tables print with `--test_output=all`).
   player was given (even once played out) continues after it, never seeks back. A stream asks nothing while its edge is
   being asked again, and a rejoin that took longer than the window re-anchors (a jump) like a resync.
 - **A stream's ladder is medium and full.** The real server refuses thumbnail for a stream (every request for
-  @bbcpersian's got `FLOOD_WAIT_44`, which TelegramCore reads as NotReady), so a stream that abandoned down to it stalled
+  @bbcpersian's got `FLOOD_WAIT_44`, which TelegramCore reads as NotReady), so a stream that stepped down to it stalled
   until it re-anchored (the simulator parity runs, 2026-11-03). The emulated server serves all three; the lab's stream
-  cells and baseline use the real ladder (`testAStreamNeverAsksForTheThumbnailLevel`).
-- **Quality:**
-  - with no estimator on the class, channels take their ceilings. An estimator without weight (an abandon's reset, a
-    seeded prior) is an estimate: its default is what hls.js chooses from, so after an abandon the next segment is
-    chosen at the reset bitrate, not loaded at the ceilings;
-  - otherwise `BroadcastQualityChooser` takes hls.js's choice extended to a segment of several channels: the smallest
-    tiles step down first and the focused tile last. For one channel it is exactly `HLSAbr.nextAutoLevel`;
-  - level bitrates are learned from the parts (`BroadcastLevelBitrates`, seeded 3.3 / 1.0 / 0.3 Mbit/s);
-  - a raised ceiling re-fetches the endpoint's buffered parts by that segment's own channel id. Never the playing
-    segment.
-- **Sampling** (one sample per segment):
-  - bytes over the busy time the shared store charged its data responses;
-  - less hls.js's TTFB estimate when the segment opened the link's busy period;
-  - the TTFB is sampled from NotReady and error answers sent with nothing else in flight;
-  - the duration is floored at hls.js's 50 ms (`minDelayMs`), so a small part answered within its round trip still
-    carries weight (`HLSBandwidthEstimator` floors lower for small parts).
+  cells and baseline use the real ladder (`testAStreamNeverStepsBelowMedium`).
+- **Quality: the requested level first, a step down on evidence** (the design:
+  `docs/superpowers/specs/2026-11-23-broadcast-quality-first-design.md`). Nothing estimates bandwidth. On the owner's
+  iPhone every part waited 0.3–1.2 s for the server, and hls.js's estimate read that wait as a slow link and held every
+  tile at thumbnail; the controller writes nothing to `HLSBandwidthStore` (HLS videos read it).
+  - Each tile, and a stream's one channel (`"unified"`, medium–full), is requested at its cap within its floor and
+    ceiling (`level(for:)`); the cap starts at the ceiling. A segment's video goes highest ceiling first: parts share the
+    link in request order, so the last one issued runs late.
+  - Step down, one level per event (`broadcast: <endpoint> down to <level>: <reason>` in the log):
+    - a late part: while playing, in flight longer than `lateWaitFactor` (4) TTFB estimates and needed within the
+      estimate plus `lateMarginSeconds` (0.15 s). It is asked again one level lower, and the tile's parts above the cap
+      in later segments still loading are asked again at the cap;
+    - a stall waiting on video (listener only; a stream's stalls have causes of their own): the stalled segment's audio
+      landed and a video part's request is in flight;
+    - a refused level: a part's requests answered only NotReady over `refusedLevelSeconds` (3 s, issue to issue; a wait
+      adds nothing) while its segment's audio has data and requests issued meanwhile got data.
 
-  Without the subtraction, one request per part reads a 12 KB audio part at 0.3 Mbit/s on 3g, and the estimate is
-  shared with HLS videos (`HLSBandwidthStore`).
-- **Abandon** never runs before the first play, never for audio, and not while the class has no estimator. It is
-  time-only (whole responses). In the lab it takes the step-down stream from 6 stalls to 1 and tiles on step-down from
-  2 to 1; ranged loads (progress every 64 KB) won 320–1100 ms on three step-down cells but turned the step-down
-  stream's 1 stall into 6 (`testRangedProgressAgainstTimeOnly`, with a no-abandon arm).
+    One slow answer costs one level: replacements are exempt, a tile cools down `stepDownCooldownSeconds` (2 s), and a
+    part ever answered NotReady never counts for the stall rule (the server not having it is not the link's lateness).
+    A burst that answers everything NotReady (the lab's 2 s) steps nothing down (`testANotReadyBurstDoesNotStepDown`).
+  - Step up: after `stepUpSegments` (6) on-time segments in a row (landing with at least the start buffer ahead), one
+    level, one tile per segment, the highest ceiling first (`up to`). A step-up is on probation until it has held
+    `maxStepUpSegments` (64, about a minute): a step-down before then doubles the tile's wait, up to 64
+    (`waits <n> segments`), and holding that long resets it. A level the link carries for a while drains slowly: on the
+    Duo on 3G full held 12-17 segments before each stall, seven times in two minutes, under a 6-segment window.
+  - Caps and waits reset on a network class change. A tile starts afresh (cap, cooldown, wait and probation gone) when
+    it is raised, lowered to where it is, or leaves the screen. They survive a resync and a rejoin: the link is the
+    same, and on 3g each reset to the ceilings cost a stall the old engine did not have. A step-down also drops the
+    tile's raise re-fetches above the new cap.
+  - A raised ceiling re-fetches the endpoint's buffered parts (by that segment's own channel id, never the playing
+    segment) and replaces its parts in flight, only when the link has slack: the last segment landed on time and no tile
+    is stepped down. Otherwise the new level applies from the next segment, as the old engine did (on poor-lte the
+    re-fetch burst stalled the tiles swap; on the Duo on 3G enlarging a stepped-down tile stalled 7.3 s).
+  - A stream's buffer counts the player's time since its last report: reports come now and then (the app's on status
+    changes), and a stale position hid every late part on the step-down stream.
+  - The values are the lab's tuning (2026-11-23); the controller tests pin the rules with factor 2, margin 0.25 s and 4
+    segments (`BroadcastControllerQualityTests.rules`).
+- **TTFB** (hls.js's average, `BroadcastTTFBEstimator`): sampled from NotReady and error answers sent with nothing else
+  of the controller in flight. Loads are whole responses (the app never reports progress).
 
 ## The handoff coordinator (`BroadcastHandoffCoordinator`)
 
@@ -168,6 +184,12 @@ testbench runner, so the testbench holds the app's composition to the engine's b
 - **What it copies.** It copies the Go SFU's emulated broadcast server and link (`SimulatedBroadcastServer`,
   `PartLink`) and the testbench's scenarios (audio, tiles with the 10 s swap, unified), profiles and scripted events. It
   runs 30 cells at 10 join phases each, with metrics under the testbench report's names.
+- **The device's server wait.** `LabProfiles.wifiServerWait` (50 Mbit/s, each answer after a lognormal server wait,
+  median 0.36 s, p90 0.72 s) is calibrated against the owner's iPhone (`BroadcastQualityLabTests`); answers come back
+  in the order the server sends them. Its four cells (`BroadcastLab.serverWaitCells`) are outside `cells`: the old
+  engine's recorded baseline has none.
+- **The share of video at its ceiling** (`video.tiles.atCeilingShare`, `video.unified.atCeilingShare`): played video
+  parts at their tile's ceiling, after 3 s and outside a second around the tiles swap.
 - **The legacy model.** `LegacyEngineModel` ports the old engine's `StreamingMediaContext` scheduler.
   `BroadcastLabCalibrationTests` holds it to the recorded engine (`BroadcastEngineBaseline`, generated by
   `Tools/engine-baseline/generate.py` from `tgcalls/tools/cli/broadcast-baseline`, which stays as recorded: the old
@@ -175,7 +197,10 @@ testbench runner, so the testbench holds the app's composition to the engine's b
 - **Changes to the scheduler go through the lab.**
   - `testTheControllerIsNoWorseThanTheLegacyModelInAnyCell` is the gate: start +50 ms, stalls ≤, stall time +250 ms,
     latency +100 ms (in event cells plus the controller's own stall time, as above).
-  - No cell may be worse than `BroadcastLabBaseline`.
+  - No cell may be worse than `BroadcastLabBaseline` (re-recorded 2026-11-23 for the quality rules).
+  - On wifi, lte and the server wait, tiles and streams, with and without events, at least 95% of video plays at its
+    ceiling (`testGoodLinksPlayVideoAtTheRequestedQuality`).
+  - Tiles on 3g and step-down stall less often than the old engine (`testTilesOnSlowLinksStallLessThanTheLegacyModel`).
   - The legacy model must stay calibrated.
 - **What it cannot see.** The audio ring, decode time, frames and heard blocks are the testbench run's
   (`Tests/BroadcastRunner`), on the real decoders and devices.

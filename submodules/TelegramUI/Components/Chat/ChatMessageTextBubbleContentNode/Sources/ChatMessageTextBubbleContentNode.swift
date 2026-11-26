@@ -1146,6 +1146,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
     
+    override public func hasConcealedSpoiler(at point: CGPoint) -> Bool {
+        let textNodeFrame = self.textNode.textNode.frame
+        return self.textNode.textNode.concealedSpoilerContains(CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY))
+    }
+
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
         if case .tap = gesture {
         } else {

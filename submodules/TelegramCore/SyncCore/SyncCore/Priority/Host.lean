@@ -26,8 +26,9 @@ def resetRead (channels : Channels.State Handle) (token : Token) (channel : Chan
   (startsReset channels (.readState token channel)).isSome
 
 /-- The hold input's classes as the host asks them when it feeds a machine (`Hold.lean`): a history want of this
-source, an outbox entry of this tag, is `background` (a read-state validation always is). -/
+source is `background` (a read-state validation always is); an outbox entry of this tag and kind is held
+(`Priority.outboxEntryHeld`). -/
 def historySourceHeld (source : History.Source) : Bool := historyClass source == .background
-def outboxTagHeld (tag : Outbox.Tag) : Bool := outboxClass tag == .background
+def outboxEntryHeld (tag : Outbox.Tag) (pull : Bool) : Bool := Priority.outboxEntryHeld tag pull
 
 end SyncCore.Priority.Host

@@ -46,7 +46,9 @@
 #define SRTP_PRIV_H
 
 // Leave this as the top level import. Ensures the existence of defines
-#include "config.h"
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif
 
 #include "srtp.h"
 #include "rdbx.h"
@@ -55,7 +57,6 @@
 #include "cipher.h"
 #include "auth.h"
 #include "aes.h"
-#include "key.h"
 #include "crypto_kernel.h"
 
 #ifdef __cplusplus
@@ -67,6 +68,7 @@ extern "C" {
 
 typedef struct srtp_stream_ctx_t_ srtp_stream_ctx_t;
 typedef srtp_stream_ctx_t *srtp_stream_t;
+typedef struct srtp_stream_list_ctx_t_ *srtp_stream_list_t;
 
 /*
  * the following declarations are libSRTP internal functions
@@ -96,12 +98,6 @@ srtp_err_status_t srtp_steam_init_all_master_keys(
     unsigned char *key,
     srtp_master_key_t **keys,
     const unsigned int max_master_keys);
-
-/*
- * srtp_stream_init(s, p) initializes the srtp_stream_t s to
- * use the policy at the location p
- */
-srtp_err_status_t srtp_stream_init(srtp_stream_t srtp, const srtp_policy_t *p);
 
 /*
  * libsrtp internal datatypes
@@ -147,18 +143,25 @@ typedef struct srtp_stream_ctx_t_ {
     srtp_sec_serv_t rtcp_services;
     direction_t direction;
     int allow_repeat_tx;
-    srtp_ekt_stream_t ekt;
     int *enc_xtn_hdr;
     int enc_xtn_hdr_count;
+    int use_cryptex;
     uint32_t pending_roc;
-    struct srtp_stream_ctx_t_ *next; /* linked list of streams */
+    /*
+    The next and prev pointers are here to allow for a stream list to be
+    implemented as an intrusive doubly-linked list (the former being the
+    default).  Other stream list implementations can ignore these fields or use
+    them for some other purpose specific to the stream list implementation.
+    */
+    struct srtp_stream_ctx_t_ *next;
+    struct srtp_stream_ctx_t_ *prev;
 } strp_stream_ctx_t_;
 
 /*
  * an srtp_ctx_t holds a stream list and a service description
  */
 typedef struct srtp_ctx_t_ {
-    struct srtp_stream_ctx_t_ *stream_list;     /* linked list of streams     */
+    srtp_stream_list_t stream_list;             /* linked list of streams     */
     struct srtp_stream_ctx_t_ *stream_template; /* act as template for other  */
                                                 /* streams                    */
     void *user_data;                            /* user custom data           */
@@ -215,7 +218,7 @@ typedef struct {
  * srtcp_hdr_t represents a secure rtcp header
  *
  * in this implementation, an srtcp header is assumed to be 32-bit
- * alinged
+ * aligned
  */
 
 #ifndef WORDS_BIGENDIAN

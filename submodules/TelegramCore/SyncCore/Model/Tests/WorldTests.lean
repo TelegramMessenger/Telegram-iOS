@@ -231,6 +231,75 @@ def legacyQuiesced := legacy.quiesce (2 * legacy.bound + 1)
 #guard legacyQuiesced.world.syncedB && legacyQuiesced.world.terminalB &&
   legacyQuiesced.world.core.any (·.queue.isEmpty)
 
+/-! Launch sync time, Part 2: a session reset the running poll will answer (`deliverCoveredReset`). A push dropped while
+the app is down owes a session reset; the launch's poll, sent after the drop, answers whatever the drop lost, so the
+reset it reaches the app as adds no poll: one getDifference is answered after the launch, whether the reset arrives
+while the poll is on its way or once its answer is. A plain reset in the same place polls again. A poll the server has
+not answered yet covers a drop made after it was sent; one answered before the drop does not. -/
+
+/-- The getDifferences answered while quiescing. -/
+def answeredDiffs : Nat → World → Nat
+  | 0, _ => 0
+  | n + 1, w =>
+    match w.quiescentChoice? with
+    | none => 0
+    | some c =>
+      let counted := match c with
+        | .answer i => match w.requests[i]? with
+          | some (_, .getDifference ..) => 1
+          | _ => 0
+        | _ => 0
+      counted + answeredDiffs n ((w.next c).getD w)
+
+/-- The app down, a message whose push is dropped, then the launch until its getDifference is on its way. -/
+def coveredSent : World :=
+  appUntil (fun w => !w.requests.isEmpty) 100
+    (go idle [.kill, .mutate (.receive (.user 201) none), .dropPush 0, .launch])
+#guard coveredSent.owedResets == 1 && coveredSent.pollAfterDrop && coveredSent.coveredResetReady &&
+  (match coveredSent.requests with
+    | [(_, .getDifference s _)] => s.pts + 1 == coveredSent.server.pts
+    | _ => false)
+-- the poll on its way
+def coveredInFlight : World := go coveredSent [.deliverCoveredReset]
+#guard coveredInFlight.owedResets == 0 && coveredInFlight.requests.length == 1
+#guard answeredDiffs 1000 coveredInFlight == 1
+#guard (coveredInFlight.quiesce (2 * coveredInFlight.bound + 1)).world.syncedB &&
+  (coveredInFlight.quiesce (2 * coveredInFlight.bound + 1)).world.terminalB
+-- its answer on its way
+def answeredFirst : World := go coveredSent [.answer 0]
+#guard answeredFirst.requests.isEmpty && answeredFirst.inbox.length == 1 && answeredFirst.pollAfterDrop &&
+  !answeredFirst.pollUnanswered && answeredFirst.coveredResetReady
+def coveredAnswered : World := go answeredFirst [.deliverCoveredReset]
+#guard coveredAnswered.owedResets == 0 && answeredDiffs 1000 coveredAnswered == 0
+#guard (coveredAnswered.quiesce (2 * coveredAnswered.bound + 1)).world.syncedB &&
+  (coveredAnswered.quiesce (2 * coveredAnswered.bound + 1)).world.terminalB
+-- a plain reset in the same place polls again: two getDifferences after the launch
+#guard answeredDiffs 1000 (go coveredSent [.deliverReset]) == 2
+-- a drop after the poll was sent, its request still on its way: the server answers it after the drop, so it covers
+-- the reset too, and one getDifference is answered after the launch
+def launchedSent : World := appUntil (fun w => !w.requests.isEmpty) 100 (go idle [.kill, .launch])
+def droppedAfterSend : World := go launchedSent [.mutate (.receive (.user 201) none), .dropPush 0]
+#guard droppedAfterSend.owedResets == 1 && droppedAfterSend.requests.length == 1 &&
+  !droppedAfterSend.pollAfterDrop && droppedAfterSend.pollUnanswered && droppedAfterSend.coveredResetReady
+def coveredAfterSend : World := go droppedAfterSend [.deliverCoveredReset]
+#guard coveredAfterSend.owedResets == 0 && answeredDiffs 1000 coveredAfterSend == 1
+#guard (coveredAfterSend.quiesce (2 * coveredAfterSend.bound + 1)).world.syncedB &&
+  (coveredAfterSend.quiesce (2 * coveredAfterSend.bound + 1)).world.terminalB
+-- a drop after the poll's answer was computed (its answer on its way, its token below `dropToken`) is not covered by
+-- it: only the plain reset is delivered
+def droppedAfterAnswer : World := go launchedSent [.answer 0, .mutate (.receive (.user 201) none), .dropPush 0]
+#guard droppedAfterAnswer.owedResets == 1 && droppedAfterAnswer.requests.isEmpty &&
+  droppedAfterAnswer.inbox.length == 1 && !droppedAfterAnswer.coveredResetReady
+#guard (droppedAfterAnswer.next .deliverCoveredReset).isNone && (droppedAfterAnswer.next .deliverReset).isSome
+#guard (droppedAfterAnswer.quiesce (2 * droppedAfterAnswer.bound + 1)).world.syncedB
+-- each drop records the app's next token and the server's pts, a channel's too; a kill forgets both
+def channelDropped : World :=
+  go (let w := World.initial Shape.small 1000 Limits.small {}; (w.quiesce w.bound).world)
+    [.mutate (.receive (.user 201) none), .mutate (.receive (.channel 302) none), .chDropPush 0]
+#guard channelDropped.owedResets == 1 && channelDropped.dropMark == channelDropped.server.pts &&
+  channelDropped.dropToken == channelDropped.coreToken && 0 < channelDropped.dropToken
+#guard (go channelDropped [.kill]).dropToken == 0 && (go channelDropped [.kill]).dropMark == 0
+
 /-! Channels (M3): the channel machine syncs `Shape.small`'s broadcast channel (301) and megagroup (302). -/
 
 def ch0 : World := let w := World.initial Shape.small 1000 Limits.small {}; (w.quiesce w.bound).world

@@ -97,23 +97,10 @@ final class DictationCoordinatorTests: XCTestCase {
     private var holdMakes = false
     /// Routes (by their first language) whose make fails.
     private var failingRoutes: Set<String> = []
-    /// System routes (by language) whose recognizer can't be made (`.unavailable`: no model for it on the device).
-    private var failingSystemRoutes: Set<String> = []
-    /// System routes whose recognizer isn't made for now (`.unavailableNow`: Apple's analyzer didn't start, no audio
-    /// format).
-    private var transientlyFailingSystemRoutes: Set<String> = []
-    /// System routes (by language) whose making never answers until the test releases it (`heldMakes`).
-    private var heldSystemRoutes: Set<String> = []
     /// The stop's file pass answers only when the test releases it (`heldFilePasses`); its cancels are counted.
     private var holdFilePasses = false
     private var heldFilePasses: [() -> Void] = []
     private var fileCancels = 0
-    /// What the coordinator asked iOS to install (`speechAnalyzerModelWanted`).
-    private var wantedModels: [String] = []
-    /// System routes (by language) whose Apple recognizer the coordinator reported not made (`speechAnalyzerNotMade`).
-    private var notMade: [String] = []
-    /// Why each of `notMade` wasn't made: a definite failure or the make limit.
-    private var notMadeMisses: [SpeechAnalyzerMiss] = []
     private var heldMakes: [() -> Void] = []
     private var answersFinish = true
     private var completesOnFinish = true
@@ -144,14 +131,12 @@ final class DictationCoordinatorTests: XCTestCase {
     /// The texts published as one replacement (`replacesText`: the stand-in's giving way to the pack's).
     private var replacements: [String] = []
 
-    private func makeCoordinator(candidates: [String], identifier: FakeIdentifier?, system: Set<String> = ["de", "ar"], otherFallback: String? = nil, noAnswerTimeout: Double = 0.2, standIn: Bool = false, standInsRuledOut: Set<String> = [], identifiedLanguages: Set<String>? = nil, systemMakeTimeout: Double = 3.0, standInMakeTimeout: Double = 3.0, speechAnalyzer: SpeechAnalyzerLanguages? = nil) -> DictationCoordinator {
+    private func makeCoordinator(candidates: [String], identifier: FakeIdentifier?, system: Set<String> = ["de", "ar"], otherFallback: String? = nil, noAnswerTimeout: Double = 0.2, standIn: Bool = false, standInsRuledOut: Set<String> = [], standInMakeTimeout: Double = 3.0, downloaded: Set<TinyASRPack> = [], remembered: String? = nil) -> DictationCoordinator {
         self.identifier = identifier
-        let routing = SpeechRouting(packs: [self.enru, self.esitpt], downloaded: [], candidates: candidates, systemLanguages: system, siblingRule: true)
+        let routing = SpeechRouting(packs: [self.enru, self.esitpt], downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
         var configuration = DictationCoordinator.Configuration(candidates: candidates, routing: routing, otherFallback: otherFallback)
+        configuration.remembered = remembered
         configuration.noAnswerTimeout = noAnswerTimeout
-        configuration.speechAnalyzer = speechAnalyzer
-        configuration.identifiedLanguages = identifiedLanguages
-        configuration.systemMakeTimeout = systemMakeTimeout
         configuration.standInMakeTimeout = standInMakeTimeout
         configuration.standInsRuledOut = { [unowned self] in
             self.ruledOutReads += 1
@@ -184,23 +169,13 @@ final class DictationCoordinatorTests: XCTestCase {
             self.callsAtMake.append(self.identifier?.windows.count ?? 0)
             let name = route.languages.joined(separator: ",")
             self.makeEvents.append("make \(name)")
-            var failing = self.failingRoutes.contains(route.firstLanguage)
-            var failsForNow = false
-            var isHeld = self.holdMakes
-            if case let .system(language) = route {
-                failing = failing || self.failingSystemRoutes.contains(language)
-                failsForNow = self.transientlyFailingSystemRoutes.contains(language)
-                isHeld = isHeld || self.heldSystemRoutes.contains(language)
-            }
+            let failing = self.failingRoutes.contains(route.firstLanguage)
+            let isHeld = self.holdMakes
             var isDownloading = false
             if case let .pack(pack, _) = route {
                 isDownloading = self.downloading.contains(pack.name)
             }
             let make = { [unowned self] in
-                if failsForNow {
-                    completion(.failure(.unavailableNow))
-                    return
-                }
                 if failing {
                     completion(.failure(.unavailable))
                     return
@@ -251,13 +226,6 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         coordinator.languageConfirmed = { [unowned self] language in
             self.confirmed.append(language)
-        }
-        coordinator.speechAnalyzerModelWanted = { [unowned self] language in
-            self.wantedModels.append(language)
-        }
-        coordinator.speechAnalyzerNotMade = { [unowned self] language, miss in
-            self.notMade.append(language)
-            self.notMadeMisses.append(miss)
         }
         coordinator.finished = { [unowned self] transcript in
             self.finished.append(transcript.text)
@@ -329,9 +297,48 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(0.1))
         self.waitUntil { !self.made.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
+        // The first candidate alone (one language per route since 2026-11-24).
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
         XCTAssertEqual(identifier.windows, [])
-        XCTAssertEqual(self.queue.sync { coordinator.route }, .pack(self.enru, languages: ["en", "ru"]))
+        XCTAssertEqual(self.queue.sync { coordinator.route }, .pack(self.enru, languages: ["en"]))
+    }
+
+    // MARK: - The remembered start (the user, 2026-11-25)
+
+    /// "Let's use that as the first language until tinylid is sure, if the keyboard is not up": a dictation started in
+    /// the remembered language stays in it on unsure verdicts, the stop's included (it ran `routeAmong`, and a pass in
+    /// English rewrote Russian speech as English).
+    func testARememberedStartStaysUntilTinylidIsSure() {
+        let identifier = FakeIdentifier { _, _ in DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"])])
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertTrue(self.fileRoutes.isEmpty, "\(self.fileRoutes.map(\.0))")
+        XCTAssertEqual(self.routes, [])
+    }
+
+    /// A sure verdict moves it as any other start.
+    func testARememberedStartSwitchesOnASureVerdict() {
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.waitUntil { self.made.count == 2 }
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"]), .pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.confirmed, ["es"])
+    }
+
+    /// tinylid's `other` names no language: on a remembered start it stands for the remembered language, not the
+    /// keyboard's (`otherFallback`), so the dictation stays in it.
+    func testOtherKeepsARememberedStart() {
+        let identifier = FakeIdentifier { _, _ in ["other": 0.9, "en": 0.05, "ru": 0.05] }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "en", remembered: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.routes, [])
     }
 
     func testVerdictsAtThePointsAndAfterPauses() {
@@ -348,7 +355,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.confirmed, ["es"])
         let replacement = self.made[1]
@@ -357,14 +364,17 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.made[0].cancelCalls, 1)
     }
 
+    /// A sure verdict for the route's own language (en on en-ru-uk [en]) only confirms it: no new recognizer. One language
+    /// per route since 2026-11-24: Russian there would be another route (en-ru-uk [ru]), a switch
+    /// (`testSwitchingBackNeedsEightyPercent`).
     func testSureLanguageOnTheSameRouteOnlyConfirms() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["ru": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["en": 0.9, "ru": 0.1] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         XCTAssertEqual(self.makeRoutes.count, 1)
-        XCTAssertEqual(self.confirmed, ["ru"])
+        XCTAssertEqual(self.confirmed, ["en"])
         XCTAssertEqual(self.routes, [])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
     }
 
     /// The guide's no-flip-flop: after a sure Ukrainian, Russian needs 0.80.
@@ -386,7 +396,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(6.0) + DictationCoordinatorTests.silence(1.5) + DictationCoordinatorTests.speech(5.0))
         XCTAssertEqual(identifier.windows.count, 5, "\(identifier.windows)")
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.enru, languages: ["uk"]), .pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.enru, languages: ["uk"]), .pack(self.enru, languages: ["ru"])])
         XCTAssertEqual(self.callsAtMake, [0, 2, 5])
         XCTAssertEqual(self.confirmed, ["uk", "ru"])
     }
@@ -397,7 +407,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        XCTAssertEqual(self.makeEvents, ["make en,ru", "make es", "cancel en,ru"])
+        XCTAssertEqual(self.makeEvents, ["make en", "make es", "cancel en"])
         let held = self.heldMakes
         self.queue.sync {
             held[1]()
@@ -407,7 +417,7 @@ final class DictationCoordinatorTests: XCTestCase {
         // The cancelled make's recognizer is dropped; the new one has everything.
         let replacement = self.made.first(where: { $0.route == .pack(self.esitpt, languages: ["es"]) })
         XCTAssertEqual(self.queue.sync { replacement?.totalAppended }, 40000)
-        XCTAssertEqual(self.made.first(where: { $0.route == .pack(self.enru, languages: ["en", "ru"]) })?.cancelCalls, 1)
+        XCTAssertEqual(self.made.first(where: { $0.route == .pack(self.enru, languages: ["en"]) })?.cancelCalls, 1)
     }
 
     /// Review I5: offline, tinylid is sure of `es` but its pack can't be had; the dictation goes back to the route that
@@ -418,7 +428,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en", "ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en"])])
         XCTAssertEqual(self.failures, [])
         XCTAssertEqual(self.queue.sync { self.made[1].totalAppended }, 48000)
         self.queue.sync {
@@ -444,8 +454,10 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.made.first?.finishCalls, 1)
     }
 
+    /// The stop's verdict names the route's own language (en 0.7 on en-ru-uk [en]): no file pass, the live text stays.
+    /// One language per route since 2026-11-24: Russian there would be another route, and its pass would run.
     func testStopOnTheSameRouteSkipsTheFilePass() {
-        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["ru": 0.7, "en": 0.3] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["en": 0.7, "ru": 0.3] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {
@@ -457,9 +469,81 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.finished, ["live en"])
     }
 
-    /// The words' times (`DictationTranscript.segments`) reach the finished transcript.
-    func testTheFinishedTranscriptKeepsTheWordTimes() {
+    /// One language per route since 2026-11-24: the stop's verdict naming the other language of the same pack (ru 0.7
+    /// on en-ru-uk [en]) is another route, and its file pass writes the text (the review of the one-language change,
+    /// finding 7: the same-route test above had been moved to English, leaving this untested).
+    func testStopInAnotherLanguageOfThePackRunsItsFilePass() {
         let identifier = FakeIdentifier { call, _ in call >= 2 ? ["ru": 0.7, "en": 0.3] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.fileRoutes.map(\.0), [.pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.finished, ["file ru"])
+    }
+
+    /// An unsure stop verdict doesn't keep a starting language tinylid never confirmed (`routeAmong`'s `keepingCurrent`
+    /// only after a confirmation; the review of the one-language change, finding 2): ru 0.45 over en 0.40 on a dictation
+    /// that started in English runs the Russian pass.
+    func testAnUnsureStopDoesntKeepAnUnconfirmedStartingLanguage() {
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["ru": 0.45, "en": 0.40, "uk": 0.15] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.fileRoutes.map(\.0), [.pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.finished, ["file ru"])
+    }
+
+    /// A stop whose likelier real language has no model on the device (pt 0.15 beside `other` 0.68, en-es-it-pt not
+    /// downloaded) keeps the live text: `routeAmong` gives nothing, and the fallback (ru) doesn't run, since a real
+    /// language reached the floor (the user's "routeAmong first", 2026-11-18). The review of b71bb46562, finding 2: the
+    /// fallback's Russian pass ran over the Portuguese.
+    func testAStopWhoseLikelierLanguageHasNoModelHereKeepsTheLiveText() {
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["other": 0.68, "pt": 0.15, "en": 0.05] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.fileRoutes.count, 0)
+        XCTAssertEqual(self.finished, ["live en"])
+    }
+
+    /// A ruling (the re-review of 21de266078): when a likelier language has no model here, the stop keeps the live text
+    /// even with the fallback's language at the floor. A Portuguese phrase heard as `other` 0.66, pt 0.20 (no model), ru
+    /// 0.10 with a Russian keyboard is the same shape as Russian heard as `other` 0.62, es 0.25 (no model), ru 0.12; the
+    /// fallback's pass would write Russian over the Portuguese one, so neither gets it (the second's cost: its English
+    /// live text stays).
+    func testTheFallbackDoesntRunWhenALikelierLanguageHasNoModelHere() {
+        self.assertTheStopKeepsTheLiveText(["other": 0.66, "pt": 0.20, "ru": 0.10])
+    }
+
+    func testTheFallbackDoesntRunWhenALikelierLanguageHasNoModelHereEvenForRussianSpeech() {
+        self.assertTheStopKeepsTheLiveText(["other": 0.62, "es": 0.25, "ru": 0.12])
+    }
+
+    private func assertTheStopKeepsTheLiveText(_ scores: [String: Double], file: StaticString = #filePath, line: UInt = #line) {
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? scores : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.fileRoutes.count, 0, "\(scores)", file: file, line: line)
+        XCTAssertEqual(self.finished, ["live en"], "\(scores)", file: file, line: line)
+    }
+
+    /// The words' times (`DictationTranscript.segments`) reach the finished transcript: the live recognizer's, the stop
+    /// naming the route's own language (en; one language per route since 2026-11-24, so ru would run a pass).
+    func testTheFinishedTranscriptKeepsTheWordTimes() {
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["en": 0.7, "ru": 0.3] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {
@@ -497,6 +581,8 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.finishedTranscripts.first, fakeTranscript("file", "es", seconds: 3.0))
     }
 
+    /// No identifier (Auto-Detect off): no verdicts, no pass; the route is the first enabled language alone (one language
+    /// per route since 2026-11-24).
     func testAutoDetectOffNeverIdentifies() {
         let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil)
         self.feed(coordinator, DictationCoordinatorTests.speech(6.0))
@@ -504,7 +590,7 @@ final class DictationCoordinatorTests: XCTestCase {
             coordinator.finish()
         }
         self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru", "en"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["ru"])])
         XCTAssertEqual(self.fileRoutes.count, 0)
         XCTAssertEqual(self.finished, ["live ru"])
     }
@@ -518,16 +604,18 @@ final class DictationCoordinatorTests: XCTestCase {
 
     /// A sure `other` confirms the fallback for this dictation (on the route already: no switch), but isn't reported:
     /// the next dictation remembers only a language tinylid was sure of in the user's speech. The stop still runs its
-    /// last verdict (item 0 of the flag pass: an `other` confirmation is a guess); here it finds nothing new.
+    /// last verdict (item 0 of the flag pass: an `other` confirmation is a guess); here it finds nothing new. The
+    /// fallback is the route's own language, English: one language per route since 2026-11-24, so a Russian fallback
+    /// would be another route (en-ru-uk [ru]), a switch.
     func testASureOtherConfirmsTheFallbackWithoutReportingIt() {
         let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "en")
         self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
         XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
         XCTAssertEqual(self.confirmed, [])
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("other 0.90, en 0.10 → ru, sure") }), "\(self.logs)")
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
+        XCTAssertTrue(self.logs.contains(where: { $0.contains("other 0.90, en 0.10 → en, sure") }), "\(self.logs)")
         self.queue.sync {
             coordinator.finish()
         }
@@ -535,6 +623,26 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(identifier.windows.count, 3)
         XCTAssertEqual(self.fileRoutes.count, 0)
         XCTAssertEqual(self.finished, ["live en"])
+        XCTAssertEqual(self.confirmed, [])
+    }
+
+    /// The same with a Russian fallback (one language per route since 2026-11-24): `other` switches to en-ru-uk [ru],
+    /// unreported, and the stop's unsure verdict (en 0.40, ru 0.35) keeps Russian (`routeAmong`'s
+    /// `keepCurrentMargin`): no English pass overwrites the Russian text (it did when `routeAmong` took the most likely
+    /// language alone).
+    func testAnUnsureStopKeepsTheLanguageAnOtherConfirmationSwitchedTo() {
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
+        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
+        XCTAssertEqual(self.confirmed, [])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.enru, languages: ["ru"])])
+        self.queue.sync {
+            coordinator.finish()
+        }
+        self.waitUntil { !self.finished.isEmpty }
+        XCTAssertEqual(self.fileRoutes.count, 0)
+        XCTAssertEqual(self.finished, ["live ru"])
         XCTAssertEqual(self.confirmed, [])
     }
 
@@ -546,21 +654,6 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.confirmed, [])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "es")
         XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
-    }
-
-    /// The review of fix pass 3, finding 6: with the flag off, the rules for a language tinylid has no class for never
-    /// apply, whatever tinylid model the server ships. Every route's language is then a pack's, all of which v12 names,
-    /// but a later model without one of them (here Spanish, the dictation's) would otherwise read a sure `other` as the
-    /// dictation staying in Spanish. Flag off it follows the keyboard rule, as with v12: the fallback, English.
-    func testWithTheFlagOffAnUnnamedPackLanguageGetsNoRulesOfItsOwn() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["es"], identifier: identifier, otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes.subtracting(["es"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.makeRoutes.count == 2 }
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
-        // English on the pack it is on (every pack writes English), as with v12; before the guard it stayed in Spanish.
-        XCTAssertEqual(self.makeRoutes, [.pack(self.esitpt, languages: ["es"]), .pack(self.esitpt, languages: ["en"])])
-        XCTAssertEqual(self.confirmed, [])
     }
 
     /// A real language on top with `other` second: as with no fallback (ru at 0.70 is under the 2–5 s bar, sure only if
@@ -586,7 +679,8 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     /// A confirmation from `other` sets no switch bar: a real language then switches at the usual bar (es at 0.78 after
-    /// 5 s, under 0.80).
+    /// 5 s, under 0.80). The `other` confirmation of Russian is a switch to en-ru-uk [ru] first (one language per route
+    /// since 2026-11-24).
     func testARealLanguageLeavesAnOtherConfirmationAtTheUsualBar() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -602,11 +696,13 @@ final class DictationCoordinatorTests: XCTestCase {
         self.feed(coordinator, DictationCoordinatorTests.speech(5.5))
         XCTAssertEqual(identifier.windows.count, 3)
         XCTAssertEqual(self.confirmed, ["es"])
-        XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.routes, [.pack(self.enru, languages: ["ru"]), .pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "es")
     }
 
-    /// The fallback confirmed by `other`, then tinylid sure of that language itself: now it is reported.
+    /// The fallback confirmed by `other`, then tinylid sure of that language itself: now it is reported. The `other`
+    /// confirmation switched to the fallback's route (en-ru-uk [ru]; one language per route since 2026-11-24); the real
+    /// verdict is on that route already: no further recognizer.
     func testARealVerdictOfTheFallbackIsReportedAfterAnOtherConfirmation() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -624,11 +720,12 @@ final class DictationCoordinatorTests: XCTestCase {
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         XCTAssertEqual(identifier.windows.count, 3)
         XCTAssertEqual(self.confirmed, ["ru"])
-        XCTAssertEqual(self.makeRoutes.count, 1)
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.enru, languages: ["ru"])])
     }
 
     /// A language confirmed for real stays so when `other` then stands for it: leaving it still takes the switch bar
-    /// (uk at 0.78 after 5 s, sure at either of its bars, stays under 0.80).
+    /// (uk at 0.78 after 5 s, sure at either of its bars, stays under 0.80). Russian's confirmation is a switch to
+    /// en-ru-uk [ru] (one language per route since 2026-11-24); nothing switches after it.
     func testOtherOnTheConfirmedLanguageKeepsTheSwitchBar() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -646,11 +743,13 @@ final class DictationCoordinatorTests: XCTestCase {
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0) + DictationCoordinatorTests.silence(1.5) + DictationCoordinatorTests.speech(2.0))
         XCTAssertEqual(identifier.windows.count, 4, "\(identifier.windows)")
         XCTAssertEqual(self.confirmed, ["ru"])
-        XCTAssertEqual(self.makeRoutes.count, 1)
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.enru, languages: ["ru"])])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
     }
 
     /// A switch that can't be made goes back to the confirmation before it: one `other` made is restored unreported.
+    /// That confirmation switched to Russian's route (en-ru-uk [ru]; one language per route since 2026-11-24), which is
+    /// the route that worked, gone back to.
     func testAFailedSwitchRestoresAnOtherConfirmationUnreported() {
         self.failingRoutes = ["es"]
         let identifier = FakeIdentifier { call, _ in
@@ -665,8 +764,8 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
         self.feed(coordinator, DictationCoordinatorTests.speech(5.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en", "ru"])])
+        self.waitUntil { self.made.count == 3 }
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.enru, languages: ["ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["ru"])])
         XCTAssertEqual(self.confirmed, ["es"])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
     }
@@ -698,33 +797,38 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     /// The stop's verdict with a real language on top ignores `other` (the review's scenario A: Spanish 0.45, other 0.35,
-    /// English 0.20, an English keyboard): Spanish's pack, Spanish first, as with no fallback; summed, English would have
-    /// led and the pass would have written the Spanish as English.
+    /// English 0.20, an English keyboard): Spanish's pack, Spanish alone (one language per route since 2026-11-24), as
+    /// with no fallback; summed, English would have led and the pass would have written the Spanish as English.
+    /// (The Spanish-Portuguese pack is downloaded here: an unsure verdict counts a pack that isn't only for a
+    /// candidate, the guide's §7.3, since 2026-11-25; and the stop's pass runs only on a pack on the device.)
     func testTheStopsVerdictWithARealLanguageOnTopIgnoresOther() {
         let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.45, "other": 0.35, "en": 0.2] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "en")
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "en", downloaded: [self.esitpt])
         self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
         self.queue.sync {
             coordinator.finish()
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es", "en"])])
+        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.finished, ["file es"])
     }
 
     /// `other` on top but under the stop's bar: `routeAmong` takes the real languages only (`other` is a catch-all and
-    /// counts for no language there), as with no fallback.
+    /// counts for no language there), as with no fallback: the pack's most likely, Spanish, alone (one language per route
+    /// since 2026-11-24).
+    /// (The Spanish-Portuguese pack is downloaded here: an unsure verdict counts a pack that isn't only for a
+    /// candidate, the guide's §7.3, since 2026-11-25; and the stop's pass runs only on a pack on the device.)
     func testTheStopsRouteAmongNeverCountsOther() {
         let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.5, "es": 0.3, "en": 0.2] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru", downloaded: [self.esitpt])
         self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
         self.queue.sync {
             coordinator.finish()
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es", "en"])])
+        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.finished, ["file es"])
     }
 
@@ -733,17 +837,20 @@ final class DictationCoordinatorTests: XCTestCase {
     /// The review's I1: `other` on top at the stop, sure at 0.60, but a real class at `routeAmong`'s floor. `other` means
     /// tinylid can't name the language, and `routeAmong` naming a pack language means it can: that route, not the
     /// fallback's (pt.wav cut at 2.1 s reads other 0.66, pt 0.12).
+    /// (The Spanish-Portuguese pack is downloaded here: an unsure verdict counts a pack that isn't only for a
+    /// candidate, the guide's §7.3, since 2026-11-25; and the stop's pass runs only on a pack on the device.)
     func testTheStopsVerdictTriesRouteAmongBeforeTheFallback() {
         let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.7, "pt": 0.2, "en": 0.05, "ru": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru", downloaded: [self.esitpt])
         self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
         self.queue.sync {
             coordinator.finish()
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(identifier.windows.count, 2)
-        // `routeAmong` keeps the current route's first language when the pack writes it (English is in every pack).
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["pt", "en"])])
+        // `routeAmong` gives the pack's most likely language alone (one language per route since 2026-11-24; before, the
+        // current route's English came along).
+        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["pt"])])
         XCTAssertEqual(self.finished, ["file pt"])
         // From `routeAmong`: not reported.
         XCTAssertEqual(self.confirmed, [])
@@ -751,9 +858,9 @@ final class DictationCoordinatorTests: XCTestCase {
 
     /// Item 0 (the coordinator's call): a dictation whose only confirmation came from `other` (a short Portuguese phrase
     /// heard as `other` at 2 s, with a Russian keyboard) still gets the stop's verdict on all its speech, which finds
-    /// Portuguese: the full-context pass writes it. Portuguese at 0.70 after 2.5 s is sure at the stop's 0.60 but not at
-    /// the live bar (0.75), so it isn't remembered (the review of Force SpeechAnalyzer overturned ruling (c), which
-    /// remembered it); the dictation's language is the pass's.
+    /// Portuguese: the full-context pass writes it. Portuguese at 0.70 after 2.5 s is sure at the stop's 0.60, and the
+    /// pass wrote: remembered (the user, 2026-11-25; under the live bar, 0.75, it wasn't until then); the dictation's
+    /// language is the pass's.
     func testAStopAfterOnlyAnOtherConfirmationStillRunsTheLastVerdict() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -775,12 +882,15 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(identifier.windows.count, 3)
         XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["pt"])])
         XCTAssertEqual(self.finished, ["file pt"])
-        XCTAssertEqual(self.confirmed, [])
+        XCTAssertEqual(self.confirmed, ["pt"])
         XCTAssertEqual(self.queue.sync { coordinator.language }, "pt")
     }
 
     /// The review's (b) and (c): after an `other` confirmation, `routeAmong` at the stop names another pack; its pass
-    /// moves the route, and the language with it (not the fallback any more), unreported (it was never sure).
+    /// moves the route, and the language with it (not the fallback any more), unreported (it was never sure). The pass
+    /// is in Spanish alone (one language per route since 2026-11-24).
+    /// (The Spanish-Portuguese pack is downloaded here: an unsure verdict counts a pack that isn't only for a
+    /// candidate, the guide's §7.3, since 2026-11-25; and the stop's pass runs only on a pack on the device.)
     func testAPassFromRouteAmongAfterAnOtherConfirmationMovesTheLanguageUnreported() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -792,13 +902,13 @@ final class DictationCoordinatorTests: XCTestCase {
                 return DictationCoordinatorTests.unsure
             }
         }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru")
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru", downloaded: [self.esitpt])
         self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
         self.queue.sync {
             coordinator.finish()
         }
         self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es", "en"])])
+        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.finished, ["file es"])
         XCTAssertEqual(self.confirmed, [])
         XCTAssertEqual(self.queue.sync { coordinator.language }, "es")
@@ -860,7 +970,8 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     /// The review's M1: a real confirmation (ru) replaced by an `other` one (es, another pack: a switch at 0.80,
-    /// unreported) keeps ru's switch bar: uk at 0.78 after 5 s, sure at the usual 0.60, stays under 0.80.
+    /// unreported) keeps ru's switch bar: uk at 0.78 after 5 s, sure at the usual 0.60, stays under 0.80. Russian's
+    /// confirmation is itself a switch, to en-ru-uk [ru] (one language per route since 2026-11-24).
     func testAnOtherConfirmationAfterARealOneKeepsItsSwitchBar() {
         let identifier = FakeIdentifier { call, _ in
             switch call {
@@ -877,12 +988,24 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "es")
         self.feed(coordinator, DictationCoordinatorTests.speech(5.5))
         XCTAssertEqual(identifier.windows.count, 3)
-        XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.routes, [.pack(self.enru, languages: ["ru"]), .pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.confirmed, ["ru"])
         XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "es")
     }
 
-    func testNoStartingRouteFails() {
+    /// No candidate any pack writes (a German keyboard alone): the first pack's first language starts it (the guide's
+    /// §7.1; until 2026-11-25 the dictation failed as unavailable), and tinylid takes it from there.
+    func testWithNoKnownCandidateTheFirstPackStarts() {
+        let identifier = FakeIdentifier { _, _ in DictationCoordinatorTests.unsure }
+        let coordinator = self.makeCoordinator(candidates: ["de"], identifier: identifier, system: [])
+        self.feed(coordinator, DictationCoordinatorTests.speech(0.2))
+        XCTAssertEqual(self.failures, [])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
+    }
+
+    /// The review of phase 3, finding 2: with no tinylid (a language picked from the card, or one checked with Auto-Detect
+    /// off) nothing would correct the first pack's language, so a language no pack writes is unavailable, as before.
+    func testWithoutTinylidNoKnownCandidateIsUnavailable() {
         let coordinator = self.makeCoordinator(candidates: ["de"], identifier: nil, system: [])
         self.feed(coordinator, DictationCoordinatorTests.speech(0.2))
         XCTAssertEqual(self.failures, [.unavailable])
@@ -950,16 +1073,18 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     /// A sure verdict that confirms the starting route while its pack downloads: Apple writes the confirmed language,
-    /// from the capture's first sample, then live.
+    /// from the capture's first sample, then live. The verdict is the route's own language (en on en-ru-uk [en]): one
+    /// language per route since 2026-11-24, so Russian there would be a switch to en-ru-uk [ru]
+    /// (`testARefusedStandInKeepsTheWaitAndIsNotAskedAgain`).
     func testASureVerdictOnTheDownloadingRouteStandsIn() {
         self.downloading = [self.enru.name]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["ru": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call == 1 ? ["en": 0.9, "ru": 0.1] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, standIn: true)
         self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
         self.waitUntil { self.standIns.count == 1 }
-        XCTAssertEqual(self.standInLanguages, ["ru"])
+        XCTAssertEqual(self.standInLanguages, ["en"])
         XCTAssertEqual(self.standInEvents, [.asking, .writing])
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
         let standIn = self.standIns[0]
         XCTAssertTrue(standIn.appends.allSatisfy { $0 <= 5120 }, "\(standIn.appends)")
         self.feed(coordinator, DictationCoordinatorTests.speech(0.5))
@@ -1428,7 +1553,7 @@ final class DictationCoordinatorTests: XCTestCase {
             held[0]()
         }
         self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.routes, [.pack(self.esitpt, languages: ["es"])])
         XCTAssertEqual(self.failures, [])
         XCTAssertEqual(self.standInEvents, [.asking, .writing])
@@ -1462,7 +1587,9 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     /// The maker refuses (permission denied, no on-device model): the pack is waited for, as before, and the stand-in
-    /// isn't asked for again for that language.
+    /// isn't asked for again for that language. Russian on en-ru-uk [en] is a switch to en-ru-uk [ru] (one language per
+    /// route since 2026-11-24), whose make waits for the same download; the starting route's is cancelled, so the pack
+    /// that lands is Russian's.
     func testARefusedStandInKeepsTheWaitAndIsNotAskedAgain() {
         self.downloading = [self.enru.name]
         self.refusesStandIn = true
@@ -1470,6 +1597,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, standIn: true)
         self.feed(coordinator, DictationCoordinatorTests.speech(5.5))
         XCTAssertEqual(identifier.windows.count, 3)
+        XCTAssertEqual(self.makeEvents, ["make en", "make ru", "cancel en"])
         XCTAssertEqual(self.standInLanguages, ["ru"])
         XCTAssertEqual(self.standInEvents, [.asking, .none])
         XCTAssertFalse(self.queue.sync { coordinator.isStandingIn })
@@ -1479,11 +1607,13 @@ final class DictationCoordinatorTests: XCTestCase {
         usleep(300000)
         XCTAssertEqual(self.queue.sync { self.finished }, [])
         let held = self.heldMakes
+        XCTAssertEqual(held.count, 2)
         self.queue.sync {
-            held[0]()
+            held[1]()
         }
         self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.finished, ["live en"])
+        XCTAssertEqual(self.finished, ["live ru"])
+        XCTAssertEqual(self.made.first?.route, .pack(self.enru, languages: ["ru"]))
         XCTAssertEqual(self.made.first?.totalAppended, 88000)
     }
 
@@ -1509,7 +1639,7 @@ final class DictationCoordinatorTests: XCTestCase {
         self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
         self.waitUntil { self.standIns.count == 2 }
         XCTAssertEqual(self.standInLanguages, ["es", "ru"])
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["ru"])])
         XCTAssertTrue(self.makeEvents.contains("cancel es"), "\(self.makeEvents)")
         XCTAssertEqual(self.queue.sync { first.cancelCalls }, 1)
         let second = self.standIns[1]
@@ -1620,16 +1750,21 @@ final class DictationCoordinatorTests: XCTestCase {
 
     // MARK: - Stand-in fix pass (the review of 2026-11-18)
 
-    /// Auto-Detect off with several enabled languages: the route writes each of them, Apple's would write only one. No
-    /// stand-in: the pack is waited for, with its line.
-    func testAutoDetectOffWithSeveralLanguagesHasNoStandIn() {
+    /// Auto-Detect off with several enabled languages and no identifier: the route is the first of them alone (one
+    /// language per route since 2026-11-24; the app gives the coordinator an identifier restricted to them then, so this
+    /// is the case without one), so its language is known and Apple stands in for it while the pack downloads, as for a
+    /// fixed language. Before, the route wrote each of them (en-ru-uk [en, ru]) and Apple's would write only one: no
+    /// stand-in (this test was `testAutoDetectOffWithSeveralLanguagesHasNoStandIn`).
+    func testAutoDetectOffWithSeveralLanguagesStandsInForTheFirst() {
         self.downloading = [self.enru.name]
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: nil, standIn: true)
         self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
-        XCTAssertEqual(self.standInLanguages, [])
-        XCTAssertEqual(self.standInEvents, [])
-        XCTAssertFalse(self.queue.sync { coordinator.isStandingIn })
+        self.waitUntil { self.standIns.count == 1 }
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
+        XCTAssertEqual(self.standInLanguages, ["en"])
+        XCTAssertEqual(self.standInEvents, [.asking, .writing])
+        XCTAssertTrue(self.queue.sync { coordinator.isStandingIn })
+        XCTAssertEqual(self.queue.sync { self.standIns[0].totalAppended }, 16000)
     }
 
     /// After the stop, the pack lands before the stand-in has written anything (and it never does): the pack writes,
@@ -1755,206 +1890,12 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.ruledOutReads, 1)
     }
 
-    // MARK: - SpeechAnalyzer forced (the user, 2026-11-18)
+    // MARK: - The stop's verdict reported, a cancel during its pass, the stand-in's make limit (the review of Force SpeechAnalyzer)
 
-    /// A language Apple's model is installed for starts on SpeechAnalyzer (a system route), even where a pack writes it;
-    /// nothing is asked to be installed.
-    func testAnInstalledLanguageStartsOnSpeechAnalyzer() {
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["en", "ru", "de"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.system("ru")])
-        XCTAssertEqual(self.wantedModels, [])
-        XCTAssertEqual(self.finished, ["live ru"])
-    }
-
-    /// A sure language whose model is installed is switched to on SpeechAnalyzer, though the current pack writes it;
-    /// the first candidate's (en) model, supported but not installed, was asked for at the start.
-    func testASureInstalledLanguageSwitchesToSpeechAnalyzer() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["ru": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["en", "ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .system("ru")])
-        XCTAssertEqual(self.routes, [.system("ru")])
-        XCTAssertEqual(self.confirmed, ["ru"])
-        XCTAssertEqual(self.wantedModels, ["en"])
-    }
-
-    /// Apple's model not installed: tinyasr writes as without the flag (its pack), and iOS is asked once for the model;
-    /// a later sure verdict of the same language asks nothing more.
-    func testANotInstalledLanguageAsksForItsModelOnceAndStaysOnTinyASR() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["es"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["es"], installed: []))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        XCTAssertEqual(self.makeRoutes, [.pack(self.esitpt, languages: ["es"])])
-        XCTAssertEqual(self.confirmed, ["es"])
-        XCTAssertEqual(self.wantedModels, ["es"])
-    }
-
-    /// A sure language no pack writes and Apple's model not installed: no route this time (the dictation stays where it
-    /// is), and its model is asked for.
-    func testASureLanguageOnlyAppleWouldWriteAsksForItsModel() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["de": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["de"], installed: []))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
-        XCTAssertEqual(self.routes, [])
-        XCTAssertEqual(self.wantedModels, ["de"])
-    }
-
-    /// Only the starting candidate's or a sure language's model is asked for, never `routeAmong`'s guess at the stop.
-    func testRouteAmongNeverAsksForAModel() {
-        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.5, "pt": 0.3, "en": 0.2] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["en", "es"], installed: ["en"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es", "pt", "en"])])
-        XCTAssertEqual(self.wantedModels, [])
-    }
-
-    /// A language whose only candidate route is Apple's, with the model not installed: no route at all, unavailable
-    /// as today, its model asked for first.
-    func testOnlyAnUninstalledAppleLanguageIsUnavailableAndAsksForItsModel() {
-        let coordinator = self.makeCoordinator(candidates: ["de"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["de"], installed: []))
-        self.feed(coordinator, DictationCoordinatorTests.speech(0.2))
-        XCTAssertEqual(self.failures, [.unavailable])
-        XCTAssertEqual(self.wantedModels, ["de"])
-    }
-
-    /// SpeechAnalyzer can't be made at the start (no audio format): the language goes to its pack instead, not to the
-    /// end of the dictation.
-    func testASpeechAnalyzerThatCantBeMadeAtTheStartFallsBackToThePack() {
-        self.failingSystemRoutes = ["ru"]
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.system("ru"), .pack(self.enru, languages: ["ru", "en"])])
-        XCTAssertEqual(self.failures, [])
-        XCTAssertEqual(self.finished, ["live ru"])
-        XCTAssertEqual(self.wantedModels, [])
-    }
-
-    /// SpeechAnalyzer can't be made at a switch: the sure language's pack instead.
-    func testASpeechAnalyzerThatCantBeMadeAtASwitchFallsBackToThePack() {
-        self.failingSystemRoutes = ["es"]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["es"], installed: ["es"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .system("es"), .pack(self.esitpt, languages: ["es"])])
-        XCTAssertEqual(self.routes, [.system("es"), .pack(self.esitpt, languages: ["es"])])
-        XCTAssertEqual(self.confirmed, ["es"])
-    }
-
-    /// The stand-in isn't asked for a language SpeechAnalyzer serves: it is the route, and no pack downloads for it.
-    func testNoStandInForALanguageSpeechAnalyzerServes() {
-        self.downloading = [self.enru.name]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["ru": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], standIn: true, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 1 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .system("ru")])
-        XCTAssertEqual(self.standInLanguages, [])
-        XCTAssertEqual(self.made.first?.route, .system("ru"))
-    }
-
-    // MARK: - The review of Force SpeechAnalyzer (fix pass)
-
-    /// tinylid v12's classes (15 languages and `other`; no Polish), as the model the tests run lists them
-    /// (`DictationReplayTests.testTheModelsClasses`).
-    private static let v12Classes: Set<String> = ["de", "en", "es", "fa", "fr", "it", "ja", "km", "ko", "other", "pt", "ru", "uk", "uz", "yue", "zh"]
-
-    /// The review's I2 (its Polish scenario): a Polish keyboard, Apple's Polish installed (the dictation on it), and
-    /// tinylid, which has no Polish class, hearing `other` 0.80 and uk 0.12 at the stop. `other` most likely is Polish,
-    /// so `routeAmong` (uk at its floor) doesn't take the dictation: no pass, Apple's Polish stays.
-    func testTheStopKeepsAFallbackTinyLIDHasNoClassFor() {
-        let identifier = FakeIdentifier { _, _ in ["other": 0.8, "uk": 0.12, "ru": 0.05, "en": 0.03] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["pl", "en"], installed: ["pl"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.system("pl")])
-        XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// The same after an `other` confirmation (Polish confirmed for `other` 0.9 at 2 s): the stop moves only on a sure
-    /// real verdict, and `routeAmong` (uk 0.2, unsure) doesn't count, since tinylid can't name Polish.
-    func testAfterAnOtherConfirmationTheStopDoesntRouteAmongPastAFallbackTinyLIDCantName() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "uk": 0.05, "en": 0.05] : ["other": 0.7, "uk": 0.2, "ru": 0.1] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["pl", "en"], installed: ["pl"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(identifier.windows.count, 3)
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-    }
-
-    /// After that `other` confirmation a real language sure at the stop still moves it (es 0.8: its pack's pass).
-    func testAfterAnOtherConfirmationOfAnUnnamedFallbackASureLanguageStillMovesTheStop() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.9, "uk": 0.05, "en": 0.05] : ["es": 0.8, "other": 0.15, "en": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["pl", "en"], installed: ["pl"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es"])])
-        XCTAssertEqual(self.finished, ["file es"])
-        XCTAssertEqual(self.confirmed, ["es"])
-    }
-
-    /// A fallback tinylid has a class for (ru): `routeAmong` still comes first with `other` on top (the pt case).
-    func testTheStopsRouteAmongStillComesFirstForAFallbackTinyLIDNames() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.7, "pt": 0.2, "en": 0.05, "ru": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, otherFallback: "ru", identifiedLanguages: DictationCoordinatorTests.v12Classes)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["pt", "en"])])
-        XCTAssertEqual(self.finished, ["file pt"])
-    }
-
-    /// Ruling (the brief's "keep the current route"): with the dictation not on the fallback's route (no `other`
-    /// confirmation yet), an unnamed fallback skips only `routeAmong`; `other` sure at the stop's bar still takes it to
-    /// the fallback's route, as before: here Apple's Polish pass, not en-ru-uk's in Ukrainian.
-    func testTheStopTakesAnUnnamedFallbacksRouteOverRouteAmong() {
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["other": 0.8, "uk": 0.12, "ru": 0.05, "en": 0.03] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["pl", "en", "ru"], installed: ["pl"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"])])
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.system("pl")])
-        XCTAssertEqual(self.finished, ["file pl"])
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// Overturned ruling (c): a real language found at the stop is reported only when it is sure at the live bar for
-    /// that much speech (es 0.65 after 3 s, under 0.75: the pass writes it, unreported).
-    func testTheStopsVerdictUnderTheLiveBarIsNotReported() {
+    /// The user, 2026-11-25 ("My transcriptions flipped to Russian several times, yet the next one is still started in
+    /// English"): a real language the stop is sure of at its own bar (es 0.65 after 3 s, over 0.60) is remembered once
+    /// its pass writes, as one sure during the recording is; under the live bar (0.75) it wasn't (overturned ruling (c)).
+    func testTheStopsVerdictAtItsBarIsReportedWhenThePassWrites() {
         let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.65, "en": 0.35] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
@@ -1963,7 +1904,7 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(self.finished, ["file es"])
-        XCTAssertEqual(self.confirmed, [])
+        XCTAssertEqual(self.confirmed, ["es"])
         XCTAssertEqual(self.queue.sync { coordinator.language }, "es")
     }
 
@@ -1980,11 +1921,11 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.confirmed, ["es"])
     }
 
-    /// Sure at the live bar, but the pass wrote nothing (its pack isn't on the device): not reported, and `language`
-    /// doesn't claim it (the live text, English's, stays).
+    /// Sure at the stop, but the pass wrote nothing (its pack isn't on the device): not reported, and `language` doesn't
+    /// claim it (the live text, English's, stays). Under the live bar too (es 0.65).
     func testTheStopsVerdictIsNotReportedWhenThePassWritesNothing() {
         self.fileWritesNothing = true
-        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.8, "en": 0.2] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.65, "en": 0.35] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {
@@ -1998,9 +1939,10 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(self.queue.sync { coordinator.language }, "en")
     }
 
-    /// Sure at the live bar on the route already (ru on en-ru-uk [en, ru]): no pass, reported.
+    /// Sure at the live bar on the route already (en on en-ru-uk [en]): no pass, reported. One language per route since
+    /// 2026-11-24: Russian there would be another route, and its pass would run.
     func testTheStopsVerdictOnTheSameRouteIsReported() {
-        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["ru": 0.8, "en": 0.2] : DictationCoordinatorTests.unsure }
+        let identifier = FakeIdentifier { call, _ in call >= 2 ? ["en": 0.8, "ru": 0.2] : DictationCoordinatorTests.unsure }
         let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {
@@ -2008,71 +1950,20 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         self.waitUntil { !self.finished.isEmpty }
         XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.confirmed, ["ru"])
+        XCTAssertEqual(self.confirmed, ["en"])
     }
 
-    /// The review's M1: a sure ru on en-ru-uk [en, ru] switches to Apple's Russian, which can't be made; its pack is the
-    /// route that worked, so the dictation goes back to it with ru still confirmed.
-    func testAFailedAppleSwitchWithinThePackKeepsTheConfirmation() {
-        self.failingSystemRoutes = ["ru"]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["ru": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .system("ru"), .pack(self.enru, languages: ["en", "ru"])])
-        XCTAssertEqual(self.confirmed, ["ru"])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "ru")
-    }
-
-    /// The review's I3: Apple's recognizer whose making never answers is given up on at `systemMakeTimeout`, as one
-    /// that can't be made: the language's pack writes it, and the stop doesn't wait on it. Should it answer late, it is
-    /// cancelled.
-    func testASpeechAnalyzerMakeThatNeverAnswersFallsBackToThePack() {
-        self.heldSystemRoutes = ["ru"]
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], systemMakeTimeout: 0.2, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.system("ru"), .pack(self.enru, languages: ["ru", "en"])])
-        XCTAssertEqual(self.failures, [])
-        XCTAssertEqual(self.finished, ["live ru"])
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("not made in 0.2 s") }), "\(self.logs)")
-        // The late answer.
-        self.queue.sync {
-            for make in self.heldMakes {
-                make()
-            }
-        }
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.made.last?.route, .system("ru"))
-        XCTAssertEqual(self.made.last?.cancelCalls, 1)
-    }
-
-    /// The same at a switch: the sure language's pack instead.
-    func testASpeechAnalyzerMakeThatNeverAnswersAtASwitchFallsBackToThePack() {
-        self.heldSystemRoutes = ["es"]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], systemMakeTimeout: 0.2, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["es"], installed: ["es"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .system("es"), .pack(self.esitpt, languages: ["es"])])
-        XCTAssertEqual(self.confirmed, ["es"])
-    }
-
-    /// The review's M5: a cancel during Apple's pass at the stop cancels the pass, and nothing finishes.
-    func testACancelDuringApplesPassCancelsIt() {
+    /// The review's M5: a cancel during the stop's pass cancels the pass, and nothing finishes.
+    func testACancelDuringTheStopsPassCancelsIt() {
         self.holdFilePasses = true
         let identifier = FakeIdentifier { call, _ in call >= 2 ? ["es": 0.8, "en": 0.2] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["es"], installed: ["es"]))
+        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier)
         self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
         self.queue.sync {
             coordinator.finish()
         }
         self.waitUntil { self.fileRoutes.count == 1 }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.system("es")])
+        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.esitpt, languages: ["es"])])
         self.queue.sync {
             coordinator.cancel()
         }
@@ -2107,7 +1998,7 @@ final class DictationCoordinatorTests: XCTestCase {
         self.waitUntil { !self.finished.isEmpty || !self.failures.isEmpty }
         XCTAssertEqual(self.failures, [])
         XCTAssertEqual(self.finished, ["live en"])
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en", "ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en"])])
         XCTAssertTrue(self.logs.contains(where: { $0.contains("not made in 0.3 s") }), "\(self.logs)")
         self.queue.sync {
             for make in self.heldStandIns {
@@ -2117,217 +2008,7 @@ final class DictationCoordinatorTests: XCTestCase {
         self.waitUntil { self.standIns.count == 1 && self.standIns[0].cancelCalls == 1 }
     }
 
-    // MARK: - The review of the flag's fix pass (fix pass 2)
-
-    // I-1 (the user, 2026-11-19: "Stay in that language"): when the current route's language is one tinylid has no
-    // class for (Apple's Polish, which v12 can't name), `other` on top stands for that language, not the keyboard's
-    // fallback: during the recording no switch to the fallback; at the stop neither `routeAmong` nor the fallback. Only a
-    // sure real verdict moves it.
-
-    private static let polishRoute = SpeechAnalyzerLanguages(supported: ["pl", "en"], installed: ["pl"])
-
-    /// The Polish app language starts Apple's Polish; an English keyboard makes `other`'s fallback English. `other` 0.9
-    /// at 1 s stands for the route's Polish: no switch to English, no English model asked for, nothing reported, and the
-    /// stop (`other` again) stays too.
-    func testASureOtherStaysInTheRoutesLanguageTinyLIDHasNoClassFor() {
-        let identifier = FakeIdentifier { _, _ in ["other": 0.9, "en": 0.05, "uk": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        XCTAssertEqual(identifier.windows.count, 1)
-        XCTAssertEqual(self.queue.sync { coordinator.route }, .system("pl"))
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "pl")
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("other 0.90, en 0.05, uk 0.05 → pl") }), "\(self.logs)")
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.makeRoutes, [.system("pl")])
-        XCTAssertEqual(self.routes, [])
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-        XCTAssertEqual(self.confirmed, [])
-        XCTAssertEqual(self.wantedModels, [])
-    }
-
-    /// The stop on Apple's Polish with the English keyboard's fallback: `other` 0.80, uk 0.12. `routeAmong` (uk at its
-    /// floor) doesn't take it, although the fallback is a class: the route's language is not.
-    func testTheStopStaysInTheRoutesUnnamedLanguageOverRouteAmong() {
-        let identifier = FakeIdentifier { _, _ in ["other": 0.8, "uk": 0.12, "ru": 0.05, "en": 0.03] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// The same with no real class at the floor (`other` 0.80, en 0.05): not the fallback's route either (English's
-    /// pass, before).
-    func testTheStopStaysInTheRoutesUnnamedLanguageOverTheFallback() {
-        let identifier = FakeIdentifier { _, _ in ["other": 0.8, "en": 0.05, "uk": 0.05, "ru": 0.05, "es": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-        XCTAssertEqual(self.wantedModels, [])
-    }
-
-    /// A real class winning `routeAmong` while unsure (uk 0.45, `other` 0.40) doesn't replace Apple's Polish either.
-    func testAnUnsureRealLanguageAtTheStopDoesntMoveAnUnnamedRoute() {
-        let identifier = FakeIdentifier { _, _ in ["uk": 0.45, "other": 0.4, "ru": 0.1, "en": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-    }
-
-    /// The review of fix pass 2, I1 (the user, 2026-11-19: "0.80, the switch bar"): a real language at the stop's 0.60
-    /// but under the switch bar (uk 0.65) doesn't move it (before: its pass, unreported).
-    func testARealLanguageUnderTheSwitchBarAtTheStopDoesntMoveAnUnnamedRoute() {
-        let identifier = FakeIdentifier { call, _ in call >= 1 ? ["uk": 0.65, "other": 0.3, "en": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.fileRoutes.count, 0)
-        XCTAssertEqual(self.finished, ["live pl"])
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// I1 at the stop: a real language at the switch bar (ru 0.82) moves it (its pass, unreported under the live bar
-    /// for 1.5 s, 0.85).
-    func testARealLanguageAtTheSwitchBarAtTheStopMovesAnUnnamedRoute() {
-        let identifier = FakeIdentifier { call, _ in call >= 1 ? ["ru": 0.82, "other": 0.13, "en": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.finished, ["file ru"])
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// Scores for Polish as v12 hears it, never sure (`other` under the bar for 10 s of speech too).
-    private static let unsurePolish: [String: Double] = ["other": 0.45, "uk": 0.35, "en": 0.2]
-
-    /// I1 during the recording, nothing confirmed: uk 0.52 after 12 s of speech (the bar 0.50 there) is under the
-    /// switch bar, so Apple's Polish stays (before: a switch to en-ru-uk's Ukrainian).
-    func testAnUnsureLeaveAfterTwelveSecondsStaysInAnUnnamedRoute() {
-        let identifier = FakeIdentifier { _, seconds in seconds >= 11.0 ? ["uk": 0.52, "other": 0.3, "ru": 0.18] : DictationCoordinatorTests.unsurePolish }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(12.0) + DictationCoordinatorTests.silence(1.5))
-        XCTAssertEqual(identifier.windows.count, 5)
-        XCTAssertGreaterThanOrEqual(identifier.windows.last ?? 0.0, 11.0)
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("uk 0.52, other 0.30, ru 0.18,") }), "\(self.logs)")
-        XCTAssertEqual(self.makeRoutes, [.system("pl")])
-        XCTAssertEqual(self.routes, [])
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "pl")
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// I1 the same after an `other` confirmation of Polish (0.9 at 1 s, no real one before it): its bar is the
-    /// switch bar too, not none (before: no real confirmation, so uk 0.52 at 12 s switched).
-    func testAnUnsureLeaveAfterAnOtherConfirmationStaysInAnUnnamedRoute() {
-        let identifier = FakeIdentifier { _, seconds in
-            if seconds < 1.5 {
-                return ["other": 0.9, "en": 0.05, "uk": 0.05]
-            }
-            return seconds >= 11.0 ? ["uk": 0.52, "other": 0.3, "ru": 0.18] : DictationCoordinatorTests.unsurePolish
-        }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        self.feed(coordinator, DictationCoordinatorTests.speech(10.5) + DictationCoordinatorTests.silence(1.5))
-        XCTAssertEqual(identifier.windows.count, 5)
-        XCTAssertGreaterThanOrEqual(identifier.windows.last ?? 0.0, 11.0)
-        XCTAssertEqual(self.makeRoutes, [.system("pl")])
-        XCTAssertEqual(self.routes, [])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// I1 during the recording: a real language at the switch bar (ru 0.85 after 2 s, the bar 0.75 there) leaves
-    /// Apple's Polish.
-    func testARealLanguageAtTheSwitchBarLeavesAnUnnamedRouteLive() {
-        let identifier = FakeIdentifier { _, seconds in seconds >= 1.5 ? ["ru": 0.85, "other": 0.1, "en": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.makeRoutes, [.system("pl"), .pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.routes, [.pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.confirmed, ["ru"])
-    }
-
-    /// A sure real verdict at the stop (ru 0.9) moves it, and is reported once its pass writes.
-    func testASureRealVerdictAtTheStopMovesAnUnnamedRoute() {
-        let identifier = FakeIdentifier { call, _ in call >= 1 ? ["ru": 0.9, "other": 0.05, "en": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.finished, ["file ru"])
-        XCTAssertEqual(self.confirmed, ["ru"])
-    }
-
-    /// During the recording a sure real verdict (ru 0.9 at 1 s) switches away from Apple's Polish, as before.
-    func testASureRealVerdictSwitchesAwayFromAnUnnamedRoute() {
-        let identifier = FakeIdentifier { call, _ in call == 0 ? ["ru": 0.9, "other": 0.05, "en": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.system("pl"), .pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.routes, [.pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.confirmed, ["ru"])
-    }
-
-    /// The pin the reviewer asked for: the cost of I2's exception (the fallback unnamed, the route named). A Polish
-    /// keyboard's user (fallback Polish, Apple's installed) says a short Portuguese phrase on en-ru-uk, with pt.wav's
-    /// profile cut at 2.6 s (`other` 0.42 at 1 s, 0.66 at 2 s, 0.68 / pt 0.15 at the stop): `other` stands for Polish, so
-    /// `routeAmong`'s Portuguese pass is skipped and Apple's Polish pass writes the Portuguese speech.
-    func testAPolishKeyboardsShortPortuguesePhraseGetsApplesPolishPass() {
-        let identifier = FakeIdentifier { call, _ in
-            switch call {
-            case 0:
-                return ["other": 0.42, "pt": 0.24, "uk": 0.16, "en": 0.1, "es": 0.08]
-            case 1:
-                return ["other": 0.66, "pt": 0.12, "es": 0.05, "en": 0.1, "uk": 0.07]
-            default:
-                return ["other": 0.68, "pt": 0.15, "es": 0.04, "en": 0.08, "uk": 0.05]
-            }
-        }
-        let coordinator = self.makeCoordinator(candidates: ["en", "pl"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.6))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(identifier.windows.count, 3)
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"])])
-        XCTAssertEqual(self.fileRoutes.map { $0.0 }, [.system("pl")])
-        XCTAssertEqual(self.finished, ["file pl"])
-        XCTAssertEqual(self.confirmed, [])
-    }
+    // MARK: - The stand-in's late answer (the review of the flag's fix pass)
 
     // M-a (overturning the stand-in's limit): `standInMakeTimeout` gives up on the stand-in only when something waits on
     // it (a pack whose make failed meanwhile, or the stop); otherwise one that answers late is still used.
@@ -2413,7 +2094,7 @@ final class DictationCoordinatorTests: XCTestCase {
             held[0]()
         }
         self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en", "ru"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en", "ru"])])
+        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .pack(self.esitpt, languages: ["es"]), .pack(self.enru, languages: ["en"])])
         XCTAssertEqual(self.queue.sync { coordinator.standInState }, DictationCoordinator.StandInState.none)
         self.queue.sync {
             coordinator.finish()
@@ -2421,186 +2102,5 @@ final class DictationCoordinatorTests: XCTestCase {
         self.waitUntil { !self.finished.isEmpty || !self.failures.isEmpty }
         XCTAssertEqual(self.failures, [])
         XCTAssertEqual(self.finished, ["live en"])
-    }
-
-    // M-b: Apple's recognizer for a system route that can't be made, or isn't made in time, is reported
-    // (`speechAnalyzerNotMade`), once per language a dictation: the session lets a "nothing to install" mark of that
-    // language go, so a later dictation asks iOS again.
-
-    func testASystemRecognizerThatCantBeMadeIsReported() {
-        self.failingSystemRoutes = ["ru"]
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.notMade, ["ru"])
-        // A definite failure: its mark doesn't come back in the launch (the review of fix pass 3, finding 1).
-        XCTAssertEqual(self.notMadeMisses, [.failed])
-    }
-
-    func testASystemRecognizerNotMadeInTimeIsReported() {
-        self.heldSystemRoutes = ["ru"]
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], systemMakeTimeout: 0.2, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.notMade, ["ru"])
-        // The limit, not a failure: a later "nothing to install" answer counts the language again (finding 1).
-        XCTAssertEqual(self.notMadeMisses, [.timedOut])
-        XCTAssertEqual(self.finished, ["live ru"])
-    }
-
-    /// The user, 2026-11-21 ("Count as timeouts"): Apple's recognizer not made for now (its analyzer didn't start, no
-    /// audio format; `.unavailableNow`) is reported as a timeout, so a "nothing to install" mark it heals doesn't stick
-    /// for the launch: a cold start's failure must not leave a language no pack writes without dictation until the app
-    /// restarts. The dictation goes on as after any failed make: the starting route without Apple.
-    func testASystemRecognizerNotMadeForNowIsReportedAsATimeout() {
-        self.transientlyFailingSystemRoutes = ["ru"]
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: nil, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        self.queue.sync {
-            coordinator.finish()
-        }
-        self.waitUntil { !self.finished.isEmpty }
-        XCTAssertEqual(self.notMade, ["ru"])
-        XCTAssertEqual(self.notMadeMisses, [.timedOut])
-        XCTAssertEqual(self.makeRoutes.first, .system("ru"))
-        XCTAssertEqual(self.makeRoutes.count, 2, "\(self.makeRoutes)")
-    }
-
-    /// A pack's recognizer that can't be made reports nothing.
-    func testAPackThatCantBeMadeReportsNoSystemRecognizer() {
-        self.failingRoutes = ["es"]
-        let identifier = FakeIdentifier { call, _ in call == 1 ? ["es": 0.9, "en": 0.1] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        self.waitUntil { self.made.count == 2 }
-        XCTAssertEqual(self.notMade, [])
-    }
-
-    /// I-1 with M-b's case (the advisor's review of this pass): Apple's Polish is never made, and meanwhile `other`
-    /// confirmed Polish. At the limit the dictation goes to its starting route without Apple (en-ru-uk), and `other`'s
-    /// guess goes with Polish's route: the dictation's language is English, which tinylid names, so `other` follows the
-    /// keyboard rule again (no Polish left on an English pack, no Polish stand-in).
-    func testAnOtherConfirmationGoesWithAnUnnamedRouteThatCantBeMade() {
-        self.heldSystemRoutes = ["pl"]
-        let identifier = FakeIdentifier { _, _ in ["other": 0.9, "en": 0.05, "uk": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["pl", "en"], identifier: identifier, system: [], otherFallback: "en", identifiedLanguages: DictationCoordinatorTests.v12Classes, systemMakeTimeout: 1.5, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        XCTAssertEqual(identifier.windows.count, 1)
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        self.waitUntil { self.made.count == 1 }
-        XCTAssertEqual(self.makeRoutes, [.system("pl"), .pack(self.enru, languages: ["en"])])
-        XCTAssertEqual(self.notMade, ["pl"])
-        XCTAssertNil(self.queue.sync { coordinator.confirmedLanguage })
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "en")
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.0))
-        XCTAssertEqual(identifier.windows.count, 2)
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "en")
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("other 0.90, en 0.05, uk 0.05 → en,") }), "\(self.logs)")
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    // MARK: - The review of fix pass 3 (fix pass 4)
-
-    /// Finding 2: the bar out of an unnamed language is the last real confirmation's when there is one
-    /// (`lastRealConfirmed ?? unnamed`, fix pass 3's ruling). Russian confirmed for real at 1 s, then `other` (a Polish
-    /// keyboard's fallback, Apple's Polish installed) takes the dictation to Apple's Polish at 2 s; at 5 s Russian at 0.62
-    /// goes back, at its own bar for 5–10 s of speech (0.60), not the switch bar.
-    private func russianThenPolish(thenAt5s scores: [String: Double]) -> DictationCoordinator {
-        let identifier = FakeIdentifier { call, _ in
-            switch call {
-            case 0:
-                return ["ru": 0.9, "en": 0.05, "uk": 0.05]
-            case 1:
-                return ["other": 0.9, "uk": 0.05, "ru": 0.05]
-            case 2:
-                return scores
-            default:
-                return DictationCoordinatorTests.unsure
-            }
-        }
-        let coordinator = self.makeCoordinator(candidates: ["en", "ru"], identifier: identifier, system: [], otherFallback: "pl", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: DictationCoordinatorTests.polishRoute)
-        self.feed(coordinator, DictationCoordinatorTests.speech(2.5))
-        XCTAssertEqual(identifier.windows.count, 2)
-        self.waitUntil { coordinator.route == .system("pl") }
-        XCTAssertEqual(self.confirmed, ["ru"])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        self.feed(coordinator, DictationCoordinatorTests.speech(3.0))
-        XCTAssertEqual(identifier.windows.count, 3)
-        return coordinator
-    }
-
-    func testLeavingAnUnnamedLanguageForTheLastRealOneTakesItsOwnBar() {
-        let coordinator = self.russianThenPolish(thenAt5s: ["ru": 0.62, "uk": 0.2, "other": 0.18])
-        self.waitUntil { coordinator.route != .system("pl") }
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-        XCTAssertEqual(self.queue.sync { coordinator.route?.languages.contains("ru") }, true, "\(self.logs)")
-    }
-
-    /// Any other real language still needs the switch bar: Ukrainian at 0.62 leaves the dictation in Apple's Polish.
-    func testLeavingAnUnnamedLanguageForAnotherOneTakesTheSwitchBar() {
-        let coordinator = self.russianThenPolish(thenAt5s: ["uk": 0.62, "ru": 0.2, "other": 0.18])
-        XCTAssertTrue(self.logs.contains(where: { $0.contains("uk 0.62, ru 0.20, other 0.18") }), "\(self.logs)")
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "pl")
-        XCTAssertEqual(self.queue.sync { coordinator.route }, .system("pl"))
-    }
-
-    /// Deferred minor 3 (the review of fix pass 3, finding 7; the user, 2026-11-21: "Do the deferred minors"): Apple's
-    /// route for a confirmed language that can't be made, before any route has worked, goes to that language's route
-    /// without Apple, as it does after one has: not the starting route, which ignored it. A Russian keyboard's `other`
-    /// confirms Russian at 1 s while the English pack still downloads; Apple's Russian fails; the dictation goes to
-    /// en-ru-uk [ru] with Russian still confirmed (before: en-ru-uk [en], the confirmation dropped).
-    func testAConfirmedLanguageWhoseAppleRouteFailsFirstGoesToItsOwnRoute() {
-        self.downloading = ["en-ru-uk"]
-        self.failingSystemRoutes = ["ru"]
-        let identifier = FakeIdentifier { call, _ in call == 0 ? ["other": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["en"], identifier: identifier, system: [], otherFallback: "ru", identifiedLanguages: DictationCoordinatorTests.v12Classes, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.waitUntil { self.makeRoutes.count == 3 }
-        XCTAssertEqual(self.makeRoutes, [.pack(self.enru, languages: ["en"]), .system("ru"), .pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.notMade, ["ru"])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "ru")
-        XCTAssertEqual(self.confirmed, [])
-    }
-
-    /// The review of deferred minor 3: when the starting route already writes the confirmed language, it is still the
-    /// route taken, with its siblings. Russian sure at 1 s while Apple's Russian is being made, then the make limit: the
-    /// starting route without Apple, en-ru-uk [ru, en], not en-ru-uk [ru] (English later would need a switch).
-    func testAConfirmedLanguageTheStartingRouteWritesKeepsItsSiblings() {
-        self.heldSystemRoutes = ["ru"]
-        let identifier = FakeIdentifier { call, _ in call == 0 ? ["ru": 0.9, "en": 0.05, "uk": 0.05] : DictationCoordinatorTests.unsure }
-        let coordinator = self.makeCoordinator(candidates: ["ru", "en"], identifier: identifier, system: [], systemMakeTimeout: 1.5, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        self.waitUntil { self.makeRoutes.count == 2 }
-        XCTAssertEqual(self.makeRoutes, [.system("ru"), .pack(self.enru, languages: ["ru", "en"])])
-        XCTAssertEqual(self.notMadeMisses, [.timedOut])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-    }
-
-    // MARK: - The review of fix pass 2 (fix pass 3)
-
-    /// M1: an `other`-made confirmation goes with a route that can't be made only when the route taken instead doesn't
-    /// write its language. A Russian keyboard's fallback, Apple's Russian never made (the limit), `other` 0.9 at 1 s
-    /// confirming Russian meanwhile: the starting route without Apple, en-ru-uk [ru], writes Russian, so it stays
-    /// confirmed (before: dropped).
-    func testAnOtherConfirmationStaysWithAnAlternativeThatWritesItsLanguage() {
-        self.heldSystemRoutes = ["ru"]
-        let identifier = FakeIdentifier { _, _ in ["other": 0.9, "en": 0.05, "uk": 0.05] }
-        let coordinator = self.makeCoordinator(candidates: ["ru"], identifier: identifier, system: [], otherFallback: "ru", identifiedLanguages: DictationCoordinatorTests.v12Classes, systemMakeTimeout: 1.5, speechAnalyzer: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]))
-        self.feed(coordinator, DictationCoordinatorTests.speech(1.5))
-        XCTAssertEqual(identifier.windows.count, 1)
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-        self.waitUntil { self.made.count == 1 }
-        XCTAssertEqual(self.makeRoutes, [.system("ru"), .pack(self.enru, languages: ["ru"])])
-        XCTAssertEqual(self.notMade, ["ru"])
-        XCTAssertEqual(self.queue.sync { coordinator.confirmedLanguage }, "ru")
-        XCTAssertEqual(self.queue.sync { coordinator.language }, "ru")
-        XCTAssertEqual(self.confirmed, [])
     }
 }

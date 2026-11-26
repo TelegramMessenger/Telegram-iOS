@@ -5,12 +5,12 @@
 #ifndef ENGINE_REFERENCE_VIDEO_STREAMING_PART_H
 #define ENGINE_REFERENCE_VIDEO_STREAMING_PART_H
 
-#include "absl/types/optional.h"
+#include <optional>
 #include <vector>
 #include <stdint.h>
 
 #include "api/video/video_frame.h"
-#include "absl/types/optional.h"
+#include <optional>
 
 #include "AudioStreamingPart.h"
 #include "AudioStreamingPartInternal.h"
@@ -66,8 +66,8 @@ public:
     VideoStreamingPart& operator=(const VideoStreamingPart&) = delete;
     VideoStreamingPart& operator=(VideoStreamingPart&&) = delete;
 
-    absl::optional<VideoStreamingPartFrame> getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp);
-    absl::optional<std::string> getActiveEndpointId() const;
+    std::optional<VideoStreamingPartFrame> getFrameAtRelativeTimestamp(VideoStreamingSharedState const *sharedState, double timestamp);
+    std::optional<std::string> getActiveEndpointId() const;
     bool hasRemainingFrames() const;
     
     int getAudioRemainingMilliseconds();

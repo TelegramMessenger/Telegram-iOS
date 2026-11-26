@@ -1289,6 +1289,7 @@ extension ChatListNavigationBar.View: NavigationBarComponentTransitionSource {
             leftInset: headerComponent.leftInset,
             rightInset: headerComponent.rightInset,
             trailingButtonsInset: headerComponent.trailingButtonsInset,
+            placesLeadingButtonsOnRight: headerView.placesLeadingButtonsOnRight,
             sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, edgeEffectFrame.maxY - 24.0),

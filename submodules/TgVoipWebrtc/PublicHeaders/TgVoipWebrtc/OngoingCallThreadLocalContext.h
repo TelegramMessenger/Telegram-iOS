@@ -65,6 +65,11 @@
 + (void)setLegacyBehaviorEnabled:(bool)enabled;
 + (bool)legacyBehaviorEnabled;
 
+/// Call audio units initialized afterwards duck the app's other audio (media played during a call) as little as the
+/// system allows, and only while someone in the call speaks (iOS 17+). Off by default. The app sets it at launch
+/// with the concurrent audio session's switch.
++ (void)setReducesOtherAudioDucking:(bool)reduces;
+
 /// Called on the WebRTC worker thread after every attempt to start the real audio unit. `started`
 /// is false while attempts fail (`failure` names the failed step) and true once the device runs,
 /// with `failedAttempts` counting the failures that preceded it.
@@ -293,8 +298,11 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 @property (nonatomic, copy) void (^ _Nullable signalBarsChanged)(int32_t);
 @property (nonatomic, copy) void (^ _Nullable audioLevelUpdated)(float);
 
+/// `opusDnnWeights`: libopus's neural weights for Opus DRED (call versions 10.0.0 and 11.0.0, which also read
+/// `audio_dred` from `customParameters`); nil: no DRED.
 - (instancetype _Nonnull)initWithVersion:(NSString * _Nonnull)version
                         customParameters:(NSString * _Nullable)customParameters
+                          opusDnnWeights:(NSData * _Nullable)opusDnnWeights
                                    queue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
                                    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
                              networkType:(OngoingCallNetworkTypeWebrtc)networkType dataSaving:(OngoingCallDataSavingWebrtc)dataSaving
@@ -457,6 +465,9 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
     videoCapturer:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer
     requestMediaChannelDescriptions:(id<OngoingGroupCallMediaChannelDescriptionTask> _Nonnull (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull, void (^ _Nonnull)(NSArray<OngoingGroupCallMediaChannelDescription *> * _Nonnull)))requestMediaChannelDescriptions
     outgoingAudioBitrateKbit:(int32_t)outgoingAudioBitrateKbit
+    dredFixedPacketLossPercent:(int32_t)dredFixedPacketLossPercent
+    dredReceiveEnabled:(bool)dredReceiveEnabled
+    opusDnnWeights:(NSData * _Nullable)opusDnnWeights
     videoContentType:(OngoingGroupCallVideoContentType)videoContentType
     enableNoiseSuppression:(bool)enableNoiseSuppression
     disableAudioInput:(bool)disableAudioInput
@@ -469,7 +480,8 @@ audioDevice:(SharedCallAudioDevice * _Nullable)audioDevice
 isConference:(bool)isConference
 isActiveByDefault:(bool)isActiveByDefault
 encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, bool, int32_t))encryptDecrypt
-useReferenceImpl:(bool)useReferenceImpl;
+useReferenceImpl:(bool)useReferenceImpl
+allowAv1ScreencastSending:(bool)allowAv1ScreencastSending;
 
 - (void)stop:(void (^ _Nullable)())completion;
 

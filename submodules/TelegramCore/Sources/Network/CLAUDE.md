@@ -58,6 +58,45 @@ None of this shows up as a build error:
   parts too), so nothing kept for counting may hold it. Error texts must be upper-case server constants (anything else
   becomes `OTHER`) and lose numbers and tokens; request sizes are rounded up to a power of two.
 
+## Request ids and session resets
+
+- **Every request has an id** (`NetworkRequestId`, on its `WrappedRequestMetadata`, given when the metadata is made:
+  one lock and an increment, unique in the process); `Network.request(…, started:)` tells the caller its id as the
+  request is handed to the gate. Engines pass the metadata through unchanged, so an id names the same request in
+  every engine.
+- **A session reset says which requests stay valid** (`NetworkEngineUpdateSink.networkSessionDidReset(valid:)`,
+  `NetworkSessionResetValidRequests`, then `UpdateGroup.reset(valid)`). A reset is reported for every server
+  `new_session_created`, every client-side session change (MtProtoKit `mtProtoDidChangeSession`, Rust
+  `LocalSessionReset`), `updatesTooLong` and Rust's lost updates; only the first two list ids. An id is listed only for
+  a request still pending in the engine when it reads the change (no answer received; sent or not): the new session
+  answers it, since it accepted it, the engine sends it again, or it has not gone out yet. A request whose answer the
+  engine received is never listed; one the caller made but the engine does not hold yet is not either (one extra poll,
+  never a missed one). MtProtoKit reads `MTRequestMessageService.pendingRequestMetadata` from its update sink service,
+  which `MTProto` calls before the request service; the Rust engine names its pending requests in `UpdatesReset`'s
+  payload (`submodules/MTProtoRustEngine/CLAUDE.md`). The state manager's use (a reset its running getDifference will
+  answer starts no second poll): `docs/state-sync.md`, "The core path". The ids cost ~4 ns per request at `-O`.
+
+## The launch lead (launch sync time, Part 3)
+
+- **An authorized main-app account's network sends its first sync request alone.** `initializedNetwork(…,
+  awaitsLaunchLead:)` (true only for the authorized, non-supplementary account network, never in an extension) tells
+  the main session `awaitLaunchLead()` right after making it, and `Network.takeLaunchLead()` is true exactly once: the
+  request that takes it at its start (`request(…, asLaunchLead: true)`; `requestDifference` on both paths, the old
+  path's fresh-login `getState`, a first launch's batch for all four of its requests) carries
+  `NetworkEngineRequestOptions.isLaunchLead`. The Rust engine holds everything else on that connection until the
+  lead's first answer (its gate and proof: `submodules/MTProtoRustEngine/CLAUDE.md`); MtProtoKit ignores both.
+- **Every `NetworkEngineSession` implements `awaitLaunchLead`** (a requirement with no default): wrappers forward it.
+  The switching wrapper (macOS) also calls it on a replacement session while a lead it carried is outstanding (added,
+  neither completed nor cancelled: `NetworkEngineRequest.launchLeadEnded`), so a switch mid-launch keeps the lead
+  first, and one after its answer holds nothing back (`NetworkEngineDrainTests`).
+
+## The launch request counter
+
+`LaunchRequestCountingNetworkEngine` wraps an account network's engine, outermost, only when the environment has
+`TG_LAUNCH_SYNC_REQUESTS=1` (a measurement launch, `tools/launch_sync_timeline.py`): it counts the requests sent before
+the chat list's title first clears into the account's `LaunchSyncTimeline`, by the method name telemetry uses. Without
+the flag nothing of it is on the request path, so it needs none of the three-way A/B above.
+
 ## Media downloads (`FetchV2`)
 
 - **A file's parts come from its highest priority first** (`fetchV2PriorityRanges`, `fetchV2TakeNextPart`,

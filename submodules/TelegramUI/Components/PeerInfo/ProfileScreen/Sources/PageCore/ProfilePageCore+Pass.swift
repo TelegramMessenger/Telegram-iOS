@@ -67,12 +67,18 @@ extension ProfilePageCore {
         // Written at every vertex (a key recorded at some only is dropped, and the header would fly with the content).
         self.applyHeaderCarry(carries ? -input.scroll : 0.0, writer: writer)
         self.photoView.apply(pose, expand: expand, scroll: input.scroll, writer: writer)
-        self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, isSearching: isSearching, writer: writer)
+        self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
         self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
         self.applyContentShift(pose.contentShift, writer: writer)
+        if let headerColorView = self.headerColorView {
+            writer.frame(headerColorView, headerColorView.restFrame.offsetBy(dx: 0.0, dy: pose.contentShift))
+        }
         writer.frame(self.topDimmingView, CGRect(x: 0.0, y: input.scroll, width: self.pageScroller.bounds.width, height: ProfileTopDimmingView.height))
-        writer.alpha(self.topDimmingView, pose.overPhoto)
-        writer.hidden(self.topDimmingView, pose.overPhoto <= 0.0)
+        // No dimming over a light photo's top: the keys and the status bar turn dark there instead.
+        let topLightness = self.photoView.currentPageTopLightness()
+        let topDimming = topLightness.underKeys || topLightness.underStatusBar ? 0.0 : pose.overPhoto
+        writer.alpha(self.topDimmingView, topDimming)
+        writer.hidden(self.topDimmingView, topDimming <= 0.0)
         writer.event {
             let isOverPhoto = pose.overPhoto >= 0.5
             if isOverPhoto != self.isOverPhoto {
@@ -92,21 +98,37 @@ extension ProfilePageCore {
         } else {
             writer.alpha(self.pocketView, collapse.pocketAlpha)
         }
+        // A header-only profile's colours leave as its header collapses (`profileHeaderColorPresence`): on the page and
+        // in the bar, with the scroll.
+        let headerColorPresence = self.headerColorPresence(offset: input.scroll)
+        writer.alpha(self.headerColorPocketView, self.headerColorFade != nil ? headerColorPresence : 0.0)
+        if let headerColorView = self.headerColorView {
+            writer.opacity(headerColorView.colorLayer, Float(headerColorPresence))
+        }
         // The cards sample the backdrop where they are on screen, the shift included.
         self.resampleCardBackgrounds(scroll: pageScroll - pose.contentShift, force: afterLayout, writer: writer)
         CATransaction.commit()
     }
 
+    /// How much of a header-only profile's colours is left at `offset` (`profileHeaderColorPresence`): all of it in
+    /// edit mode, where the header rests.
+    func headerColorPresence(offset: CGFloat) -> CGFloat {
+        guard !self.isEditing, self.collapsedScroll > 1.0 else {
+            return 1.0
+        }
+        return profileHeaderColorPresence(collapseProgress: offset / self.collapsedScroll)
+    }
+
     /// Screen-fixed in the content host as the gifts' containers, below the back one (the drops refract it) and the
-    /// page. As theirs, its placement rides the page's motion (one baked key) and its rings move per tick: thirty icon
-    /// layers at every vertex would about double a bake's cost (the designer's patch wrote them in the pass directly,
-    /// before the header was baked).
-    func applyHeaderPattern(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, isSearching: Bool, writer: ProfileMotionWriter) {
+    /// page, above the photo and the header's colours. As theirs, its placement rides the page's motion (one baked key)
+    /// and its rings move per tick: thirty icon layers at every vertex would about double a bake's cost (the designer's
+    /// patch wrote them in the pass directly, before the header was baked).
+    func applyHeaderPattern(input: ProfileCollapseInput, collapse: ProfileCollapse, expand: CGFloat, pageScroll: CGFloat, contentShift: CGFloat, isSearching: Bool, writer: ProfileMotionWriter) {
         guard let context = self.context else {
             return
         }
         guard let spec = self.headerPatternSpec else {
-            if let view = self.headerPattern, !writer.isRecording {
+            if let view = self.headerPattern, !writer.isRecording, !view.isHidden {
                 view.setPattern(nil)
                 view.isHidden = true
             }
@@ -130,16 +152,20 @@ extension ProfilePageCore {
         }
         view.isHidden = false
         view.setPattern(spec)
-        let restAvatar = input.header.avatarFrame
+        // The colour under the pattern: the header's own, which scrolls with the page (header-only), or the backdrop's,
+        // fixed to the screen.
+        let gradient = self.headerColorGradient
+        let pageOffset = self.headerColorFade != nil ? pageScroll - contentShift : 0.0
         view.update(inputs: ProfileHeaderPatternView.Inputs(
-            restRadius: restAvatar.width * 0.5,
             center: collapse.avatarCenter,
             radius: collapse.avatarRadius,
             suction: collapse.suction,
-            stretch: max(0.0, -pageScroll),
             expand: expand,
             isHidden: self.isEditing || isSearching || self.isSelecting,
-            hasButtons: !input.header.buttonFrames.isEmpty
+            hasButtons: !input.header.buttonFrames.isEmpty,
+            background: { y in
+                return gradient?.color(atY: y + pageOffset) ?? .white
+            }
         ))
     }
 
@@ -255,10 +281,13 @@ extension ProfilePageCore {
 
     /// The views the music island's 40 pt moves: the host's (`pageCoreContentShiftViews`: for the profile, the page content's, not the pocket, which follows the scroll), the
     /// tabs' list inside its host (the host itself stays at the origin: recorded too, it would count the scroll's
-    /// change twice, 8b fix-wave 3 review N1), and the header's pills under the status.
+    /// change twice, 8b fix-wave 3 review N1), the header's pills under the status and the header's colours.
     var contentShiftViews: [UIView] {
         var views = self.host?.pageCoreContentShiftViews() ?? []
         views.append(contentsOf: self.headerView.pillViews.filter { !$0.isHidden })
+        if let headerColorView = self.headerColorView, self.isHeaderColorShown {
+            views.append(headerColorView)
+        }
         return views
     }
 

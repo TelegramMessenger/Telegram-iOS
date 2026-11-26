@@ -36,9 +36,10 @@ objc_library(
     visibility = ["//visibility:public"],
 )
 
-# For the engine's host tests only: no build embeds it; the app downloads the server's copy (the same v12 file).
+# For the engine's host tests only: no build embeds it; the app downloads the server's copy. Gzipped since dc720ee, as
+# the server serves it; the tests unzip it with the engine's own `Gunzip` (`TestResources.tinylidModelURL`).
 filegroup(
     name = "model",
-    srcs = ["tinylid/tinylid.bin"],
+    srcs = ["tinylid/tinylid.bin.gz"],
     visibility = ["//visibility:public"],
 )

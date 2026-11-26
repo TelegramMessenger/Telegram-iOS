@@ -481,12 +481,18 @@ private final class MtProtoKitRequestService: NetworkEngineRequestService {
     }
 }
 
-private final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
+/// Passes the session's updates to the sink. A session change (the server's `new_session_created`, or the client's new
+/// session) carries the requests the request service still holds (`pendingRequestMetadata`): each will be answered from
+/// the new session. It runs before the request service's own handling (`MTProto` calls its services in reverse order
+/// and this one is added after the request service), which drops no request anyway.
+final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
     private let sink: NetworkEngineUpdateSink
+    private let pendingRequestMetadata: () -> [Any]
     private var mtProto: MTProto?
     
-    init(sink: NetworkEngineUpdateSink) {
+    init(sink: NetworkEngineUpdateSink, pendingRequestMetadata: @escaping () -> [Any]) {
         self.sink = sink
+        self.pendingRequestMetadata = pendingRequestMetadata
         
         super.init()
     }
@@ -495,12 +501,22 @@ private final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
         self.mtProto = mtProto
     }
     
+    private func validRequests() -> NetworkSessionResetValidRequests {
+        var ids = Set<NetworkRequestId>()
+        for metadata in self.pendingRequestMetadata() {
+            if let metadata = metadata as? WrappedRequestMetadata {
+                ids.insert(metadata.requestId)
+            }
+        }
+        return NetworkSessionResetValidRequests(ids: ids)
+    }
+    
     func mtProtoDidChangeSession(_ mtProto: MTProto!) {
-        self.sink.networkSessionDidReset()
+        self.sink.networkSessionDidReset(valid: self.validRequests())
     }
     
     func mtProtoServerDidChangeSession(_ mtProto: MTProto!, firstValidMessageId: Int64, otherValidMessageIds: [Any]!) {
-        self.sink.networkSessionDidReset()
+        self.sink.networkSessionDidReset(valid: self.validRequests())
     }
     
     func mtProto(_ mtProto: MTProto!, receivedMessage message: MTIncomingMessage!, authInfoSelector: MTDatacenterAuthInfoSelector, networkType: Int32) {
@@ -602,12 +618,19 @@ private final class MtProtoKitSession: NSObject, NetworkEngineSession, MTRequest
         }
     }
 
+    /// The launch gate is the Rust engine's only (launch sync time, Part 3, D3).
+    func awaitLaunchLead() {
+    }
+
     func setOnline(_ online: Bool) {
         // MtProtoKit has no keepalive whose timing depends on presence.
     }
     
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
-        self.mtProto.add(MtProtoKitUpdateSinkService(sink: sink))
+        let mtRequestService = self.mtRequestService
+        self.mtProto.add(MtProtoKitUpdateSinkService(sink: sink, pendingRequestMetadata: {
+            return mtRequestService.pendingRequestMetadata() ?? []
+        }))
     }
     
     func stop() {

@@ -139,7 +139,7 @@ public final class MediaEditorComposer {
         var entities: [MediaEditorComposerEntity] = []
         if let postbox {
             for entity in values.entities {
-                entities.append(contentsOf: composerEntitiesForDrawingEntity(postbox: postbox, textScale: textScale, entity: entity.entity, colorSpace: colorSpace))
+                entities.append(contentsOf: composerEntitiesForDrawingEntity(postbox: postbox, textScale: textScale, entity: entity.entity, colorSpace: colorSpace, trimRange: values.videoTrimRange))
             }
         }
         self.entities = entities
@@ -603,7 +603,8 @@ private func mediaEditorComposePhoto(
     
     var entities: [MediaEditorComposerEntity] = []
     if let postbox {
-        for entity in values.entities {
+        // Captions depend on the playback time; a still (a cover, a draft's thumbnail) does not show them.
+        for entity in values.entities where !(entity.entity is DrawingCaptionsEntity) {
             entities.append(contentsOf: composerEntitiesForDrawingEntity(postbox: postbox, textScale: textScale, entity: entity.entity, colorSpace: colorSpace))
         }
     }

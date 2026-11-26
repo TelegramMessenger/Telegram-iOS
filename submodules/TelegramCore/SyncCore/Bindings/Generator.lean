@@ -76,7 +76,7 @@ inductive Ty where
 def namespacePrefixes : List (Name × String) :=
   [(`SyncCore.Channels, "Channel"), (`SyncCore.ChatList, "ChatList"), (`SyncCore.History, "History"),
     (`SyncCore.TopicList, "TopicList"), (`SyncCore.ReadState, "ReadState"), (`SyncCore.Counters, "Counters"), (`SyncCore.Outbox, "Outbox"),
-    (`SyncCore.Priority, "Priority"), (`SyncCore.Refs, "Refs")]
+    (`SyncCore.Priority, "Priority"), (`SyncCore.Refs, "Refs"), (`SyncCore.Refresh, "Refresh")]
 
 /-- Types named outright, where the prefix would make a clash: the channel machine's `State` beside `ChannelState`. -/
 def renamedTypes : List (Name × String) :=
@@ -84,7 +84,7 @@ def renamedTypes : List (Name × String) :=
     (`SyncCore.History.State, "HistoryMachine"),
     (`SyncCore.TopicList.State, "TopicListMachine"), (`SyncCore.ReadState.State, "ReadStateMachine"), (`SyncCore.Counters.State, "CountersMachine"),
     (`SyncCore.Outbox.State, "OutboxMachine"), (`SyncCore.Priority.State, "PriorityMachine"),
-    (`SyncCore.Refs.State, "RefsMachine")]
+    (`SyncCore.Refs.State, "RefsMachine"), (`SyncCore.Refresh.State, "RefreshMachine")]
 
 def shortName (n : Name) : String :=
   match renamedTypes.lookup n with

@@ -33,7 +33,7 @@ extension ChatControllerImpl {
                 return
             }
 
-            var filter: ChatListNodePeersFilter = [.onlyWriteable, .excludeDisabled, .doNotSearchMessages]
+            var filter: ChatListNodePeersFilter = [.onlyWriteable, .excludeDisabled, .doNotSearchMessages, .displaySearchPeerDetails, .displayChatListRows]
             var hasPublicPolls = false
             var hasPublicQuiz = false
             var hasTodo = false

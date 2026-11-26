@@ -109,6 +109,10 @@ inductive UpdateGroup (H : Type) where
   | withSeq (updates : Array (UpdateRecord H)) (span : Span) (date : Nat) (peers : H)
   | withDate (updates : Array (UpdateRecord H)) (date : Nat) (peers : H)
   | reset
+  /-- A session reset the running poll will answer (launch sync time, Part 2): the engine listed that poll's request as
+  still valid in the new session, so its answer covers whatever the reset could have lost. Sequenced as nothing: not
+  `isReset`, no span, no follow-up poll. -/
+  | coveredReset
   /-- `.updatePts`: a pts span without an update. -/
   | updatePts (span : Span) (peers : H)
   deriving DecidableEq, Repr, Inhabited

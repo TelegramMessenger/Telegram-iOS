@@ -1211,6 +1211,8 @@ private final class CraftGiftPageContent: Component {
                             var references: [StarGiftReference] = []
                             for gift in selectedGifts.values {
                                 references.append(gift.reference)
+                                // The profile list may hold the gift under another reference kind; the slug always matches.
+                                references.append(.slug(slug: gift.gift.slug))
                             }
                             Queue.mainQueue().after(0.5) {
                                 controller.profileGiftsContext?.removeStarGifts(references: references)
@@ -1888,6 +1890,8 @@ private final class SheetContainerComponent: CombinedComponent {
                                         state.isCrafting = true
                                         state.result = .gift(result)
                                         state.updated(transition: .spring(duration: 0.8))
+                                        // The gifts are spent: they must not be offered for another craft before the reload lands.
+                                        craftContext.removeGifts(references: references)
                                         
                                         if case let .unique(uniqueGift) = result.gift {
                                             for attribute in uniqueGift.attributes {
@@ -1911,6 +1915,8 @@ private final class SheetContainerComponent: CombinedComponent {
                                             state.isCrafting = true
                                             state.result = .fail
                                             state.updated(transition: .spring(duration: 0.8))
+                                            // A failed craft spends the gifts too.
+                                            craftContext.removeGifts(references: references)
                                             
                                             Queue.mainQueue().after(1.0) {
                                                 craftContext.reload()

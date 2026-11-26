@@ -7,6 +7,7 @@ private struct WindowReservedArea: Equatable {
     var safeInsets: UIEdgeInsets
     var reservedCorners: ContainerViewLayoutCorners
     var division: CGRect?
+    var hasSystemTitlebar = false
 }
 
 private struct WindowLayout: Equatable {
@@ -139,6 +140,17 @@ private func deviceSafeInsets(deviceMetrics: DeviceMetrics, windowSize: CGSize) 
 /// table, whose values the layout has been tuned against.
 /// Also carries the corner blocks (see `iPhoneDuoReservedArea`) and the fold.
 private func windowReservedArea(hostView: WindowHostView, deviceMetrics: DeviceMetrics, windowSize: CGSize, orientation: UIInterfaceOrientation, shownStatusBarReports: IPhoneDuoShownStatusBarReports) -> WindowReservedArea {
+    #if targetEnvironment(macCatalyst)
+    if let window = hostView.eventView as? UIWindow {
+        var insets = hostView.containerView.safeAreaInsets
+        if catalystUsesInlineTitlebar(window.windowScene) {
+            // Only the window buttons occupy this row. The header clears them horizontally.
+            insets.top = 0.0
+        }
+        insets.bottom = 0.0 // The bottom inset is carried separately by WindowLayout.
+        return WindowReservedArea(safeInsets: insets, reservedCorners: .none, division: nil, hasSystemTitlebar: true)
+    }
+    #endif
     if DeviceMetrics.hasMultipleDisplays {
         // The system's insets and status block, while they describe the window's posture; the live values lag behind
         // rotations and folds, and the table's settled ones stand in meanwhile. Postures the table does not list keep
@@ -166,7 +178,19 @@ private func windowOnScreenNavigationHeight(hostView: WindowHostView, deviceMetr
 
 private func containedLayoutForWindowLayout(_ layout: WindowLayout, deviceMetrics: DeviceMetrics) -> ContainerViewLayout {
     let resolvedStatusBarHeight: CGFloat?
-    if let statusBarHeight = layout.statusBarHeight {
+    if layout.reservedArea.hasSystemTitlebar {
+        let top = layout.reservedArea.safeInsets.top
+        if layout.forceInCallStatusBarText != nil {
+            resolvedStatusBarHeight = max(40.0, top + 6.0)
+        } else if top > 0.0 {
+            // Raise the navigation row by 30 pt in a full-height titlebar. In compact chrome,
+            // keep its upper half clear for the native window controls.
+            let upwardOffset = min(30.0, top * 0.5)
+            resolvedStatusBarHeight = top + 6.0 - upwardOffset
+        } else {
+            resolvedStatusBarHeight = nil
+        }
+    } else if let statusBarHeight = layout.statusBarHeight {
         if layout.forceInCallStatusBarText != nil {
             resolvedStatusBarHeight = max(40.0, layout.reservedArea.safeInsets.top)
         } else {
@@ -182,10 +206,11 @@ private func containedLayoutForWindowLayout(_ layout: WindowLayout, deviceMetric
     }
     
     var resolvedSafeInsets = layout.reservedArea.safeInsets
-    if !DeviceMetrics.hasMultipleDisplays && layout.reservedArea.safeInsets.left.isZero {
+    if !layout.reservedArea.hasSystemTitlebar && !DeviceMetrics.hasMultipleDisplays && layout.reservedArea.safeInsets.left.isZero {
         resolvedSafeInsets = deviceSafeInsets(deviceMetrics: deviceMetrics, windowSize: layout.size)
     }
     
+    // Navigation heights already include the titlebar. Lists add those heights to their intrinsic insets.
     return ContainerViewLayout(size: layout.size, metrics: layout.metrics, deviceMetrics: deviceMetrics, intrinsicInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: layout.onScreenNavigationHeight ?? 0.0, right: 0.0), safeInsets: resolvedSafeInsets, reservedCorners: layout.reservedArea.reservedCorners, division: layout.reservedArea.division, additionalInsets: UIEdgeInsets(), statusBarHeight: resolvedStatusBarHeight, inputHeight: updatedInputHeight, inputHeightIsInteractivellyChanging: layout.upperKeyboardInputPositionBound != nil && layout.upperKeyboardInputPositionBound != layout.size.height && layout.inputHeight != nil, inVoiceOver: layout.inVoiceOver, presentedInFormSheet: false)
 }
 
@@ -402,10 +427,15 @@ public final class WindowHostView {
     /// Multi-display devices only: the fold while the system reports it active, in `eventView`
     /// coordinates. Nil before iOS 27.1.
     fileprivate var activeDivision: CGRect? {
+        #if targetEnvironment(macCatalyst)
+        // Catalyst: UIView.reservedRegions(kind:) (iOS 27.1) is absent from the Catalyst SDK and a Mac has no fold.
+        return nil
+        #else
         if #available(iOS 27.1, *) {
             return self.eventView.reservedRegions(kind: .division).first(where: \.isActive)?.frame
         }
         return nil
+        #endif
     }
     
     /// Multi-display devices only: the occlusion regions the system reports as active (the status corner block and
@@ -1252,19 +1282,19 @@ public class Window1 {
         }
     }
     
-    /// Multi-display devices only. Moving between displays, or a change of the system bars, can change
+    /// Moving between displays, or a change of the titlebar or system bars, can change
     /// the window's safe area without changing its size, and inside a size transition the new insets
     /// are only known once UIKit reports them, after `updateSize`. Folding the update into the pending
     /// layout keeps the transition an in-flight size change already chose.
     private func updateSystemInsets() {
-        guard DeviceMetrics.hasMultipleDisplays else {
+        let current = self.updatingLayout?.layout ?? self.windowLayout
+        guard current.reservedArea.hasSystemTitlebar || DeviceMetrics.hasMultipleDisplays else {
             return
         }
         // This also runs from the window's own `layoutSubviews`. While a rotation defers the commit,
         // `updateLayout` re-dirties the window for any pending layout, even an unchanged one, and
         // Core Animation re-runs layout inside the same transaction, so the rotation never ends
         // (measured: a 100% CPU hang on unfolding iPhone Duo). Only a real change may touch it.
-        let current = self.updatingLayout?.layout ?? self.windowLayout
         let size = current.size
         let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: size, orientation: self.hostView.currentInterfaceOrientation(), shownStatusBarReports: self.shownStatusBarReports)
         let onScreenNavigationHeight = windowOnScreenNavigationHeight(hostView: self.hostView, deviceMetrics: self.deviceMetrics, isLandscape: size.width > size.height)

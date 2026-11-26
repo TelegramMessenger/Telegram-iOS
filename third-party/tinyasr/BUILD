@@ -54,10 +54,13 @@ objc_library(
 filegroup(
     name = "models",
     srcs = [
+        "tinyasr/models/ar.tzf.gz",
         "tinyasr/models/en-es-it-pt.tzf.gz",
         "tinyasr/models/en-fa.tzf.gz",
         "tinyasr/models/en-km.tzf.gz",
         "tinyasr/models/en-ru-uk.tzf.gz",
+        "tinyasr/models/fr-de.tzf.gz",
+        "tinyasr/models/id-ms.tzf.gz",
         "tinyasr/models/silero_vad.onnx.gz",
         "tinyasr/models/tinylid.bin.gz",
         "tinyasr/models/uz.tzf.gz",

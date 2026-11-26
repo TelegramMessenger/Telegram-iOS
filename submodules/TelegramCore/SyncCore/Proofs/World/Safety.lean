@@ -97,12 +97,14 @@ theorem step_store {w w' : World} (inv : Inv w) (s : Step w w') : StoreChange w 
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
   | dropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h; subst h; exact .inl rfl
   | deliverPush i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact feedOf _ _ rfl
     · cases h
-  | deliverReset =>
+  | deliverReset | deliverCoveredReset =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; exact feedOf _ _ rfl
@@ -368,6 +370,8 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
       exact same _ (mutated_store w m).2.1 (mutated_store w m).2.2
     | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstPages i =>
       simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact keep _ rfl (fun x hx => hx)
+    | dropOther i =>
+      simp only [World.next, Option.some.injEq] at h; subst h; exact keep _ rfl (fun x hx => hx)
     | commitAccountReset i =>
       simp only [World.next, Option.map_eq_some_iff] at h
       obtain ⟨x, _, rfl⟩ := h
@@ -428,7 +432,7 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
             (fun _ _ h => h) hf
         · exact hf
       · cases h
-    | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
+    | deliverReset | deliverCoveredReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
       simp only [World.next] at h
       split at h
       · simp only [Option.some.injEq] at h; subst h

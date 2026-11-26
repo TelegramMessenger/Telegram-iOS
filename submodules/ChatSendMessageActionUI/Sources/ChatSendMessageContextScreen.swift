@@ -558,6 +558,29 @@ final class ChatSendMessageContextScreenComponent: Component {
                 
                 items.append(.separator)
             }
+            if case let .sendMessage(sendMessage) = component.params, let aiRewrite = sendMessage.aiRewrite {
+                // A setting of the chat rather than a way to send, so it goes first, apart from the sends: while the
+                // chat rewrites what is sent, turning that off; otherwise the AI Editor, once the menu is gone.
+                items.append(.action(ContextMenuActionItem(
+                    id: AnyHashable("aiRewrite"),
+                    text: aiRewrite.isOn ? environment.strings.Chat_SendMessageMenu_AIRewriteTurnOff : environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, _ in
+                        guard let self else {
+                            return
+                        }
+                        if aiRewrite.isOn {
+                            aiRewrite.turnOff()
+                        } else {
+                            aiRewrite.open()
+                        }
+                        self.environment?.controller()?.dismiss()
+                    }
+                )))
+                items.append(.separator)
+            }
+            
             switch component.params {
             case let.sendMessage(sendMessage):
                 if !reminders {
@@ -1307,7 +1330,8 @@ final class ChatSendMessageContextScreenComponent: Component {
                         transition: transition
                     )
                 case .animatedOut:
-                    transition.setAlpha(view: actionsStackNode.view, alpha: 0.0)
+                    // The menu leaves by scale alone, as it came. Its native glass does not follow an alpha animation
+                    // of an ancestor: it vanished on the first frame while the rows were still fading out.
                     transition.setScale(view: actionsStackNode.view, scale: 0.001)
                     
                     messageItemView.animateOut(

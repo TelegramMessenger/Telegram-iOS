@@ -29,7 +29,9 @@ helpers rather than in it. It also pins how a call classifies the audio route in
 (`audioSessionOutputs(route:hasLoudspeaker:)` and the Headphones selection `audioSessionWiredHeadsetInput(route:)`,
 over `AudioSessionRoute` snapshots, since `AVAudioSessionPortDescription` cannot be constructed): a wired headset's
 microphone is part of "Headphones", except while a Bluetooth device is the output or the built-in microphone is in use
-over wired headphones, where it stays an item of its own.
+over wired headphones, where it stays an item of its own. And it pins the output state the app log reports on every
+route change (`audioSessionOutputStateDescription`: category, mode, options, outputs, hardware volume) and the route
+change reasons it names.
 
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` covers the legacy
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
@@ -232,6 +234,11 @@ the button cover the toggle, while one line of text already clears the row and k
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
 
+`//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests` covers where the empty private chat's greeting
+sticker comes from (`chatEmptyNodeGreetingSticker`, #308): the prefetch manager's preloaded sticker, or a random
+greeting sticker when that is nil (it is until the first one is prepared, which a chat opened at launch from a t.me link
+precedes), shown as soon as the greeting stickers are stored.
+
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
 CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
 `ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
@@ -246,8 +253,10 @@ at the link. CoreText reports offset 0 for all of them, which put an emoji over 
 
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` covers the round video
 message camera's placement helpers (`VideoMessageCameraLayout.swift`): on iPhone Duo the preview kept above the chat's
-input panel and the trailing buttons clear of the status corner, and on every phone the touches that reach the panel
-above a bot keyboard, which the window does not report as input.
+input panel (also when its layout reports no corner blocks) and the trailing buttons clear of the status corner, on its
+unfolded landscape the flip and flash buttons in the chat's pane beside the chat list, while an iPad keeps them at the
+window's edge (c/68104, #276), and on every phone the touches that reach the panel above a bot keyboard, which the
+window does not report as input.
 
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` covers `avatarGalleryUserEntries`, the one builder both
 user-gallery paths use. Slot 0 is the peer record's current photo, but `photos.getUserPhotos` keeps its order when an
@@ -279,9 +288,15 @@ No test covers that networked path.
 `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` covers when the ••• menu of
 a channel's or group's story offers "Live Settings" (`storyContextMenuOffersLiveSettings`): only for a live stream, and
 only to an admin who can post stories. A photo or video story has no stream call to configure, so the item did nothing.
-It also covers which touches the story viewer takes in iPhone Duo's side strip beside its band
-(`storyViewerSideStripTakesTouch`, #258): every one in the strip, so none reaches the chat list behind it, and none
-inside the band or without one.
+It also covers the side area beside the story (`storyViewerSideAreaContains`): left or right of the iPad card (and
+iPhone Duo's unfolded one) or of the folded Duo's band, from the story's right edge on. There the backdrop or the strip
+takes the touch: its taps go to the previous or next story and its vertical swipe drives the story's dismiss pan
+(#269); on the story and above or below it the story's own views take it. One finger drives that pan at a time
+(`storyViewerDismissPanIsDrivenElsewhere`): a pan on the story or beside it does not start while the other one drives,
+and the recognizer that drives is never refused, so a second finger on the story gets the answer it always had (a
+refusal failed the pan mid-drag and could leave the story paused) and a phone without the backdrop or the strip keeps
+its behaviour. In the folded Duo's strip (`storyViewerSideStripTakesTouch`, #258) the viewer takes every touch, so none
+reaches the chat list behind it, and none inside the band or without one.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
@@ -337,6 +352,11 @@ caption must not drag the keyboard and the panel with it (#287). The test applie
 above a caption panel view), hit-tests from its root and asks `doesViewTreeDisableInteractiveTransitionGestureRecognizer`
 of the hit view, as `Window1` does. It cannot build a real `AttachmentPanel` (that needs an `AccountContext`), so the
 call in `loadTextNodeIfNeeded` is checked on the simulator, not by the test.
+
+`//submodules/WebUI:WebUITests` covers the glass of a Mini App header's back and "…" buttons over a header colour the
+app sets (`webAppHeaderButtonsGlass`, #301): the header's own colour a step lighter on a dark header and a step darker
+on a light one, dark exactly when the header's title is white, with glyphs of the title's colour. `WebAppController`
+itself needs an `AccountContext`, so passing it to the bar (`updateNavigationBarTheme`) is checked on the simulator.
 
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
 `ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The

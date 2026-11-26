@@ -21,6 +21,9 @@ private final class ActivationSession: NetworkEngineSession {
     func setOnline(_ online: Bool) {
     }
 
+    func awaitLaunchLead() {
+    }
+
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
     }
 

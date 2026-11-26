@@ -6,6 +6,9 @@
 #import <zlib.h>
 
 void TGPaintHasGLError_(const char* file, int line) {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     GLenum error = glGetError();
     if (error != 0)
     {
@@ -39,10 +42,14 @@ void TGPaintHasGLError_(const char* file, int line) {
         
         TGLegacyLog(@"PAINT ERROR: glGetError %@ at %s:%d", message, file, line);
     }
+#endif
 }
 
 void TGSetupColorUniform(GLint location, UIColor *color)
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     NSInteger componentsCount = CGColorGetNumberOfComponents(color.CGColor);
     const CGFloat *components = CGColorGetComponents(color.CGColor);
     CGFloat red = 0.0f;
@@ -66,6 +73,7 @@ void TGSetupColorUniform(GLint location, UIColor *color)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     glUniform4f(location, (GLfloat)red, (GLfloat)green, (GLfloat)blue, (GLfloat)alpha);
 #pragma clang diagnostic pop
+#endif
 }
 
 UIImage *TGPaintCombineImages(UIImage *background, UIImage *foreground, bool opaque)

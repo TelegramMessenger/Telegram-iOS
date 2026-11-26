@@ -21,6 +21,9 @@ public final class DictationModelStore {
     public let log: ((String) -> Void)?
     /// A file that is there but won't load (the library refuses it). Called on the store's queue.
     public var refused: ((URL) -> Void)?
+    /// A pack's file loaded, with the codes it names (`TinyASRModels.languages`, the guide's §3.1): for the library to
+    /// keep (`SpeechModelLibrary.noteLanguages`). Called on the store's queue, once a load.
+    public var loaded: ((URL, [String]) -> Void)?
 
     /// Where the files are now: read at every load, so files that arrive later (downloads) are found.
     public var locations: Locations {
@@ -113,6 +116,7 @@ public final class DictationModelStore {
                 let vad = try Data(contentsOf: vadURL, options: .mappedIfSafe)
                 let models = try TinyASRModels(asr: asr, vad: vad, threads: DictationDeviceCapability.tinyASRThreads)
                 self.recognizerModels[pack] = (url, models)
+                self.loaded?(url, models.languages)
                 self.log?("models: loaded \(pack.name) in \(DictationModelStore.milliseconds(since: start)) ms, \(models.threads) threads")
                 completion(models)
             } catch {

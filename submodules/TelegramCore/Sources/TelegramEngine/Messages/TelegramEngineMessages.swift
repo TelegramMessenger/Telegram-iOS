@@ -689,6 +689,9 @@ public extension TelegramEngine {
             return _internal_recentlyUsedHashtags(postbox: self.account.postbox)
         }
 
+        /// The chat's active live locations. While it is subscribed, other people's that have not been updated for a
+        /// while are fetched again, a transient error asked again with a backoff, and each is asked no sooner than
+        /// 5 minutes after its last refetch ended (`liveLocationMessageIdsToRevalidate`, `LiveLocationRevalidations`).
         public func topPeerActiveLiveLocationMessages(peerId: EnginePeer.Id) -> Signal<(EnginePeer?, [EngineMessage]), NoError> {
             return _internal_topPeerActiveLiveLocationMessages(viewTracker: self.account.viewTracker, accountPeerId: self.account.peerId, peerId: peerId)
             |> map { peer, messages -> (EnginePeer?, [EngineMessage]) in
@@ -1090,6 +1093,56 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        /// Removes the transcriptions this device made of voice and video messages, in every chat of the chat list and
+        /// the archive: a message whose local derived data holds one of `derivedKeys` (the device's marks) loses those keys
+        /// and its transcription, where that is the device's (`id` 0; a server's is never touched). A debug tool (the
+        /// on-device speech guide's "delete the transcriptions made on this device", offered by Android in beta builds
+        /// only). The count of messages changed.
+        public func deleteLocallyMadeTranscriptions(derivedKeys: [String]) -> Signal<Int, NoError> {
+            return self.account.postbox.transaction { transaction -> Int in
+                var peerIds = Set<PeerId>()
+                for groupId in [PeerGroupId.root, PeerGroupId.group(1)] {
+                    for peer in transaction.getChatListPeers(groupId: groupId, filterPredicate: nil, additionalFilter: nil) {
+                        peerIds.insert(peer.id)
+                    }
+                }
+                var messageIds: [MessageId] = []
+                for peerId in peerIds {
+                    for namespace in [Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local] {
+                        transaction.scanMessages(peerId: peerId, namespace: namespace, tag: .voiceOrInstantVideo, { message in
+                            if let data = message.derivedDataAttribute?.data, derivedKeys.contains(where: { data[$0] != nil }) {
+                                messageIds.append(message.id)
+                            }
+                            return true
+                        })
+                    }
+                }
+                for messageId in messageIds {
+                    transaction.updateMessage(messageId, update: { currentMessage in
+                        let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                        var data = currentMessage.derivedDataAttribute?.data ?? [:]
+                        for key in derivedKeys {
+                            data[key] = nil
+                        }
+                        var attributes = currentMessage.attributes.filter { attribute in
+                            if attribute is DerivedDataMessageAttribute {
+                                return false
+                            }
+                            if let transcription = attribute as? AudioTranscriptionMessageAttribute, transcription.id == 0 {
+                                return false
+                            }
+                            return true
+                        }
+                        if !data.isEmpty {
+                            attributes.append(DerivedDataMessageAttribute(data: data))
+                        }
+                        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                    })
+                }
+                return messageIds.count
+            }
+        }
+
         public func updateLocallyDerivedData(messageId: MessageId, update: @escaping ([String: CodableEntry]) -> [String: CodableEntry]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.updateMessage(messageId, update: { currentMessage in

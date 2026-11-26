@@ -40,7 +40,8 @@ theorem linv_feed {w : World} (L : LInv w) (B : LInbox w) {c : State Unit} (hcor
     (hts : ∀ t st, i = .answered t (.firstPage st) → 1 ≤ st.pts)
     (hem : ∀ e ∈ (c.step i).effects, e.token?.isSome → ∃ ρ, (c.step i).state.running? = some ρ ∧ Matches ρ e)
     (hlc : LCore (fedWorld w I' P' o n (c.step i)) (c.step i).state)
-    (hcov : ∀ e, w.store.pts < e.pts → Covered w e → 0 < o ∨ (∃ p ∈ P', e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
+    (hcov : ∀ e, w.store.pts < e.pts → Covered w e → (0 < o ∧ e.pts ≤ w.dropMark) ∨
+      (∃ p ∈ P', e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
       ∃ x ∈ (c.step i).state.queue, EntryCovers I' (c.step i).state x e) :
     LInv ({ w with inbox := I', pushes := P', owedResets := o, nextLegacyId := n }.feed i) ∧
       LInbox ({ w with inbox := I', pushes := P', owedResets := o, nextLegacyId := n }.feed i) := by
@@ -66,7 +67,8 @@ theorem linv_feed {w : World} (L : LInv w) (B : LInbox w) {c : State Unit} (hcor
   have A : After ({ w with inbox := I' } : World) (fedWorld w I' P' o n (c.step i)) (c.step i).effects.toList :=
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   refine ⟨⟨inv', L.ptsPos, fun c' h => ?_, fun e he hlt => ?_, fun t a h => L.noAuthDup t a (hsub _ h),
-    fun P h => ?_, fun P h => ?_⟩, ⟨?_, fun x hx => B.ok x (hsub x hx)⟩⟩
+    fun P h => ?_, fun P h => ?_, L.dropLe, fun t a h => L.dropCovers t a (hsub _ h)⟩,
+    ⟨?_, fun x hx => B.ok x (hsub x hx)⟩⟩
   · have h' : some (c.step i).state = some c' := h; cases h'; exact hlc
   · rcases hcov e hlt (L.covered e he hlt) with h | h | ⟨x, hx, hc⟩
     · exact .inr (.inl h)
@@ -122,7 +124,7 @@ theorem itemsLen_deliver {w : World} {k : Nat} {inp : Input Unit} (hk : w.inbox[
 /-- The rows' cover, as `linv_feed` takes it: owed resets and pushes as they were. -/
 theorem cover_of_row {w : World} {c : State Unit} (hcore : w.core = some c) {I' : List (Input Unit)}
     {st : State Unit} (hrow : ∀ e, w.store.pts < e.pts → QC w.inbox c e → QC I' st e) :
-    ∀ e, w.store.pts < e.pts → Covered w e → 0 < w.owedResets ∨
+    ∀ e, w.store.pts < e.pts → Covered w e → (0 < w.owedResets ∧ e.pts ≤ w.dropMark) ∨
       (∃ p ∈ w.pushes, e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨ ∃ x ∈ st.queue, EntryCovers I' st x e := by
   intro e hlt h
   rcases h with h | h | h | ⟨c', hc', h⟩
@@ -304,8 +306,8 @@ theorem linv_launchFed {w : World} (L : LInv w) (B : LInbox w) (hcore : w.core =
     (emits_step (s := w.server) (by simp [c0, Account.initial, QueueGenuine]) (by simp [c0, Account.initial, WF, QueueWF])
       .launched (fun _ _ h => by cases h)).one
   rw [hl] at inv' ⊢
-  refine ⟨⟨inv', L.ptsPos, fun c h => ?_, fun e _ hlt => ?_, fun t a h => ?_, fun P h => ?_, fun P h => ?_⟩,
-    ⟨?_, fun x hx => ?_⟩⟩
+  refine ⟨⟨inv', L.ptsPos, fun c h => ?_, fun e _ hlt => ?_, fun t a h => ?_, fun P h => ?_, fun P h => ?_, L.dropLe,
+    fun t a h => by have : Input.answered t a ∈ w.inbox := h; rw [hi] at this; cases this⟩, ⟨?_, fun x hx => ?_⟩⟩
   · have h' : some (c0.step .launched).state = some c := h; cases h'; exact lc
   · obtain ⟨y, hy, hc⟩ := cov e hlt
     exact .inr (.inr (.inr ⟨_, rfl, y, hy, hc⟩))
@@ -349,7 +351,8 @@ theorem linv_feedOther {w : World} (L : LInv w) (B : LInbox w) {c : State Unit} 
     (hna : ∀ ρ, ¬ Addressed ρ i) (hpush : ∀ gs src, i = .pushed gs src → Genuine w.server gs)
     (hans : ∀ t a, i ≠ .answered t a)
     (hlc : LCore (fedWorld w w.inbox P' o n (c.step i)) (c.step i).state)
-    (hcov : ∀ e, w.store.pts < e.pts → Covered w e → 0 < o ∨ (∃ p ∈ P', e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
+    (hcov : ∀ e, w.store.pts < e.pts → Covered w e → (0 < o ∧ e.pts ≤ w.dropMark) ∨
+      (∃ p ∈ P', e.group ∈ p ∨ UpdateGroup.reset ∈ p) ∨
       ∃ x ∈ (c.step i).state.queue, EntryCovers w.inbox (c.step i).state x e) :
     LInv ({ w with inbox := w.inbox, pushes := P', owedResets := o, nextLegacyId := n }.feed i) ∧
       LInbox ({ w with inbox := w.inbox, pushes := P', owedResets := o, nextLegacyId := n }.feed i) := by
@@ -369,8 +372,9 @@ theorem linv_extSame {w w' : World} (L : LInv w) (B : LInbox w) (inv' : Inv w') 
     (hs : w'.server.accountLog = w.server.accountLog) (hpts : w.store.pts ≤ w'.store.pts) (hp : w'.pushes = w.pushes)
     (ho : w'.owedResets = w.owedResets) (hfl : w'.firstLaunches = w.firstLaunches := by rfl)
     (hfa : w'.firstLaunchAnswers = w.firstLaunchAnswers := by rfl)
-    (hS : w'.store.state.isSome = w.store.state.isSome := by rfl) : LInv w' ∧ LInbox w' :=
-  ⟨linv_ext L inv' hc he hr hi ht hrs has hs hpts hp ho hfl hfa hS,
+    (hS : w'.store.state.isSome = w.store.state.isSome := by rfl) (hdt : w'.dropToken = w.dropToken := by rfl)
+    (hdm : w'.dropMark = w.dropMark := by rfl) : LInv w' ∧ LInbox w' :=
+  ⟨linv_ext L inv' hc he hr hi ht hrs has hs hpts hp ho hfl hfa hS hdt hdm,
     linbox_congr B (by simp only [World.items, he, hr, hi, ht, hrs, has, hfl, hfa]; exact Nat.le_refl _)
       (fun x hx => hi ▸ hx) hpts⟩
 
@@ -393,6 +397,10 @@ theorem extFeed_firsts (w : World) (i : Input Unit) :
     (w.extFeed i).firstLaunches = w.firstLaunches ∧ (w.extFeed i).firstLaunchAnswers = w.firstLaunchAnswers := by
   unfold World.extFeed; split <;> exact ⟨rfl, rfl⟩
 
+theorem extFeed_drops (w : World) (i : Input Unit) :
+    (w.extFeed i).dropToken = w.dropToken ∧ (w.extFeed i).dropMark = w.dropMark := by
+  unfold World.extFeed; split <;> exact ⟨rfl, rfl⟩
+
 theorem mem_eraseIdx_or {α : Type} {l : List α} {i : Nat} {x q : α} (h : l[i]? = some x) (hq : q ∈ l) :
     q ∈ l.eraseIdx i ∨ q = x := by
   obtain ⟨l1, l2, h1, h2⟩ := split_at h
@@ -402,6 +410,19 @@ theorem mem_eraseIdx_or {α : Type} {l : List α} {i : Nat} {x q : α} (h : l[i]
   · exact .inl (.inl hq)
   · exact .inr rfl
   · exact .inl (.inr hq)
+
+/-- With a request on its way, no answer to its token is in the inbox: both would be items on their way (`LInbox.one`).
+So a running poll whose request the server has not answered yet covers every entry for now, whenever it was sent. -/
+theorem noAnswer_of_request {w : World} (B : LInbox w) {t : Token} {r : Request} (hr : (t, r) ∈ w.requests) :
+    ∀ a, Input.answered t a ∉ w.inbox := by
+  intro a ha
+  have h1 : (t, Cls.req) ∈ w.requests.map (fun r => (r.1, Cls.req)) := List.mem_map.mpr ⟨_, hr, rfl⟩
+  have h2 : (t, Cls.req) ∈ w.inbox.filterMap Input.item? := List.mem_filterMap.mpr ⟨_, ha, rfl⟩
+  have hone := B.one
+  simp only [World.items, List.length_append] at hone
+  have l1 := List.length_pos_of_mem h1
+  have l2 := List.length_pos_of_mem h2
+  omega
 
 /-- Every move keeps the liveness invariant. -/
 theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits.differenceSlice) (s : Step w w') :
@@ -423,7 +444,13 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
   | dropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨p, _, rfl⟩ := h
-    exact ⟨linv_dropPush L inv', linbox_congr B (Nat.le_refl _) (fun x hx => hx) (Nat.le_refl _)⟩
+    exact ⟨linv_dropped L inv' rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+      linbox_congr B (Nat.le_refl _) (fun x hx => hx) (Nat.le_refl _)⟩
+  | dropOther i =>
+    simp only [World.next, Option.some.injEq] at h
+    subst h
+    exact ⟨linv_dropped L inv' rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+      linbox_congr B (Nat.le_refl _) (fun x hx => hx) (Nat.le_refl _)⟩
   | deliverPush i =>
     simp only [World.next] at h
     split at h
@@ -465,6 +492,38 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
       rcases hcv with h | h | h | ⟨c', hc', hx⟩
       · rw [hcore] at h; cases h
       · exact .inr (.inr (cov e hlt (.inr (.inr (by simp)))))
+      · exact .inr (.inl h)
+      · rw [hcore] at hc'; cases hc'; exact .inr (.inr (cov e hlt (.inl hx)))
+    · cases h
+  | deliverCoveredReset =>
+    -- the head runs a getDifference answered after the latest drop: unanswered yet (its answer to come covers every
+    -- entry), or sent after the drop (`dropCovers`)
+    simp only [World.next] at h
+    split at h
+    · rename_i hcs
+      obtain ⟨_, c, t, b, l, f, hcore, hrun, hcase⟩ := coveredResetReady_spec hcs
+      simp only [Option.some.injEq] at h; subst h
+      have lc := L.core c hcore
+      have A : After w (fedWorld w w.inbox w.pushes (w.owedResets - 1) w.nextLegacyId
+          (c.step (.pushed #[.coveredReset] ()))) (c.onPushed #[.coveredReset] ()).effects.toList :=
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      obtain ⟨lc', cov⟩ := row_pushed lc #[.coveredReset] () A
+      refine linv_feedOther L B hcore (.pushed #[.coveredReset] ()) w.pushes (w.owedResets - 1) w.nextLegacyId inv'
+        (fun ρ h => by cases ρ <;> simp [Addressed] at h)
+        (fun gs src h => by cases h; intro g hg; simp at hg; exact .inr (.inl hg)) (fun _ _ h => by cases h) lc' ?_
+      intro e hlt hcv
+      rcases hcv with h | ⟨_, hle⟩ | h | ⟨c', hc', hx⟩
+      · rw [hcore] at h; cases h
+      · obtain ⟨op, rest, hq⟩ := head_of_running hrun
+        have hv := lc.valid ⟨op, some (.request t (.getDifference b l) f)⟩ (by rw [hq]; exact List.mem_cons_self ..)
+        cases op with
+        | fetchDifference ev =>
+          refine .inr (.inr (cov e hlt (.inl ⟨_, by rw [hq]; exact List.mem_cons_self .., ?_⟩)))
+          simp only [EntryCovers]
+          rcases hcase with ⟨r, hr⟩ | hdrop
+          · exact fun a ha => absurd ha (noAnswer_of_request B hr a)
+          · exact fun a ha => L.dropCovers t a ha hdrop e hlt hle
+        | _ => simp [Entry.valid] at hv
       · exact .inr (.inl h)
       · rw [hcore] at hc'; cases hc'; exact .inr (.inr (cov e hlt (.inl hx)))
     · cases h
@@ -569,7 +628,7 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
     · simp only [Option.some.injEq] at h; subst h
       obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := extFeed_app { w with ext := some (Account.initial _) } .launched
       exact linv_extSame L B inv' h1 h2 h3 h4 h5 h6 h7 (by rw [h8]) (by rw [h9]; exact Nat.le_refl _) h10 h11
-        (extFeed_firsts _ _).1 (extFeed_firsts _ _).2 (by rw [h9])
+        (extFeed_firsts _ _).1 (extFeed_firsts _ _).2 (by rw [h9]) (extFeed_drops _ _).1 (extFeed_drops _ _).2
     · cases h
   | extKill =>
     simp only [World.next] at h
@@ -617,7 +676,7 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
       obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ :=
         extFeed_app { w with extInbox := w.extInbox.eraseIdx i } input
       exact linv_extSame L B inv' h1 h2 h3 h4 h5 h6 h7 (by rw [h8]) (by rw [h9]; exact Nat.le_refl _) h10 h11
-        (extFeed_firsts _ _).1 (extFeed_firsts _ _).2 (by rw [h9])
+        (extFeed_firsts _ _).1 (extFeed_firsts _ _).2 (by rw [h9]) (extFeed_drops _ _).1 (extFeed_drops _ _).2
     · cases h
   | extFire i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -709,8 +768,8 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
   | chDropPush i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
-    exact ⟨linv_appSame L inv' rfl rfl rfl rfl rfl rfl rfl rfl (Nat.le_refl _) (fun q hq => hq) (Nat.le_succ _)
-      rfl rfl rfl, linbox_congr B (Nat.le_refl _) (fun x hx => hx) (Nat.le_refl _)⟩
+    exact ⟨linv_dropped L inv' rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+      linbox_congr B (Nat.le_refl _) (fun x hx => hx) (Nat.le_refl _)⟩
   | chDeliverPush i =>
     simp only [World.next] at h
     split at h
@@ -867,7 +926,7 @@ theorem terminal_synced {w : World} (h : Reachable w) (t : Terminal w) : Synced 
   obtain ⟨c, hcore, hqueue, hpush, hreset⟩ := terminal_idle h t
   have hnone : ∀ e ∈ w.server.accountLog, ¬ w.store.pts < e.pts := by
     intro e he hlt
-    rcases L.covered e he hlt with hn | ho | ⟨p, hp, _⟩ | ⟨c', hc', x, hx, _⟩
+    rcases L.covered e he hlt with hn | ⟨ho, _⟩ | ⟨p, hp, _⟩ | ⟨c', hc', x, hx, _⟩
     · rw [hcore] at hn; cases hn
     · omega
     · rw [hpush] at hp; cases hp
@@ -880,5 +939,75 @@ theorem terminal_synced {w : World} (h : Reachable w) (t : Terminal w) : Synced 
     obtain ⟨e, he, hlt'⟩ := (log_chain hreach).above (L.ptsPos (terminal_state h t)) hlt
     exact absurd hlt' (hnone e he)
   · omega
+
+/-! ### A session reset the running poll will answer adds no poll (launch sync time, Part 2) -/
+
+/-- A group that gives a kind nothing leaves the kind's items as they are, wherever it sits in a batch. -/
+theorem flatMap_coveredReset {β : Type} (f : UpdateGroup Unit → List β) (hf : f .coveredReset = [])
+    (a b : Array (UpdateGroup Unit)) :
+    (a ++ #[UpdateGroup.coveredReset] ++ b).toList.flatMap f = (a ++ b).toList.flatMap f := by
+  simp [List.flatMap_append, hf]
+
+/-- A covered reset sequences as nothing: a batch holding one, wherever it sits, sequences as the batch without it
+(no span, not `isReset`). -/
+theorem sequence_coveredReset (st : AccountState) (a b : Array (UpdateGroup Unit)) :
+    sequence st (a ++ #[UpdateGroup.coveredReset] ++ b) = sequence st (a ++ b) := by
+  have hp := flatMap_coveredReset groupPtsSpans rfl a b
+  have hq := flatMap_coveredReset groupQtsSpans rfl a b
+  have hc := flatMap_coveredReset groupContainers rfl a b
+  have hd := flatMap_coveredReset groupDated rfl a b
+  have hr : (a ++ #[UpdateGroup.coveredReset] ++ b).any UpdateGroup.isReset = (a ++ b).any UpdateGroup.isReset := by
+    simp [UpdateGroup.isReset]
+  unfold sequence ptsSpans qtsSpans containers datedUpdates datedPeers firstDate datedGroups
+  rw [hp, hq, hc, hd, hr]
+
+/-- So the batch's follow-up is the one it has without the covered reset: no poll after the chain for it. -/
+theorem followUp_coveredReset (st : AccountState) (a b : Array (UpdateGroup Unit)) :
+    (sequence st (a ++ #[UpdateGroup.coveredReset] ++ b)).followUp = (sequence st (a ++ b)).followUp := by
+  rw [sequence_coveredReset]
+
+/-- Absorbing a push adds no getDifference: every one in the queue after it was in the queue before. -/
+theorem absorb_fetch (gs : Array (UpdateGroup Unit)) (src : Unit) {ev : Array Unit} :
+    ∀ (q : List (Entry Unit)) (x : Entry Unit), x ∈ absorb q gs src → x.op = .fetchDifference ev → x ∈ q
+  | [], x, hx, hop => by
+    simp only [absorb, List.mem_singleton] at hx; subst hx; cases hop
+  | [e], x, hx, hop => by
+    rw [absorb_single] at hx
+    obtain ⟨op, r⟩ := e
+    cases op <;> simp only [List.mem_singleton, List.mem_cons, List.not_mem_nil, or_false] at hx <;>
+      first
+      | (subst hx; exact List.mem_singleton_self _)
+      | (subst hx; cases hop)
+      | (rcases hx with rfl | rfl; exact List.mem_singleton_self _; cases hop)
+  | e :: e' :: rest, x, hx, hop => by
+    rw [absorb_cons_cons] at hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (absorb_fetch gs src (e' :: rest) x hx hop)
+
+/-- A session reset the running poll will answer adds no poll (launch sync time, Part 2): after `deliverCoveredReset`
+every getDifference the app's core holds is one it held before, and the batch the reset joins sequences as without it
+(`sequence_coveredReset`), so its commit is followed by no poll either. -/
+theorem covered_reset_no_poll {w w' : World} (h : w.next .deliverCoveredReset = some w') :
+    ∃ c c', w.core = some c ∧ w'.core = some c' ∧
+      ∀ x ∈ c'.queue, ∀ ev, x.op = .fetchDifference ev → x ∈ c.queue := by
+  simp only [World.next] at h
+  split at h
+  · rename_i hcs
+    obtain ⟨_, c, t, b, l, f, hcore, hrun, _⟩ := coveredResetReady_spec hcs
+    simp only [Option.some.injEq] at h; subst h
+    -- the head runs: the reset is absorbed behind it and nothing starts
+    have hrun' : ({ c with queue := absorb c.queue #[.coveredReset] () } : State Unit).running? =
+        some (.request t (.getDifference b l) f) := by
+      unfold State.running?; rw [running_absorb]; exact hrun
+    have hstep : (c.step (.pushed #[.coveredReset] ())).state =
+        ({ c with queue := absorb c.queue #[.coveredReset] () } : State Unit) := by
+      show ({ c with queue := absorb c.queue #[.coveredReset] () } : State Unit).start.state = _
+      rw [start_running hrun']; rfl
+    refine ⟨c, (c.step (.pushed #[.coveredReset] ())).state, hcore, by simp only [World.feed, hcore], ?_⟩
+    intro x hx ev hop
+    rw [hstep] at hx
+    exact absorb_fetch _ _ c.queue x hx hop
+  · cases h
 
 end Proofs

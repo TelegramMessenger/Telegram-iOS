@@ -210,3 +210,30 @@ public func chatMessageBubblelessMenuInfoRows(hasAuthor: Bool, editedRowShowsSen
 public func chatReadReportRowUsesCompactMetrics(isCloudUserChat: Bool, isBubblelessInfoRow: Bool) -> Bool {
     return isCloudUserChat || isBubblelessInfoRow
 }
+
+/// The widest a message's context menu grows to show its info row's text whole (#268; the owner's cap, 2026-11-24).
+public let chatReadReportInfoRowMaximumWidth: CGFloat = 360.0
+
+/// How wide the menu's row about the message itself (sent, edited, author) is, and the width its one line of text is laid
+/// out in. Master lays the text out in `masterTextWidth`, which keeps room at the end for readers' avatars this row never
+/// shows, and draws it from `textOriginX`. Text master shows whole (no ellipsis, not running past the row's edge) keeps
+/// master's row exactly. Otherwise the row asks for the width that shows the text whole, with the compact rows' 8pt
+/// trailing inset (in the standard width if it fits there), and a wider row widens the whole menu (issue #268). If even
+/// the widest menu it may grow to is too narrow for it, the row takes that widest menu and the text ends in an ellipsis
+/// there (never in less room than master gave it). The widest menu is the one that fits on screen (`maximumWidth`), and
+/// never more than `chatReadReportInfoRowMaximumWidth`, so a long author's name on an iPad or in landscape does not
+/// stretch the menu across the screen.
+public func chatReadReportInfoRowWidths(standardWidth: CGFloat, maximumWidth: CGFloat, textOriginX: CGFloat, masterTextWidth: CGFloat, naturalTextWidth: CGFloat) -> (rowWidth: CGFloat, textWidth: CGFloat) {
+    let trailingInset: CGFloat = 8.0
+    let textWidth = ceil(naturalTextWidth)
+    if textWidth <= masterTextWidth && textOriginX + textWidth <= standardWidth {
+        return (standardWidth, masterTextWidth)
+    }
+    let rowWidth = max(standardWidth, textOriginX + textWidth + trailingInset)
+    let widestWidth = min(maximumWidth, chatReadReportInfoRowMaximumWidth)
+    if rowWidth > widestWidth {
+        let widestRowWidth = max(standardWidth, widestWidth)
+        return (widestRowWidth, max(masterTextWidth, widestRowWidth - textOriginX - trailingInset))
+    }
+    return (rowWidth, rowWidth - textOriginX - trailingInset)
+}

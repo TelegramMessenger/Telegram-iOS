@@ -268,6 +268,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public var audioRecordingInfoContainerNode: ASDisplayNode?
     public var audioRecordingDotView: UIImageView?
     private var audioRecordingRemoveAnimationState: AudioRecordingRemoveAnimationState?
+    /// A long press on the greyed mic in a chat that doesn't accept voice messages asked for a recording: it is pinned
+    /// as soon as its recorder is up, also when the finger has already lifted (the user, 2026-11-26).
+    private var locksRecordingOnStart = false
     public var audioRecordingTimeNode: ChatTextInputAudioRecordingTimeNode?
     public var audioRecordingCancelIndicator: ChatTextInputAudioRecordingCancelIndicator?
     
@@ -1044,6 +1047,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.mediaActionButtons.micButton.beginRecording = { [weak self] in
             if let strongSelf = self, let presentationInterfaceState = strongSelf.presentationInterfaceState, let interfaceInteraction = strongSelf.interfaceInteraction {
+                if !presentationInterfaceState.voiceMessagesAvailable {
+                    // Only a long press where the composer can dictate gets here (`restrictsToDictation`): audio, whatever
+                    // the button's mode, pinned once its recorder is up, for its words.
+                    strongSelf.locksRecordingOnStart = true
+                    interfaceInteraction.beginMediaRecording(false)
+                    return
+                }
+                strongSelf.locksRecordingOnStart = false
                 let isVideo: Bool
                 switch presentationInterfaceState.interfaceState.mediaRecordingMode {
                     case .audio:
@@ -1056,7 +1067,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         self.mediaActionButtons.micButton.endRecording = { [weak self] sendMedia in
             if let strongSelf = self, let interfaceState = strongSelf.presentationInterfaceState, let interfaceInteraction = strongSelf.interfaceInteraction {
-                if let _ = interfaceState.inputTextPanelState.mediaRecordingState {
+                if let _ = interfaceState.inputTextPanelState.mediaRecordingState, sendMedia, !interfaceState.voiceMessagesAvailable {
+                    // Never voice in a chat that doesn't accept it: the card's text is sent (the user, 2026-11-26).
+                    strongSelf.dictation.forbiddenVoiceRecordingEnded(.send)
+                } else if let _ = interfaceState.inputTextPanelState.mediaRecordingState {
                     // Sent as voice or thrown away: the live card goes with it.
                     strongSelf.dictationStorage?.liveRecordingWillFinish()
                     if sendMedia {
@@ -1088,7 +1102,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         self.mediaActionButtons.micButton.stopRecording = { [weak self] in
             if let strongSelf = self, let interfaceInteraction = strongSelf.interfaceInteraction {
-                interfaceInteraction.stopMediaRecording()
+                if let interfaceState = strongSelf.presentationInterfaceState, !interfaceState.voiceMessagesAvailable, interfaceState.inputTextPanelState.mediaRecordingState != nil {
+                    // No voice draft in a chat that doesn't accept voice: the card's text goes into the field and the
+                    // audio is thrown away (the user, 2026-11-26).
+                    strongSelf.dictation.forbiddenVoiceRecordingEnded(.stop)
+                } else {
+                    interfaceInteraction.stopMediaRecording()
+                }
                 
                 strongSelf.tooltipController?.dismiss()
             }
@@ -1297,6 +1317,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if self.richTextInputNode == nil {
             self.loadTextInputNode(useNative: self.alwaysUseNativeInput)
         }
+    }
+
+    /// Whether the composer's text is the native editor's, or before its node is made (a pushed chat makes it as it
+    /// appears) will be: what dictation reads (it draws its words through the TextKit 1 text view), so the mic is right
+    /// from the chat's first frame.
+    var usesNativeTextInput: Bool {
+        if let richTextInputNode = self.richTextInputNode {
+            return richTextInputNode.usesNativeRichTextEngine
+        }
+        return self.desiredUseNative(for: self.inputTextState.content)
     }
 
     /// Decide which backend the given content requires. One-way latch: once the native rich-text backend is
@@ -1940,9 +1970,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.alwaysAIPeerId = peerId
         guard let peerId, let context = self.context else {
             self.alwaysAIDisposable.set(nil)
-            self.dictationStorage?.alwaysAISettingsUpdated(nil)
+            self.dictationStorage?.alwaysAISettingsUpdated(nil, isInitial: true)
             return
         }
+        // The first value is what the chat had when it opened; later ones are changes made while it is open.
+        var isInitial = true
         self.alwaysAIDisposable.set((context.engine.data.subscribe(
             TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
         )
@@ -1955,8 +1987,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 return
             }
             if settings != nil || self.dictationStorage != nil {
-                self.dictation.alwaysAISettingsUpdated(settings)
+                self.dictation.alwaysAISettingsUpdated(settings, isInitial: isInitial)
             }
+            isInitial = false
         }))
     }
     
@@ -3220,6 +3253,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     DispatchQueue.main.async { [weak self] in
                         self?.mediaActionButtons.micButton.lock()
                     }
+                } else if !hadAudioRecorder, self.locksRecordingOnStart {
+                    // A long press on the greyed mic (a chat that doesn't accept voice): pinned now, as a drag to the lock
+                    // does (`_commitLocked` → `updateLocked` → `lockMediaRecording`), so the live card writes it out.
+                    self.locksRecordingOnStart = false
+                    DispatchQueue.main.async { [weak self] in
+                        // The finger is usually still down: its release must not send (or end) the recording.
+                        self?.mediaActionButtons.micButton.lockEndingTouch()
+                    }
                 }
                 self.mediaActionButtons.micButton.audioRecorder = recorder
                 audioRecordingTimeNode.audioRecorder = recorder
@@ -4347,8 +4388,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 
         let mediaInputDisabled: Bool
         if !interfaceState.voiceMessagesAvailable {
-            mediaInputDisabled = true
-        } else if interfaceState.hasActiveGroupCall {
+            // Greyed, a tap saying why, unless the composer can dictate: then it looks enabled (the user, 2026-11-26), a
+            // long press records for a text and a tap still says why (`restrictsToDictation`).
+            mediaInputDisabled = !chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: false, canDictate: canDictate)
+        } else if mediaInputDisabledByGroupCall(hasActiveGroupCall: interfaceState.hasActiveGroupCall, sessionAdmitsVoiceMessagesDuringCalls: self.context?.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls ?? false) {
             mediaInputDisabled = true
         } else if let channel = interfaceState.renderedPeer?.peer as? TelegramChannel, channel.hasBannedPermission(.banSendVoice, ignoreDefault: canBypassRestrictions) != nil, channel.hasBannedPermission(.banSendInstantVideos, ignoreDefault: canBypassRestrictions) != nil {
             mediaInputDisabled = true
@@ -4362,9 +4405,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.mediaActionButtons.micButton.fadeDisabled = mediaInputDisabled
             self.mediaActionButtons.updateAccessibility()
         }
+        self.mediaActionButtons.micButton.restrictsToDictation = chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: interfaceState.voiceMessagesAvailable, canDictate: canDictate)
         
         var viewOnceIsVisible = false
         var recordMoreIsVisible = false
+        var viewOnceOverCard = false
         if let recordingState = interfaceState.inputTextPanelState.mediaRecordingState {
             if case let .audio(_, isLocked) = recordingState {
                 viewOnceIsVisible = isLocked
@@ -4376,10 +4421,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let mediaDraftState = interfaceState.interfaceState.mediaDraftState, case .audio = mediaDraftState.contentType {
             viewOnceIsVisible = true
             recordMoreIsVisible = true
-            if self.dictationStorage?.coversVoiceDraftControls == true {
-                // The voice's text is written out over them, with a send button and record more of its own there.
-                viewOnceIsVisible = false
+            if let dictation = self.dictationStorage, dictation.coversVoiceDraftControls {
+                // The voice's text is written out over them, with a send button and record more of its own there. Send
+                // once stays (the voice can still be sent): above the card, once it has settled (the user, 2026-11-26).
                 recordMoreIsVisible = false
+                viewOnceOverCard = true
             }
         }
                 
@@ -4400,7 +4446,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        let viewOnceButtonFrame = CGRect(origin: CGPoint(x: width - rightInset - 50.0 - UIScreenPixel, y: viewOnceButtonY), size: viewOnceSize)
+        var viewOnceButtonFrame = CGRect(origin: CGPoint(x: width - rightInset - 50.0 - UIScreenPixel, y: viewOnceButtonY), size: viewOnceSize)
+        if viewOnceOverCard {
+            // Over the card's record more, spaced as it is from the field's glass; not until the card has settled.
+            if let frame = self.dictationStorage?.liveCardSendOnceFrame(size: viewOnceSize, in: self.viewOnceButton.view.superview ?? self.view) {
+                viewOnceButtonFrame = frame
+                viewOnceIsVisible = true
+            } else {
+                viewOnceIsVisible = false
+            }
+        }
         self.viewOnceButton.bounds = CGRect(origin: .zero, size: viewOnceButtonFrame.size)
         transition.updatePosition(node: self.viewOnceButton, position: viewOnceButtonFrame.center)
         

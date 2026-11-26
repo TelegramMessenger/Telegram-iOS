@@ -38,6 +38,7 @@ import AudioWaveform
 import DeviceProximity
 import ShimmeringLinkNode
 import StaticGlassBackground
+import ChatInputDictation
 
 private struct FetchControls {
     let fetch: (Bool) -> Void
@@ -463,7 +464,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
         // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
         // transcription passes the trial check first (here, or before the device hands a message to the server).
-        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: context) && !self.serverTranscriptionAllowed() {
+        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && !self.serverTranscriptionAllowed() {
             return
         }
         
@@ -481,6 +482,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 } else {
                     shouldBeginTranscription = true
                 }
+                // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
+                // only when nothing starts anyway (the server's question shows Premium's tooltip).
+                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(message), context: context, serverAllowed: self.serverTranscriptionAllowed()) {
+                    shouldBeginTranscription = true
+                }
             } else {
                 shouldBeginTranscription = true
             }
@@ -491,11 +497,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                if LocalMessageTranscription.isEnabled(context: context) {
-                    // On the device with tinyasr, or handed to the server path by it; the job outlives this node.
-                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message), serverAllowed: { [weak self] in
-                        return self?.serverTranscriptionAllowed() ?? false
-                    })
+                if LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) {
+                    // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node.
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message))
                     |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
                         guard let strongSelf = self else {
                             return
@@ -503,14 +508,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         switch outcome {
-                        case .local:
+                        case .local, .failed:
                             break
-                        case .server:
-                            if let arguments = strongSelf.arguments, !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                                Queue.mainQueue().after(0.1, {
-                                    let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                                })
-                            }
                         case .cancelled:
                             strongSelf.audioTranscriptionState = .collapsed
                             strongSelf.requestUpdateLayout(true)
@@ -571,6 +570,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable = nil
                     })
                 } else {
+                    LocalMessageTranscription.forgetOnDevice(context: context, messageId: message.id)
                     self.transcribeDisposable = (context.engine.messages.transcribeAudio(messageId: message.id)
                     |> deliverOnMainQueue).startStrict(next: { [weak self] result in
                         guard let strongSelf = self else {
@@ -870,11 +870,15 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 var displayTranscribe = false
                 if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
                     displayTranscribe = false
-                } else if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat && !isViewOnceMessage && !arguments.presentationData.isPreview {
+                } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-                    if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                    if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                        // A secret chat's are transcribed on the device only, and offered only where it can (the guide of
+                        // 2026-11-24, §8.3; before, never offered).
+                        displayTranscribe = LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(arguments.message))
+                    } else if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
                         displayTranscribe = true
-                    } else if LocalMessageTranscription.isEnabled(context: arguments.context) {
+                    } else if LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) {
                         // Transcribed on the device: offered without Premium.
                         displayTranscribe = true
                     } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
@@ -904,7 +908,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 let currentTime = Int32(Date().timeIntervalSince1970)
-                if transcribedText == nil, let cooldownUntilTime = arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, cooldownUntilTime > currentTime {
+                if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                     updatedAudioTranscriptionState = .locked
                 }
                 
@@ -938,11 +942,30 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     case let .error(error):
                         let errorTextFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 15.0 / 17.0))
                         let errorText: String
-                        switch error {
-                        case .generic:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
-                        case .tooLong:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                        if let failure = LocalMessageTranscription.failure(EngineMessage(arguments.message)) {
+                            // Not transcribed on the device, and not sent to the server: why.
+                            let strings = arguments.presentationData.strings
+                            switch failure {
+                            case .noSpeech:
+                                errorText = strings.Message_AudioTranscription_ErrorEmpty
+                            case let .language(language):
+                                if language != "other", let name = Locale(identifier: strings.baseLanguageCode).localizedString(forLanguageCode: language) {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguage(name.prefix(1).uppercased() + name.dropFirst()).string
+                                } else {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguageUnknown
+                                }
+                            case .tooLong:
+                                errorText = strings.Message_AudioTranscription_ErrorTooLong
+                            case .failed:
+                                errorText = strings.Message_AudioTranscription_ErrorOnDevice
+                            }
+                        } else {
+                            switch error {
+                            case .generic:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
+                            case .tooLong:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                            }
                         }
                         textString = NSAttributedString(string: errorText, font: errorTextFont, textColor: messageTheme.secondaryTextColor)
                     }

@@ -5,7 +5,7 @@
 #ifndef ENGINE_REFERENCE_AUDIO_STREAMING_PART_INTERNAL_H
 #define ENGINE_REFERENCE_AUDIO_STREAMING_PART_INTERNAL_H
 
-#include "absl/types/optional.h"
+#include <optional>
 #include <vector>
 #include <string>
 #include <map>

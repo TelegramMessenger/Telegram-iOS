@@ -43,7 +43,7 @@ def inW : Input H → Nat
   | .answered _ (.failed _) => 0
   | .committed _ => 1
   | .timerFired _ => 1
-  | .added _ | .removed _ => 0
+  | .added _ _ | .removed _ => 0
 
 /-- A failed request: it backs off or commits, so it may start new work; the drain counts these first. -/
 def Input.isFail : Input H → Bool
@@ -52,7 +52,7 @@ def Input.isFail : Input H → Bool
 
 /-- An input the host feeds directly rather than through the inbox. -/
 def Input.fed : Input H → Bool
-  | .added _ | .removed _ => true
+  | .added _ _ | .removed _ => true
   | _ => false
 
 theorem inW_pos (x : Input H) (hf : x.isFail = false) (hd : x.fed = false) : 1 ≤ inW x := by
@@ -556,8 +556,8 @@ free. -/
 theorem step_live (s : State) (hnd : (s.running.map (·.token)).Nodup) (hf : ∀ g ∈ s.running, g.token.n < s.nextToken)
     (hs : s.sat) (x : Input H) : StepLive s x (s.step x) := by
   cases x with
-  | added e =>
-    have hx : (Input.added e : Input H).fed = true := rfl
+  | added e pull =>
+    have hx : (Input.added e pull : Input H).fed = true := rfl
     simp only [State.step, State.onAdded]
     split
     · exact StepLive.noop rfl rfl hnd hf (fun g _ => evBy_none (Or.inl hx))
@@ -970,7 +970,7 @@ theorem ObLInv.next {w w' : OutboxWorld} (hi : ObInv w) (li : ObLInv w) {c : ObC
       · cases h
       · cases h; exact li.feed _
     · cases h
-  | change k =>
+  | change k pull =>
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h
     exact ⟨fun s hs => (li.on s hs).congr rfl rfl rfl rfl⟩

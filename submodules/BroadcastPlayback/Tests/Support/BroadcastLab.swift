@@ -86,17 +86,17 @@ enum BroadcastLab {
         return BroadcastLab.baseServerMs + runIndex * 1000 + phaseMs
     }
 
-    static func makeEnvironment(_ cell: LabCell, phaseMs: Int64) -> LabEnvironment {
+    static func makeEnvironment(_ cell: LabCell, phaseMs: Int64, audioPartBytes: Int = SimulatedBroadcastServer.audioBytes) -> LabEnvironment {
         let startServerMs = BroadcastLab.startServerMs(phaseMs: phaseMs)
-        let server = SimulatedBroadcastServer(scenario: cell.scenario, events: cell.hasEvents ? .standard : .none, startServerMs: startServerMs)
+        let server = SimulatedBroadcastServer(scenario: cell.scenario, events: cell.hasEvents ? .standard : .none, startServerMs: startServerMs, audioPartBytes: audioPartBytes)
         let format: BroadcastFormat = cell.scenario == .unified ? .unified : .listener
         return LabEnvironment(server: server, link: PartLink(profile: cell.profile, startTime: 0.0), format: format, startServerMs: startServerMs)
     }
 
     // `inspect` sees the run's environment when it ends.
     // `playerMinimumAheadMs`: the stream player's threshold (`LabPlayerModel`).
-    static func run(_ cell: LabCell, _ implementation: LabImplementation, phaseMs: Int64, playerMinimumAheadMs: Int64 = LabPlayerModel.liveMinimumAheadMs, inspect: ((LabEnvironment) -> Void)? = nil) -> [String: Double] {
-        let environment = BroadcastLab.makeEnvironment(cell, phaseMs: phaseMs)
+    static func run(_ cell: LabCell, _ implementation: LabImplementation, phaseMs: Int64, playerMinimumAheadMs: Int64 = LabPlayerModel.liveMinimumAheadMs, audioPartBytes: Int = SimulatedBroadcastServer.audioBytes, inspect: ((LabEnvironment) -> Void)? = nil, inspectController: ((BroadcastPlaybackController) -> Void)? = nil) -> [String: Double] {
+        let environment = BroadcastLab.makeEnvironment(cell, phaseMs: phaseMs, audioPartBytes: audioPartBytes)
         let playback: LabPlayback
         let setTiles: ([BroadcastVideoChannelRequest]) -> Void
         var onStep: ((Double) -> Void)?
@@ -113,7 +113,7 @@ enum BroadcastLab {
             model.start()
         case let .controller(configuration, progressChunk):
             environment.progressChunk = progressChunk
-            let instance = BroadcastPlaybackController(format: environment.format, environment: environment, bandwidthStore: HLSBandwidthStore(), configuration: configuration)
+            let instance = BroadcastPlaybackController(format: environment.format, environment: environment, configuration: configuration)
             controller = instance
             let roundTrip = cell.profile.roundTrip
             // `PresentationGroupCall.requestCall`'s order, as the CLI's `runBroadcastRejoin`: rejoined two round trips
@@ -157,6 +157,9 @@ enum BroadcastLab {
         }
         let metrics = BroadcastLab.measure(cell, environment: environment, playback: playback, onStep: onStep)
         inspect?(environment)
+        if let controller {
+            inspectController?(controller)
+        }
         controller?.stop()
         return metrics
     }
@@ -214,7 +217,86 @@ enum BroadcastLab {
         for (key, bytes) in environment.server.bytes {
             metrics["server.bytes.\(key)"] = Double(bytes)
         }
+        switch cell.scenario {
+        case .tiles:
+            let plays = environment.plays.map { (time: $0.time, timestampMs: $0.timestampMs) }
+            let swap = BroadcastLab.tilesSwapTime
+            if let share = BroadcastLab.atCeilingShare(plays: plays, deliveries: environment.deliveries, ceilings: BroadcastLab.tileCeilings(at:), from: BroadcastLab.qualityWarmUp, excluding: (swap - 1.0) ... (swap + 1.0)) {
+                metrics["video.tiles.atCeilingShare"] = share
+            }
+        case .unified:
+            if let share = BroadcastLab.unifiedAtCeilingShare(deliveries: environment.deliveries, from: BroadcastLab.qualityWarmUp) {
+                metrics["video.unified.atCeilingShare"] = share
+            }
+        case .audio:
+            break
+        }
         return metrics
+    }
+
+    // Quality is measured after the start settled.
+    static let qualityWarmUp = 3.0
+
+    // The cells of the device's server wait (`LabProfiles.wifiServerWait`): for the quality gate, outside `cells` (the old
+    // engine's recorded baseline has none).
+    static let serverWaitCells: [LabCell] = [LabScenario.tiles, LabScenario.unified].flatMap { scenario in
+        [false, true].map { LabCell(scenario: scenario, profile: LabProfiles.wifiServerWait, hasEvents: $0) }
+    }
+
+    static func tileCeilings(at time: Double) -> [String: BroadcastQuality] {
+        let tiles = time < BroadcastLab.tilesSwapTime ? BroadcastLab.initialTiles : BroadcastLab.swappedTiles
+        var result: [String: BroadcastQuality] = [:]
+        for tile in tiles {
+            result[tile.endpointId] = tile.maxQuality
+        }
+        return result
+    }
+
+    // The share of video parts played at their tile's ceiling: for each segment played at or after `from` (outside
+    // `excluding`), its latest delivery's video parts against the ceilings at the play time. Nil without any.
+    static func atCeilingShare(plays: [(time: Double, timestampMs: Int64)], deliveries: [(time: Double, segment: BroadcastSegment)], ceilings: (Double) -> [String: BroadcastQuality], from: Double, excluding: ClosedRange<Double>?) -> Double? {
+        var latest: [Int64: BroadcastSegment] = [:]
+        for delivery in deliveries {
+            latest[delivery.segment.timestampMs] = delivery.segment
+        }
+        var total = 0
+        var atCeiling = 0
+        for play in plays where play.time >= from && !(excluding?.contains(play.time) ?? false) {
+            guard let segment = latest[play.timestampMs] else {
+                continue
+            }
+            let current = ceilings(play.time)
+            for (endpointId, request) in segment.video {
+                guard case let .video(_, quality) = request.kind, let ceiling = current[endpointId] else {
+                    continue
+                }
+                total += 1
+                if quality == ceiling {
+                    atCeiling += 1
+                }
+            }
+        }
+        return total > 0 ? Double(atCeiling) / Double(total) : nil
+    }
+
+    // A stream's ceiling is full: the share of its segments delivered at or after `from` (latest delivery each) at full.
+    static func unifiedAtCeilingShare(deliveries: [(time: Double, segment: BroadcastSegment)], from: Double) -> Double? {
+        var latest: [Int64: BroadcastSegment] = [:]
+        for delivery in deliveries where delivery.time >= from {
+            latest[delivery.segment.timestampMs] = delivery.segment
+        }
+        var total = 0
+        var atCeiling = 0
+        for segment in latest.values {
+            guard case let .unified(quality) = segment.primary.kind else {
+                continue
+            }
+            total += 1
+            if quality == .full {
+                atCeiling += 1
+            }
+        }
+        return total > 0 ? Double(atCeiling) / Double(total) : nil
     }
 
     // `broadcast_report.py`'s percentile: linear between the closest ranks, at q · (n − 1).

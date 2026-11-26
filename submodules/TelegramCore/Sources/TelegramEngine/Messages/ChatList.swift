@@ -164,6 +164,8 @@ public final class EngineChatList: Equatable {
         public let displayAsTopicList: Bool
         public let isPremiumRequiredToMessage: Bool
         public let mediaDraftContentType: EngineChatList.MediaDraftContentType?
+        /// The server marked the chat as spam: the row shows the SPAM badge.
+        public let isSpam: Bool
 
         public init(
             id: Id,
@@ -186,7 +188,8 @@ public final class EngineChatList: Equatable {
             storyStats: StoryStats?,
             displayAsTopicList: Bool,
             isPremiumRequiredToMessage: Bool,
-            mediaDraftContentType: EngineChatList.MediaDraftContentType?
+            mediaDraftContentType: EngineChatList.MediaDraftContentType?,
+            isSpam: Bool = false
         ) {
             self.id = id
             self.index = index
@@ -209,6 +212,7 @@ public final class EngineChatList: Equatable {
             self.displayAsTopicList = displayAsTopicList
             self.isPremiumRequiredToMessage = isPremiumRequiredToMessage
             self.mediaDraftContentType = mediaDraftContentType
+            self.isSpam = isSpam
         }
         
         public static func ==(lhs: Item, rhs: Item) -> Bool {
@@ -270,6 +274,9 @@ public final class EngineChatList: Equatable {
                 return false
             }
             if lhs.isPremiumRequiredToMessage != rhs.isPremiumRequiredToMessage {
+                return false
+            }
+            if lhs.isSpam != rhs.isSpam {
                 return false
             }
             if lhs.mediaDraftContentType != rhs.mediaDraftContentType {
@@ -453,7 +460,8 @@ public extension EngineChatList.Item {
             storyStats: self.storyStats,
             displayAsTopicList: self.displayAsTopicList,
             isPremiumRequiredToMessage: self.isPremiumRequiredToMessage,
-            mediaDraftContentType: self.mediaDraftContentType
+            mediaDraftContentType: self.mediaDraftContentType,
+            isSpam: self.isSpam
         )
     }
 }
@@ -543,6 +551,7 @@ extension EngineChatList.Item {
             let isContact = entryData.isContact
             let autoremoveTimeout = entryData.autoremoveTimeout
             
+            let isSpam = (entryData.extractedCachedData?.base as? ExtractedChatListItemCachedData)?.isSpam ?? false
             var isPremiumRequiredToMessage = false
             if let targetPeer = renderedPeer.chatMainPeer, let extractedData = entryData.extractedCachedData?.base as? ExtractedChatListItemCachedData {
                 isPremiumRequiredToMessage = calculateIsPremiumRequiredToMessage(accountPeerId: accountPeerId, isPremium: isPremium, targetPeer: targetPeer, cachedIsPremiumRequired: extractedData.isPremiumRequiredToMessage)
@@ -612,7 +621,8 @@ extension EngineChatList.Item {
                 storyStats: entryData.storyStats,
                 displayAsTopicList: displayAsTopicList,
                 isPremiumRequiredToMessage: isPremiumRequiredToMessage,
-                mediaDraftContentType: mediaDraftContentType
+                mediaDraftContentType: mediaDraftContentType,
+                isSpam: isSpam
             )
         case .HoleEntry:
             return nil

@@ -52,7 +52,7 @@ extension ProfilePageCore {
         self.preparedHaptic(expand: true).impactOccurred(intensity: 0.9)
         self.preparedHaptic(expand: false).prepare()
         self.photoView.listContainer?.view.isUserInteractionEnabled = true
-        self.host?.pageCoreNeedsUpdate(transition: .immediate)
+        self.host?.pageCorePhotoNeedsUpdate(animated: true)
     }
 
     /// The photo closes (F §3.5): `spring(0.42, 0.3)` with a soft tap, or at once where today's closes at once (a tab
@@ -83,7 +83,7 @@ extension ProfilePageCore {
             }
         }
         if relayout {
-            self.host?.pageCoreNeedsUpdate(transition: .immediate)
+            self.host?.pageCorePhotoNeedsUpdate(animated: animated)
         }
     }
 

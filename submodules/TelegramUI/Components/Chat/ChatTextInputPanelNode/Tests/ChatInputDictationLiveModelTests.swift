@@ -572,6 +572,42 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         XCTAssertEqual(chatInputDictationWordCount("  one two\nthree  "), 3)
     }
 
+    /// The user, 2026-11-26: in a chat whose user doesn't accept voice messages, a long press on the greyed mic starts
+    /// a pinned recording, only where the composer can dictate (elsewhere, the tooltip as before).
+    func testAGreyedMicRecordsOnlyWhereVoiceIsForbiddenAndDictationIsOn() {
+        XCTAssertTrue(chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: false, canDictate: true))
+        XCTAssertFalse(chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: false, canDictate: false))
+        XCTAssertFalse(chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: true, canDictate: true))
+    }
+
+    /// There, stopping (or pausing) takes the card's text into the field and drops the audio; the send arrow sends the
+    /// text; with nothing heard, the recording is discarded.
+    func testAForbiddenVoiceRecordingEndsInTextOrNothing() {
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.stop, hasText: true, isHearing: true), .takeIntoField)
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.send, hasText: true, isHearing: true), .sendText)
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.stop, hasText: false, isHearing: false), .discard)
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.send, hasText: false, isHearing: false), .discard)
+    }
+
+    /// The review of 38914d642c: speech the recognizer hasn't written yet (its latency, or its model still downloading)
+    /// isn't nothing heard. Stopped or sent then, the recording goes and the card waits for the recognizer's last word:
+    /// its text goes into the field, or, with none, the recording is simply dismissed (the user, 2026-11-26).
+    func testSpeechNotWrittenYetWaitsForTheRecognizer() {
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.stop, hasText: false, isHearing: true), .awaitText)
+        XCTAssertEqual(chatInputDictationForbiddenVoiceAction(.send, hasText: false, isHearing: true), .awaitText)
+    }
+
+    /// The user, 2026-11-26: "if we recognized no text or only whitespace, then there should be no recognized-text UI".
+    /// The recognizer's last word with no text: the card goes (over a voice draft, the draft keeps its own controls; in a
+    /// chat that doesn't accept voice, the recording was dismissed). With text, a card waiting to go into the field goes
+    /// there; any other stays.
+    func testAFinishedDictationWithNoTextHasNoCard() {
+        XCTAssertEqual(chatInputDictationLiveFinalAction(hasText: false, awaitsText: false), .endCard)
+        XCTAssertEqual(chatInputDictationLiveFinalAction(hasText: false, awaitsText: true), .endCard)
+        XCTAssertEqual(chatInputDictationLiveFinalAction(hasText: true, awaitsText: true), .takeIntoField)
+        XCTAssertEqual(chatInputDictationLiveFinalAction(hasText: true, awaitsText: false), .keepCard)
+    }
+
     // MARK: - When a card comes up
 
     func testLockedRecordingWithoutCardStartsOne() {
@@ -605,6 +641,14 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         let menu = chatInputDictationLanguageMenu(candidates: ["en-US", "ru-RU"], picked: nil, heard: "pt-BR", transcribed: ["en", "pt", "ru"])
         XCTAssertEqual(menu.map(\.identifier), ["en-US", "ru-RU", "pt-BR"])
         XCTAssertEqual(menu.filter(\.isChecked).map(\.identifier), ["pt-BR"])
+    }
+
+    /// The review of phase 3, finding 3: the remembered language started the dictation but is no candidate; once tinylid
+    /// moves to another language it stays in the menu, so it can be picked back.
+    func testMenuListsTheRememberedLanguage() {
+        let menu = chatInputDictationLanguageMenu(candidates: ["en-US"], remembered: "uz", picked: nil, heard: "ru", transcribed: ["en", "ru", "uz"])
+        XCTAssertEqual(menu.map(\.identifier), ["en-US", "uz", "ru"])
+        XCTAssertEqual(menu.filter(\.isChecked).map(\.identifier), ["ru"])
     }
 
     func testMenuChecksThePickedLanguageUntilItIsHeard() {

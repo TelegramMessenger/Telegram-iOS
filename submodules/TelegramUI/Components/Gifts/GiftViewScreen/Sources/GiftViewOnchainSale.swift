@@ -69,13 +69,14 @@ public func starGiftUnlistedLocally(context: AccountContext, gift: StarGift.Uniq
     return updatedGift
 }
 
-/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (`my_sale`),
+/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (a TON price),
 /// from outside the gift page (the wallet's collectible screen): the key check, the price screen, then the
 /// transaction. `completion` runs once the transaction is sent, with the gift as it is now (TON price, `my_sale`; or
 /// unlisted, when a re-pricing cancelled the old listing but could not list again), for the caller to show before the
 /// network confirms it.
 public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
-    let isListed = gift.flags.contains(.isMySale)
+    // A gift in the user's wallet with a TON price is their lot on sale; the server does not always set `my_sale` on it.
+    let isListed = gift.flags.contains(.isMySale) || gift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
         guard let controller = getController() else {
             return
@@ -410,12 +411,29 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
     }
 }
 
+/// Not enough Grams to buy a gift for `required` nanotons: the on-chain purchase's alert, which offers the wallet.
+/// Also shown by the TON purchase paths that do not go on-chain, so that none of them offers a Fragment top-up.
+public func presentGiftInsufficientGramsAlert(context: AccountContext, required: Int64, controller: ViewController) {
+    presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: required)), controller: controller)
+}
+
 public func presentGiftOnchainSaleError(context: AccountContext, error: GiftOnchainSaleFlowError, controller: ViewController) {
     guard let alert = giftOnchainSaleErrorAlert(context: context, error: error) else {
         return
     }
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
     var actions: [TextAlertAction] = []
+    var title = alert.title
+    if case .wallet(.insufficientBalance) = error, let address = context.walletContext?.stateValue.walletAddress {
+        // Not enough Grams: Top Up opens the wallet's address to receive them.
+        title = title ?? strings.Wallet_Backup_InsufficientFundsTitle
+        actions.append(TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}))
+        actions.append(TextAlertAction(type: .defaultAction, title: strings.Wallet_Backup_TopUp, action: { [weak controller] in
+            controller?.push(context.sharedContext.makeWalletReceiveScreen(context: context, address: address))
+        }))
+        controller.present(textAlertController(context: context, title: title, text: alert.text, actions: actions, parseMarkdown: true), in: .window(.root))
+        return
+    }
     if alert.opensWallet {
         actions.append(TextAlertAction(type: .defaultAction, title: strings.Gift_Onchain_OpenWallet, action: { [weak controller] in
             (controller?.navigationController as? NavigationController)?.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: false), animated: true)
@@ -508,6 +526,23 @@ private func buyStarGiftOnchainWithSigningAccess(
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.walletUnavailable), controller: controller)
         }
+        return
+    }
+    switch walletContext.stateValue.phase {
+    case .wallet:
+        break
+    case .failed:
+        if let controller = getController() {
+            presentGiftOnchainSaleError(context: context, error: .wallet(.unavailable), controller: controller)
+        }
+        return
+    case .empty, .creating, .restoring:
+        // No wallet yet: the purchase request itself makes the server create one (only asked when there is none:
+        // one being created or loaded at launch is waited for). Once it is here the purchase starts over, so a new
+        // wallet's empty balance ends in the not-enough-Grams alert, with its Top Up.
+        activateWalletForOnchainPurchase(context: context, walletContext: walletContext, uniqueGift: uniqueGift, price: price, requestsCreation: walletContext.stateValue.phase == .empty, getController: getController, updateProgress: updateProgress, completion: {
+            buyStarGiftOnchainImpl(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
+        })
         return
     }
     let performBuy: (GiftMessageScreen.Result?) -> Void = { message in
@@ -715,6 +750,73 @@ private func buyStarGiftOnchainWithSigningAccess(
     })
 }
 
+/// Has the server create the user's wallet for an on-chain purchase: `payments.buyStarGiftOnchain` creates one for an
+/// account that has none (answering `WALLET_CREATING`, or with a transaction, which is not signed here). `completion`
+/// runs once the wallet and its balance are here; a wallet that does not come in 30 s leaves the "still being created"
+/// alert, and any other refusal (a sold lot, sales off, no wallet for this account) its own alert.
+private func activateWalletForOnchainPurchase(
+    context: AccountContext,
+    walletContext: WalletContext,
+    uniqueGift: StarGift.UniqueGift,
+    price: Int64,
+    requestsCreation: Bool,
+    getController: @escaping () -> ViewController?,
+    updateProgress: @escaping (Bool) -> Void,
+    completion: @escaping () -> Void
+) {
+    updateProgress(true)
+    let balanceDemand = walletContext.refreshBalance()
+    let walletReady: Signal<Bool, NoError> = walletContext.state
+    |> map { state -> Bool in
+        guard case .wallet = state.phase else {
+            return false
+        }
+        return state.balance.currentValue != nil
+    }
+    |> filter { $0 }
+    |> take(1)
+    |> timeout(30.0, queue: Queue.mainQueue(), alternate: .single(false))
+    let creation: Signal<StarGiftOnchainSaleError?, NoError>
+    if requestsCreation {
+        creation = context.engine.payments.requestStarGiftOnchainSalePayload(slug: uniqueGift.slug, action: .buy(expectedAmount: price, peerId: nil, hideName: true, text: nil, entities: nil))
+        |> map { _ -> StarGiftOnchainSaleError? in
+            return nil
+        }
+        |> `catch` { error -> Signal<StarGiftOnchainSaleError?, NoError> in
+            return .single(error)
+        }
+    } else {
+        creation = .single(nil)
+    }
+    let _ = (creation
+    |> mapToSignal { error -> Signal<GiftOnchainSaleFlowError?, NoError> in
+        if let error {
+            switch error {
+            case .walletCreating, .priceChanged:
+                break
+            default:
+                return .single(.server(error))
+            }
+        }
+        return walletReady
+        |> map { ready -> GiftOnchainSaleFlowError? in
+            return ready ? nil : .server(.walletCreating)
+        }
+    }
+    |> deliverOnMainQueue).start(next: { error in
+        balanceDemand.dispose()
+        updateProgress(false)
+        if let error {
+            HapticFeedback().error()
+            if let controller = getController() {
+                presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+            }
+        } else {
+            completion()
+        }
+    })
+}
+
 /// The amount the buyer's wallet sends for an on-chain lot of base price `price` (nanotons): a fixed sale adds its
 /// royalty (`feeBps`, 200 when the server gave none) on top; a Fragment listing is paid at its price.
 func onchainSalePayAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
@@ -731,7 +833,7 @@ func onchainSalePayAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
 /// Moves the Gram earnings available to withdraw (`amount`, in nanotons) to the built-in wallet, as Gram Earnings'
 /// Withdraw does, once the user agrees to use them for an on-chain purchase of `price`. `completion` runs once the
 /// wallet's balance covers the price.
-private func useGramEarningsForOnchainPurchase(
+func useGramEarningsForOnchainPurchase(
     context: AccountContext,
     walletContext: WalletContext,
     amount: Int64,

@@ -3,6 +3,13 @@ import CoreGraphics
 
 /// The chat list header's collapsed content (stories or spinner, then the title) between the bar's buttons.
 final class StoryPeerListTitleLayoutTests: XCTestCase {
+    func testCollapsedAvatarsFitAWindowControlsAndActionsBand() {
+        for (width, expected) in [(52, 3), (51, 2), (38, 2), (37, 1), (24, 1), (0, 1)] {
+            XCTAssertEqual(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: 3, availableWidth: CGFloat(width), itemWidth: 24.0, itemDistance: 14.0), expected)
+        }
+        XCTAssertEqual(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: 0, availableWidth: 80.0, itemWidth: 24.0, itemDistance: 14.0), 0)
+    }
+
     // iPhone 16e, Edit on the left, two capsules on the right: the band runs from 76 to 229 on a 390 pt row, its middle
     // 42.5 pt left of the row's.
     private let narrowWidth: CGFloat = 390.0

@@ -4,8 +4,8 @@ import UIKit
 
 /// `CoreListAnchorMode.preserveItem`: the named row keeps its top's distance from the top inset edge
 /// across a pass that changes its height and its neighbours', never above the edge, while the list's ends
-/// still clip. News's per-row Expand / Collapse swipe is the client: the post the user swiped stays where
-/// it was swiped.
+/// still clip. News's per-row Expand / Collapse swipe was the client (the post the user swiped stayed where
+/// it was swiped) until News dropped that swipe on 2026-11-24; the anchor has no app client now.
 ///
 /// Every fixture is 390 × 800 with 100 pt insets at both ends. The default one scrolls row 50 of a
 /// hundred 100 pt rows to 370...470.

@@ -50,7 +50,7 @@ public enum EngineFeedAction {
     case openChannel
     case openPost
     case openInstantView
-    /// Show more, or the row's Expand swipe. Not in the server's table yet.
+    /// Show more. Not in the server's table yet.
     case expand
     /// A channel row with an unread post seen in the chat list (`ChatListViewTracker`). Not in the server's table yet.
     case listView

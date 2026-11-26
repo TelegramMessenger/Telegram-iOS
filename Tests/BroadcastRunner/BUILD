@@ -19,7 +19,7 @@ RUNNER_CXX_COPTS = [
     "-DNDEBUG",
     "-DWEBRTC_MAC",
     "-DWEBRTC_POSIX",
-    "-std=c++17",
+    "-std=c++20",
     "-w",
 ]
 

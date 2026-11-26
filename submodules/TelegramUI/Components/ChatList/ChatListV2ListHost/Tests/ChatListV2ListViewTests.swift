@@ -98,6 +98,65 @@ final class ChatListV2ListViewTests: XCTestCase {
         XCTAssertTrue(reported.contains(where: { $0 > -19.0 && $0 < -1.0 }), "no frame between the ends was reported: \(reported)")
     }
 
+    // MARK: - A touch that catches a flight
+
+    private func pan(_ list: ChatListV2ListView) -> PhysicsPanGestureRecognizer? {
+        return list.coreList.physicsScrollEngine?.panGestureRecognizer as? PhysicsPanGestureRecognizer
+    }
+
+    /// A touch that catches a fling ends the flight at touch-down, before any drag begins (and the drag's begin is held
+    /// while the pager or the pop recognizer is undecided). The end is held until the finger lifts: reported at once,
+    /// the screen snapped the list to the header's folds under the still finger.
+    func test_aCatchingTouch_holdsTheScrollEndUntilTheFingerLifts() {
+        let list = self.makeList()
+        var ended = 0
+        list.onScrollingEnded = {
+            ended += 1
+        }
+        guard let pan = self.pan(list) else {
+            XCTFail("no engine pan")
+            return
+        }
+        pan.noteTouchDown(timestamp: 0.0)
+        list.coreList.didEndScrolling?()
+        XCTAssertEqual(ended, 0, "no end, and so no snap, under the finger")
+        pan.noteTouchUp()
+        XCTAssertEqual(ended, 1, "reported at the lift")
+        pan.noteTouchDown(timestamp: 1.0)
+        pan.noteTouchUp()
+        XCTAssertEqual(ended, 1, "a later tap reports nothing")
+    }
+
+    func test_aFlightEndingWithNoFingerDown_isReportedAtOnce() {
+        let list = self.makeList()
+        var ended = 0
+        list.onScrollingEnded = {
+            ended += 1
+        }
+        list.coreList.didEndScrolling?()
+        XCTAssertEqual(ended, 1)
+    }
+
+    /// The finger drags after the catch: the drag's own end reports the scroll's end, once.
+    func test_aDragAfterTheCatch_endsThroughTheDrag() {
+        let list = self.makeList()
+        var ended = 0
+        list.onScrollingEnded = {
+            ended += 1
+        }
+        guard let pan = self.pan(list) else {
+            XCTFail("no engine pan")
+            return
+        }
+        pan.noteTouchDown(timestamp: 0.0)
+        list.coreList.didEndScrolling?()
+        list.coreList.willBeginDragging?()
+        pan.noteTouchUp()
+        XCTAssertEqual(ended, 0, "the drag is still running")
+        list.coreList.didEndDragging?()
+        XCTAssertEqual(ended, 1)
+    }
+
     func test_offset_knownFromTheTopInsetEdge() {
         let list = self.makeList()
         list.scroll(toOffset: 54.0, transition: .immediate)

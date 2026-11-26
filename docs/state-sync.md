@@ -36,7 +36,7 @@ are the audit's.
   (8 files): one runner per operation kind.
 - `AccountStateEventHub.swift` (where events leave), `ChannelResetCoordinator.swift`, `UpdateMessageService.swift` (the
   network's update sink), `UpdateGroup.swift`, `DifferenceChainLog.swift`, `PtsTotalLimit.swift`,
-  `StateSyncDebugSettings.swift`.
+  `StateSyncDebugSettings.swift`, `LaunchSyncTimeline.swift` (the `[LaunchSync]` lines, below).
 - The reset and confirm-before-delete: `ResetState.swift`, `FetchChatList.swift`, `StoredMessageConfirmation.swift`,
   `StoredMessageConfirmationDeletionReporters.swift`, `HistoryFillReconciliation.swift` (`FetchedAnswerAge`).
 - Holes, fills, view polls: `Holes.swift`, `ManagedMessageHistoryHoles.swift`, `HistoryFillRequestRetry.swift`,
@@ -136,7 +136,8 @@ hub's deletion pipe after commit (`notifyConfirmedDeletions`, not the app-side `
   manager. `UpdateMessageService.addUpdates` builds groups with `groupUpdates`, `[.reset]` for `updatesTooLong` and
   `[.updatePts(...)]` for `updateShortSentMessage`, which a manager made with `ignoresShortSentMessages` drops (a
   supplementary account's, such as the share extension's, and `standaloneStateManager`'s; master `e6d99316c6`,
-  `ShortSentMessageTests`); the sink's `networkSessionDidReset()` puts `[.reset]` itself; each
+  `ShortSentMessageTests`); the sink's `networkSessionDidReset(valid:)` puts `[.reset(valid)]` itself (`valid`, the
+  requests the engine says the new session answers, below; `updatesTooLong` puts `.reset(.none)`); each
   goes synchronously onto its `ValuePipe`. Outside tests about 150 lines call `addUpdates`
   (`grep -rn '[sS]tateManager[!?]*\.addUpdates(' submodules --include='*.swift' | grep -v /Tests/ | wc -l`) and about
   20 outside `AccountStateManager.swift` call `addUpdateGroups(` directly
@@ -297,6 +298,69 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   `addCustomOperation` → `customAdded`, `pollStateUpdateCompletion` → `barrierAdded`/`barrierRemoved`,
   `addReplayAsynchronouslyBuiltFinalState` → `prebuiltAdded`. The channel machine runs on the same inbox
   (`feedChannel`), with its own tables of what runs, as its tokens are its own (below).
+- **A session reset the running poll answers starts no second poll** (launch sync time, Part 2; the owner, 2026-11-24:
+  "We need to be 100% sure we're not missing a getDifference"). Every request has an id (`NetworkRequestId`, on its
+  `WrappedRequestMetadata`, unique in the process), and every session change an engine reads (the server's
+  `new_session_created`, a new client session) carries the ids of the requests still pending in it
+  (`NetworkSessionResetValidRequests`): sent or not, no answer received, each answered from the new session (accepted
+  by it, sent again, or not out yet). MtProtoKit lists `MTRequestMessageService.pendingRequestMetadata`, the Rust engine
+  its `UpdatesReset`'s `pending`; an answer the engine received before the notice is not pending, so its request is
+  never listed, whatever order the manager reads the two in. `updatesTooLong` and the Rust engine's lost updates list
+  none. The host keeps the main app's running getDifference's id (`runningPoll`, given by `requestDifference(started:)`
+  when the request is handed to the network, dropped when its answer or failure is fed), and a pushed reset whose list
+  holds it crosses as `.coveredReset` (`syncCoreGroups`), which the account machine sequences as nothing. Any other
+  reset polls as before: none listed, a finished poll listed, between slices, during a retry's backoff, the
+  extension's. The old path ignores the list and polls after every reset (`LeanSyncCoreSessionResetTests`).
+- **The pull syncs are the refresh machine's** (launch sync time, Part 4; `SyncCore/Refresh/`, bindings
+  `syncCoreRefreshInitial`/`syncCoreRefreshStep`, types `SyncCoreRefresh…`, the state `RefreshMachine`; Parts 4a and
+  4b: fifty entries, `Entry.rule`'s table of period, push-signalled and sends-hash, released in `Entry.all`'s order).
+  Every pull sync of `AccountTaskManager`'s first-idle batch leaves it on the core path in the main app: the app
+  configuration, terms of service, the app update notice, promo data, contacts' birthdays, global notification settings
+  (fetched only when none is stored; the loop still pushes the user's edits), the flagged chat-list groups' stats,
+  suggested folders, joined communities, available reactions and message effects, the reaction, emoji-status, emoji and
+  sticker lists, the six sticker sets, emoji groups, notification sounds, peer colours, star gifts, saved music, the emoji
+  game, AI text styles, the premium promo, auto-download presets, web browser settings, chat themes, the selected cloud
+  theme, transcription models and recent inline bots. The old path keeps its loops with today's requests, hashes,
+  retries and quirks, built from or sharing the store of the same single passes (`synchronize…Once`, run by
+  `syncCoreRefreshPass`). What stays in the batch, and why: community summaries (their `channels.getFullChannel` calls
+  follow the joined communities, not a schedule), the group stats' feed, the counters' reindex, the notification
+  settings' behaviours and the promo chats' polling. The edit tasks (read states, consume operations, the read-alls,
+  pending reactions and star reactions, paid and scheduled messages, peer notification settings, the global settings'
+  edit push) and the Outbox's loops left the batch too: on the core path the main app starts them at the account's
+  launch (`AccountStateManager.hasLaunched`, true once the first `reset()` launched the core; Parts 4c and 4d), so an
+  edit stored before it or made during its catch-up goes out then, and an account the app never launches (a duplicate
+  it drops) starts none. The host launches the machine once the main app's account hands
+  over the executors' environment (`setRefreshEnvironment`, from `AccountTaskManager.init`: app configuration's
+  `confirmed`, which records the server keys, the account manager, whether transcription models and chat themes are
+  asked for, the event hub's writers for what is kept in memory; `entries` restricts a test's or the truth server's
+  machine to the entries it scripts, since an unscripted request is never answered); a core without it (the
+  extension's, a supplementary account's, a test's) runs none. Every entry is background: the machine keeps the hold in
+  its own state, fed at every priority hold and release (`.held`), so nothing goes out while any catch-up runs; at most
+  four entries in flight within their lease, one per entry (the cap counts entries: global notification settings send
+  five requests, the archive stats one per flagged group, the emoji lists their documents' follow-up); a request out
+  for 30 s of connected time (`leaseMillis`, Part 4e: the network layer retries a 500 or waits out a flood wait by
+  itself, so one can stay open for as long as the server misbehaves) frees its slot without being cancelled or sent
+  again, so a stuck request stalls only its own entry, as the old loops' did, and a lease that passes offline is armed
+  again, whole, at the connection (the host's `refreshTimerFired`), so a disconnect queues nothing more; due at the
+  launch, on its period or
+  its executor's schedule (transcription models, the integration guide's), on a session reset (the eight whose change
+  rides a pts-less push: attach-menu bots, recent reactions, recent status emoji, notification sounds, the emoji game, AI
+  text styles, web browser settings, the cloud theme), on a change push (`updateAttachMenuBots`, `updateSavedRingtones`,
+  `updateRecentEmojiStatuses`, `updateRecentReactions`, `updateAiComposeTones`) and on `updateConfig` (app configuration
+  and promo data; a hint only: it is best-effort and never guaranteed, owner 2026-11-25, so their periods are what keep
+  them current), all read where the host receives them (`syncCoreRefreshTriggers`: every pushed group in
+  `SyncCoreHost.pushed`, every getDifference answer's other updates), before the account machine can drop the group (one
+  arriving in a gap wait, Q5); a premium change (top reactions), a proxy change (promo data) and a newly flagged
+  chat-list group (archive stats) call `refreshDue`. A trigger during a fetch fetches again after it. A request sends the
+  stored hash, or the ids hash of the stored ordered list, where it always describes what is stored: the six sticker
+  sets send their own cache entry's hash and greeting, premium and all-premium stickers the ids hash on the core path
+  (the old path still asks with 0); attach-menu bots (a removed bot keeps the hash), recent inline bots (not modified
+  clears the list) and saved music (the list keeps no hash) ask with 0. A transient error retries after
+  `Account.retryDelay`; a definite one ends the round (`RefreshOutcome.refused`); on the core path an error writes
+  nothing (promo data and suggested folders no longer clear on one, and a group's stats flag stays for the retry).
+  Timers keep a wall-clock deadline: one that passed while the app was away fires at the foreground, where the refresh
+  machine is held (`resumeHold`) until the priority machine's next release (the resume's catch-up) or the cap passes
+  without one, then paced by the cap of four (`LeanSyncCoreRefreshTests`, `RefreshExecutorTests`).
 - **The machine is the whole queue** (decision 3): polls, batches, gap waits, event deliveries (placed by
   `insertEvents`, moved by `replace`, so Q4's order holds), custom operations, the barrier (it probes only when alone,
   Q7) and prebuilt replays, with `StateOperationQueue`'s placement. `isUpdating` follows the machine's `status` effect;
@@ -430,8 +494,11 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   (`syncCoreOutboxLoop`, a window of 100, `AccountStateManager.showOutboxEntries`) instead of running them. The adders
   are unchanged, their in-log coalescing each tag's rule: an entry new in the log is `added` (its slot: the tag and the
   log's peer, and the thread for drafts, A1), a slot whose entries all went other than by the
-  host's commits is `removed` (its request cancelled), and a loop that stops (`AccountTaskManager` disposes its tasks
-  while the account updates) has its slots `removed`. The machine (the addendum's table as Lean data) runs one request
+  host's commits is `removed` (its request cancelled), and a loop that stops has its slots `removed` (the
+  `AccountTaskManager` batch starts at the first idle and runs for the account's life; it is not stopped while the
+  account updates; on the core path in the main app the batch's fifteen Outbox loops start at the account's launch
+  instead, launch sync time Parts 4c and 4d, so a user's edit stored before it or made during its catch-up goes out
+  then). The machine (the addendum's table as Lean data) runs one request
   per slot, at most three at once, the oldest want first, the pulls and the app log only when nothing else is queued or
   running; a newer entry of a tag that cancels (pins, installed packs, featured seen, drafts, viewed stories, folders)
   cancels the slot's running request and folds into the new want; pins and drafts wait 2 s, the app
@@ -446,7 +513,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   request carried); the commit removes exactly those in one transaction, logging a definite answer. A loop's local
   writes stay where its request code makes them (the three-way merges write as they go), and drafts' upload wait stays
   in their request, now after the tag's 2 s instead of before a 2 s delay. Secret chats and autosave items are not
-  moved. The old path keeps every loop.
+  moved. The old path keeps every loop, started at the first idle as before; since Part 4c the five that came later
+  in that block (consumed contents, emoji keywords, folders, localization, the app log) start with the others, and a
+  folders pull is stored with its `pl` key, which the old path never reads and an older build ignores.
 - **History fills are the history machine's** (M5; `SyncCoreHistoryExecutors.swift`, `SyncCore/History/`, bindings
   `syncCoreHistoryInitial`/`syncCoreHistoryStep`, types `SyncCoreHistory…`, closed ranges as `IdRange`).
   `ManagedMessageHistoryHoles` on the core path hands the holes its views show to the host
@@ -556,7 +625,10 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   root chat-list page, after the account reset, and at the chain's end, whose `chainEnded` it feeds only once that read is back (dropped if a newer chain
   started meanwhile, `chainGeneration`), so the chain's commit is judged by the page its differences left. The app's
   host holds from its first launch (`launch`, before the launch's chain begins) until the machine's first release; a
-  core that is never launched (a supplementary account's) never holds (the owner: "Agree with your guard"). The machine holds the
+  core that is never launched (a supplementary account's, or one the app drops as a duplicate) holds nothing else (the
+  owner: "Agree with your guard"); before the main app's first launch the host keeps what the hold keeps (an outbox
+  pull or an entry of a tag held whole, a read-state validation: `backgroundHeld`, launch sync time Parts 4c and 4d),
+  so in a core never launched they stay withheld. The machine holds the
   `background` class from the chain's start until the first page is current (`chatListCurrent`: the chain's end,
   `endChain`, has passed, the page was read with no hole above it, and none of its channels has work in the channel
   machine: a request, read, retry or commit running, a reset or poll wanted, pushes held; `syncCoreChannelsPending`,
@@ -567,9 +639,14 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   stands then (one withdrawn meanwhile is not given): history `wanted` of the preload source (`withheldHistory`, by
   source and entry: another source's unwant of the same entry is forwarded; an open chat's revalidation is visible,
   the owner: "Open chat is visible (Recommended)", and every revalidation batch comes from an open channel view),
-  read-state validations (`withheldReadStates`), entries of the background outbox tags (the pulls, the app log;
-  `withheldOutbox`, given back while their log index is still shown, a negative one included:
-  `syncCoreOutboxStillShown`), and the `readState` that starts a reset of a channel off the first page
+  read-state validations (`withheldReadStates`), outbox entries the hold keeps (`withheldOutbox`, with their kind,
+  given back while their log index is still shown, a negative one included: `syncCoreOutboxStillShown`): by one Lean
+  rule, `Priority.outboxEntryHeld tag pull` (launch sync time, Part 4c), a pull (its loop's runner reads the kind from
+  the entry's contents, `SyncCoreOutboxRunner.isPull`: the saved and recent lists' `.sync`, a folders sync stored as a
+  pull under its `pl` key) or any entry of a tag held whole (the background tags; the installed sticker tags, whose entry
+  does not say and whose runner waits out the catch-up anyway), never an edit of another tag (`edits_not_held`), so a
+  pin, a draft, a deletion or a folder edit goes out during a catch-up; before the main app's first launch the hold
+  counts as on for these, and the inputs kept until the other machines start go through it, and the `readState` that starts a reset of a channel off the first page
   (`heldChannelEffects`, `syncCoreResetRead`; it starts at once when the channel comes onto the page). **A channel the
   catch-up names too long is ranked by its server top** (the owner, 2026-11-03: "use the new updateChannelTooLong with
   the additional fields"): the difference commit hands the host each `updateChannelTooLong`'s `last_msg_id` and
@@ -589,7 +666,16 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   path `ChatHistoryPreloadManager` shows its holes whenever the app is connected (`coreShowsHoles`: `online` or
   `updating`), so the hold, not the end of updating, keeps them during a catch-up and a running preload fill is no
   longer withdrawn when a chain starts; the old path still waits for `online`. The extension's core runs an inert
-  one. The tests shorten the cap (`SyncCoreHost.priorityCapMillis`; `LeanSyncCorePriorityTests`). Catch-ups are
+  one. The cap's timer starts at the account's first connection after the hold began (launch sync time, Part 3:
+  `SyncCoreHost.networkConnectedChanged`, fed from `Network.connectionStatus`, `updating` or `online`), not at the
+  chain's start: offline (no network at launch, or a second account the wakeup manager keeps disconnected in the
+  foreground) nothing the hold keeps could go, and a release would only queue it behind the poll. The tests shorten the
+  cap (`SyncCoreHost.priorityCapMillis`; `LeanSyncCorePriorityTests`, `testTheCapWaitsForTheConnection`). The launch
+  lead: an authorized main-app account's network tells its main session to send the account's first sync request of
+  the process alone (`Network.takeLaunchLead`, marked by `requestDifference` on both paths, by a first launch's batch,
+  all four, and by the old path's fresh-login `getState`); the gate is the Rust engine's
+  (`submodules/MTProtoRustEngine/CLAUDE.md`), so on that connection nothing else goes before the first answer
+  (`LaunchLeadMarkingTests`). Catch-ups are
   measured in round trips, not seconds (the owner: "Sequential dependencies add, parallel dependencies max()"): the
   truth timeline's server answers in rounds released when the app is quiet and its store settled, and a milestone's
   depth is the rounds released by then (`docs/superpowers/plans/2026-11-02-lean-sync-core-m7.md`, "The timeline's
@@ -1174,8 +1260,9 @@ a relaunch leaves them to the chat's next fill), and one the server no longer ha
 was written again meanwhile: it does not stay the chat's newest message and preview until its next fill
 (`testAnAccountResetPastTheAnswerConfirmsTheMessagesKeptAboveATop`, `…KeepsAConfirmedMessageAboveATop`,
 `…KeepsAKeptMessageWrittenAgainWhileAskedAbout`, `testAnAccountResetsConfirmationOfKeptMessagesEndsWithTheAccount`). A push the reset keeps
-queued for a local read the server has not got yet (R-3) stays, with `thenSync` (the old path validates after it): the
-kept state carries the local count, which counted the kept message
+queued for a local read the server has not got yet (R-3) stays, with `thenSync`, so the chat is validated once the push
+has committed, on either path (the core path's commit queues the validation: `syncCoreReadStateCommit`,
+`testAPushQueuedToSyncAfterItIsValidatedOnceItCommits`; owner, 2026-11-23)
 (`testAnAccountResetsReadStateRecheckKeepsAQueuedPush`). The
 chat-list hole fill does not move pts, so it would lose such a message for good: it leaves the ghost tail alone
 (`testChatListFillLeavesStoredMessagesAboveTheTopAlone`), and a chat beyond the reset's first page keeps its ghost tail
@@ -1214,6 +1301,19 @@ string value counts as absent. Both pollers read it (`PtsTotalLimitTests`, `PtsT
 `noteRequest(pts:)` per request, `noteTooLong(replyPts:)` per differenceTooLong (not a chain end), `logEnd(endPts:)`
 once per chain; `logDifferenceAnswer` logs each app answer. The extension's own line here is "standalonePollDifference:
 differenceTooLong, leaving the reset to the app".
+
+`LaunchSyncTimeline` (main app's account networks only, `Network.launchTimeline`, one per account per process) logs
+`[LaunchSync]` lines toward a current chat list: the first Postbox open, network creation, the app's hand-off of the
+primary account to the chat list and its publish of every account (`primaryReady`, `accountsPublished`, marked by
+TelegramUI through `launchSyncMark`), the wakeup manager's `.always` and the master client, the connection's resume and first connection, idle; every poll
+(`requestDifference` notes each start, a retry included, and its first answer or error); every change of the title's
+state (`Account.networkState`, the first `online` marking `titleCleared` and logging a summary that repeats every
+milestone, since lines before the app applies its logging settings are lost) and of `isUpdatingChatList`; on the core
+path what started each chain (`syncCoreChainCause`: the latest input that queued a poll, `launch`, `sessionReset`,
+`pushGap`, else `restart`, named at the chain's first read; a push of covered resets alone names none). With `TG_LAUNCH_SYNC_REQUESTS=1` in the environment a
+wrapper engine (`LaunchRequestCountingNetworkEngine`) counts the requests sent before the title clears by method; without
+it the request path has none of it. `tools/launch_sync_timeline.py` drives cold launches on a simulator and reports them
+(`LaunchSyncTimelineTests`, `LaunchSyncTimelineLaunchTests`, `LaunchRequestCountingNetworkEngineTests`).
 
 ### The notification extension
 
@@ -1511,14 +1611,28 @@ below).
   clears the chat's queued operation: the replay (`.ResetReadState`, and `.ResetIncomingReadState` with a matching pts)
   kept the mark but queued a validation the reset then cleared (M6's R-2), and the account reset, a chat-list page, the
   pinned sync, chat filters' dialogs and the view tracker overwrote the mark and erased its push (R-3). A push already
-  queued keeps its `thenSync`; a queued validation runs after the push, except from validation itself.
+  queued keeps its `thenSync`; a queued validation runs after the push, except from validation itself. On either path
+  a push queued with `thenSync` is followed by a validation once it commits, also when the chat has no read state stored
+  to push (the core path's commit queues the validation: `syncCoreReadStateCommit`,
+  `testAPushQueuedToSyncAfterItIsValidatedOnceItCommits`, `testAPushWithNothingToPushQueuedToSyncAfterItIsValidated`); a
+  chat that keeps no read state (a non-member channel's, a secret chat's) is settled.
 - **Every writer of a topic's whole record from a server answer keeps a local read that is ahead of it**
   (`messageHistoryThreadDataKeepingLocalRead`, `ForumChannels.swift`: the stored incoming read id, unread count and
   unread mark when the stored record has read further; everything else the server's): the topic-list pages and the
   channel's topic reset (`applyLoadMessageHistoryThreadsResults`, both paths; the core path's pages merge through
   `mergedMessageHistoryThreadData`, which uses it), `.ResetForumTopic` (`applyResetForumTopic`), the fetched topics and
   monoforum dialogs (`storeFetchedForumTopic`, `storeFetchedForumThreads`), the chat-list page's thread infos
-  (`writeFetchedChatListPage`) and the account reset (which clears the records first, so it reads them before). The
+  (`writeFetchedChatListPage`) and the account reset (which clears the records of a forum it moves first, so it reads
+  them before). The account reset keeps the stored records of a forum whose stored pts is at or past its answer's (its
+  pts has seen every topic change that carries one) and never writes the answer's over them; a topic without a record
+  takes the answer's. A topic's read made elsewhere arrives without a pts, on the account's stream the gap skipped, so
+  each kept topic is refetched in the background (`addPendingForumThreadInfos(refresh: true)`, `getForumTopicsByID`
+  retried until answered by `managedForumThreadInfoRetries`, on the core path by the reference follow-ups' machine,
+  `SyncCoreRefs`; the server's record written over the kept one, a local read ahead of it kept; a pending item settled
+  by its thread, a request asking at most 100 threads of a peer)
+  (`testAnAccountResetKeepsTheTopicsOfAForumPastItsAnswer`, `…AtItsAnswer`,
+  `testAnAccountResetRefreshesTheTopicsOfAForumItKeeps`, `testAnAccountResetClearsTheTopicsOfAForumItMoves`; owner,
+  2026-11-23: "Keep when at or past", "Keep + refresh"). The
   channel's topic reset replaced the record with the server's read while the chat's push of the local read was still
   queued, so the topic stayed unread for good once the push landed (M6's forum-topic read fixes; truth seeds core small
   115, 163, 188, 249, large 42).
@@ -1592,10 +1706,14 @@ TelegramCore's, the same on both paths:
     chat's and basic group's key that could count it, one counting more than it knows or knowing an unstored member
     (`forgetMessageCountersOfUnattributedIds`, from the replay's `applyDeleteMessagesWithGlobalIds` and
     `applyReadMessageContents`; `Transaction.getMessageCounterKeys(where:)`).
-  - `sessionReset`: a new MTProto session (an update group `.reset`) forgets every channel key, logged as one line
-    (`forgetChannelMessageCountersAfterSessionReset`, `AccountStateManager.addUpdateGroups`): a channel's updates
-    without a pts sent before it may be lost, and a channel difference does not carry them. The account difference
-    carries the account's (the owner, 2026-11-14), so the other keys keep.
+  - `channelTooLong`: an `updateChannelTooLong` forgets every key of its channel, its threads' too, logged as one line
+    (`forgetChannelMessageCountersOnTooLong`): the server could not deliver all of the channel's updates, those without
+    a pts too, and neither its difference nor its reset carries those (the owner, 2026-11-24). In the write of the
+    batch or difference that carried it (the interpretation's `ForgetChannelMessageCounters`: both paths' differences,
+    the old path's pushes) and, for the core path's pushes, in the transaction that reads the push's channels
+    (`syncCoreClassifyChannelPush`). A session reset forgets nothing (until 2026-11-24 it forgot every channel key): a
+    channel whose updates it lost is named too long, and the account difference carries the account's (the owner,
+    2026-11-14).
   - `olderThanServerWrite`: a channel's answer above the channel's stored pts (a confirmation, a fill, a chat-list,
     chat-folder or topic page, a fetched topic; `messageCounterAheadPts`) counts updates the store has not applied. It is written as any other and
     noted in memory with the key's version as its transaction commits (`Transaction.noteMessageCounterWriteAhead`); at
@@ -1612,6 +1730,13 @@ TelegramCore's, the same on both paths:
   - `batchOrder`: one batch giving a message's counter state both with a pts and without
     (`messageCounterStateBothWays`, `UpdateInterpreter.swift`) forgets that message's chat and thread keys
     (`.ForgetMessageCounters`): the replay applies pts updates before date groups, so their order is lost.
+  - `answerBehindTheStore`: the `differenceTooLong` reset's answer older than what is stored (a chat keeping messages
+    above its top, every listed private chat and basic group with the account past the reset's pts, every listed channel
+    past its answer's pts: the reset's `recheckedChats`) forgets every key of that chat, its threads' too, after the
+    reset wrote them: a message kept above the answer's top, which the answer's write left a known non-member, is then
+    unknown, so the re-ask counts it and a read of it moves the key
+    (`testAnAccountResetForgetsTheCounterKeysOfAChatKeepingAMessageAboveItsTop`, `…OfAChannelKeepingAPostAboveItsTop`;
+    owner, 2026-11-23).
   Each forget costs a request while its key is on screen (the confirmation's backoff); a busy chat's reactions within
   30 s of a read keep it asking.
 - **Reads here** decide from the messages' attributes: the history's read marking, `markMentionsSeenInteractively`, the
@@ -1725,7 +1850,8 @@ confirms every chat's and topic's key and judges them (`counterWrong`, `counterU
 The local changes the server has to learn about outside a message send (pins, archive, drafts, deletions, stickers and
 GIFs, chat folders, mention, reaction and poll-vote reads, viewed stories, the app log) are queued as Postbox operation
 log entries (`OperationLogTags`, `SyncCore_Namespaces.swift`), each tag with its own loop (`Managed*Operations.swift`,
-most started in `AccountTaskManager` after the first update; deletions, viewed stories, peer stories and drafts also in
+most started in `AccountTaskManager`, after the first update on the old path and at the account's launch on the core
+path; deletions, viewed stories, peer stories and drafts also in
 the share extension and Siri). A loop takes the oldest entry of a peer (or of the global queue), sends it, and removes it
 when its request ends. On the core path the outbox's machine runs the main app's loops (M6b, "The core path" above).
 M6's decision 0 fixed on both paths:
@@ -1996,11 +2122,18 @@ Each: the rule; why; where enforced; what pins it.
     is not retried. The
     read-state requests retry a transient error and end on a definite answer (`readStateRequestRetryingTransientErrors`,
     "Read state"), and so do the operation-log loops (`requestRetryingTransientErrors`, "Operation logs"; the pinned
-    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). Enforced:
+    chats' getPinnedDialogs now ends on any definite answer, FROZEN_METHOD_INVALID among them). A live location's
+    refetch (`_internal_refreshLiveLocationMessages`, invariant 14) retries a transient error with the read-state
+    backoff (`requestRetryingTransientErrorsEndingOnDefiniteAnswer`) for as long as a chat's banner or map shows the
+    live location (the owner, 2026-11-24: retry while the banner or the map is visible); a definite answer writes
+    nothing and ends it, and the message is asked again on the chat view's next emission at least 5 minutes later. Once
+    no banner or map shows it, the refetch is cancelled, and the next one to show it asks at once
+    (`LiveLocationRevalidations`). Enforced:
     `retryingDifferenceRequest`,
     `consecutiveResetDelay`, `staleRestartDelay`, the confirmation and fill retries. Pinned:
     `testDifferenceTooLongWithDialogsNotModifiedRetriesTheReset`,
-    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`.
+    `testResetThatStaysSlowerThanTheRecordBacksOffBeforeEachRestart`, `HistoryFillRequestErrorTests`,
+    `testAFailingRefetchIsAskedAgainWhileAChatShowsIt`, `testAFailingRefetchStopsOnceNoChatShowsIt`.
 13. **The notification extension never resets the account, never queues an operation, never touches `isUpdating`**
     (the share extension's standalone manager never gets `reset()`, so it queues nothing either). It shares the
     database on a short budget; its old `preconditionFailure()` crashed every non-channel push (Q3). Enforced:
@@ -2014,7 +2147,10 @@ Each: the rule; why; where enforced; what pins it.
     Postbox's record of recent deletions holds, and each stores, in place of a fetched message, the edit of it that
     Postbox recorded since the fetch's request went out (owner, 2026-10-25).** An error (FLOOD_WAIT included) must not
     look like a deletion; a concurrent write wins; an answer can predate a deletion or an edit that landed while it was
-    in flight. The reset
+    in flight. A live location's refetch (`_internal_refreshLiveLocationMessages`: another person's live location a
+    chat shows, not updated for 5 minutes, so that a stop or a deletion missed in a gap ends it) confirms its stored
+    messages as the history fill does, in private chats, basic groups and channels alike (a channel's refreshed posts
+    stamped with the answer's pts). The reset
     may delete above the top
     because it moves pts to the reply pts, which precedes its dialogs answer, so whatever is newer than the answer is
     delivered again; the chat-list fill moves no pts, so it may not, and the hole it leaves lets the history fill ask
@@ -2042,7 +2178,8 @@ Each: the rule; why; where enforced; what pins it.
     `testFillDeletesWhatTheServerNoLongerHasAndRefreshesWhatItStillHas`,
     `testCandidateWrittenDuringTheConfirmationIsLeftAloneUnderAHole`, `HistoryFillRecentDeletionTests`,
     `ChatListRecentDeletionTests`, `RecentEditTests`, `WidgetDataUpdateTests`,
-    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`.
+    `testAFillInFlightDoesNotOverwriteAPolledState`, Postbox's `RecentlyEditedMessagesTests`,
+    `LiveLocationRevalidationTests`.
 15. **Each reset attempt that gets a chat list writes its state in one transaction after every answer; pts moves in it;
     qts, date, seq are kept.** A `dialogsNotModified` answer writes nothing (pts stays, so the next getDifference meets
     differenceTooLong again); answers too old to store (`FetchedAnswerAge`) write nothing, and the reset starts again. A
@@ -2299,6 +2436,14 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
 - **Fetched reply targets and referenced messages** (`resolveAssociatedMessages`): +1 Postbox transaction that passes
   them through the record of recent deletions and edits, timed from when the requests went out (M7b's D6, the owner's
   P1 ruling, both paths); answers older than the record keeps one are fetched again.
+- **A chat's banner or map shows another person's live location not updated for 5 minutes** (indefinite, or more than
+  15 minutes left; `liveLocationMessageIdsToRevalidate`): +1 Postbox transaction that reads the chat and the stored
+  versions, +1 `messages.getMessages` or `channels.getMessages` for the chat's stored ones, then +1 Postbox transaction
+  that applies the answer as a history fill's confirmation (invariant 14). One refetch serves every banner and map
+  showing the message, and it is asked again no sooner than 5 minutes after the last one ended
+  (`LiveLocationRevalidations`); one that no banner or map shows any more is cancelled, and the next to show the
+  message asks at once. A transient failure sends the request again, 0.2 s later than the time before and at most 5 s
+  apart, while a banner or map shows the message (invariant 12); a definite one is logged and ends the refetch.
 - **Remote read of a user or basic group** (`updateReadHistoryInbox` without `top_msg_id`, which goes to `readThread`):
   + a read-state validation (Postbox keys it by chat, so one per chat while it is pending), because the replay
   compares the update's pts with the stored pts before `applyStateAdvance` moves it (R3):

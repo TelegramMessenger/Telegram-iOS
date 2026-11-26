@@ -45,6 +45,12 @@ public enum StoryPeerListTitleLayout {
         return contentWidth <= StoryPeerListTitleLayout.availableContentWidth(minX: minX, maxX: maxX)
     }
 
+    /// Keep at most the avatars that fit with their overlap. The caller fades the preview when even the first
+    /// avatar cannot fit, so the story animation retains a real first item to expand from.
+    static func collapsedAvatarCount(itemCount: Int, availableWidth: CGFloat, itemWidth: CGFloat, itemDistance: CGFloat) -> Int {
+        return min(max(0, itemCount), 1 + Int(floor(max(0.0, availableWidth - itemWidth) / itemDistance)))
+    }
+
     /// The widest content the band holds, its margins kept. A header with nothing but its title shortens the title's
     /// text to fit it rather than dropping the text.
     public static func availableContentWidth(minX: CGFloat, maxX: CGFloat) -> CGFloat {

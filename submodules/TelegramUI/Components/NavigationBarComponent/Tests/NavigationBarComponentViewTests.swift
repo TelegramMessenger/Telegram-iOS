@@ -151,7 +151,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(capsule.glassTintColor, GlassBackgroundView.TintColor(kind: .custom(style: .default, color: .orange)))
     }
 
-    private func makeBar(content: NavigationBarComponent.Content) -> NavigationBarComponent.View {
+    private func makeBar(content: NavigationBarComponent.Content, width: CGFloat = 390.0, placesLeadingButtonsOnRight: Bool = false, windowControlsInset: CGFloat = 0.0) -> NavigationBarComponent.View {
         let bar = ComponentView<Empty>()
         let size = bar.update(
             transition: .immediate,
@@ -161,6 +161,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 leftInset: 16.0,
                 rightInset: 16.0,
                 trailingButtonsInset: 0.0,
+                placesLeadingButtonsOnRight: placesLeadingButtonsOnRight,
+                windowControlsInset: windowControlsInset,
                 primaryContent: content,
                 secondaryContent: nil,
                 secondaryTransition: 0.0,
@@ -168,11 +170,33 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 openSideColumnOverflow: nil
             )),
             environment: {},
-            containerSize: CGSize(width: 390.0, height: 44.0)
+            containerSize: CGSize(width: width, height: 44.0)
         )
         let view = bar.view as! NavigationBarComponent.View
         view.frame = CGRect(origin: CGPoint(), size: size)
         return view
+    }
+
+    func test_relocatedBackAndClose_keepTheirActionAndClearTheTitleInANarrowWindow() throws {
+        let action = NavigationBarComponent.Button(id: "action", content: .custom(AnyComponent(FixedButtonContentComponent())), action: { _ in })
+        for kind in [NavigationBarComponent.Back.back, .close] {
+            var activations = 0
+            let content = NavigationBarComponent.Content(title: .text("Settings"), back: kind, leftButton: nil, rightButtons: [action], backPressed: { activations += 1 })
+            let view = self.makeBar(content: content, width: 320.0, placesLeadingButtonsOnRight: true, windowControlsInset: 96.0)
+            let back = try XCTUnwrap(view.backButtonView)
+            let trailing = try XCTUnwrap(view.rightButtonViews["action"])
+            let backFrame = back.convert(back.bounds, to: view)
+            let trailingFrame = trailing.convert(trailing.bounds, to: view)
+            XCTAssertEqual(backFrame, CGRect(x: 204.0, y: 0.0, width: 44.0, height: 44.0))
+            XCTAssertEqual(trailingFrame.minX - backFrame.maxX, 12.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.left, 100.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.right, 120.0)
+            XCTAssertEqual(view.primaryLeftButtonsWidth, 0.0)
+            XCTAssertEqual(view.primaryRightButtonsWidth, 100.0)
+            XCTAssertTrue(view.leadingAccessibilityElements.contains { $0 === back })
+            XCTAssertTrue(back.accessibilityActivate())
+            XCTAssertEqual(activations, 1)
+        }
     }
 
     func test_customTitleContainer_doesNotSwallowRowTouches() {
@@ -885,6 +909,53 @@ final class NavigationBarComponentViewTests: XCTestCase {
         self.settle(view)
         XCTAssertNil(edit.superview)
         XCTAssertFalse(back.isGlassLent)
+    }
+
+    // A pill taken away while it is still appearing (a coloured profile's "…" as its Media tab is left at once, the user's
+    // report of 2026-11-26) fades out by hand in a glass container of its own: UIKit's dematerialization of glass still
+    // materializing never showed, the shape staying drawn until it left, then gone in one frame.
+    func test_inPlaceRemoval_ofAPillStillAppearing_fadesItsOwnContainerOut() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [], transition: .immediate)
+        before.glassMergesShapes = { true }
+        let appearing = self.updateBar(bar, back: .back, right: [self.fixedButton("more")], transition: .easeInOut(duration: 0.3))
+        guard let more = appearing.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        appearing.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertNotNil(appearing.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill is still appearing")
+        var readaptations = 0
+        appearing.glassNeedsReadaptation = {
+            readaptations += 1
+        }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        // The bar's glass, which drew the pill's shape while it appeared, adapts again at once: it went on drawing it.
+        XCTAssertEqual(readaptations, 1)
+        guard let fade = view.inPlaceFadeContainerForTesting(slot: .right(0)) else {
+            XCTFail("the pill fades in a container of its own")
+            return
+        }
+        XCTAssertTrue(more.isGlassLent)
+        XCTAssertEqual(fade.alpha, 1.0, accuracy: 0.001, "it fades from where it is")
+        for _ in 0 ..< 12 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertLessThan(fade.alpha, 1.0)
+        XCTAssertGreaterThan(fade.alpha, 0.0)
+        self.settle(view)
+        XCTAssertNil(more.superview)
+        XCTAssertNil(fade.superview)
+    }
+
+    // A settled pill leaving alone keeps UIKit's dematerialization: no fade by hand.
+    func test_inPlaceRemoval_ofASettledPill_isNotFadedByHand() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("edit")], transition: .immediate)
+        before.glassMergesShapes = { true }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill leaves in place")
+        XCTAssertNil(view.inPlaceFadeContainerForTesting(slot: .right(0)))
     }
 
     // Two pills leaving alone at once (Chats entering Edit mode: the circle and the capsule, 12 pt apart) fade in a

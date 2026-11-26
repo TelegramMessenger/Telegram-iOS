@@ -100,6 +100,10 @@ def allKinds := run #[.withDate #[d 1] 60 55, .withSeq #[o 1] ⟨4, 1⟩ 70 56, 
 def resetOnly := run #[.reset]
 #guard resetOnly.hadReset && resetOnly.followUp == .poll
 #guard (run #[.reset, .withPts #[p 12 1] 50]).followUp == .poll
+
+-- coveredResetIsNothing (launch sync time, Part 2): a session reset the running poll will answer sequences as nothing.
+#guard !(run #[.coveredReset]).hadReset && (run #[.coveredReset]).followUp == .apply
+#guard run #[.coveredReset, .withPts #[p 12 1] 50] == run #[.withPts #[p 12 1] 50]
 #guard (run #[.withPts #[p 12 1] 50]).followUp == .awaitGap
 #guard (run #[.withPts #[p 11 1] 50]).followUp == .apply
 

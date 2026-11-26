@@ -1054,6 +1054,12 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     _yFeedbackOccured = false;
 }
 
+- (void)_commitLockedEndingTouch
+{
+    _processCurrentTouch = false;
+    [self _commitLocked];
+}
+
 - (void)_commitLocked
 {
     id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;

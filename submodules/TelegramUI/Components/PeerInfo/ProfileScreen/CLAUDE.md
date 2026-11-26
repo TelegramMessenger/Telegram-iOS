@@ -104,9 +104,38 @@ list `docs/superpowers/reports/2026-11-10-profile-v2/Q-settings-inventory.md`.
 - **The chat accepts a suggested photo through `SettingsTabScreen`** (AccountContext), which both Settings tabs adopt;
   `ChatController` never casts to a concrete class.
 - **Deliberate differences from today's:** the collapsed bar keeps the name and the status line (profile v2's look,
-  not today's fading subtitle); over a coloured look every card row takes the card style's colours (Log Out included),
-  the action icons are white and the status bar is white (dark in a regular-width split, as today's: the user's call);
+  not today's fading subtitle); a coloured look colours only the header, as the profile's (below), the cards keeping
+  the standard look, the status bar white over the colour (dark in a regular-width split, as today's: the user's call);
   the photo setup has no fly-in onto the avatar (profile v2's Decision 3).
+
+## Only the header is coloured (2026-11-26)
+
+The designer's patch (`ProfileColorExtent.header`, the user applied it as delivered): a profile colour or a collectible
+paints the header alone, its gradient fading through a blurred edge (`ProfileHeaderColorFade`, σ 24 pt, its middle
+24 pt below the first card's top) into the standard page; the cards, the tabs and the page under them keep the
+standard look (`profilePageLook`), so the page turns plain while pinned as a standard profile's.
+- **The colours** are `ProfileHeaderColorView` (the core's, at the bottom of the scroller's content: they scroll and
+  stretch with the header) and the pocket's `headerColorPocketView`; the core's pass fades both by
+  `profileHeaderColorPresence` (gone by 90 % of the collapse) at every vertex of a bake.
+- **The header's look** turns standard once less than half of the colours is left (`ProfileHeaderColorLatch`, back
+  above 0.62), by a look switch the scroll dispatches (`updateHeaderColorLook`), and with the photo open, which fades into
+  the standard page (`pageCorePhotoNeedsUpdate` runs the switch as it starts to open or close).
+- **Over the open photo** the titles take white or dark by the photo under them (`titlesOverPhoto`), and the bar's keys
+  and the status bar turn dark over a light top (`ProfilePhotoView.currentPageTopLightness`, sampled once per image,
+  `PeerInfoNavigationGlass.lightTinted`), with no top dimming there.
+- **The action buttons change colour with the switch, as properties** (the user, 2026-11-26): the labels are
+  `ProfileTintText`, the static icons `ProfileTintImageView`, a Lottie icon's layer multiply colour is animated by
+  `setTintColor(layer:)` before its update (the Lottie view's own animated tint change showed the new colour at once in
+  recordings), and each glass's tint is stepped by `ProfileGlassFade`. No snapshots.
+- **The personal channel card's section title is white** while it is the first card under a coloured header (the user,
+  2026-11-26), turning to the cards' label colour with the header's switch.
+- **Settings v2 does the same** (the user's call): `SettingsScreenComponent` mirrors the profile's pieces (the colour view,
+  the pocket's colour, the latch, the photo's switch, the light photo's keys and status bar). Its pattern needs
+  `core.headerColorGradient`: the pattern's icons are tinted from the colour under them (`Inputs.background`), white
+  without it. Its bar fades through the profile's `ProfileBarGlassFade` (glass tint and keys stepped per frame): through
+  the bar's animated update, QR and Edit took the new colour in one frame (the user's report, 2026-11-26).
+- **The pattern** behind the avatar is today's cover's in colour and motion (the rings close in on the shrinking avatar
+  and fade; no spiral, pull spread or photo scatter).
 
 ## The page scrolls on CoreList's engine
 
@@ -300,6 +329,14 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   status bar's height, just above the screen's top (`profileIslandRect`): the suck-in runs as over a cutout, its neck
   reaching up to the screen's edge, and the pill itself never shows. The user's reports of 2026-11-18: drawn at the top
   of the screen it showed as a line, as if there were a notch; not drawn at all, there was no suck-in.
+- **On a notch** (the user's iPhone 16e report, 2026-11-26) the black must stay inside the notch until the neck forms.
+  - **Frame:** `DeviceMetrics.cutoutFrame` is the notch's body, measured from the simulators. The old widths were the
+    flare at the screen's edge, about 7 pt wider on each side.
+  - **Outline:** a notch's bottom corners are ~23 pt arcs, more than half its height (`DeviceMetrics.Cutout`). A capsule
+    of its height pokes out of them, so the outline is a capsule two corners tall that shares the notch's bottom
+    (`islandCornerRadius`).
+  - **Which cutout:** the page reads `DeviceMetrics.cutout`, the running model's own, never the profile matched by size.
+    A zoomed 16e (320 × 693) matches the zoomed 14 Pro, whose island the page would draw below the notch.
 - **The shapes** (`profileSuctionPaths`, ProfileModel): the island's capsule and a neck as one black path, the avatar's
   shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
   edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`
@@ -499,7 +536,8 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   - The islands' corner masks fade too, and the status bar follows the wallpaper's `contentStats`.
   - The view's own background colour is left: it draws under every subview, the wallpaper included.
 - **The standard look on a pinned chat tab** (`profileShownLook`, the user's decision of 2026-11-17): a coloured profile
-  switches too. This is the one exception to "a coloured profile keeps its look when pinned".
+  switches too. Since only the header is coloured (2026-11-26) a coloured profile's page turns plain while pinned on any
+  tab, as a standard profile's (`profilePageLook`).
 - **Tab changes.**
   - A swipe toward a tab across the chat tabs drives the reveal at once; a swipe that settles back eases it back.
   - A tab change across the chat tabs while pinned runs the look switch (`runLookSwitch`).

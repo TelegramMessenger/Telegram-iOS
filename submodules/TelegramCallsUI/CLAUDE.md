@@ -127,9 +127,10 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   also lowers WebRTC's padding from what keeps the top layer allocated to the lowest layer's minimum.
   `//submodules/TgVoipWebrtc:screencast_probing_test` drives WebRTC's `ProbeController` with both.
 - **Engines.** An in-app share's connection runs the engine of the call's main connection
-  (`GroupCallEngineSelection`: Debug Settings ▸ "Group calls: reference engine", or `ios_calls_group_reference_impl`;
-  stream-audio calls always custom). A share fed by the ReplayKit broadcast alone, and the extension's own instance,
-  stay on the custom engine. Both group engines encode the in-app capture the same way, take its app audio
+  (`GroupCallEngineSelection`: the reference engine by default; the `ios_calls_group_custom_impl` killswitch or Debug
+  Settings ▸ "Group calls: custom engine" go back to custom; stream-audio calls always custom). A share fed by the
+  ReplayKit broadcast alone, and the extension's own instance, stay on the custom engine. Both group engines encode
+  the in-app capture the same way, take its app audio
   (`addExternalAudioSamples` into a `FakeAudioDeviceModule`, `group/GroupExternalAudio.{h,cpp}`; the ObjC wrapper
   leaves the audio device hooks unset for every screencast so the engines reach it), and log `Screencast send
   parameters …` (`GroupRef: …` on the reference engine).
@@ -142,6 +143,14 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   The vendored `UIDevice+H264Profile` table answers High 4.1 for recent iPhones, which caps the encoder near 20 fps at
   screen size; that is why the screencast factory advertises 5.2 itself. H264 is used when the SFU offers it, and the
   chosen codec is logged (`Screencast video codec: …`). Camera video is unchanged.
+- **AV1 screen sharing** (either engine; with "screen share as camera" the screen stays H264): with Debug Settings ▸ "Group calls: AV1 screen sharing"
+  (`groupCallAv1ScreenSharing`, read into `GroupCallEngineSelection.allowsAv1ScreenSharing` when the call creates its
+  engine) the in-app share's context gets `allowAv1ScreencastSending` (`shareAllowsAv1Sending`: the in-app capture
+  only). The share then sends both of its layers in software AV1 (WebRTC's AV1 simulcast, three temporal layers each,
+  at most 30 fps) if the SFU lists AV1 in its join response, and in H264 if not; never AV1 on a chip before A18/M4 or
+  in an encrypted call. Until the server maps the AV1 Dependency Descriptor the production bridge forwards only the low
+  layer, so the switch stays off for real calls until then. The decision and its reason are logged as `GroupAv1: …`. Every client of
+  this build receives AV1 (both engines). The rules: tgcalls `CLAUDE.md`, "AV1 in group calls".
 - Private calls, iOS only (`kIosPrivateCallScreencast`; tgcalls is shared with Desktop and Android): every engine
   sends a capture flagged `isScreenCapture` (the iOS custom capturer always is). `InstanceV2Impl` (7/8/9/12/13) uses
   its screencast channel, H264 first, its `profile-level-id` raised to level 5.2 (`iosScreencastH264ProfileLevelId`;
@@ -152,3 +161,92 @@ linked weakly and for devices only: `linkopts` in `BUILD`, a `select` on `@build
   engines' source never reports a screencast). CLI check: `tgcalls_cli --mode p2p --version V --duration 10
   --video --video-screencast` must show frames both ways for every version. An inline-conference private call sends
   the screen as the conference's camera video (`PresentationCallImpl.requestScreencast`).
+
+## Group call captions (the UI only)
+
+Ported on 2026-11-24 from the research branch `worktree-group-call-captions` (231c843cec): its caption UI, none of its
+recognisers (Apple, Soniox, Nemotron, Whisper, T-one) or its WebRTC audio tap. Captions on tinyasr would follow the
+speech guide's §7.3 (`docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`).
+
+- **What shows:** `VideoChatCaptionsComponent`, a glass block above the call's buttons and below the in-call
+  messages, which float above it: one stream of caption text (no speaker names), the settled text at full strength
+  and the volatile tail dimmed, at most 3 lines (older ones leave through the top under a fade), a paragraph per line;
+  or one status line (downloading, a failed download, choose a language, unavailable). The More menu adds "Captions"
+  (on/off) and "Captions language" (a pushed list with a check mark; "(download)" on what isn't installed).
+- **What decides it:** `GroupCallCaptionsController` (`TelegramCallsUITests`, `Tests/GroupCallCaptionsControllerTests.swift`):
+  runs a session only while captions are on, the call screen is visible, the app is active, the call is available and
+  the language installed; downloads a picked language first and keeps the previous one when that fails. Everything
+  about the recogniser comes through its `Environment` (sessions, languages, downloads, availability, persistence).
+- **What drives it today:** nothing real, and there is no switch for it. A debug build launched with
+  `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` gives each group call screen a controller on
+  `GroupCallCaptionsController.scripted`:
+  - sentences are typed in a word at a time (English, Russian);
+  - English is installed;
+  - Russian "downloads" for 2 s;
+  - German's download fails.
+
+  On the simulator: `SIMCTL_CHILD_TG_GROUP_CALL_CAPTIONS_SCRIPTED=1 xcrun simctl launch <udid> ph.telegra.Telegraph`.
+  On a phone: `xcrun devicectl device process launch --device <udid> -e '{"TG_GROUP_CALL_CAPTIONS_SCRIPTED":"1"}'
+  ph.telegra.Telegraph`. Without it, or in a release build, no group call screen has captions.
+
+  A real recogniser replaces that environment. The on/off and the language are stored (`groupCallCaptionsEnabled`,
+  `groupCallCaptionsLocale`). Seeing it needs a group call.
+
+## Opus DRED (group calls)
+
+Every connection `PresentationGroupCall` runs on a group engine (voice chats, conference calls, RTC live streams; not
+the screen share's) sends 1 s of Opus DRED in each audio packet at a fixed 40 kbit/s without in-band FEC, and rebuilds
+lost audio from incoming DRED. `GroupCallDredSettings` reads it when the call creates its engine
+(`Tests/GroupCallDredSettingsTests.swift`):
+
+- `group_call_dred_loss`: **on by default** (absent or `true`: libopus told a fixed 25% loss); `false` or 0 turns
+  senders off (and back to `voice_chat_send_bitrate`); another number is that loss figure; another type counts as
+  absent.
+- `ios_killswitch_disable_group_call_dred_receive` (non-zero or `true`): listeners ignore DRED and keep NetEq's own
+  concealment.
+- **The neural weights are downloaded** (`OpusDredWeightsLoader`, `Tests/OpusDredWeightsLoaderTests.swift`):
+  libopus is built without them, and they are the document of a public channel post (`OpusDredWeightsLoader.source`,
+  t.me/<channel>/<id>), the blob `//third-party/opus:opus_dnn_weights` (1,998,208 bytes). They are kept in Application
+  Support/OpusDredWeights (outside the media cache, as the speech-to-text models) and used only when their size and
+  sha256 match the pin (`Expected.opus161`: a new Opus release means a new post and a new pin).
+  - A call that needs them (DRED on either way, not an RTMP stream) settles them when it is created: cached, at once;
+    otherwise the download starts and the call's engine waits for it at most 4 s (`dredWeightsJoinPending` in
+    `PresentationGroupCall.updateSessionState`). After 4 s, or at once when the download fails, the call starts
+    without DRED and the download goes on; the next call has them. One download at a time, shared by every call; a
+    failed or refused one is started again by the next call.
+  - **Only one call per session waits in vain**: once a call has waited the whole 4 s (the download hangs), later
+    calls start at once without DRED, starting a new download when none runs, until one lands.
+  - The call log: `Opus DRED weights: not cached, downloading (the call waits at most 4 s)`; the loader's outcome,
+    `downloaded and kept, 1998208 bytes`, `downloaded N bytes that are not the pinned weights, refused` or `the
+    download failed`; then `the call starts with them` or `not here (failed, refused or over 4 s), the call starts
+    without DRED`. The `Opus DRED: …` line ends with `weights: 1998208 bytes` or `none`.
+- Testing: Debug Settings ▸ "Group calls: DRED loss" (Server, Off, 5/10/15/20/25%; every build) replaces the server's
+  figure for the next call. With FEC off, DRED's share of the 40 kbit/s grows with the figure up to 25% and not beyond
+  (libopus `compute_dred_bitrate`; above 25% only the main codec's loss hardening changes); in a debug build `TG_GROUP_CALL_DRED_LOSS=<percent>` in the launch environment wins over
+  both (0: off). The call log's `Opus DRED: send …` line names the server value and the override.
+
+The engine side, the WebRTC patch and the quality report: tgcalls `group/GroupOpusDred.h`, the design
+`docs/superpowers/specs/2026-11-26-opus-dred-group-calls-design.md`.
+
+## Opus DRED (1:1 calls)
+
+Call versions 10.0.0 and 11.0.0 (`InstanceV2ReferenceImpl`) send and receive DRED in libopus's adaptive mode: the
+encoder gets 1 s of DRED and the weights, and libopus plans DRED from the loss WebRTC hears from the peer (none at 0%;
+with 20% reported it starts after ~4 s and reaches ~300 ms after 20 s). Audio then floats between 48 and 64 kbit/s with
+the bandwidth estimate instead of a fixed 32 × 1024; random loss holds the estimate at its floor, so lossy calls run at
+48. Other versions ignore all of it. Design: `docs/superpowers/specs/2026-11-26-opus-dred-p2p-calls-design.md`.
+
+- **Switch:** `audio_dred` in the call's JSON parameters (`phoneCall.custom_parameters`): absent or `true` on, `false`
+  off; only a JSON boolean counts. `CallDredSettings` (`Tests/CallDredSettingsTests.swift`).
+- **Debug Settings ▸ "Calls: DRED"** (Server, On, Off; `ExperimentalUISettings.callDredOverride`, every build): written
+  into the parameters the engine gets (`CallDredSettings.customParameters`), for the next call. Each side decides for
+  itself; DRED on one side only is fine (the other ignores the extension).
+- **Weights, no wait:** when the call goes active, `PresentationCall` takes `OpusDredWeightsLoader.shared.cachedWeights()`;
+  without them the call starts without DRED and `prefetch` downloads them for the next call (the same pinned blob and
+  cache as group calls).
+- **Logs:** the app log `Opus DRED (1:1): server audio_dred true|false|absent, override on|off|none, weights N
+  bytes|none`; the call log `InstanceV2ReferenceImpl: Opus DRED on, weights 1998208 bytes, audio 48000-64000 bps (caller)`
+  (or `off (audio_dred false)`, `off, no weights`), the encoder's `Opus encoder with DRED: …` and the decoder's
+  `Opus DRED receive …` lines.
+- The engine runs on its own field trials and no longer sets the process-wide string (tgcalls `CLAUDE.md`), so a 1:1
+  call no longer changes a running custom-engine group call's trials, nor such a call the 1:1 call's.

@@ -19,8 +19,6 @@ testbench's report, so `broadcast_report.py compare` holds it to the old engine'
   `//submodules/TgVoipWebrtc:broadcast_audio_core_c` and `:broadcast_media_c` (the libraries' other headers are C++,
   which a Swift module cannot hold). This is the first host target in the repo mixing Swift with C/C++; it builds with
   a plain `./build-input/bazel-9.2.0-darwin-arm64 build //Tests/BroadcastRunner:broadcast_runner`.
-- The harness defines the `webrtc::AudioDeviceModule::Create` stub every host binary linking webrtc's
-  `audio_device_data_observer.cc` needs.
 
 ## Running
 

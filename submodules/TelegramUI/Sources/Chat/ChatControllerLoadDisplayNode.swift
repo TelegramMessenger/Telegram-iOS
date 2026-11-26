@@ -695,7 +695,7 @@ extension ChatControllerImpl {
             }
         }
         
-        if #available(iOS 18.0, *) {
+        if #available(iOS 18.0, macCatalyst 26.0, *) {   // TranslationSession's availability
             if engineExperimentalInternalTranslationService == nil, let hostView = self.context.sharedContext.mainWindow?.hostView {
                 let translationService = ExperimentalInternalTranslationServiceImpl(view: hostView.containerView)
                 engineExperimentalInternalTranslationService = translationService
@@ -2705,24 +2705,11 @@ extension ChatControllerImpl {
                 }) else {
                     return
                 }
-                let hasOngoingCall: Signal<Bool, NoError> = strongSelf.context.sharedContext.hasOngoingCall.get()
-                let _ = (hasOngoingCall
-                |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { hasOngoingCall in
-                    guard let strongSelf = self, strongSelf.beginMediaRecordingRequestId == requestId else {
-                        return
-                    }
-                    if hasOngoingCall {
-                        strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: strongSelf.presentationData.strings.Call_CallInProgressTitle, text: strongSelf.presentationData.strings.Call_RecordingDisabledMessage, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
-                        })]), in: .window(.root))
-                    } else {
-                        if isVideo {
-                            strongSelf.requestVideoRecorder()
-                        } else {
-                            strongSelf.requestAudioRecorder(beginWithTone: false)
-                        }
-                    }
-                })
+                if isVideo {
+                    strongSelf.requestVideoRecorder()
+                } else {
+                    strongSelf.requestAudioRecorder(beginWithTone: false)
+                }
             }
                         
             // A press while access is undetermined shows the system prompt, which takes the touch away from the
@@ -2747,24 +2734,63 @@ extension ChatControllerImpl {
                 }
             }
             
-            DeviceAccess.authorizeAccess(to: .microphone(isVideo ? .video : .audio), presentationData: strongSelf.presentationData, present: { c, a in
-                self?.present(c, in: .window(.root), with: a)
-            }, openSettings: {
-                self?.context.sharedContext.applicationBindings.openSettings()
-            }, { granted in
+            let authorizeAndBegin: () -> Void = {
                 guard let strongSelf = self else {
                     return
                 }
-                if granted && isVideo {
-                    DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: strongSelf.presentationData, present: { c, a in
-                        self?.present(c, in: .window(.root), with: a)
-                    }, openSettings: {
-                        self?.context.sharedContext.applicationBindings.openSettings()
-                    }, { granted in
+                DeviceAccess.authorizeAccess(to: .microphone(isVideo ? .video : .audio), presentationData: strongSelf.presentationData, present: { c, a in
+                    self?.present(c, in: .window(.root), with: a)
+                }, openSettings: {
+                    self?.context.sharedContext.applicationBindings.openSettings()
+                }, { granted in
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    if granted && isVideo {
+                        DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: strongSelf.presentationData, present: { c, a in
+                            self?.present(c, in: .window(.root), with: a)
+                        }, openSettings: {
+                            self?.context.sharedContext.applicationBindings.openSettings()
+                        }, { granted in
+                            accessResolved(granted)
+                        })
+                    } else {
                         accessResolved(granted)
-                    })
-                } else {
-                    accessResolved(granted)
+                    }
+                })
+            }
+            // The call gate comes before the access prompts, so a press refused because of a call asks for nothing.
+            // The production stack asks `sharedContext.hasOngoingCall` alone, as it always has (never set today: its
+            // setters in SharedAccountContext are commented out); the concurrent session asks the call manager. Both
+            // signals hold a value, so this runs synchronously within the press.
+            let sessionAdmitsVoiceMessagesDuringCalls = strongSelf.context.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls
+            let hasPersonalCall: Signal<Bool, NoError>
+            if sessionAdmitsVoiceMessagesDuringCalls, let callManager = strongSelf.context.sharedContext.callManager {
+                hasPersonalCall = callManager.currentCallSignal |> map { $0 != nil }
+            } else {
+                hasPersonalCall = .single(false)
+            }
+            let _ = (combineLatest(strongSelf.context.sharedContext.hasOngoingCall.get(), hasPersonalCall)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { hasOngoingCallFlag, hasPersonalCall in
+                guard let strongSelf = self, strongSelf.beginMediaRecordingRequestId == requestId else {
+                    return
+                }
+                var isLiveStream = false
+                if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
+                    isLiveStream = true
+                }
+                let refusal = mediaRecordingCallRefusal(isVideo: isVideo, hasOngoingCallFlag: hasOngoingCallFlag, hasPersonalCall: hasPersonalCall, hasActiveGroupCall: strongSelf.presentationInterfaceState.hasActiveGroupCall, isLiveStream: isLiveStream, sessionAdmitsVoiceMessagesDuringCalls: sessionAdmitsVoiceMessagesDuringCalls)
+                switch refusal {
+                case .none:
+                    authorizeAndBegin()
+                case .callVoiceMessage, .callVideoMessage:
+                    let text = refusal == .callVideoMessage ? strongSelf.presentationData.strings.Call_VideoMessageRecordingDisabledMessage : strongSelf.presentationData.strings.Call_RecordingDisabledMessage
+                    strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: strongSelf.presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
+                    })]), in: .window(.root))
+                case .groupCallVideoMessage:
+                    // Shown directly, not through `displayRestrictedInfo`, which reports the chat's bans first.
+                    strongSelf.presentMediaRecordingCallTooltip(text: isLiveStream ? strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamVideoMessageRecordingRestricted : strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatVideoMessageRecordingRestricted)
                 }
             })
         }, finishMediaRecording: { [weak self] action in
@@ -2945,31 +2971,16 @@ extension ChatControllerImpl {
                     case .alert:
                         strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                 }
-            } else if case .mediaRecording = subject, strongSelf.presentationInterfaceState.hasActiveGroupCall {
-                let rect = strongSelf.chatDisplayNode.frameForInputActionButton()
-                if let rect = rect {
-                    strongSelf.mediaRestrictedTooltipController?.dismiss()
-                    let text: String
-                    if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
-                        text = strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamMediaRecordingRestricted
-                    } else {
-                        text = strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatMediaRecordingRestricted
-                    }
-                    let tooltipController = TooltipController(content: .text(text), baseFontSize: strongSelf.presentationData.listsFontSize.baseDisplaySize)
-                    strongSelf.mediaRestrictedTooltipController = tooltipController
-                    strongSelf.mediaRestrictedTooltipControllerMode = false
-                    tooltipController.dismissed = { [weak tooltipController] _ in
-                        if let strongSelf = self, let tooltipController = tooltipController, strongSelf.mediaRestrictedTooltipController === tooltipController {
-                            strongSelf.mediaRestrictedTooltipController = nil
-                        }
-                    }
-                    strongSelf.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceNodeAndRect: {
-                        if let strongSelf = self {
-                            return (strongSelf.chatDisplayNode, rect)
-                        }
-                        return nil
-                    }))
+            } else if case .mediaRecording = subject, mediaInputDisabledByGroupCall(hasActiveGroupCall: strongSelf.presentationInterfaceState.hasActiveGroupCall, sessionAdmitsVoiceMessagesDuringCalls: strongSelf.context.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls) {
+                // The button is disabled because of the group call (the production stack). Under the concurrent
+                // session the call never disables it: a video message is refused at the press instead.
+                let text: String
+                if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
+                    text = strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamMediaRecordingRestricted
+                } else {
+                    text = strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatMediaRecordingRestricted
                 }
+                strongSelf.presentMediaRecordingCallTooltip(text: text)
             }
         }, displayVideoUnmuteTip: { [weak self] location in
             guard let strongSelf = self, !strongSelf.didDisplayVideoUnmuteTooltip, let layout = strongSelf.validLayout, strongSelf.traceVisibility() && isTopmostChatController(strongSelf) else {
@@ -3988,6 +3999,13 @@ extension ChatControllerImpl {
             unarchiveAutomaticallyArchivedPeer(account: strongSelf.context.account, peerId: peerId)
             
             strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .succeed(text: strongSelf.presentationData.strings.Conversation_UnarchiveDone, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)
+        }, reportPeerNotSpam: { [weak self] in
+            guard let self, case let .peer(peerId) = self.chatLocation else {
+                return
+            }
+            let _ = self.context.engine.peers.reportPeerNotSpam(peerId: peerId).startStandalone()
+            
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: self.presentationData.strings.Conversation_NotSpamDone_Title, text: self.presentationData.strings.Conversation_UnarchiveDone, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in return false }), in: .current)
         }, scrollToTop: { [weak self] in
             guard let strongSelf = self else {
                 return
@@ -5723,5 +5741,29 @@ extension ChatControllerImpl {
         if self.isOnScreen {
             historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
         }
+    }
+}
+
+extension ChatControllerImpl {
+    /// The tooltip over the record button that says why a recording cannot start during a group call.
+    func presentMediaRecordingCallTooltip(text: String) {
+        guard let rect = self.chatDisplayNode.frameForInputActionButton() else {
+            return
+        }
+        self.mediaRestrictedTooltipController?.dismiss()
+        let tooltipController = TooltipController(content: .text(text), baseFontSize: self.presentationData.listsFontSize.baseDisplaySize)
+        self.mediaRestrictedTooltipController = tooltipController
+        self.mediaRestrictedTooltipControllerMode = false
+        tooltipController.dismissed = { [weak self, weak tooltipController] _ in
+            if let self, let tooltipController, self.mediaRestrictedTooltipController === tooltipController {
+                self.mediaRestrictedTooltipController = nil
+            }
+        }
+        self.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
+            if let self {
+                return (self.chatDisplayNode, rect)
+            }
+            return nil
+        }))
     }
 }

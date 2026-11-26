@@ -252,18 +252,22 @@ below), so a reversal finds the same row; a departing one hands over to the near
 halt, no viewport track. Below `scrollTo`, the pin latch and a scroll hold; not for pinned lists.
 `CentredAnchorTests`.
 
-`.preserveItem(identity)` (opt-in, News's per-row Expand / Collapse swipe) keeps that row's top at its distance
-from the top inset edge, but never above the edge: a row partly under it lands on it, so a collapsed row stays
-in view. A `.fixed` anchor (the placement needs no new height), projected exactly as `.preserveVisibleContent`'s
-witness (inset compensation, pin slack, `additionalScrollDistance`), with the same end clipping, no halt and no
-viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
-`.preserveVisibleContent` one. `PreservedItemAnchorTests`.
+`.preserveItem(identity)` (opt-in; no app client since News dropped its per-row Expand / Collapse swipe on
+2026-11-24) keeps that row's top at its distance from the top inset edge, but never above the edge: a row partly
+under it lands on it, so a collapsed row stays in view. A `.fixed` anchor (the placement needs no new height),
+projected exactly as `.preserveVisibleContent`'s witness (inset compensation, pin slack, `additionalScrollDistance`),
+with the same end clipping, no halt and no viewport track. A row the old window did not load, one wholly above the
+edge, or one leaving makes the pass a `.preserveVisibleContent` one. `PreservedItemAnchorTests`.
 
 `minimumContentHeight` (opt-in, the chat list; `ListViewImpl.keepMinimalScrollHeightWithTopInset`): while the first
 row is loaded, the content from its top counts as at least that tall (`effectiveMaxY(of:)`), so a list shorter than it
 scrolls by the rest and rests anywhere in that range. Every reader of the loaded bottom goes through it: the maximum
-edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. Setting it outside a
-pass re-declares the edges. `MinimumContentHeightTests`.
+edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. A host whose minimum
+follows its size or insets hands it to the pass that applies them (`applyChanges(minimumContentHeight:)`, chat list v2),
+which reads it with that pass's geometry. Setting the property outside a pass re-declares the edges at once, from the
+current geometry: set just before such a pass, it first declared edges mixing the new minimum with the old viewport (no
+visible effect, checked from the code 2026-11-25, but a flight could re-bake for it). A pass changing only the minimum declares it as
+the setter does. `MinimumContentHeightTests`, `MinimumContentHeightInPassTests`.
 
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,
@@ -342,16 +346,22 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   settled offset on the natural minimum) by minY from `topInset`, at the oldest by maxY from `bottomInset`; newest wins.
 - **`yieldsToNewestEdge` arms nothing on the newest edge** (the chat's unread line), so the list follows that
   edge and arrivals push content up; not arming is the whole mechanism (the landing scroll already released
-  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally, and gives way on the first later pass whose held
-  placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds that pass unheld,
-  so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it, rows under it
-  leaving. Held, the gap would become slack and the newest rows would stand above the input panel with nothing under
-  them.
+  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally (a landing clamped at the oldest edge too, whose
+  hold keeps the yield: `testAYieldingLandingClampedAtTheOldestEdgeKeepsItsYield`), and gives way on the first later
+  pass whose held placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds
+  that pass unheld, so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it,
+  rows under it leaving. Held, the gap would become slack and the newest rows would stand above the input panel with
+  nothing under them.
 - Released by: a drag beginning (`onWillBeginDragging`; physics: `.began` after hysteresis, or at once on
   moving content — a tap keeps it), any later `scrollTo`, the identity leaving, a full replace,
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
 - Arming one on a row other than the pinned row releases the pin latch, so the two never hold at once (the pin
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
+- Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
+  keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249): the gap line
+  through a sink only the app hands its backend (`scrollHoldLog`), so a test process never reaches `Logger.shared`, and
+  the open line from the app-only `ChatHistoryListNodeImpl`.
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into

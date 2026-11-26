@@ -66,7 +66,10 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
     var isPageLayingOut: () -> Bool = { false }
     private var navigationGlass: PeerInfoNavigationGlass = .plain
     private var appliedNavigationBarData: (glass: PeerInfoNavigationGlass, theme: PresentationTheme, strings: PresentationStrings, data: NavigationBarPresentationData)?
+    /// A hand-stepped fade of the bar (`fadeAppearance`): it owns the bar until it ends.
+    private var glassFade: ProfileBarGlassFade?
     private var statusBarIsLight = false
+    private var statusBarIsOverLightPhoto = false
     /// An upload that started before the page was built (a chat's accepted suggestion before Settings was ever opened):
     /// its ring, applied when the page first lays out (today's loads its node for the ring).
     private var pendingAvatarUpload: (image: UIImage, mode: ProfileAvatarEditMode, progress: ProfileAvatarUploadProgress?)?
@@ -316,17 +319,43 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.emojiStatusSelectionController?.dismiss()
     }
 
-    /// Today's (PIS:7111-7121): the tab left (removed from the tab bar), an expanded photo collapses 0.1 s later.
+    /// Settings left the tab bar while still on screen: its expanded photo collapses once it is off it (`viewDidDisappear`).
+    private var collapsesPhotoOnDisappear = false
+
+    /// Today's (PIS:7111-7121): the tab left (removed from the tab bar), an expanded photo collapses 0.1 s later. A swipe
+    /// between tabs takes Settings out of the tab bar when it commits and slides it out for 0.4 s more
+    /// (`TabBarControllerImpl.commitTabSwipe`): the photo then collapses once Settings is off the screen, not in view.
     override public func didMove(toParent viewController: UIViewController?) {
         super.didMove(toParent: viewController)
         if viewController == nil {
             Queue.mainQueue().after(0.1) { [weak self] in
-                guard let core = self?.pageView?.core, core.isPhotoExpanded else {
+                guard let self else {
                     return
                 }
-                core.collapsePhoto(animated: false)
+                if self.isViewLoaded, self.view.window != nil {
+                    self.collapsesPhotoOnDisappear = true
+                    return
+                }
+                self.collapseExpandedPhoto()
             }
         }
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if self.collapsesPhotoOnDisappear {
+            self.collapsesPhotoOnDisappear = false
+            if self.parent == nil {
+                self.collapseExpandedPhoto()
+            }
+        }
+    }
+
+    private func collapseExpandedPhoto() {
+        guard let core = self.pageView?.core, core.isPhotoExpanded else {
+            return
+        }
+        core.collapsePhoto(animated: false)
     }
 
     /// Today's: the pending toasts commit before anything is presented.
@@ -545,6 +574,17 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.search?.deactivate()
     }
 
+    /// Over the expanded photo a horizontal swipe pages between the photos (`beginsPhotoPan`): it does not switch tabs.
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if let core = self.pageView?.core, core.isPhotoExpanded, !core.photoView.isHidden {
+            let photoRect = CGRect(origin: CGPoint(), size: CGSize(width: core.photoView.width, height: core.photoView.width))
+            if photoRect.contains(self.view.convert(point, to: core.photoView)) {
+                return []
+            }
+        }
+        return super.tabBarSwipeAllowedDirections(at: point)
+    }
+
     /// Today's `dismissAllTooltips`: the toasts in the window and on the screen commit and leave.
     func dismissAllTooltips() {
         self.window?.forEachController({ controller in
@@ -706,16 +746,57 @@ extension SettingsScreen: ProfilePageCoreController {
     }
 
     func updateAppearance(glass: PeerInfoNavigationGlass, animated: Bool, duration: Double) {
+        if let fade = self.glassFade {
+            if fade.target == glass {
+                // The fade gets there; the layouts during it ask for the same glass.
+                return
+            }
+            fade.cancel()
+            self.glassFade = nil
+        }
         self.applyBarGlass(glass, transition: animated ? .animated(duration: duration, curve: .easeInOut) : .immediate)
     }
 
+    /// The bar's glass and keys (QR, Edit, Search) to `glass` by hand, a step every frame, as the profile's
+    /// (`ProfileBarGlassFade`): through the bar's animated update the keys took the new colour in one frame.
     func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
-        self.applyBarGlass(glass, transition: .animated(duration: duration, curve: .easeInOut))
+        var shownFrom: ProfileBarGlassShown?
+        if let fade = self.glassFade {
+            if fade.target == glass {
+                return
+            }
+            // Retargeted mid-way: the new fade starts from what the bar shows now.
+            shownFrom = fade.shown
+            fade.cancel()
+            self.glassFade = nil
+        }
+        guard profileGlassIsNative(), let navigationBar = self.navigationBar, shownFrom != nil || glass != self.navigationGlass else {
+            self.updateAppearance(glass: glass, animated: true, duration: duration)
+            return
+        }
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        self.glassFade = ProfileBarGlassFade(navigationBar: navigationBar, from: self.navigationGlass, shownFrom: shownFrom, to: glass, base: NavigationBarPresentationData(presentationData: presentationData), duration: duration, readaptsGlass: readaptsGlass, buttonColor: { [weak self] color in
+            self?.barKeys?.updateButtonColor(color, transition: .immediate)
+        }, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.glassFade = nil
+            // The steps replaced the bar's data: the target's is applied again.
+            self.appliedNavigationBarData = nil
+            self.applyBarGlass(glass, transition: .immediate)
+        })
     }
 
     func updateStatusBar(isLight: Bool) {
-        if self.statusBarIsLight != isLight {
+        self.updateStatusBar(isLight: isLight, isOverLightPhoto: false)
+    }
+
+    /// Over the open photo's light top, dark whatever the theme (as the profile's).
+    func updateStatusBar(isLight: Bool, isOverLightPhoto: Bool) {
+        if self.statusBarIsLight != isLight || self.statusBarIsOverLightPhoto != isOverLightPhoto {
             self.statusBarIsLight = isLight
+            self.statusBarIsOverLightPhoto = isOverLightPhoto
             self.applyStatusBarStyle()
         }
     }
@@ -735,7 +816,7 @@ extension SettingsScreen: ProfilePageCoreController {
             self.isStatusBarApplyPending = false
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             // Display's style (the container has its own type of that name).
-            let style: Display.StatusBarStyle = self.statusBarIsLight ? .White : presentationData.theme.rootController.statusBarStyle.style
+            let style: Display.StatusBarStyle = self.statusBarIsOverLightPhoto ? .Black : (self.statusBarIsLight ? .White : presentationData.theme.rootController.statusBarStyle.style)
             if self.statusBar.statusBarStyle != style {
                 self.statusBar.statusBarStyle = style
             }

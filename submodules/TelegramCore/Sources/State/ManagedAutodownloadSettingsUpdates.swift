@@ -5,6 +5,25 @@ internal import TelegramApi
 import MtProtoKit
 
 
+/// One refresh of the auto-download presets (launch sync time, Part 4b): `account.getAutoDownloadSettings`, stored in the
+/// app-wide shared data as the loop stores it, then the outcome; an error stores nothing. The loop keeps its own retry.
+func synchronizeAutodownloadSettingsOnce(accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.account.getAutoDownloadSettings()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            let store: Signal<RefreshOutcome, NoError> = refreshQuiet(updateAutodownloadSettingsInteractively(accountManager: accountManager, { _ -> AutodownloadSettings in
+                return AutodownloadSettings(apiAutodownloadSettings: result)
+            })
+            |> ignoreValues)
+            return store
+            |> then(.single(.answered(nextMillis: nil)))
+        }
+    }
+}
+
 func managedAutodownloadSettingsUpdates(accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network) -> Signal<Void, NoError> {
     let poll = Signal<Void, NoError> { subscriber in
         return (network.request(Api.functions.account.getAutoDownloadSettings())

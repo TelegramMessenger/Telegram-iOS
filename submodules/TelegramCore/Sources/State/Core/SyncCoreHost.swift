@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+internal import TelegramApi
 
 private typealias SignalKitTimer = SwiftSignalKit.Timer
 
@@ -40,6 +41,7 @@ final class SyncCoreHost {
         case priority(SyncCorePriorityInput)
         case refs(SyncCoreRefsInput)
         case counters(SyncCoreCountersInput)
+        case refresh(SyncCoreRefreshInput)
     }
 
     private let queue: Queue
@@ -91,6 +93,30 @@ final class SyncCoreHost {
     private var counterReadAllsSent: [MessageCounterKey: MessageCounterStoredReadAll] = [:]
     private var refsInFlight: [UInt64: MetaDisposable] = [:]
     private var refsTimers: [UInt64: SignalKitTimer] = [:]
+    /// The refresh machine (`SyncCore/Refresh/`, launch sync time Part 4): the main app's pull syncs, launched once the
+    /// account hands over what their executors need (`enableRefresh`, from `AccountTaskManager`): a core without it (the
+    /// extension's, a supplementary account's, a test's that does not ask) runs none.
+    private let refresh: SyncCoreRefreshMachineRef
+    private var refreshEnabled = false
+    private var refreshLaunched = false
+    private var refreshInFlight: [UInt64: MetaDisposable] = [:]
+    /// What a refresh still runs after its outcome (an entry's downloads), by its token: removed when it ends, disposed
+    /// by `tearDown()`. Not in flight: the machine's slot is free and the host settled without it.
+    private var refreshTails: [UInt64: MetaDisposable] = [:]
+    /// Each timer with its wall-clock deadline and its length: one that passed while the app was away fires at the
+    /// foreground.
+    private var refreshTimers: [UInt64: (timer: SignalKitTimer, deadline: Double, seconds: Double)] = [:]
+    /// The leases that passed while the network was not connected, with their length: armed again, whole, at the
+    /// connection (`refreshTimerFired`).
+    private var parkedLeases: [UInt64: Double] = [:]
+    /// Held from the foreground until the resume's catch-up releases (the priority machine's release) or the cap passes
+    /// without one: what came due while the app was away waits for the resume's poll, as the launch's does.
+    private var resumeHold = false
+    private var resumeHoldTimer: SignalKitTimer?
+    /// Tests scale the machine's periods and backoffs (`priorityCapMillis` likewise).
+    static var refreshTimeScale: Double = 1.0
+    /// The wall clock refresh timers keep their deadlines in (tests move it).
+    static var refreshClock: () -> Double = { CFAbsoluteTimeGetCurrent() }
     /// The persisted follow-ups as last read (`pendingSyncReferences`, `pendingForumThreadInfos`), each with its key and
     /// the generation it was fed at; each key's latest generation.
     private var refsWork: [SyncCoreRefsIdentity: (slot: SyncCoreRefsSlot, gen: UInt64, work: SyncCoreRefsWork)] = [:]
@@ -118,7 +144,8 @@ final class SyncCoreHost {
     private(set) var othersStarted: Bool
     private var beforeStart: [Pending] = []
     /// The first input kept for them reads whether a state is stored (`syncCoreReadStoredStateForStart`): a core that
-    /// is never launched (a supplementary account's) never reads its poll inputs, and starts them from that read.
+    /// is never launched (a supplementary account's, or one the app drops as a duplicate) never reads its poll inputs,
+    /// and starts them from that read.
     private var startReadAsked = false
 
     /// What an effect started and still runs (a read, a request, a commit, the barrier's probe), by the token its
@@ -213,14 +240,27 @@ final class SyncCoreHost {
     /// `pollStateUpdateCompletion`'s subscribers, by the id its barriers name.
     private var barrierSubscribers: [UInt64: ([MessageId]) -> Void] = [:]
     private let foregroundDisposable = MetaDisposable()
+    /// The account's network is connected (`Network.connectionStatus` updating or online). The priority cap's timer
+    /// starts at the first connection after its hold began (launch sync time, Part 3): offline, what the hold keeps
+    /// could not go anyway, and a release then would only queue it all behind the poll.
+    private let connectedDisposable = MetaDisposable()
+    private var isNetworkConnected = false
+    private var deferredCapTimer: (n: UInt64, millis: UInt64)?
     private var lastForeground: Bool?
     /// The extension's polls waiting for the cycle to end.
     private var pollCompletions: [() -> Void] = []
 
     /// The priority machine's hold of `background` (its `hold` / `release` effects) and its phase (its `status`). The
     /// app's core holds from its first launch (`launch`), before the launch's chain begins (the machine's own hold, with
-    /// its cap's timer); a core that is never launched never holds (the owner: "Agree with your guard").
+    /// its cap's timer); a core that is never launched holds nothing else (the owner: "Agree with your guard").
     private(set) var priorityHeld = false
+    /// Whether the host keeps what the hold keeps (an outbox pull or an entry of a tag held whole, a read-state
+    /// validation): while the priority machine holds, and before the main app's first launch, which holds from its start
+    /// (a feed started before it, or the stored-state read starting the machines first, would otherwise send them during
+    /// the launch's catch-up; launch sync time, Parts 4c and 4d). A core never launched keeps them withheld.
+    private var backgroundHeld: Bool {
+        return self.priorityHeld || (self.kind == .mainApp && !self.isLaunched)
+    }
     private(set) var priorityPhase: SyncCorePriorityStatus = .catchingUp
     /// The first page's channels: the store's page as last read (`priorityFirstPageRead`) ranked together with the
     /// channels the current catch-up named too long (`syncCoreRankedFirstPage`), and whether it was read.
@@ -243,6 +283,8 @@ final class SyncCoreHost {
     /// A chain runs: from its first poll's read until its end (`endChain`). Its difference slices and the poll after
     /// an account reset read again inside it and start no new catch-up, so the cap counts from the chain's start.
     private var inChain = false
+    /// What may start the next chain, for the launch timeline (`syncCoreChainCause`); taken when a chain starts.
+    private var pendingChainCause: LaunchSyncChainCause?
     /// Kept while `background` is held: the start of a reset of a channel off the first page; the history machine's
     /// background wants (preload, revalidation), the read-state validations and the background outbox tags' entries,
     /// each given at the release as it stands then.
@@ -250,7 +292,14 @@ final class SyncCoreHost {
     /// By source and entry: a view's, a thread's or an opener's unwant of the same entry is not a held want's.
     private var withheldHistory: [(key: SyncCoreHistoryEntryKey, source: SyncCoreHistorySource)] = []
     private var withheldReadStates = Set<SyncCoreReadStateSlot>()
-    private var withheldOutbox: [SyncCoreOutboxEntry] = []
+    private var withheldOutbox: [(entry: SyncCoreOutboxEntry, pull: Bool)] = []
+    /// The account machine's status (`catchingUp` until its `idle`), the one `isUpdating` follows: catching up from the
+    /// start, as `isUpdating` is until the first `idle` (a launch's chain emits no `catchingUp` of its own).
+    private var accountCatchingUp = true
+    /// Entries of the tags whose runner waits for the account to be idle (`syncCoreOutboxTagWaitsForIdle`), kept here
+    /// rather than in one of the machine's slots while it catches up (launch sync time, Part 4c's final review: after a
+    /// release before the idle, the cap's or a first page settled while channels off it reset), given at its idle.
+    private var outboxWaitingForIdle: [(entry: SyncCoreOutboxEntry, pull: Bool)] = []
     private var priorityTimers: [UInt64: SignalKitTimer] = [:]
     /// Holds the cap's timer released: `Tests/StateSync`.
     private(set) var priorityCapReleases = 0
@@ -275,6 +324,11 @@ final class SyncCoreHost {
     /// The first launch's batches' pages (M8b), by the batch's token: what `firstLaunchCommit` writes with the batch's
     /// state. Dropped once committed, when the next batch is sent, and at teardown.
     var firstLaunchPages: [UInt64: SyncCoreFirstLaunchPage] = [:]
+    /// The main app's running getDifference (launch sync time, Part 2): its token and request id, from when the request
+    /// is handed to the network until its answer or failure is fed. A session reset whose list of valid requests holds
+    /// it is pushed as `.coveredReset` (`syncCoreGroups`): that poll's answer comes from the new session and covers what
+    /// the reset could have lost.
+    var runningPoll: (token: SyncCoreToken, id: NetworkRequestId)?
 
     init(queue: Queue, gapWaitTimeout: Double, kind: SyncCorePolicyKind = .mainApp, refsSkeletons: SyncCoreRefsSkeletons = SyncCoreRefsSkeletons()) {
         self.queue = queue
@@ -299,6 +353,7 @@ final class SyncCoreHost {
         self.priority = syncCorePriorityInitial(isExtension: kind == .notificationExtension, capMillis: SyncCoreHost.priorityCapMillis)
         self.refs = syncCoreRefsInitial()
         self.counters = syncCoreCountersInitial()
+        self.refresh = syncCoreRefreshInitial()
         self.recorder = SyncCoreRecorder(policy: policy)
         LeanSyncCore.logStartup()
     }
@@ -307,7 +362,7 @@ final class SyncCoreHost {
     /// watching the foreground (`foregroundChanged`).
     /// The first also resets the channels the store still owes a reset (`invalidatedChannels`, from an earlier launch
     /// or the old path), outside any context, as the world's launch does.
-    func launch(foreground: Signal<Bool, NoError>) {
+    func launch(foreground: Signal<Bool, NoError>, connected: Signal<Bool, NoError> = .single(true)) {
         assert(self.queue.isCurrent())
         let isFirst = !self.isLaunched
         if isFirst {
@@ -315,6 +370,11 @@ final class SyncCoreHost {
             if self.kind == .mainApp {
                 self.priorityHeld = true
             }
+            self.connectedDisposable.set((connected
+            |> distinctUntilChanged
+            |> deliverOn(self.queue)).start(next: { [weak self] value in
+                self?.networkConnectedChanged(value)
+            }))
             self.foregroundDisposable.set((foreground
             |> distinctUntilChanged
             |> deliverOn(self.queue)).start(next: { [weak self] value in
@@ -327,6 +387,24 @@ final class SyncCoreHost {
             if self.kind == .mainApp {
                 self.impl?.syncCoreWatchRefs(self, disposable: self.refsDisposable)
             }
+            self.launchRefreshIfReady()
+        }
+    }
+
+    /// The account handed over what the refresh machine's executors need: it launches with the core (now, if the core
+    /// already launched).
+    func enableRefresh() {
+        assert(self.queue.isCurrent())
+        self.refreshEnabled = true
+        self.launchRefreshIfReady()
+    }
+
+    /// Launched once, with the hold as it stands: its input waits in `beforeStart` until the others start, as every
+    /// machine's but the account's does.
+    private func launchRefreshIfReady() {
+        if self.refreshEnabled && self.isLaunched && !self.refreshLaunched && self.kind == .mainApp && !self.isTornDown {
+            self.refreshLaunched = true
+            self.feedRefresh(.launched(held: self.priorityHeld || self.resumeHold))
         }
     }
 
@@ -382,6 +460,14 @@ final class SyncCoreHost {
         self.feed(.launched)
     }
 
+    /// The poll `token` sent has its answer or failure: a later reset no longer counts on it (`runningPoll`).
+    func pollFinished(_ token: SyncCoreToken) {
+        assert(self.queue.isCurrent())
+        if let runningPoll = self.runningPoll, runningPoll.token.n == token.n {
+            self.runningPoll = nil
+        }
+    }
+
     /// The account machine takes the push's account part at once; its channel part goes to the channel machine once
     /// the store has said what each channel holds (`syncCoreClassifyChannelPush`), in push order.
     func pushed(_ groups: [UpdateGroup]) {
@@ -390,8 +476,19 @@ final class SyncCoreHost {
             return
         }
         let source = SyncCoreGroupsBox(groups: groups)
-        self.feed(.pushed(groups: syncCoreGroups(groups), source: source))
+        self.feed(.pushed(groups: syncCoreGroups(groups, runningPoll: self.runningPoll?.id), source: source))
         self.impl?.syncCoreClassifyChannelPush(self, source: source)
+        if self.refreshLaunched && groups.contains(where: { group in
+            if case .reset = group {
+                return true
+            } else {
+                return false
+            }
+        }) {
+            // A session reset, covered or not: a change push without a pts may have been lost with the session.
+            self.feedRefresh(.sessionReset)
+        }
+        self.refreshTriggered(by: groups.flatMap { $0.updates })
     }
 
     /// Channels the store owes a reset that another process recorded: each is asked for once, outside any context.
@@ -492,6 +589,30 @@ final class SyncCoreHost {
             if self.kind == .mainApp {
                 // What the extension left while the app was away (A6): its writes reach no view of this process.
                 self.impl?.syncCoreRereadRefs(self)
+            }
+            // A refresh period that passed in wall-clock time while the app was away (the timers count uptime): due
+            // now, held until the resume's catch-up releases (or the cap passes without one), then paced by the cap of
+            // four in flight.
+            if self.refreshLaunched {
+                self.resumeHold = true
+                self.resumeHoldTimer?.invalidate()
+                let timer = SignalKitTimer(timeout: Double(SyncCoreHost.priorityCapMillis) / 1000.0, repeat: false, completion: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.resumeHoldTimer = nil
+                    self.resumeHold = false
+                    self.feedRefreshHold()
+                }, queue: self.queue)
+                self.resumeHoldTimer = timer
+                timer.start()
+                self.feedRefreshHold()
+            }
+            let now = SyncCoreHost.refreshClock()
+            for (n, entry) in self.refreshTimers.sorted(by: { $0.key < $1.key }) where entry.deadline <= now {
+                entry.timer.invalidate()
+                self.refreshTimers.removeValue(forKey: n)
+                self.refreshTimerFired(n, seconds: entry.seconds)
             }
         }
     }
@@ -611,7 +732,8 @@ final class SyncCoreHost {
     }
 
     /// A read-state commit ended: the slot's stored operation is fed again on its next change; a superseded commit's
-    /// (`stored`, read in the commit's transaction: a newer mark, or what an account reset left) at once.
+    /// (`stored`, read in the commit's transaction: a newer mark, or what an account reset left), and the validation a
+    /// push queued to sync after it leaves, at once.
     func readStateCommitEnded(_ slot: SyncCoreReadStateSlot, stored: SyncCoreReadStateStored?) {
         assert(self.queue.isCurrent())
         self.storedReadStates.removeValue(forKey: slot)
@@ -622,7 +744,7 @@ final class SyncCoreHost {
     }
 
     private func feedStoredReadState(_ slot: SyncCoreReadStateSlot, _ stored: SyncCoreReadStateStored) {
-        if !stored.push && self.priorityHeld {
+        if !stored.push && self.backgroundHeld {
             // A validation is background (M7 decision 6): kept, and given at the release as the store holds it then.
             self.withheldReadStates.insert(slot)
             return
@@ -679,7 +801,7 @@ final class SyncCoreHost {
                 continue
             }
             let index = UInt64(max(0, entry.tagLocalIndex))
-            self.feedOutbox(.added(entry: SyncCoreOutboxEntry(slot: entry.slot.lean, first: index, last: index)))
+            self.feedOutbox(.added(entry: SyncCoreOutboxEntry(slot: entry.slot.lean, first: index, last: index), pull: entry.pull))
         }
         if flush {
             for slot in current.keys {
@@ -1216,6 +1338,90 @@ final class SyncCoreHost {
         self.feedRefs(.wanted(key: slot.key, gen: gen, visible: visible))
     }
 
+    /// The refresh machine's hold: a catch-up's (`priorityHeld`) or the resume's (`resumeHold`).
+    private func feedRefreshHold() {
+        if self.refreshLaunched {
+            self.feedRefresh(.held(on: self.priorityHeld || self.resumeHold))
+        }
+    }
+
+    /// Updates the host received (a push, a difference answer): the refresh entries they make due
+    /// (`syncCoreRefreshTriggers`).
+    func refreshTriggered(by updates: [Api.Update]) {
+        assert(self.queue.isCurrent())
+        if !self.refreshLaunched {
+            return
+        }
+        for entry in syncCoreRefreshTriggers(updates) {
+            self.feedRefresh(.due(entry: entry))
+        }
+    }
+
+    func refreshInFlight(_ token: SyncCoreToken) -> MetaDisposable {
+        assert(self.queue.isCurrent())
+        let disposable = MetaDisposable()
+        self.refreshInFlight[token.n] = disposable
+        return disposable
+    }
+
+    /// A refresh's signal ended, after its outcome: nothing of it runs any more.
+    func refreshTailEnded(_ token: SyncCoreToken) {
+        assert(self.queue.isCurrent())
+        self.refreshTails.removeValue(forKey: token.n)
+    }
+
+    func feedRefresh(_ input: SyncCoreRefreshInput) {
+        assert(self.queue.isCurrent())
+        if self.isTornDown {
+            return
+        }
+        switch input {
+        case let .answered(token, _), let .failed(token):
+            // Not disposed: what the refresh started after its outcome (a reaction's animation files) runs on, until it
+            // ends (`refreshTailEnded`) or the host is torn down.
+            if let disposable = self.refreshInFlight.removeValue(forKey: token.n) {
+                self.refreshTails[token.n] = disposable
+            }
+            self.parkedLeases.removeValue(forKey: token.n)
+        case .launched, .due, .sessionReset, .held, .timerFired:
+            break
+        }
+        self.enqueue(.refresh(input))
+    }
+
+    private func performRefresh(_ effect: SyncCoreRefreshEffect) {
+        switch effect {
+        case let .send(token, entry, sendsHash):
+            Logger.shared.log("State", "SyncCoreHost: refresh \(entry)")
+            self.impl?.syncCoreRefreshSend(self, token: token, entry: entry, sendsHash: sendsHash)
+        case let .startTimer(token, millis):
+            self.armRefreshTimer(token.n, seconds: Double(millis) / 1000.0 * SyncCoreHost.refreshTimeScale)
+        }
+    }
+
+    private func armRefreshTimer(_ n: UInt64, seconds: Double) {
+        let timer = SignalKitTimer(timeout: seconds, repeat: false, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.refreshTimers.removeValue(forKey: n)
+            self.refreshTimerFired(n, seconds: seconds)
+        }, queue: self.queue)
+        self.refreshTimers[n] = (timer, SyncCoreHost.refreshClock() + seconds, seconds)
+        timer.start()
+    }
+
+    /// A refresh timer passed. A request's lease (its token names a request still running, launch sync time Part 4e)
+    /// counts only connected time: while the network is not connected nothing new could go out (an expiry would only
+    /// queue requests behind the reconnect's poll), so it is kept and armed again, whole, at the connection.
+    private func refreshTimerFired(_ n: UInt64, seconds: Double) {
+        if !self.isNetworkConnected && self.refreshInFlight[n] != nil {
+            self.parkedLeases[n] = seconds
+            return
+        }
+        self.feedRefresh(.timerFired(token: SyncCoreToken(n: n)))
+    }
+
     func feedRefs(_ input: SyncCoreRefsInput) {
         assert(self.queue.isCurrent())
         if self.isTornDown {
@@ -1472,15 +1678,21 @@ final class SyncCoreHost {
         switch input {
         case let .answered(token, _), let .committed(token), let .timerFired(token):
             self.outboxInFlight.removeValue(forKey: token.n)
-        case let .added(entry):
-            if self.priorityHeld && syncCoreOutboxTagHeld(tag: entry.slot.tag) {
-                // A background tag's entry (the pulls, the app log; M7 decision 6): kept, given at the release.
-                self.withheldOutbox.append(entry)
+        case let .added(entry, pull):
+            if self.backgroundHeld && syncCoreOutboxEntryHeld(tag: entry.slot.tag, pull: pull) {
+                // A pull, or an entry of a tag held whole (the background tags, the installed sticker tags; M7 decision
+                // 6, launch sync time Part 4c): kept, given at the release.
+                self.withheldOutbox.append((entry: entry, pull: pull))
+                return
+            }
+            if self.accountCatchingUp && syncCoreOutboxTagWaitsForIdle(entry.slot.tag) {
+                self.outboxWaitingForIdle.append((entry: entry, pull: pull))
                 return
             }
         case let .removed(slot):
             let gone = SyncCoreOutboxLogSlot(slot)
-            self.withheldOutbox.removeAll(where: { SyncCoreOutboxLogSlot($0.slot) == gone })
+            self.withheldOutbox.removeAll(where: { SyncCoreOutboxLogSlot($0.entry.slot) == gone })
+            self.outboxWaitingForIdle.removeAll(where: { SyncCoreOutboxLogSlot($0.entry.slot) == gone })
         }
         self.enqueue(.outbox(input))
     }
@@ -1588,24 +1800,58 @@ final class SyncCoreHost {
         case .hold:
             Logger.shared.log("State", "SyncCoreHost: a catch-up holds background work")
             self.priorityHeld = true
+            self.feedRefreshHold()
         case let .release(_, capped):
             Logger.shared.log("State", "SyncCoreHost: background work released\(capped ? " by the 10 s cap" : "")")
             self.priorityHeld = false
+            self.deferredCapTimer = nil
             if capped {
                 self.priorityCapReleases += 1
             }
             self.releaseWithheld()
+            // A release ends the resume's wait too: its catch-up (or a running one) is over.
+            self.resumeHold = false
+            self.resumeHoldTimer?.invalidate()
+            self.resumeHoldTimer = nil
+            self.feedRefreshHold()
         case let .status(status):
             Logger.shared.log("State", "SyncCoreHost: priority status \(status)")
             self.priorityPhase = status
             self.impl?.syncCorePriorityStatus(status)
         case let .startTimer(token, millis):
-            let n = token.n
-            let timer = SignalKitTimer(timeout: Double(millis) / 1000.0, repeat: false, completion: { [weak self] in
-                self?.feedPriority(.timerFired(token: SyncCoreToken(n: n)))
-            }, queue: self.queue)
-            self.priorityTimers[n] = timer
-            timer.start()
+            if self.isNetworkConnected {
+                self.armPriorityTimer(n: token.n, millis: millis)
+            } else {
+                self.deferredCapTimer = (token.n, millis)
+            }
+        }
+    }
+
+    private func armPriorityTimer(n: UInt64, millis: UInt64) {
+        let timer = SignalKitTimer(timeout: Double(millis) / 1000.0, repeat: false, completion: { [weak self] in
+            self?.feedPriority(.timerFired(token: SyncCoreToken(n: n)))
+        }, queue: self.queue)
+        self.priorityTimers[n] = timer
+        timer.start()
+    }
+
+    /// The account's connection (fed from `launch`'s `connected`): the cap kept while offline starts at the first
+    /// connection.
+    func networkConnectedChanged(_ connected: Bool) {
+        assert(self.queue.isCurrent())
+        self.isNetworkConnected = connected
+        if connected, let deferred = self.deferredCapTimer {
+            self.deferredCapTimer = nil
+            if !self.isTornDown {
+                self.armPriorityTimer(n: deferred.n, millis: deferred.millis)
+            }
+        }
+        if connected && !self.parkedLeases.isEmpty {
+            let parked = self.parkedLeases
+            self.parkedLeases.removeAll()
+            for (n, seconds) in parked.sorted(by: { $0.key < $1.key }) where self.refreshInFlight[n] != nil && !self.isTornDown {
+                self.armRefreshTimer(n, seconds: seconds)
+            }
         }
     }
 
@@ -1643,10 +1889,10 @@ final class SyncCoreHost {
         }
         let outbox = self.withheldOutbox
         self.withheldOutbox.removeAll()
-        for entry in outbox {
+        for (entry, pull) in outbox {
             let slot = SyncCoreOutboxLogSlot(entry.slot)
             if syncCoreOutboxStillShown(self.shownOutbox[slot.tag]?[slot], first: entry.first) {
-                self.feedOutbox(.added(entry: entry))
+                self.feedOutbox(.added(entry: entry, pull: pull))
             }
         }
     }
@@ -1677,7 +1923,7 @@ final class SyncCoreHost {
         if self.channelSettledWaiters.isEmpty || self.isDraining {
             return
         }
-        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.countersInFlight.isEmpty && self.heldCounterConfirms.isEmpty && self.inbox.isEmpty {
+        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.refreshInFlight.isEmpty && self.countersInFlight.isEmpty && self.heldCounterConfirms.isEmpty && self.inbox.isEmpty {
             let timersIdle = self.channelTimers.isEmpty && self.chatListTimers.isEmpty && self.topicListTimers.isEmpty && self.readStateTimers.isEmpty && self.refsTimers.isEmpty && self.countersTimers.isEmpty
             var ready: [() -> Void] = []
             self.channelSettledWaiters.removeAll(where: { waiter in
@@ -1723,6 +1969,9 @@ final class SyncCoreHost {
                 let effects = syncCoreStep(self.core, next)
                 self.recorder.recordEffects(effects)
                 if self.kind == .mainApp {
+                    if let cause = syncCoreChainCause(next), self.pendingChainCause == nil || cause != .pushGap {
+                        self.pendingChainCause = cause
+                    }
                     // The priority machine hears of the step's `idle` and of a chain's start (launch,
                     // `updatesTooLong`, a gap, a new session: a catch-up, M7) before any of its effects is performed,
                     // in the effects' order: a `catchingUp` status comes before the poll's read, and what reacts to it
@@ -1739,6 +1988,9 @@ final class SyncCoreHost {
                                 self.chainNamedChannels.removeAll()
                                 self.chainNamedTops.removeAll()
                                 self.updateFirstPageChannels()
+                                // The launch timeline names what started it (`LaunchSyncTimeline`).
+                                self.impl?.network.launchTimeline?.noteChainStart(self.pendingChainCause ?? .restart)
+                                self.pendingChainCause = nil
                                 self.stepPriority(.chainStarted)
                                 if !self.firstPageKnown {
                                     // The launch's: the page decides which owed resets wait. Later chains keep the page
@@ -1811,6 +2063,14 @@ final class SyncCoreHost {
                     self.performOutbox(effect)
                 }
                 self.outboxStepInput = nil
+            case let .refresh(next):
+                let effects = syncCoreRefreshStep(self.refresh, next)
+                for effect in effects {
+                    if self.isTornDown {
+                        break
+                    }
+                    self.performRefresh(effect)
+                }
             case let .refs(next):
                 let effects = syncCoreRefsStep(self.refs, self.priorityHeld, next)
                 for effect in effects {
@@ -2030,7 +2290,7 @@ final class SyncCoreHost {
             self.impl?.syncCoreOutboxCommit(self, token: token, record: record, plan: plan)
         case let .startTimer(token, millis):
             let n = token.n
-            if case let .added(entry)? = self.outboxStepInput {
+            if case let .added(entry, _)? = self.outboxStepInput {
                 // A timer started while an entry is added is its slot's pre-send delay (`State.enqueue`).
                 self.outboxDelayTimers[SyncCoreOutboxLogSlot(entry.slot)] = n
             }
@@ -2134,6 +2394,21 @@ final class SyncCoreHost {
                 }
             } else {
                 self.impl?.syncCoreStatus(status)
+                switch status {
+                case .catchingUp:
+                    self.accountCatchingUp = true
+                case .idle:
+                    self.accountCatchingUp = false
+                    // After `isUpdating` went false, so the runners' own wait is over.
+                    let waiting = self.outboxWaitingForIdle
+                    self.outboxWaitingForIdle.removeAll()
+                    for (entry, pull) in waiting {
+                        let slot = SyncCoreOutboxLogSlot(entry.slot)
+                        if syncCoreOutboxStillShown(self.shownOutbox[slot.tag]?[slot], first: entry.first) {
+                            self.feedOutbox(.added(entry: entry, pull: pull))
+                        }
+                    }
+                }
             }
         }
     }
@@ -2186,6 +2461,21 @@ final class SyncCoreHost {
     func tearDown() {
         self.isTornDown = true
         self.inbox.removeAll()
+        for (_, disposable) in self.refreshInFlight {
+            disposable.dispose()
+        }
+        self.refreshInFlight.removeAll()
+        for (_, disposable) in self.refreshTails {
+            disposable.dispose()
+        }
+        self.refreshTails.removeAll()
+        for (_, entry) in self.refreshTimers {
+            entry.timer.invalidate()
+        }
+        self.refreshTimers.removeAll()
+        self.parkedLeases.removeAll()
+        self.resumeHoldTimer?.invalidate()
+        self.resumeHoldTimer = nil
         self.beforeStart.removeAll()
         self.firstLaunchPages.removeAll()
         for (_, disposable) in self.inFlight {
@@ -2273,6 +2563,7 @@ final class SyncCoreHost {
         self.withheldHistory.removeAll()
         self.withheldReadStates.removeAll()
         self.withheldOutbox.removeAll()
+        self.outboxWaitingForIdle.removeAll()
         for (_, disposable) in self.refsInFlight {
             disposable.dispose()
         }
@@ -2310,6 +2601,8 @@ final class SyncCoreHost {
         self.refsDisposable.dispose()
         self.channelSettledWaiters.removeAll()
         self.foregroundDisposable.dispose()
+        self.connectedDisposable.dispose()
+        self.deferredCapTimer = nil
         self.customOperations.removeAll()
         self.barrierSubscribers.removeAll()
         self.pollCompletions.removeAll()
@@ -2368,4 +2661,40 @@ func syncCoreOutboxStillShown(_ shown: Set<Int32>?, first: UInt64) -> Bool {
         return true
     }
     return first == 0 && shown.contains(where: { $0 < 0 })
+}
+
+/// What an account input may start a catch-up chain for (the launch timeline's `chainStart`): only inputs that queue a
+/// poll name one, the launch's `launched`, a push with a session reset, any other push (a gap, `updatesTooLong`); nil
+/// for the rest (the foreground's `storeChanged` and a custom operation start no poll, so a later chain must not carry
+/// them). The host keeps the latest until a chain starts, a push without a reset never replacing another cause; a chain
+/// started with none kept is a `restart`. A session reset that queues no poll (one the poll in flight covers, launch
+/// sync time Part 2) must name no cause either, or the next unrelated chain would carry it.
+func syncCoreChainCause(_ input: SyncCoreInput) -> LaunchSyncChainCause? {
+    switch input {
+    case .launched:
+        return .launch
+    case let .pushed(groups, _):
+        if groups.contains(where: { group in
+            if case .reset = group {
+                return true
+            } else {
+                return false
+            }
+        }) {
+            return .sessionReset
+        }
+        if !groups.isEmpty && groups.allSatisfy({ group in
+            if case .coveredReset = group {
+                return true
+            } else {
+                return false
+            }
+        }) {
+            // A reset the running poll answers queues no poll.
+            return nil
+        }
+        return .pushGap
+    default:
+        return nil
+    }
 }

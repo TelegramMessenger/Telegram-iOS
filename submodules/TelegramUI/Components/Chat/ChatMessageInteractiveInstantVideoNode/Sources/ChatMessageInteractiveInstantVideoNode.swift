@@ -657,7 +657,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
             
             let currentTime = Int32(Date().timeIntervalSince1970)
-            if transcribedText == nil, let cooldownUntilTime = item.associatedData.audioTranscriptionTrial.cooldownUntilTime, cooldownUntilTime > currentTime {
+            if LocalMessageTranscription.isLockedByTrialCooldown(context: item.context, message: EngineMessage(item.message), hasText: transcribedText != nil, cooldownUntil: item.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                 updatedAudioTranscriptionState = .locked
             }
             
@@ -869,11 +869,15 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     }
                                                             
                     var displayTranscribe = false
-                    if item.message.id.peerId.namespace != Namespaces.Peer.SecretChat && statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
+                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
                         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-                        if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                            // A secret chat's are transcribed on the device only, and offered only where it can (the guide
+                            // of 2026-11-24, §8.3; before, never offered).
+                            displayTranscribe = LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(item.message))
+                        } else if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
                             displayTranscribe = true
-                        } else if LocalMessageTranscription.isEnabled(context: item.context) {
+                        } else if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
                             // Transcribed on the device: offered without Premium.
                             displayTranscribe = true
                         } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
@@ -1921,7 +1925,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     }
 
     private func transcribe() {
-        guard let item = self.item, item.message.id.namespace == Namespaces.Message.Cloud else {
+        guard let item = self.item, LocalMessageTranscription.isTranscribable(item.message.id) else {
             return
         }
         
@@ -1932,7 +1936,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         let transcriptionText = transcribedText(message: EngineMessage(item.message))
         // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
         // transcription passes the trial check first (here, or before the device hands a message to the server).
-        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: item.context) && !self.serverTranscriptionAllowed() {
+        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && !self.serverTranscriptionAllowed() {
             return
         }
         
@@ -1950,6 +1954,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 } else {
                     shouldBeginTranscription = true
                 }
+                // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
+                // only when nothing starts anyway (the server's question shows Premium's tooltip).
+                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(item.message), context: item.context, serverAllowed: self.serverTranscriptionAllowed()) {
+                    shouldBeginTranscription = true
+                }
             } else {
                 shouldBeginTranscription = true
             }
@@ -1960,12 +1969,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                if LocalMessageTranscription.isEnabled(context: item.context) {
-                    // On the device with tinyasr, or handed to the server path by it; the job outlives this node (the
-                    // bubble's file node asking for the same message joins it).
-                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: item.context, message: EngineMessage(item.message), serverAllowed: { [weak self] in
-                        return self?.serverTranscriptionAllowed() ?? false
-                    })
+                if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
+                    // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node (the bubble's file node asking
+                    // for the same message joins it).
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: item.context, message: EngineMessage(item.message))
                     |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
                         guard let strongSelf = self else {
                             return
@@ -1973,20 +1981,15 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         switch outcome {
-                        case .local:
+                        case .local, .failed:
                             break
-                        case .server:
-                            if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                                Queue.mainQueue().after(0.1, {
-                                    let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                                })
-                            }
                         case .cancelled:
                             strongSelf.audioTranscriptionState = .collapsed
                             strongSelf.requestUpdateLayout(true)
                         }
                     })
                 } else {
+                    LocalMessageTranscription.forgetOnDevice(context: item.context, messageId: item.message.id)
                     self.transcribeDisposable = (item.context.engine.messages.transcribeAudio(messageId: item.message.id)
                     |> deliverOnMainQueue).startStrict(next: { [weak self] result in
                         guard let strongSelf = self else {

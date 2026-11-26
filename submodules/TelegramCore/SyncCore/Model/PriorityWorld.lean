@@ -227,9 +227,10 @@ inductive RHQRun : RHeldWorld → RHeldWorld → Prop
   | refl (x : RHeldWorld) : RHQRun x x
   | step : RHQuiescentStep x x₁ → RHQRun x₁ x₂ → RHQRun x x₂
 
-/-- An outbox move that gives the machine a background want: a stored entry of a background tag. -/
+/-- An outbox move that gives the machine a want the hold keeps: a stored pull, or an entry of a tag held whole
+(`Priority.outboxEntryHeld`). -/
 def OWorld.heldBack (w : OWorld) : OChoice → Bool
-  | .ob (.want i) => (w.ob.stored[i]?).any fun e => (Priority.outboxClass e.slot.tag) == .background
+  | .ob (.want i) => (w.ob.stored[i]?).any fun e => Priority.outboxEntryHeld e.slot.tag e.pull
   | _ => false
 
 structure OHeldWorld where

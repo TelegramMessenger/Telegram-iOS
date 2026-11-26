@@ -55,7 +55,12 @@ final class SimulatedBroadcastServer {
     // Key → bytes of successful answers.
     private(set) var bytes: [String: Int] = [:]
 
-    init(scenario: LabScenario, events: LabEvents, startServerMs: Int64, availabilityDelayMs: Int64 = 300, retainMs: Int64 = 30_000) {
+    // An audio part's size: the fixture's 12 300 bytes, or a silent voice chat's (Opus without speech, a few hundred
+    // bytes; the owner's iPhone learned 1 760 bit/s for a silent chat's first parts).
+    let audioPartBytes: Int
+
+    init(scenario: LabScenario, events: LabEvents, startServerMs: Int64, availabilityDelayMs: Int64 = 300, retainMs: Int64 = 30_000, audioPartBytes: Int = SimulatedBroadcastServer.audioBytes) {
+        self.audioPartBytes = audioPartBytes
         self.scenario = scenario
         self.events = events
         self.startServerMs = startServerMs
@@ -134,7 +139,7 @@ final class SimulatedBroadcastServer {
                 return (.resyncNeeded(responseTimestamp: responseTimestamp), 0)
             }
             let mapping = self.scenario == .tiles ? SimulatedBroadcastServer.tilesMapping : [:]
-            let size = SimulatedBroadcastServer.audioBytes
+            let size = self.audioPartBytes
             return (.data(bytes: Int64(size), responseTimestamp: responseTimestamp, info: BroadcastPartInfo(videoChannels: mapping, audioDurationMs: 1000)), size)
         case let .video(channelId, quality):
             if self.scenario != .tiles || channelId < 1 || channelId > Int32(SimulatedBroadcastServer.tilesMapping.count) {

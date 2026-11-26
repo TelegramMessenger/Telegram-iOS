@@ -164,6 +164,8 @@ public enum ChatListItemContent {
         public var customMessageListData: CustomMessageListData?
         /// The chat side list's "All Messages" row: the parent's own chat, previewing its latest message.
         public var isSideListAllThreadsItem: Bool
+        /// The server marked the chat as spam: the SPAM badge beside the title.
+        public var isSpam: Bool
         
         public init(
             messages: [EngineMessage],
@@ -191,7 +193,8 @@ public enum ChatListItemContent {
             displayAsTopicList: Bool,
             tags: [Tag],
             customMessageListData: CustomMessageListData? = nil,
-            isSideListAllThreadsItem: Bool = false
+            isSideListAllThreadsItem: Bool = false,
+            isSpam: Bool = false
         ) {
             self.messages = messages
             self.peer = peer
@@ -219,6 +222,7 @@ public enum ChatListItemContent {
             self.tags = tags
             self.customMessageListData = customMessageListData
             self.isSideListAllThreadsItem = isSideListAllThreadsItem
+            self.isSpam = isSpam
         }
     }
     
@@ -489,6 +493,24 @@ public class ChatListItem: ListViewItem {
         case auto
     }
     
+    /// A chat picker's row drawn as the chat list's (`ChatListNodePeersFilter.displayChatListRows`, the forward picker).
+    /// A tap picks the chat, or toggles it while several are being selected; the row has no swipe actions, preview,
+    /// story, community or mini app taps.
+    public struct PeerSelection {
+        /// False dims the row's text, and a tap reports `disabledReason` instead of picking or toggling the chat.
+        public var isEnabled: Bool
+        /// What a tap on a disabled row reports; nil ignores it (a forum or community while selecting several chats).
+        public var disabledReason: ChatListDisabledPeerReason?
+        /// Whether the chat is pinned: a picker lists some chats first only to keep them at hand.
+        public var isPinned: Bool
+        
+        public init(isEnabled: Bool, disabledReason: ChatListDisabledPeerReason?, isPinned: Bool) {
+            self.isEnabled = isEnabled
+            self.disabledReason = disabledReason
+            self.isPinned = isPinned
+        }
+    }
+    
     let presentationData: ChatListPresentationData
     let context: AccountContext
     public let chatListLocation: ChatListControllerLocation
@@ -528,6 +550,7 @@ public class ChatListItem: ListViewItem {
     let useCommunityViewLayout: Bool
     let hideCommunityAvatarBadge: Bool
     let displayHiddenPeerIcon: Bool
+    let peerSelection: PeerSelection?
     
     public let selectable: Bool = true
     
@@ -569,6 +592,9 @@ public class ChatListItem: ListViewItem {
         if case let .peer(peerData) = self.content, peerData.isSideListAllThreadsItem {
             return false
         }
+        if let peerSelection = self.peerSelection {
+            return peerSelection.isPinned
+        }
         switch self.index {
         case let .chatList(index):
             return index.pinningIndex != nil
@@ -581,7 +607,7 @@ public class ChatListItem: ListViewItem {
         }
     }
     
-    public init(presentationData: ChatListPresentationData, context: AccountContext, chatListLocation: ChatListControllerLocation, filterData: ChatListItemFilterData?, index: EngineChatList.Item.Index, content: ChatListItemContent, editing: Bool, hasActiveRevealControls: Bool, selected: Bool, header: ListViewItemHeader?, enabledContextActions: EnabledContextActions?, hiddenOffset: Bool, interaction: ChatListNodeInteraction, useCommunityViewLayout: Bool = false, hideCommunityAvatarBadge: Bool = false, displayHiddenPeerIcon: Bool = false) {
+    public init(presentationData: ChatListPresentationData, context: AccountContext, chatListLocation: ChatListControllerLocation, filterData: ChatListItemFilterData?, index: EngineChatList.Item.Index, content: ChatListItemContent, editing: Bool, hasActiveRevealControls: Bool, selected: Bool, header: ListViewItemHeader?, enabledContextActions: EnabledContextActions?, hiddenOffset: Bool, interaction: ChatListNodeInteraction, useCommunityViewLayout: Bool = false, hideCommunityAvatarBadge: Bool = false, displayHiddenPeerIcon: Bool = false, peerSelection: PeerSelection? = nil) {
         self.presentationData = presentationData
         self.chatListLocation = chatListLocation
         self.filterData = filterData
@@ -598,6 +624,7 @@ public class ChatListItem: ListViewItem {
         self.useCommunityViewLayout = useCommunityViewLayout
         self.hideCommunityAvatarBadge = hideCommunityAvatarBadge
         self.displayHiddenPeerIcon = displayHiddenPeerIcon
+        self.peerSelection = peerSelection
     }
     
     public func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -668,11 +695,24 @@ public class ChatListItem: ListViewItem {
     }
     
     public func selected(listView: ListView) {
+        if let peerSelection = self.peerSelection, !peerSelection.isEnabled {
+            listView.clearHighlightAnimated(true)
+        }
         self.activate()
     }
 
     /// What a tap on the row does (`selected(listView:)`, which needs no list): chat list v2 runs it for its hosted rows.
     public func activate() {
+        if let peerSelection = self.peerSelection {
+            if case let .peer(peerData) = self.content, let chatPeer = peerData.peer.peers[peerData.peer.peerId] {
+                if peerSelection.isEnabled {
+                    self.interaction.peerSelected(chatPeer, nil, nil, nil, false)
+                } else if let disabledReason = peerSelection.disabledReason {
+                    self.interaction.disabledPeerSelected(chatPeer, nil, disabledReason)
+                }
+            }
+            return
+        }
         switch self.content {
         case .loading:
             break
@@ -2101,7 +2141,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             self.avatarNode.setPeer(context: item.context, theme: item.presentationData.theme, peer: peer, overrideImage: .archivedChatsIcon(hiddenByDefault: groupReferenceData.hiddenByDefault), emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, synchronousLoad: synchronousLoads)
         }
         
-        if item.interaction.activateChatPreview == nil {
+        if item.interaction.activateChatPreview == nil || item.peerSelection != nil {
             enablePreview = false
         }
         if case let .peer(peerData) = item.content, peerData.isSideListAllThreadsItem, case .savedMessagesChats = item.chatListLocation {
@@ -2121,7 +2161,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             lineWidth: 2.33,
             inactiveLineWidth: 1.33
         ), transition: .immediate)
-        self.avatarNode.isUserInteractionEnabled = !item.useCommunityViewLayout && ((storyState != nil && !peerIsCommunity) || peerLinkedCommunityId != nil)
+        self.avatarNode.isUserInteractionEnabled = item.peerSelection == nil && !item.useCommunityViewLayout && ((storyState != nil && !peerIsCommunity) || peerLinkedCommunityId != nil)
         
         if let stats = storyState?.stats, stats.hasLiveItems {
             if self.avatarLiveBadge == nil {
@@ -2514,6 +2554,12 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         guard let item = self.item, item.editing else {
             return
         }
+        if let peerSelection = item.peerSelection, !peerSelection.isEnabled {
+            if let disabledReason = peerSelection.disabledReason, case let .peer(peerData) = item.content, let chatPeer = peerData.peer.peers[peerData.peer.peerId] {
+                item.interaction.disabledPeerSelected(chatPeer, nil, disabledReason)
+            }
+            return
+        }
         if case let .peer(peerData) = item.content {
             if peerData.promoInfo == nil, let mainPeer = peerData.peer.peer {
                 switch item.index {
@@ -2806,6 +2852,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 
                 if case let .peer(peerData) = item.content, let customMessageListData = peerData.customMessageListData, customMessageListData.commandPrefix != nil {
                     canReorder = true
+                }
+                
+                if item.peerSelection != nil {
+                    // A picker selects chats; it doesn't reorder the pinned ones.
+                    canReorder = false
                 }
                 
                 if canReorder {
@@ -3924,6 +3975,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         currentCredibilityIconContent = nil
                     } else if case let .savedMessagesChats(peerId) = item.chatListLocation, peer.id == peerId {
                         currentCredibilityIconContent = nil
+                    } else if case let .peer(peerData) = item.content, peerData.isSpam {
+                        currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Chat_SpamBadge.uppercased())
                     } else if peer.isScam {
                         currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_ScamAccount.uppercased())
                     } else if peer.isFake {
@@ -4024,7 +4077,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             var actionButtonTitleNodeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             // The side list switches the open chat to a row; a bot's mini app button has no place there.
-            if !item.editing, !item.interaction.isSideListMode, case .none = badgeContent, case .none = mentionBadgeContent, case let .chat(itemPeer) = contentPeer, case let .user(user) = itemPeer.chatMainPeer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp) {
+            if !item.editing, !item.interaction.isSideListMode, item.peerSelection == nil, case .none = badgeContent, case .none = mentionBadgeContent, case let .chat(itemPeer) = contentPeer, case let .user(user) = itemPeer.chatMainPeer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp) {
                 actionButtonTitleNodeLayoutAndApply = makeActionButtonTitleNodeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.presentationData.strings.ChatList_InlineButtonOpenApp, font: Font.semibold(floor(item.presentationData.fontSize.itemListBaseFontSize * 15.0 / 17.0)), textColor: theme.unreadBadgeActiveTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: rawContentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             }
             
@@ -4123,6 +4176,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             if authorIsCurrentChat {
                 effectiveAuthorTitle = nil
+            }
+            
+            if item.peerSelection != nil {
+                // A picker's row is picked as a whole: its topic is not a separate tap target.
+                isFirstForumThreadSelectable = false
             }
             
             if let communitySource, case .authorLine = communitySource.placement {
@@ -4237,6 +4295,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             var isPinned = false
             if case let .peer(peerData) = item.content, peerData.isSideListAllThreadsItem {
+            } else if let peerSelection = item.peerSelection {
+                isPinned = peerSelection.isPinned
             } else if case let .chatList(index) = item.index {
                 isPinned = index.pinningIndex != nil
             } else if case let .forum(pinnedIndex, _, _, _, _) = item.index {
@@ -4500,10 +4560,16 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     
                     transition.updatePosition(node: strongSelf.mainContentContainerNode, position: mainContentFrame.center)
                     
+                    if item.peerSelection?.isEnabled == false {
+                        mainContentAlpha *= 0.4
+                    }
+                    
                     transition.updateBounds(node: strongSelf.mainContentContainerNode, bounds: CGRect(origin: CGPoint(x: mainContentBoundsOffset, y: 0.0), size: mainContentFrame.size))
                     transition.updateAlpha(node: strongSelf.mainContentContainerNode, alpha: mainContentAlpha)
                     
                     var crossfadeContent = false
+                    // A picker row that can't be selected (`peerSelection`) dims its check box with its text.
+                    let selectableControlAlpha: CGFloat = item.peerSelection?.isEnabled == false ? 0.4 : 1.0
                     if let selectableControlSizeAndApply = selectableControlSizeAndApply {
                         let selectableControlSize = CGSize(width: selectableControlSizeAndApply.0, height: layout.contentSize.height)
                         let selectableControlFrame = CGRect(origin: CGPoint(x: params.leftInset + revealOffset, y: layoutOffset), size: selectableControlSize)
@@ -4515,9 +4581,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             selectableControlNode.frame = selectableControlFrame
                             transition.animatePosition(node: selectableControlNode, from: CGPoint(x: -selectableControlFrame.size.width / 2.0, y: layoutOffset + selectableControlFrame.midY))
                             selectableControlNode.alpha = 0.0
-                            transition.updateAlpha(node: selectableControlNode, alpha: 1.0)
+                            transition.updateAlpha(node: selectableControlNode, alpha: selectableControlAlpha)
                         } else if let selectableControlNode = strongSelf.selectableControlNode {
                             transition.updateFrame(node: selectableControlNode, frame: selectableControlFrame)
+                            transition.updateAlpha(node: selectableControlNode, alpha: selectableControlAlpha)
                             let _ = selectableControlSizeAndApply.1(selectableControlSize, transition.isAnimated)
                         }
                     } else if let selectableControlNode = strongSelf.selectableControlNode {
@@ -5956,7 +6023,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     case .premium:
                         strongSelf.accessibilityCredibilityText = item.presentationData.strings.Premium_Premium
                     case let .text(_, string):
-                        strongSelf.accessibilityCredibilityText = string == item.presentationData.strings.Message_FakeAccount.uppercased() ? item.presentationData.strings.Message_FakeAccount : item.presentationData.strings.Message_ScamAccount
+                        strongSelf.accessibilityCredibilityText = string == item.presentationData.strings.Chat_SpamBadge.uppercased() ? item.presentationData.strings.Chat_SpamBadge : string == item.presentationData.strings.Message_FakeAccount.uppercased() ? item.presentationData.strings.Message_FakeAccount : item.presentationData.strings.Message_ScamAccount
                     default:
                         strongSelf.accessibilityCredibilityText = nil
                     }
@@ -5966,6 +6033,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         strongSelf.view.accessibilityTraits = item.selected ? [.button, .selected] : [.button]
                     } else {
                         strongSelf.view.accessibilityTraits = [.button]
+                    }
+                    if item.peerSelection?.isEnabled == false {
+                        strongSelf.view.accessibilityTraits.insert(.notEnabled)
                     }
                     
                     let hasOpenAppAction = actionButtonTitleNodeLayoutAndApply != nil
@@ -6094,6 +6164,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         self.clipsToBounds = true
         if self.skipFadeout {
             self.skipFadeout = false
+        } else if self.animateRevealOptionsOutForRemoval() {
+            // An open row leaves sideways, as an archived one does: a full swipe on Read in a folder of unread chats.
         } else {
             self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
         }
@@ -6409,6 +6481,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             var shouldHitTestAvatar = !isCommunity && self.avatarNode.storyStats != nil
             if case let .peer(peerData) = item.content, let peer = peerData.peer.peer, peer.containerPeerId != nil {
                 shouldHitTestAvatar = true
+            }
+            if item.peerSelection != nil {
+                shouldHitTestAvatar = false
             }
             if shouldHitTestAvatar {
                 if let result = self.avatarNode.view.hitTest(self.view.convert(point, to: self.avatarNode.view), with: event) {

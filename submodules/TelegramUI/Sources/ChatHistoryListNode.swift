@@ -119,6 +119,17 @@ struct ChatHistoryViewTransitionUpdateEntry {
     let directionHint: ListViewItemOperationDirectionHint?
 }
 
+/// What a transition's scroll aims at, for the chat-open log line (#249): which hold it asks for follows from it
+/// (`preparedChatHistoryViewTransition`).
+enum ChatHistoryViewScrollKind: String {
+    case unread
+    case positionRestoration
+    case pinnedAnchor
+    case keepInPlace
+    case message
+    case index
+}
+
 struct ChatHistoryViewTransition {
     var historyView: ChatHistoryView
     var deleteItems: [ListViewDeleteItem]
@@ -139,6 +150,7 @@ struct ChatHistoryViewTransition {
     var flashIndicators: Bool
     var pinnedAnchor: MessageIndex?
     var keepInPlaceAnchor: MessageIndex?
+    var scrollKind: ChatHistoryViewScrollKind?
 }
 
 struct ChatHistoryListViewTransition {
@@ -164,6 +176,7 @@ struct ChatHistoryListViewTransition {
     var animateFromPreviousFilter: Bool
     var pinnedAnchor: MessageIndex?
     var keepInPlaceAnchor: MessageIndex?
+    var scrollKind: ChatHistoryViewScrollKind?
 }
 
 private func maxMessageIndexForEntries(_ view: ChatHistoryView, indexRange: (Int, Int)) -> (incoming: MessageIndex?, overall: MessageIndex?) {
@@ -340,7 +353,7 @@ private func mappedUpdateEntries(context: AccountContext, chatLocation: ChatLoca
 }
 
 private func mappedChatHistoryViewListTransition(context: AccountContext, chatLocation: ChatLocation, associatedData: ChatMessageItemAssociatedData, controllerInteraction: ChatControllerInteraction, mode: ChatHistoryListMode, lastHeaderId: Int64, isSavedMusic: Bool, canReorder: Bool, richMessageQueueId: EngineMessage.Id?, animateFromPreviousFilter: Bool, transition: ChatHistoryViewTransition, systemStyle: ItemListSystemStyle) -> ChatHistoryListViewTransition {
-    return ChatHistoryListViewTransition(historyView: transition.historyView, deleteItems: transition.deleteItems, insertItems: mappedInsertEntries(context: context, chatLocation: chatLocation, associatedData: associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: lastHeaderId, isSavedMusic: isSavedMusic, canReorder: canReorder, richMessageQueueId: richMessageQueueId, entries: transition.insertEntries, systemStyle: systemStyle), updateItems: mappedUpdateEntries(context: context, chatLocation: chatLocation, associatedData: associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: lastHeaderId, isSavedMusic: isSavedMusic, canReorder: canReorder, richMessageQueueId: richMessageQueueId, entries: transition.updateEntries, systemStyle: systemStyle), options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange, initialData: transition.initialData, keyboardButtonsMessage: transition.keyboardButtonsMessage, cachedData: transition.cachedData, cachedDataMessages: transition.cachedDataMessages, readStateData: transition.readStateData, scrolledToIndex: transition.scrolledToIndex, scrolledToSomeIndex: transition.scrolledToSomeIndex, peerType: associatedData.automaticDownloadPeerType, networkType: associatedData.automaticDownloadNetworkType, animateIn: transition.animateIn, reason: transition.reason, flashIndicators: transition.flashIndicators, animateFromPreviousFilter: animateFromPreviousFilter, pinnedAnchor: transition.pinnedAnchor, keepInPlaceAnchor: transition.keepInPlaceAnchor)
+    return ChatHistoryListViewTransition(historyView: transition.historyView, deleteItems: transition.deleteItems, insertItems: mappedInsertEntries(context: context, chatLocation: chatLocation, associatedData: associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: lastHeaderId, isSavedMusic: isSavedMusic, canReorder: canReorder, richMessageQueueId: richMessageQueueId, entries: transition.insertEntries, systemStyle: systemStyle), updateItems: mappedUpdateEntries(context: context, chatLocation: chatLocation, associatedData: associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: lastHeaderId, isSavedMusic: isSavedMusic, canReorder: canReorder, richMessageQueueId: richMessageQueueId, entries: transition.updateEntries, systemStyle: systemStyle), options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange, initialData: transition.initialData, keyboardButtonsMessage: transition.keyboardButtonsMessage, cachedData: transition.cachedData, cachedDataMessages: transition.cachedDataMessages, readStateData: transition.readStateData, scrolledToIndex: transition.scrolledToIndex, scrolledToSomeIndex: transition.scrolledToSomeIndex, peerType: associatedData.automaticDownloadPeerType, networkType: associatedData.automaticDownloadNetworkType, animateIn: transition.animateIn, reason: transition.reason, flashIndicators: transition.flashIndicators, animateFromPreviousFilter: animateFromPreviousFilter, pinnedAnchor: transition.pinnedAnchor, keepInPlaceAnchor: transition.keepInPlaceAnchor, scrollKind: transition.scrollKind)
 }
 
 final class ChatHistoryTransactionOpaqueState {
@@ -1030,9 +1043,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
 
     // Configures the rotation on the concrete backend before it is upcast to the protocol, so the
     // construction-only `rotated` flag need not appear on the ChatHistoryListViewBackend contract.
+    // The scroll hold's gap line goes to the app's log from here, the app's side: the widget harness hosts the same
+    // backend in a test process, where `Logger.shared` asserts (#249).
     private static func makeListView(rotated: Bool, useCoreListBackend: Bool, scrollTrace: Bool) -> ChatHistoryListViewBackend {
         if useCoreListBackend {
-            return makeCoreListChatHistoryBackend(rotated: rotated, scrollTrace: scrollTrace)
+            return makeCoreListChatHistoryBackend(rotated: rotated, scrollTrace: scrollTrace, scrollHoldLog: { line in
+                Logger.shared.log("ChatScrollHold", line)
+            })
         }
         let listView = ListViewImpl()
         listView.rotated = rotated
@@ -4776,6 +4793,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         let completion: (Bool, ListViewDisplayedItemRange) -> Void = { [weak self] wasTransformed, visibleRange in
             if let strongSelf = self {
                 strongSelf.currentAppliedDeleteAnimationCorrelationIds.removeAll()
+                
+                // Where the chat opened and what holds it there (#249: a chat opened with empty space under its newest
+                // messages). The list logs a gap a strict hold opens later on as "ChatScrollHold: gap".
+                if case .Initial = transition.reason {
+                    let target = transition.scrollToItem.flatMap { "\($0.index) \($0.position) hold=\($0.hold)" } ?? "none"
+                    Logger.shared.log("ChatScrollHold", "open peer=\(strongSelf.chatLocation.peerId.flatMap { "\($0.toInt64())" } ?? "nil") thread=\(strongSelf.chatLocation.threadId.flatMap { "\($0)" } ?? "nil") scroll=\(transition.scrollKind?.rawValue ?? "none") target=\(target) | \(strongSelf.listView.scrollHoldLogDescription)")
+                }
                 
                 var newIncomingReactions: [MessageId: (value: MessageReaction.Reaction, isLarge: Bool)] = [:]
                 

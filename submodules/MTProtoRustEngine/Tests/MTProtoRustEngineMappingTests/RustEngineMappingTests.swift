@@ -3,7 +3,7 @@ import XCTest
 
 final class RustEngineMappingTests: XCTestCase {
     func testRequestFlagsAlwaysDelegateRetryDecisions() {
-        let flags = rustEngineRequestFlags(wantsQuickAck: false, wantsProgress: false, needsTimeoutTimer: false, withoutUpdates: false)
+        let flags = rustEngineRequestFlags(wantsQuickAck: false, wantsProgress: false, needsTimeoutTimer: false, withoutUpdates: false, isLaunchLead: false)
         XCTAssertEqual(flags, RustEngineRequestFlags.delegateRetryDecisions)
         XCTAssertEqual(flags & RustEngineRequestFlags.automaticFloodWait, 0)
         XCTAssertEqual(flags & RustEngineRequestFlags.retryServerErrors, 0)
@@ -11,10 +11,17 @@ final class RustEngineMappingTests: XCTestCase {
     }
 
     func testRequestFlagsFollowRequestFields() {
-        let all = rustEngineRequestFlags(wantsQuickAck: true, wantsProgress: true, needsTimeoutTimer: true, withoutUpdates: true)
+        let all = rustEngineRequestFlags(wantsQuickAck: true, wantsProgress: true, needsTimeoutTimer: true, withoutUpdates: true, isLaunchLead: false)
         XCTAssertEqual(all, RustEngineRequestFlags.delegateRetryDecisions | RustEngineRequestFlags.quickAck | RustEngineRequestFlags.progress | RustEngineRequestFlags.timeoutTimer | RustEngineRequestFlags.withoutUpdates)
-        let ackOnly = rustEngineRequestFlags(wantsQuickAck: true, wantsProgress: false, needsTimeoutTimer: false, withoutUpdates: false)
+        let ackOnly = rustEngineRequestFlags(wantsQuickAck: true, wantsProgress: false, needsTimeoutTimer: false, withoutUpdates: false, isLaunchLead: false)
         XCTAssertEqual(ackOnly, RustEngineRequestFlags.delegateRetryDecisions | RustEngineRequestFlags.quickAck)
+    }
+
+    /// The launch lead (launch sync time, Part 3): `MTRequestFlagLead = 1 << 8` in `mtproto_engine.h`.
+    func testLaunchLeadIsBit256() {
+        XCTAssertEqual(RustEngineRequestFlags.launchLead, 256)
+        let lead = rustEngineRequestFlags(wantsQuickAck: false, wantsProgress: false, needsTimeoutTimer: false, withoutUpdates: false, isLaunchLead: true)
+        XCTAssertEqual(lead, RustEngineRequestFlags.delegateRetryDecisions | RustEngineRequestFlags.launchLead)
     }
 
     func testHeaderBitValues() {

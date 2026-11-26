@@ -11,9 +11,7 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
         var completions: [String: (MessageTranscriber.Outcome) -> Void] = [:]
         var stored: [(String, String, Bool)] = []
         var storedWords: [[TinyASRWord]] = []
-        var servers: [String] = []
-        /// Whether the server path takes a message (the bubble's trial check, in the app).
-        var serverAllowed = true
+        var failures: [(String, MessageServerReason)] = []
     }
 
     private let queue = DispatchQueue(label: "MessageTranscriptionSchedulerTests")
@@ -31,12 +29,8 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
         }, store: { key, text, words, isFinal in
             fake.stored.append((key, text, isFinal))
             fake.storedWords.append(words)
-        }, server: { key in
-            guard fake.serverAllowed else {
-                return false
-            }
-            fake.servers.append(key)
-            return true
+        }, failed: { key, reason in
+            fake.failures.append((key, reason))
         })
     }
 
@@ -92,7 +86,9 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
         XCTAssertEqual(self.fake.storedWords.map(\.count), [0, 2])
     }
 
-    func testServerRouteHandsOver() {
+    /// With on-device transcription on, the server is never used (the user, 2026-11-24): a message the device can't
+    /// write fails with its reason, which the app stores on the message for the bubble to show, and nothing is sent.
+    func testAMessageTheDeviceCantWriteFailsWithItsReason() {
         let scheduler = self.makeScheduler()
         var outcome: MessageTranscriptionScheduler<String>.Outcome?
         self.queue.sync {
@@ -100,26 +96,23 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
         }
         self.fake.completions["a"]?(.server(.otherLanguage("de")))
         self.drain()
-        XCTAssertEqual(self.fake.servers, ["a"])
-        XCTAssertEqual(self.queue.sync { outcome }, .server)
+        XCTAssertEqual(self.fake.failures.map(\.0), ["a"])
+        XCTAssertEqual(self.fake.failures.map(\.1), [.otherLanguage("de")])
+        XCTAssertEqual(self.queue.sync { outcome }, .failed)
         XCTAssertTrue(self.fake.stored.isEmpty)
     }
 
-    /// Without Premium, the server fallback first passes the trial check the Transcribe button used to run; when it
-    /// refuses (no trial left: it shows the note or the Premium offer itself), nothing is sent and the job ends as
-    /// cancelled, so the bubble shows no server-transcription note on top.
-    func testARefusedServerFallbackIsCancelled() {
-        self.fake.serverAllowed = false
+    /// The next job starts after a failed one.
+    func testTheQueueGoesOnAfterAFailure() {
         let scheduler = self.makeScheduler()
-        var outcome: MessageTranscriptionScheduler<String>.Outcome?
         self.queue.sync {
-            scheduler.request("a", outcome: { outcome = $0 })
+            scheduler.request("a", outcome: { _ in })
+            scheduler.request("b", outcome: { _ in })
         }
-        self.fake.completions["a"]?(.server(.otherLanguage("de")))
+        self.fake.completions["a"]?(.server(.tooLong))
         self.drain()
-        XCTAssertEqual(self.fake.servers, [])
-        XCTAssertEqual(self.queue.sync { outcome }, .cancelled)
-        XCTAssertTrue(self.fake.stored.isEmpty)
+        XCTAssertEqual(self.fake.started, ["a", "b"])
+        XCTAssertEqual(self.fake.failures.map(\.1), [.tooLong])
     }
 
     func testADictationCancelsAndLaterRestartsTheRunningJob() {
@@ -188,14 +181,16 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
     /// tinyasr.
     func testGateFollowsTheSetting() {
         typealias Gate = LocalMessageTranscriptionGate
-        XCTAssertTrue(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: true, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: false, killswitchValue: nil, modelsAvailable: true, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: false, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: true, deviceSupported: false))
-        XCTAssertEqual(Gate.maximumDuration, 300.0)
+        XCTAssertTrue(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: false, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: false, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: false))
+        // 20 minutes since 2026-11-25 (5 before): about 212 MB over the loaded model at its peak, measured on the Mac
+        // (`MessageMemoryMeasurementTests`); the guide's 82 minutes would be about 650 MB on a 3 GB phone.
+        XCTAssertEqual(Gate.maximumDuration, 1200.0)
     }
 
     func testKillswitchWins() {
-        XCTAssertFalse(LocalMessageTranscriptionGate.isEnabled(setting: true, killswitchValue: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(LocalMessageTranscriptionGate.isEnabled(setting: true, killswitchValue: true, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
     }
 }

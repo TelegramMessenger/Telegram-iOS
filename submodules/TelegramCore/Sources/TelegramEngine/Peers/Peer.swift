@@ -114,6 +114,7 @@ public enum EnginePeer: Equatable {
             public static let addExceptionWhenAddingContact = Flags(rawValue: 1 << 5)
             public static let autoArchived = Flags(rawValue: 1 << 7)
             public static let suggestAddMembers = Flags(rawValue: 1 << 8)
+            public static let spam = Flags(rawValue: 1 << 9)
 
         }
         

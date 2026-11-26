@@ -165,6 +165,18 @@ final class ProfileHeaderView: UIView {
         }
         return nil
     }
+    /// The custom-emoji marks' files the opening read (`ProfileScreenInitialData.markFiles`), by file id: a mark whose file
+    /// is here draws in the header's first layout; any other is resolved by its component, a lookup and a first frame later.
+    var markFiles: [Int64: TelegramMediaFile] = [:]
+
+    /// A mark's custom emoji: its file when the opening read it, else its id.
+    private func markEmoji(_ fileId: Int64) -> EmojiStatusComponent.AnimationContent {
+        if let file = self.markFiles[fileId] {
+            return .file(file: file)
+        }
+        return .customEmoji(fileId: fileId)
+    }
+
     /// The emoji status's slot (right of the name, before `badge`) and the verifier's icon (left of the name): today's
     /// three slots.
     private let statusMark = ComponentView<Empty>()
@@ -653,7 +665,7 @@ final class ProfileHeaderView: UIView {
                     context: context,
                     animationCache: context.animationCache,
                     animationRenderer: context.animationRenderer,
-                    content: .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever),
+                    content: .animation(content: self.markEmoji(fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever),
                     size: markSize,
                     isVisibleForAnimations: true,
                     useSharedAnimation: true,
@@ -700,7 +712,7 @@ final class ProfileHeaderView: UIView {
             case .scam:
                 content = .text(color: theme.chat.message.incoming.scamColor, string: strings.Message_ScamAccount.uppercased())
             case let .emojiStatus(fileId):
-                content = .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever)
+                content = .animation(content: self.markEmoji(fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: colors.premiumBadge, loopMode: .forever)
             }
             var requestedSize: CGSize?
             switch badge {
@@ -984,6 +996,7 @@ final class ProfileHeaderView: UIView {
             let paths = profileSuctionPaths(
                 size: area.size,
                 island: localIsland,
+                islandCornerRadius: self.restGeometry?.islandCornerRadius,
                 avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
                 avatarRadius: suctionRadius,
                 // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.

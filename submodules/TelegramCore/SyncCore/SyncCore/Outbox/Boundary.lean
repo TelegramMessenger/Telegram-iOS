@@ -61,7 +61,8 @@ inductive Coalescing where
   | append
   /-- An entry already queued stands (a pull). -/
   | keepExisting
-  /-- Changes append, and at most one `.sync` pull is pending (the host's adder keeps a second one out). -/
+  /-- Each entry is its own, as `append`: a change and the `.sync` pull its adder writes after it (the saved and recent
+  lists' adders drop only a leading `.sync`, so several can be stored). -/
   | onePendingSync
   deriving DecidableEq, Repr, Inhabited
 
@@ -167,8 +168,9 @@ inductive Plan (H : Type) where
   deriving DecidableEq, Repr, Inhabited
 
 inductive Input (H : Type) where
-  /-- A stored entry (a local change) the outbox does not hold yet. -/
-  | added (entry : Entry)
+  /-- A stored entry (a local change, or a pull: `pull`, from its contents, which only the priority hold reads) the
+  outbox does not hold yet. -/
+  | added (entry : Entry) (pull : Bool)
   /-- The slot's entries are gone (its chat removed): forgotten, its request dropped. -/
   | removed (slot : Slot)
   | answered (token : Token) (answer : Answer H)

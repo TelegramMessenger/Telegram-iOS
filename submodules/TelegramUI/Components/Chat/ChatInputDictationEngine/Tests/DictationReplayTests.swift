@@ -19,33 +19,30 @@ final class DictationReplayTests: XCTestCase {
 
     /// tinylid's classes, read from the model the tests run.
     private static let tinylidClasses: Set<String> = {
-        guard let data = try? Data(contentsOf: TestResources.url(TestResources.tinylidModelPath)), let model = TinyLIDModel(data: data) else {
+        guard let data = try? Data(contentsOf: TestResources.tinylidModelURL), let model = TinyLIDModel(data: data) else {
             return []
         }
         return Set(model.languages)
     }()
 
-    /// The model's classes are known: v12's 15 languages and `other`, without Polish (what `other`'s fallback is checked
-    /// against at the stop, the review of Force SpeechAnalyzer, I2).
+    /// The model's classes are known: `dc720ee`'s 59 languages and `other` (v12 had 15 and no Polish or Arabic).
     func testTheModelsClasses() {
-        XCTAssertTrue(DictationReplayTests.tinylidClasses.isSuperset(of: ["en", "ru", "uk", "es", "pt", "other"]), "\(DictationReplayTests.tinylidClasses.sorted())")
-        XCTAssertFalse(DictationReplayTests.tinylidClasses.contains("pl"))
+        XCTAssertTrue(DictationReplayTests.tinylidClasses.isSuperset(of: ["en", "ru", "uk", "es", "pt", "ar", "pl", "de", "fr", "id", "ms", "other"]), "\(DictationReplayTests.tinylidClasses.sorted())")
+        XCTAssertFalse(DictationReplayTests.tinylidClasses.contains("sw"))
         print("REPLAY tinylid classes: \(DictationReplayTests.tinylidClasses.sorted())")
     }
 
     /// `system`: what a system recognizer would take (none runs in a test: such a route fails as unavailable).
     /// `otherFallback`: what tinylid's `other` counts for (the session's keyboard or system language).
-    private func dictate(_ samples: [Float], candidates: [String], system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil) -> Outcome {
+    private func dictate(_ samples: [Float], candidates: [String], system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil) -> Outcome {
         let queue = DispatchQueue(label: "DictationReplayTests")
         let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
-        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: [], candidates: candidates, systemLanguages: system, siblingRule: true)
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
         var configuration = DictationCoordinator.Configuration(candidates: candidates, routing: routing, otherFallback: otherFallback)
-        // The real model's classes, as the app passes them (whether tinylid can name `other`'s fallback).
-        configuration.identifiedLanguages = DictationReplayTests.tinylidClasses
         if let noAnswerTimeout {
             configuration.noAnswerTimeout = noAnswerTimeout
         }
-        let coordinator = DictationCoordinator(configuration: configuration, identifier: TinyLIDIdentifier(store: store), makeRecognizer: { route, callbacks, _, completion in
+        let coordinator = DictationCoordinator(configuration: configuration, identifier: TinyLIDIdentifier(store: store, restrictedTo: restrictedTo), makeRecognizer: { route, callbacks, _, completion in
             guard case let .pack(pack, languages) = route else {
                 completion(.failure(.unavailable))
                 return {}
@@ -129,33 +126,53 @@ final class DictationReplayTests: XCTestCase {
         return logs.firstIndex(where: { $0.hasPrefix(prefix) })
     }
 
-    /// Russian among en/ru: the session runs in both from the start; tinylid confirms Russian on the same route.
+    /// Russian among en/ru: the session starts in English alone (one language per tinyasr session since 2026-11-24;
+    /// before, in both); tinylid's sure Russian switches it to en-ru-uk [ru], the same pack, which hears the capture
+    /// again (before, Russian was only confirmed on the same route).
     func testRussianClip() {
         let outcome = self.dictate(TestResources.clip("ru.wav"), candidates: ["en", "ru"])
         XCTAssertNil(outcome.failure)
         XCTAssertEqual(outcome.confirmed, ["ru"], "\(outcome.logs)")
-        XCTAssertEqual(outcome.routes, [])
+        XCTAssertEqual(outcome.routes, [.pack(TestResources.pack("en-ru-uk"), languages: ["ru"])])
         let text = outcome.text ?? ""
         print("TEXT ru: \(text)")
         XCTAssertGreaterThanOrEqual(text.split(separator: " ").count, 5, text)
         XCTAssertGreaterThanOrEqual(DictationReplayTests.share(text, DictationReplayTests.isCyrillic), 0.8, text)
     }
 
-    /// tinylid v12 has no Arabic class: its `other` counts for the dictation's fallback (the user's call, 2026-11-18;
-    /// here Arabic, as an Arabic keyboard would make it, and a system route the engine still supports), so Arabic's
-    /// system route is taken. No system recognizer runs in a test, so the switch can't be made and the dictation goes
-    /// back to the route that worked (review I5) rather than failing.
+    /// Ukrainian speech, keyboards en and ru, Auto-Detect: Ukrainian is left out of tinylid's list (close to Russian, both
+    /// on en-ru-uk), so it is written in Russian (the user, 2026-11-26).
+    func testUkrainianWithARussianKeyboardIsWrittenInRussian() throws {
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        // Every pack is on the device here, as the replays run them: en-ru-uk brings Ukrainian into the list.
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: ["en", "ru"], systemLanguages: [], siblingRule: true)
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["en", "ru"], systemLanguage: nil)
+        XCTAssertTrue(listed.contains("uk"), "\(listed)")
+        let folds = routing.closeFolds(among: listed, keyboardLanguages: ["en", "ru"], closeLanguage: lid.closeLanguage(of:among:))
+        XCTAssertEqual(folds["uk"], "ru", "\(folds)")
+        let outcome = self.dictate(TestResources.clip("uk.wav"), candidates: ["en", "ru"], restrictedTo: listed.filter { folds[$0] == nil })
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.confirmed, ["ru"], "\(outcome.logs)")
+        XCTAssertEqual(outcome.routes.last, .pack(TestResources.pack("en-ru-uk"), languages: ["ru"]), "\(outcome.routes)")
+        print("TEXT uk as ru: \(outcome.text ?? "")")
+    }
+
+    /// Arabic, a candidate with a system route the engine still supports: Arabic's system route is taken. No system
+    /// recognizer runs in a test, so the switch can't be made and the dictation goes back to the route that worked
+    /// (review I5) rather than failing. tinylid `dc720ee` names Arabic (v12 heard it as `other`, which stood for the
+    /// fallback and wasn't reported), so it is a real verdict and is reported. The route that worked is the starting
+    /// route, English alone (one language per route since 2026-11-24).
     func testArabicAmongEnRuArIsArabic() {
         let outcome = self.dictate(TestResources.clip("ar.wav"), candidates: ["en", "ru", "ar"], system: ["ar"], otherFallback: "ar")
         XCTAssertEqual(outcome.routes.first, .system("ar"), outcome.logs.joined(separator: "\n"))
-        XCTAssertEqual(outcome.routes.last, .pack(TestResources.pack("en-ru-uk"), languages: ["en", "ru"]))
+        XCTAssertEqual(outcome.routes.last, .pack(TestResources.pack("en-ru-uk"), languages: ["en"]))
         XCTAssertNil(outcome.failure)
-        // Confirmed from `other`: not reported, so the next dictation doesn't start in it (fix pass 3).
-        XCTAssertFalse(outcome.confirmed.contains("ar"), "\(outcome.confirmed)")
+        XCTAssertTrue(outcome.confirmed.contains("ar"), "\(outcome.confirmed)")
     }
 
     func testEnglishClip() {
-        // Russian leads: the session runs in both, and English must win.
+        // Russian leads: the session starts in Russian alone (one language per session since 2026-11-24), and English
+        // must win.
         let outcome = self.dictate(TestResources.clip("en.wav"), candidates: ["ru", "en"])
         XCTAssertNil(outcome.failure)
         XCTAssertEqual(outcome.confirmed, ["en"], "\(outcome.logs)")
@@ -222,7 +239,9 @@ final class DictationReplayTests: XCTestCase {
         XCTAssertNil(outcome.failure)
         let text = outcome.text ?? ""
         print("TEXT en→ru: \(text) \(outcome.confirmed)")
-        // One session in en and ru: its English opening and its Russian, most of the audio.
+        // English, then at 10 s of speech a switch to en-ru-uk [ru], which hears the whole capture again in Russian alone
+        // (one language per session since 2026-11-24; before, one session in en and ru): its English opening, still in
+        // Latin letters, and its Russian, most of the audio.
         XCTAssertTrue(text.unicodeScalars.first(where: { CharacterSet.letters.contains($0) }).map(DictationReplayTests.isLatin) ?? false, text)
         XCTAssertGreaterThanOrEqual(DictationReplayTests.share(text, DictationReplayTests.isCyrillic), 0.5, text)
         XCTAssertEqual(outcome.confirmed.last, "ru", "\(outcome.logs)")
@@ -355,8 +374,11 @@ final class DictationReplayTests: XCTestCase {
             cut = end
         }
         let audio = Array(clip.prefix(cut))
-        let baseline = self.dictate(audio, candidates: ["en", "ru"])
-        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru")
+        // The Portuguese pack is on the device: an unsure verdict counts a pack that isn't only for a candidate (the
+        // guide's §7.3, since 2026-11-25), and the stop's pass runs only on a pack on the device.
+        let downloaded: Set<TinyASRPack> = [TestResources.pack("en-es-it-pt")]
+        let baseline = self.dictate(audio, candidates: ["en", "ru"], downloaded: downloaded)
+        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru", downloaded: downloaded)
         for (name, run) in [("no fallback", baseline), ("other → ru", outcome)] {
             print("REPLAY pt cut at \(String(format: "%.2f", Double(cut) / 16000.0)) s, \(name): confirmed \(run.confirmed), route \(DictationReplayTests.describe(run.route)), text: \(run.text ?? "-")")
             for line in run.logs where line.hasPrefix("check ") || line.hasPrefix("confirmed ") || line.hasPrefix("switch ") || line.hasPrefix("the last check") || line.hasPrefix("audio ended") {

@@ -58,9 +58,16 @@ Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, n
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:broadcast_audio_core_test --test_output=all`
 (likewise `:mtproto_dtls_transport_test`, the AV1 ones `:svt_av1_encoder_test`, `:av1_round_trip_test`,
 `:av1_videotoolbox_decoder_test`, `:av1_platform_factories_test`, `:av1_send_codec_test`, `:av1_encoder_fallback_test`, the 1:1 call's
-`:video_stats_log_test`, the iOS camera capturer's frame rotation `:camera_frame_rotation_test` and
+`:video_stats_log_test`, the debug playout recording's `:call_playout_recorder_test` (`TG_CALL_PLAYOUT_WAV=1`), the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group AV1's
+`:group_video_payload_types_test`, `:av1_top_stream_encoder_test`, `:av1_top_layer_factory_test`,
+`:group_av1_decision_test` and
 `//third-party/svt-av1:svt_av1_api_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
-`//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs). The
+`//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs; Opus
+DRED in group calls: `//third-party/opus:opus_dred_smoke_test`, `//third-party/webrtc:opus_dred_encoder_test`,
+`:opus_dred_decoder_test`, `:neteq_dred_test`, `//submodules/TgVoipWebrtc:group_opus_dred_test` (and
+`:group_opus_dred_unavailable_test`, the same against a build without DRED; libopus is built without its neural
+weights, which these read from the blob `//third-party/opus:opus_dnn_weights`), and the quality report
+`bazel run //third-party/webrtc:opus_dred_quality`, design `docs/superpowers/specs/2026-11-26-opus-dred-group-calls-design.md`). The
 tgcalls ones follow a plain `CHECK_TRUE` + `main()` pattern, are listed
 explicitly in `submodules/TgVoipWebrtc/BUILD` (group sources are not globbed), and must be added to the
 `exclude:` list in `tgcalls/Package.swift` so SwiftPM does not compile their `main()`. The first run compiles
@@ -77,7 +84,9 @@ on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests
 their real models: the dictation's language choice, coordinator and replayed clips),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
 `//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
-`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules).
+`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules),
+`//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests` (story captions' phrasing and wrapping),
+`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
@@ -96,6 +105,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
 `//submodules/AttachmentUI:AttachmentUITests`,
+`//submodules/WebUI:WebUITests`,
 `//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
 `//submodules/ShareItems:ShareItemsTests`,
@@ -110,6 +120,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/ItemListPeerActionItem:ItemListPeerActionItemTests`,
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests`,
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests`,
+`//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests`,
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests`,
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests`,
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests`,
@@ -219,6 +230,11 @@ Any visual change, and always an animated one, is verified by recording the simu
 a green build: [`AGENTS.md`](AGENTS.md), "Visual features and animations" (`simctl io recordVideo`, then
 `tools/animation_sheet.py` for labelled frame sheets, per-frame numbers and per-element tracks in points).
 
+**Never animate a text view's size.** A text that changes inside an animated update gets its new bounds at once, and
+only its position animates, about an anchor point at the edge it is aligned to. `VStack` and `HStack` animate their
+children's bounds, so such a text must not sit in one. The technique and where ComponentFlow does it for you:
+[`AGENTS.md`](AGENTS.md), "Animated text: anchor it, never animate its size".
+
 ### CI builds and external downloads
 
 GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host; how they run,
@@ -298,6 +314,9 @@ subsystem from elsewhere.
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
   [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
   `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
+- **Audio session** (`ManagedAudioSession`: the concurrent session, the default, and the stack it replaced, which
+  Debug Settings ▸ "Concurrent Audio Session [Restart App]" or the server's killswitch bring back; the shared route
+  code, the restart after CallKit): `submodules/TelegramAudio/CLAUDE.md`.
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
 - **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
   `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:
@@ -324,13 +343,15 @@ subsystem from elsewhere.
   must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
   runtime (`dlsym`).
 - **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
-  `submodules/TelegramCallsUI/CLAUDE.md`.
+  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions**, the UI only so far (scripted text in a debug
+  build launched with `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
-- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the Debug Settings flag, the server
-  killswitch and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. Off by
-  default: Debug Settings ▸ "Chat List v2 [Restart App]" turns it on.
+- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the server killswitch, the Debug
+  Settings opt-out and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. **The
+  default since 2026-11-25**: the server's `ios_killswitch_disable_chat_list_v2` (any value) keeps the old screen for
+  everybody, Debug Settings ▸ "Chat list: legacy screen [Restart App]" for one device.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
   hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
   Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
@@ -342,13 +363,16 @@ subsystem from elsewhere.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
   `submodules/TelegramUIPreferences/CLAUDE.md`.
 - **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
-  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md`: tinyasr for the languages the server's packs list,
-  tinylid's verdicts and routes, Settings ▸ Language ▸ Speech Recognition; the models download from
+  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
+  `docs/superpowers/specs/2026-11-24-speech-guide-v2-alignment-design.md`: tinyasr for the languages the server's packs list,
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Dictation; the models download from
   `messages.getTranscriptionModels` on use):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.
 - **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
   resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
+- **Story captions** (word-timed subtitles in stories: asset-time timings, one renderer for preview and export, the
+  transcription job, the DEBUG fixture): `submodules/TelegramUI/Components/MediaEditor/CLAUDE.md`.
 - **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
   (`third-party/libprisma/`), an Apple Metal binary-archive bug (`submodules/MetalEngine/`), wallpaper soft light
   (`submodules/GradientBackground/`), app-side tests ([`docs/app-unit-tests.md`](docs/app-unit-tests.md)), VoiceOver

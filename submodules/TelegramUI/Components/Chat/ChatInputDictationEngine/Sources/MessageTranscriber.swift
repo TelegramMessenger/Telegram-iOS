@@ -1,6 +1,7 @@
 import Foundation
 
-/// Why a message goes to the server rather than being transcribed on the device.
+/// Why the device doesn't transcribe a message. It isn't sent to the server either (the user, 2026-11-24): the app keeps
+/// the reason on the message for its bubble (`LocalTranscriptionFailure`).
 public enum MessageServerReason: Equatable {
     /// tinyasr wrote nothing.
     case noSpeech
@@ -18,8 +19,8 @@ public enum MessageServerReason: Equatable {
 /// energy (`SpeechTrim`), tinylid on the first 30 s of that, then the route (sure at 0.60 → `routeFor`, unsure →
 /// `routeAmong`, no verdict → the default route; never the dictation's `other` mapping, and no sibling rule), then
 /// tinyasr's whole-file mode in the route's languages, the text reported as it grows. Only a language no pack writes,
-/// or a step that fails, goes to the server. With "Force SpeechAnalyzer" (`analyzer`), a sure language whose Apple
-/// model is installed is Apple's first (`decide`). Runs on a queue of its own; the models come from the dictation's store.
+/// or a step that fails, ends `.server(reason)`: not written here (and never sent to the server by the app). Runs on a
+/// queue of its own; the models come from the dictation's store.
 public final class MessageTranscriber {
     public struct Configuration {
         /// Seconds of the message cut to speech for tinylid.
@@ -33,16 +34,13 @@ public final class MessageTranscriber {
         /// The first time, how long tinylid's download is waited for before the default route is taken.
         public var identifierWait: Double = 30.0
         public var beam: UInt32 = DictationDeviceCapability.beamWidth
-        /// The pack's code for a label that has several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's
-        /// keyboards); none: the Latin one.
+        /// The pack's code for a label that has several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", picked in Speech to
+        /// Text); none: the model's default.
         public var preferredCodes: [String: String] = [:]
         /// The text so far is reported at most this often (seconds).
         public var updateInterval: Double = 0.5
         /// Tests: tinylid's scores for the speech, in place of the model.
         public var identify: (([Float]) -> [String: Double]?)?
-        /// SpeechAnalyzer forced: how long the read of what it serves may take (seconds) before the message goes as with
-        /// the flag off (the review of "Force SpeechAnalyzer", I3).
-        public var analyzerReadTimeout: Double = 2.0
 
         public init() {
         }
@@ -61,88 +59,60 @@ public final class MessageTranscriber {
         case recognizer(TinyASRPack)
     }
 
-    /// Apple's SpeechAnalyzer when "Force SpeechAnalyzer" is on (iOS 26+; the app's,
-    /// `ChatInputDictationSpeechAnalyzer.messageAnalyzer`). Its closures are called on the transcriber's queue;
-    /// `transcribe` may block it.
-    public struct Analyzer {
-        /// The languages it supports and those whose Apple model is installed, read now: answered once, on any queue (or
-        /// never: the transcriber waits `Configuration.analyzerReadTimeout` at most).
-        public var languages: (_ completion: @escaping (SpeechAnalyzerLanguages) -> Void) -> Void
-        /// The message in `language` (a tinylid label): its text with each word's times from the first sample; nil when
-        /// it couldn't, wrote nothing, or `isCancelled` turned true.
-        public var transcribe: (_ language: String, _ samples: [Float], _ isCancelled: @escaping () -> Bool) -> DictationTranscript?
-        /// Asks iOS to install Apple's model for a language (returns at once).
-        public var requestModel: (String) -> Void
-
-        public init(languages: @escaping (_ completion: @escaping (SpeechAnalyzerLanguages) -> Void) -> Void, transcribe: @escaping (_ language: String, _ samples: [Float], _ isCancelled: @escaping () -> Bool) -> DictationTranscript?, requestModel: @escaping (String) -> Void) {
-            self.languages = languages
-            self.transcribe = transcribe
-            self.requestModel = requestModel
-        }
-    }
-
     /// Where a message goes (`decide`). Values only.
     public struct Route: Equatable {
-        /// First: a pack, Apple's (SpeechAnalyzer forced, its model installed), or nil for the server.
+        /// A pack, or nil for the server.
         public var route: SpeechRoute?
-        /// Without SpeechAnalyzer: where the message goes should Apple's write nothing (the same as `route` otherwise).
-        public var usual: SpeechRoute?
-        /// Why the server, when `usual` is nil.
+        /// Why the server, when `route` is nil.
         public var server: MessageServerReason?
-        /// SpeechAnalyzer forced: a sure language whose Apple model isn't installed: iOS is asked for it.
-        public var install: String?
 
-        public init(route: SpeechRoute?, usual: SpeechRoute?, server: MessageServerReason?, install: String?) {
+        public init(route: SpeechRoute?, server: MessageServerReason?) {
             self.route = route
-            self.usual = usual
             self.server = server
-            self.install = install
         }
     }
 
-    /// The guide's §7.2 route, and SpeechAnalyzer's place in it (the user, 2026-11-18): tinylid's top class sure at
-    /// `sureBar` → `routeFor`, unsure → `routeAmong`, no verdict (`scores` nil or empty: too little speech, no model) →
-    /// the default route (the starting route of `routing`'s candidates); `other` on top, or a language no route writes →
-    /// the server. With `speechAnalyzer` (forced): a sure language whose Apple model is installed goes to SpeechAnalyzer,
-    /// even where a pack writes it (`usual` stays for when it writes nothing); one it supports without the model asks for
-    /// it and goes the usual way. Apple writes a message only in a language tinylid is sure of: unsure and no verdict go
-    /// as without it.
-    public static func decide(scores: [String: Double]?, speechSeconds: Double, routing: SpeechRouting, speechAnalyzer: SpeechAnalyzerLanguages?, sureBar: Double) -> Route {
+    /// The guide's §8.3 route: tinylid's top class sure at `sureBar` → `routeFor`; `other` on top at `sureBar` → an
+    /// unknown language; otherwise unsure → `routeAmong` (`other` under the bar too: until 2026-11-25 it was unknown at
+    /// any share); no verdict (`scores` nil or empty: too little speech, no model) or `nospeech` on top → the starting
+    /// route. A language no route writes, or `routeAmong` finding none → unknown (`server`: the reason).
+    public static func decide(scores: [String: Double]?, speechSeconds: Double, routing: SpeechRouting, sureBar: Double) -> Route {
         guard let scores, let verdict = SpeechVerdict.judge(scores, speechSeconds: speechSeconds, confirmed: nil) else {
-            let usual = routing.startingRoute()
-            return Route(route: usual, usual: usual, server: usual == nil ? .noModel : nil, install: nil)
+            let route = routing.startingRoute()
+            return Route(route: route, server: route == nil ? .noModel : nil)
         }
-        if SpeechVerdict.catchAll.contains(verdict.language) {
-            // A language tinylid can't name (`other` on top) is one no pack writes: the server (spec §7).
-            return Route(route: nil, usual: nil, server: .otherLanguage(verdict.language), install: nil)
+        if verdict.language == "nospeech" {
+            let route = routing.startingRoute()
+            return Route(route: route, server: route == nil ? .noModel : nil)
         }
         guard verdict.probability >= sureBar else {
-            let usual = routing.routeAmong(scores, current: nil)
-            return Route(route: usual, usual: usual, server: usual == nil ? .otherLanguage(verdict.language) : nil, install: nil)
+            let route = routing.routeAmong(scores, current: nil)
+            // No route for an unsure verdict (no model of it on the device, §7.3): an unknown language, never one a listed
+            // model writes by name ("Russian can't be transcribed on this phone yet" was false: the review of phase 4).
+            let language = SpeechVerdict.catchAll.contains(verdict.language) || routing.hasModel(for: verdict.language) ? "other" : verdict.language
+            return Route(route: route, server: route == nil ? .otherLanguage(language) : nil)
         }
-        let usual = routing.route(for: verdict.language, current: nil, isSure: true)
-        let server: MessageServerReason? = usual == nil ? .otherLanguage(verdict.language) : nil
-        guard let speechAnalyzer else {
-            return Route(route: usual, usual: usual, server: server, install: nil)
+        if SpeechVerdict.catchAll.contains(verdict.language) {
+            // A language tinylid can't name (`other` on top, sure) is one no pack writes.
+            return Route(route: nil, server: .otherLanguage(verdict.language))
         }
-        let decided = routing.withSpeechAnalyzer(speechAnalyzer, decide: { $0.route(for: verdict.language, current: nil, isSure: true) })
-        return Route(route: decided.route, usual: usual, server: server, install: decided.install)
+        let route = routing.route(for: verdict.language, current: nil, isSure: true)
+        return Route(route: route, server: route == nil ? .otherLanguage(verdict.language) : nil)
     }
 
-    /// The language tinylid is sure of (its top class a real language at `sureBar`, as `decide` takes it), the only one
-    /// Apple may write a message in; nil for no verdict, unsure, or `other` on top.
-    static func sureLanguage(scores: [String: Double]?, speechSeconds: Double, sureBar: Double) -> String? {
-        guard let scores, let verdict = SpeechVerdict.judge(scores, speechSeconds: speechSeconds, confirmed: nil), !SpeechVerdict.catchAll.contains(verdict.language), verdict.probability >= sureBar else {
-            return nil
-        }
-        return verdict.language
+    /// A message's routing (the guide of 2026-11-24, §8.3): someone else's speech, so no candidates (never the keyboard's;
+    /// the server's chat languages, `messages.getTranscriptionLangs`, aren't asked, as on Android) and no sibling rule.
+    /// With no verdict it starts on the first downloaded model, else the first listed (`startingRoute`); an unsure
+    /// verdict counts only downloaded models (`routeAmong`, §7.3: a model that isn't downloaded counts only for a
+    /// candidate); a sure one may download (`route(for:)`).
+    public static func routing(packs: [TinyASRPack], downloaded: Set<TinyASRPack>, qualities: [TinyASRPack: [String: Int]] = [:], fileLanguages: [TinyASRPack: [String]] = [:]) -> SpeechRouting {
+        return SpeechRouting(packs: packs, downloaded: downloaded, candidates: [], systemLanguages: [], siblingRule: false, qualities: qualities, fileLanguages: fileLanguages)
     }
 
     private let store: DictationModelStore
     private let routing: () -> SpeechRouting
     private let prepare: (Need, @escaping (Double) -> Void) -> Bool
     private let configuration: Configuration
-    private let analyzer: Analyzer?
     private let log: ((String) -> Void)?
     private let queue = DispatchQueue(label: "org.telegram.transcription", qos: .userInitiated)
 
@@ -151,13 +121,12 @@ public final class MessageTranscriber {
 
     /// `routing`: the packs, those downloaded, and the default candidates (`siblingRule` false, `systemLanguages`
     /// empty). `prepare`: makes a step's models available (the app downloads them), blocking, with its progress 0...1;
-    /// false when they can't be had. `analyzer`: SpeechAnalyzer, when forced (`decide`).
-    public init(store: DictationModelStore, routing: @escaping () -> SpeechRouting, prepare: @escaping (Need, @escaping (Double) -> Void) -> Bool, configuration: Configuration = Configuration(), analyzer: Analyzer? = nil, log: ((String) -> Void)? = nil) {
+    /// false when they can't be had.
+    public init(store: DictationModelStore, routing: @escaping () -> SpeechRouting, prepare: @escaping (Need, @escaping (Double) -> Void) -> Bool, configuration: Configuration = Configuration(), log: ((String) -> Void)? = nil) {
         self.store = store
         self.routing = routing
         self.prepare = prepare
         self.configuration = configuration
-        self.analyzer = analyzer
         self.log = log
     }
 
@@ -259,68 +228,17 @@ public final class MessageTranscriber {
             return .cancelled
         }
 
-        // The route (`decide`), and with SpeechAnalyzer forced whether Apple writes it.
-        // With SpeechAnalyzer forced, what it serves is read only for a language tinylid is sure of (the only one Apple may
-        // write), and at most `analyzerReadTimeout`: then as with the flag off (the review of "Force SpeechAnalyzer",
-        // I3).
-        var analyzerLanguages: SpeechAnalyzerLanguages?
-        var analyzerNote: String?
-        if let analyzer = self.analyzer {
-            if let sure = MessageTranscriber.sureLanguage(scores: scores, speechSeconds: speech, sureBar: self.configuration.sureBar) {
-                let readStart = CFAbsoluteTimeGetCurrent()
-                let answer: DictationDeadline.Answer<SpeechAnalyzerLanguages> = DictationDeadline.wait(timeout: self.configuration.analyzerReadTimeout, isCancelled: { self.isCancelled }, work: { completion in
-                    analyzer.languages(completion)
-                })
-                switch answer {
-                case let .answered(languages):
-                    analyzerLanguages = languages
-                    self.log?("SpeechAnalyzer (forced): what it serves read for \(sure) in \(DictationModelStore.milliseconds(since: readStart)) ms")
-                case .timedOut:
-                    analyzerNote = "what it serves not read in \(self.configuration.analyzerReadTimeout) s: the usual way"
-                case .cancelled:
-                    return .cancelled
-                }
-            } else {
-                analyzerNote = "not for this message (no sure language): the usual way, what it serves not read"
-            }
-        }
-        let decision = MessageTranscriber.decide(scores: scores, speechSeconds: speech, routing: routing, speechAnalyzer: analyzerLanguages, sureBar: self.configuration.sureBar)
+        // The route (`decide`).
+        let decision = MessageTranscriber.decide(scores: scores, speechSeconds: speech, routing: routing, sureBar: self.configuration.sureBar)
         if let scores, !scores.isEmpty {
             self.log?("language: \(MessageTranscriber.describe(scores)) → \(decision.route.map(MessageTranscriber.describe) ?? "server")")
         } else {
             self.log?("the default route: \(decision.route.map(MessageTranscriber.describe) ?? "none")")
         }
-        if let analyzerNote {
-            self.log?("SpeechAnalyzer (forced): \(analyzerNote)")
-        } else if analyzerLanguages != nil {
-            if case let .system(language)? = decision.route {
-                self.log?("SpeechAnalyzer (forced): \(language) installed → SpeechAnalyzer")
-            } else if let install = decision.install {
-                self.log?("SpeechAnalyzer (forced): \(install) not installed: asked; the usual way")
-            } else {
-                self.log?("SpeechAnalyzer (forced): not for this message (no sure language it serves): the usual way")
-            }
-        }
-        if let install = decision.install {
-            self.analyzer?.requestModel(install)
-        }
         if self.isCancelled {
             return .cancelled
         }
-        var route = decision.route
-        if case let .system(language)? = route, let analyzer = self.analyzer {
-            let analyzerStart = CFAbsoluteTimeGetCurrent()
-            if let transcript = analyzer.transcribe(language, samples, { self.isCancelled }), !transcript.text.isEmpty {
-                let words = transcript.timedWords
-                self.log?("\(language) on SpeechAnalyzer: \(words.count) words in \(DictationModelStore.milliseconds(since: analyzerStart)) ms, real-time factor \(String(format: "%.3f", (CFAbsoluteTimeGetCurrent() - start) / (Double(samples.count) / rate)))")
-                return .transcribed(language: language, text: transcript.text, words: words)
-            }
-            if self.isCancelled {
-                return .cancelled
-            }
-            self.log?("SpeechAnalyzer wrote nothing in \(language): \(decision.usual.map(MessageTranscriber.describe) ?? "the server")")
-            route = decision.usual
-        }
+        let route = decision.route
         if route == nil, let server = decision.server {
             return .server(server)
         }

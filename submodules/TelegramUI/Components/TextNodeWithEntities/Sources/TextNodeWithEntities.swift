@@ -702,7 +702,10 @@ public class ImmediateTextNodeWithEntities: TextNode {
         return ImmediateTextNodeLayoutInfo(size: layout.size, truncated: layout.truncated, numberOfLines: layout.numberOfLines)
     }
     
-    public func updateLayoutFullInfo(_ constrainedSize: CGSize) -> TextNodeLayout {
+    /// `layoutsSpoilerEffect`: the spoilers' dust is laid out too, as `updateLayout` does; without it a concealed spoiler is
+    /// a blank gap. Off by default: the measuring layouts (`BalancedTextComponent`'s several widths, the tinted text's role
+    /// nodes) make no dust. `MultilineTextWithEntitiesComponent` asks for it with `handleSpoilers`.
+    public func updateLayoutFullInfo(_ constrainedSize: CGSize, layoutsSpoilerEffect: Bool = false) -> TextNodeLayout {
         self.constrainedSize = constrainedSize
         
         let makeLayout = TextNode.asyncLayout(self)
@@ -710,8 +713,13 @@ public class ImmediateTextNodeWithEntities: TextNode {
         
         let _ = apply()
         
+        var enableAnimations = true
         if let arguments = self.arguments {
             self.updateInlineStickers(context: arguments.context, cache: arguments.cache, renderer: arguments.renderer, textLayout: layout, placeholderColor: arguments.placeholderColor, fontSizeNorm: arguments.fontSizeNorm)
+            enableAnimations = arguments.context.sharedContext.energyUsageSettings.fullTranslucency
+        }
+        if layoutsSpoilerEffect {
+            self.updateSpoilers(enableAnimations: enableAnimations, textLayout: layout)
         }
         
         return layout

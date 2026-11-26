@@ -162,6 +162,18 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // The channels without a state that store messages before this write (none on a first launch): what they keep
             // is unverified once they get a state (the pts loop below).
             var statelessChannelsStoringMessages = Set<PeerId>()
+            // The listed channels whose stored pts is at or past their answer's, and those past it (another writer
+            // committed after the answer was built), read before anything below writes a channel's state.
+            var channelsAtOrPastTheirAnswer = Set<PeerId>()
+            var channelsPastTheirAnswer = Set<PeerId>()
+            for (peerId, channelPts) in fetchedChats.channelStates {
+                if let current = transaction.getPeerChatState(peerId) as? ChannelState, current.pts >= channelPts {
+                    channelsAtOrPastTheirAnswer.insert(peerId)
+                    if current.pts > channelPts {
+                        channelsPastTheirAnswer.insert(peerId)
+                    }
+                }
+            }
             let chatListPeerIds = transaction.chatListGetAllPeerIds()
             for peerId in chatListPeerIds {
                 if peerId.namespace == Namespaces.Peer.CloudChannel && transaction.getPeerChatState(peerId) == nil && transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) != nil {
@@ -187,13 +199,29 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 
                 if peerId.namespace == Namespaces.Peer.CloudChannel {
                     if let channel = transaction.getPeer(peerId) as? TelegramChannel, channel.isForumOrMonoForum {
+                        // A forum whose stored pts is at or past its answer's has seen every topic change that carries a
+                        // pts: its topics' records are kept, and refreshed below; one the reset moves skipped updates, and
+                        // its records go, to be taken again with its topic list (owner decision 2026-11-23,
+                        // "Keep when at or past"; `testAnAccountResetKeepsTheTopicsOfAForumPastItsAnswer`, `…AtItsAnswer`,
+                        // `testAnAccountResetClearsTheTopicsOfAForumItMoves`). Each topic's history is holed either way.
+                        let keepsTopics = channelsAtOrPastTheirAnswer.contains(peerId)
                         transaction.setPeerPinnedThreads(peerId: peerId, threadIds: [])
-                        for threadId in transaction.setMessageHistoryThreads(peerId: peerId) {
-                            if let data = storedMessageHistoryThreadData(transaction: transaction, peerId: peerId, threadId: threadId) {
-                                storedThreadData[PeerAndBoundThreadId(peerId: peerId, threadId: threadId)] = data
+                        let threadIds = transaction.setMessageHistoryThreads(peerId: peerId)
+                        for threadId in threadIds {
+                            if !keepsTopics {
+                                if let data = storedMessageHistoryThreadData(transaction: transaction, peerId: peerId, threadId: threadId) {
+                                    storedThreadData[PeerAndBoundThreadId(peerId: peerId, threadId: threadId)] = data
+                                }
+                                transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: nil)
                             }
-                            transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: nil)
                             transaction.addHole(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+                        }
+                        // A topic's read made elsewhere carries no pts and rides the account's stream the gap skipped: each
+                        // kept record is refetched in the background, the server's written over it, a local read ahead of
+                        // it kept (owner decision 2026-11-23, "Keep + refresh";
+                        // `testAnAccountResetRefreshesTheTopicsOfAForumItKeeps`).
+                        if keepsTopics && !threadIds.isEmpty {
+                            addPendingForumThreadInfos(transaction: transaction, peerId: peerId, threadIds: threadIds, refresh: true)
                         }
                     }
                     transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, _ in nil })
@@ -220,7 +248,9 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             }
 
             for (threadMessageId, data) in fetchedChats.threadInfos {
-                if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedThreadData[threadMessageId], server: data.data)) {
+                // A kept topic's record is not written over with the answer's, which is no newer.
+                let keptRecord = channelsAtOrPastTheirAnswer.contains(threadMessageId.peerId) && transaction.getMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId) != nil
+                if !keptRecord, let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedThreadData[threadMessageId], server: data.data)) {
                     transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
                 }
                 writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .reset)
@@ -379,9 +409,10 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // every listed private chat and basic group, and every listed channel whose stored pts is past its answer's,
             // whatever it keeps (owner decision 2026-11-21, "Re-check those chats";
             // `testAnAccountResetPastTheAnswerRechecksEveryListedChat`, `testAnAccountResetRechecksAChannelPastItsAnswer`).
-            // The channels' stored pts are read here, before the pts loop below writes the ones at or behind their answer's.
-            // A push the line above queued for a local read the server has not got yet stays, with `thenSync` (the old
-            // path validates after it; the kept state carries the local count, which counted the kept message): Postbox
+            // The channels' stored pts were read at the start of the write (`channelsPastTheirAnswer`), before the pts loop.
+            // A push the line above queued for a local read the server has not got yet stays, with `thenSync` (either
+            // path validates after it, the core path's commit queuing the validation; the kept state carries the local
+            // count, which counted the kept message): Postbox
             // keeps one operation per chat, and a validation in its place held the push back until a validation found the
             // server behind (`testAnAccountResetsReadStateRecheckKeepsAQueuedPush`).
             var recheckedChats = keptAboveTop
@@ -390,11 +421,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     recheckedChats.insert(peerId)
                 }
             }
-            for (peerId, channelPts) in fetchedChats.channelStates {
-                if let current = transaction.getPeerChatState(peerId) as? ChannelState, current.pts > channelPts {
-                    recheckedChats.insert(peerId)
-                }
-            }
+            recheckedChats.formUnion(channelsPastTheirAnswer)
             for peerId in recheckedChats.sorted() {
                 if case .Push? = transaction.getIncomingReadStateSynchronizationOperation(peerId) {
                     transaction.setNeedsIncomingReadStatePush(peerId, thenSync: true)
@@ -431,6 +458,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     })
                 }
             }
+            applyFetchedDialogSpamMarks(transaction: transaction, spamMarks: fetchedChats.spamMarks)
             
             for hole in transaction.allChatListHoles(groupId: .root) {
                 transaction.replaceChatListHole(groupId: .root, index: hole.index, hole: nil)
@@ -561,6 +589,16 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // what is stored since.
             writtenCounterKeys = writtenCounterKeys.filter { !recheckedChats.contains($0.peerId) }
             transaction.unconfirmMessageCounters(except: writtenCounterKeys)
+            // Their keys are forgotten too (one hole up to everything the chat stores, the count kept, unconfirmed): a
+            // message kept above the answer's top was left a known non-member of the key the answer's write made, so a
+            // re-ask that counts it and a later read of it could leave the key wrong while confirmed (owner, 2026-11-23;
+            // `testAnAccountResetForgetsTheCounterKeysOfAChatKeepingAMessageAboveItsTop`,
+            // `testAnAccountResetForgetsTheCounterKeysOfAChannelKeepingAPostAboveItsTop`).
+            for peerId in recheckedChats.sorted() {
+                for key in transaction.getMessageCounterKeys(peerId: peerId) {
+                    forgetMessageCounter(transaction: transaction, key: key, reason: .answerBehindTheStore)
+                }
+            }
             
             for (groupId, summary) in fetchedChats.folderSummaries {
                 transaction.resetPeerGroupSummary(groupId: groupId, namespace: Namespaces.Message.Cloud, summary: summary)

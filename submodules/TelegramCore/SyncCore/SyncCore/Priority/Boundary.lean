@@ -96,6 +96,18 @@ def readStateClass (push : Bool) : Class := if push then .outbox else .backgroun
 
 def outboxClass (tag : Outbox.Tag) : Class := if tag.rule.background then .background else .outbox
 
+/-- A tag whose every entry the hold keeps (launch sync time, Part 4c): the background tags, and the installed sticker
+tags, whose stored entry does not say whether it is a pull (a pull folds into a pending edit's entry) and whose runner
+waits out the catch-up anyway (it merges against a settled base). -/
+def outboxTagHeldWhole (tag : Outbox.Tag) : Bool :=
+  tag.rule.background || match tag with
+    | .installedStickers | .installedMasks | .installedEmoji => true
+    | _ => false
+
+/-- The hold's one rule for an outbox entry (Part 4c): a pull, or any entry of a tag held whole; an edit of any other
+tag never. The host holds by this (`syncCoreOutboxEntryHeld`), the hold input's `outboxInputHeld` too. -/
+def outboxEntryHeld (tag : Outbox.Tag) (pull : Bool) : Bool := pull || outboxTagHeldWhole tag
+
 /-- A channel's reset: `catchUp` on the first page, `background` off it. -/
 def channelResetClass (firstPage : List ChannelId) (channel : ChannelId) : Class :=
   if firstPage.contains channel then .catchUp else .background

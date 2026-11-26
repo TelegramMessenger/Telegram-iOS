@@ -1,6 +1,9 @@
 #import <MtProtoKit/MTOutputStream.h>
 
-#if TARGET_OS_IPHONE
+#if TARGET_OS_MACCATALYST
+// Catalyst: the macOS SDK has no <endian.h>; <machine/endian.h> is the Darwin equivalent (BYTE_ORDER macros).
+#   import <machine/endian.h>
+#elif TARGET_OS_IPHONE
 #   import <endian.h>
 #endif
 

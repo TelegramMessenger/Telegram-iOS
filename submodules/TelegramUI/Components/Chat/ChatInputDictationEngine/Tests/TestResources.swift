@@ -13,7 +13,10 @@ enum TestResources {
         return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(path)
     }
 
-    static let tinylidModelPath = "third-party/tinylid/tinylid/tinylid.bin"
+    /// tinylid's model, gzipped in its submodule as the server serves it (since `dc720ee`), unzipped once per run.
+    static var tinylidModelURL: URL {
+        return TestResources.unzipped("tinylid.bin", from: "third-party/tinylid/tinylid/tinylid.bin.gz")
+    }
 
     /// The server's packs (the same files as tinyasr's `models`) and the languages each record lists: a line's own
     /// languages only (English only `en-ru-uk`'s).
@@ -49,13 +52,18 @@ enum TestResources {
     /// One of tinyasr's models ("en-ru-uk.tzf", "silero_vad.onnx"), gzipped in the submodule as the server serves it,
     /// unzipped with the app's own `Gunzip` once per test run.
     static func modelURL(_ fileName: String) -> URL {
+        return TestResources.unzipped(fileName, from: "third-party/tinyasr/tinyasr/models/\(fileName).gz")
+    }
+
+    /// `path` (workspace-relative, gzipped) unzipped as `fileName` in the run's folder, once.
+    private static func unzipped(_ fileName: String, from path: String) -> URL {
         TestResources.unzipLock.lock()
         defer {
             TestResources.unzipLock.unlock()
         }
         let destination = TestResources.unzippedFolder.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
-            let source = TestResources.url("third-party/tinyasr/tinyasr/models/\(fileName).gz")
+            let source = TestResources.url(path)
             do {
                 try Gunzip.decompress(source, to: destination)
             } catch {

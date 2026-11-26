@@ -10,6 +10,8 @@ public enum RustEngineRequestFlags {
     public static let timeoutTimer: UInt32 = 1 << 5
     public static let withoutUpdates: UInt32 = 1 << 6
     public static let delegateRetryDecisions: UInt32 = 1 << 7
+    /// `MTRequestFlagLead`: the launch lead (launch sync time, Part 3).
+    public static let launchLead: UInt32 = 1 << 8
 }
 
 /// Values of `MTSessionSetup.role` in `mtproto_engine.h`.
@@ -86,7 +88,7 @@ public func rustEngineMessageIdRange(_ salt: RustEngineSalt) -> (first: Int64, l
     return (first, last)
 }
 
-public func rustEngineRequestFlags(wantsQuickAck: Bool, wantsProgress: Bool, needsTimeoutTimer: Bool, withoutUpdates: Bool) -> UInt32 {
+public func rustEngineRequestFlags(wantsQuickAck: Bool, wantsProgress: Bool, needsTimeoutTimer: Bool, withoutUpdates: Bool, isLaunchLead: Bool) -> UInt32 {
     var flags = RustEngineRequestFlags.delegateRetryDecisions
     if wantsQuickAck {
         flags |= RustEngineRequestFlags.quickAck
@@ -99,6 +101,9 @@ public func rustEngineRequestFlags(wantsQuickAck: Bool, wantsProgress: Bool, nee
     }
     if withoutUpdates {
         flags |= RustEngineRequestFlags.withoutUpdates
+    }
+    if isLaunchLead {
+        flags |= RustEngineRequestFlags.launchLead
     }
     return flags
 }
@@ -752,6 +757,33 @@ public func rustEngineCompletedTransmissions(flags: UInt32, earlier: Int) -> Int
 /// event's `integer2`, taken only with `MTCompletedChained`; 0 for none.
 public func rustEngineCompletedChainedTo(flags: UInt32, messageId: Int64) -> Int64 {
     return (flags & rustEngineCompletedChainedFlag) != 0 ? messageId : 0
+}
+
+/// `MTEventKindUpdatesReset`'s `MTUpdatesResetPending`: the reset is a session change and names its pending requests.
+public let rustEngineUpdatesResetPendingFlag: UInt32 = 1 << 0
+
+/// The engine ids of the requests a session change names (`MTUpdatesResetPending`): every request still held, each of
+/// which the new session will answer, as little-endian `u64`s in the payload (a trailing partial id is dropped). nil
+/// without the flag: a reset that names nothing (`updatesTooLong`, lost updates).
+public func rustEngineUpdatesResetPendingIds(flags: UInt32, payload: Data?) -> [UInt64]? {
+    guard (flags & rustEngineUpdatesResetPendingFlag) != 0 else {
+        return nil
+    }
+    guard let payload else {
+        return []
+    }
+    var ids: [UInt64] = []
+    ids.reserveCapacity(payload.count / 8)
+    var offset = payload.startIndex
+    while payload.endIndex - offset >= 8 {
+        var value: UInt64 = 0
+        for index in 0 ..< 8 {
+            value |= UInt64(payload[offset + index]) << (8 * UInt64(index))
+        }
+        ids.append(value)
+        offset += 8
+    }
+    return ids
 }
 
 /// The session has a connection the server answered on (connected and past the connection's context

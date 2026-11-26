@@ -4,7 +4,6 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import TelegramUIPreferences
-import PhoneNumberFormat
 import ChatInputDictationEngine
 
 /// The dictation's models: tinylid, Silero VAD and the tinyasr packs, which come from the server
@@ -32,6 +31,11 @@ public enum ChatInputDictationModels {
         })
         // A failed or stalled download may be an expired file reference: the list is asked again (the guide; the
         // schedule keeps it to once a minute), so the next try has fresh ones.
+        // The files changed (a download landed, a prune): the speech settings redraw (the review of phase 2: a
+        // background update that landed left "Update" shown).
+        library.filesChanged = {
+            ChatInputDictationModels.filesChangedPipe.putNext(Void())
+        }
         library.downloadFailed = { _ in
             guard let engine = ChatInputDictationModels.boundEngine else {
                 return
@@ -49,6 +53,13 @@ public enum ChatInputDictationModels {
 
     /// Main queue.
     private static var boundEngine: TelegramEngine?
+
+    private static let filesChangedPipe = ValuePipe<Void>()
+
+    /// The downloaded files changed (on the main queue): a download landed, a file was pruned, deleted or refused.
+    public static var filesChanged: Signal<Void, NoError> {
+        return ChatInputDictationModels.filesChangedPipe.signal()
+    }
 
     /// The network and auto-download state `allowsUpdates` reads on the library's queue.
     private final class UpdateGate: @unchecked Sendable {
@@ -111,6 +122,9 @@ public enum ChatInputDictationModels {
         store.refused = { url in
             library.fileDidNotLoad(at: url)
         }
+        store.loaded = { url, codes in
+            library.noteLanguages(codes, ofFileAt: url)
+        }
         return store
     }()
 
@@ -130,31 +144,48 @@ public enum ChatInputDictationModels {
         return ChatInputDictationModels.library.catalog
     }
 
-    /// Whether the list has tinylid and Silero VAD: every dictation needs both, so dictation is offered only then. They
-    /// download when a dictation starts. Any queue.
+    /// Whether the list offers on-device speech: tinylid, Silero VAD and at least one tinyasr model (the guide of
+    /// 2026-11-24, §2.1; every dictation needs the first two, which download when a dictation starts). Any queue.
     public static var isAvailable: Bool {
-        return ChatInputDictationModels.catalog.offersLanguageChoice
+        return ChatInputDictationModels.catalog.offersSpeech
     }
 
-    /// Whether on-device speech is there at all (the guide: an empty list means none): the list, a device that runs
-    /// tinyasr, no killswitch. The speech settings are shown only then. Main queue.
+    /// A language model this device runs is on it (`SpeechModelLibrary.hasDownloadedPack`): its languages are the
+    /// person's too, so dictation is offered (the user, 2026-11-26). Any queue.
+    public static var hasDownloadedPack: Bool {
+        return DictationDeviceCapability.supportsTinyASR && ChatInputDictationModels.library.hasDownloadedPack
+    }
+
+    /// The `speech_to_text` app config key (the guide's §2.1): `enabled` (absent too), `premium`, `disabled`.
+    public static func speechToTextAllows(context: AccountContext) -> Bool {
+        return SpeechToTextGate(appConfigValue: context.getAppConfigValue(SpeechToTextGate.appConfigKey)).allows(isPremium: context.isPremium)
+    }
+
+    /// Whether on-device speech is there at all (the guide: an empty list means none): the list, the `speech_to_text`
+    /// gate, a device that runs tinyasr, no killswitch. The speech settings are shown only then. Main queue.
     public static func isOfferedOnDevice(context: AccountContext) -> Bool {
-        return ChatInputDictationModels.isAvailable && DictationDeviceCapability.supportsTinyASR && context.getAppConfigValue(ChatInputDictationModels.killswitchKey) == nil
+        return ChatInputDictationModels.isAvailable && ChatInputDictationModels.speechToTextAllows(context: context) && DictationDeviceCapability.supportsTinyASR && context.getAppConfigValue(ChatInputDictationModels.killswitchKey) == nil
     }
 
-    /// Whether Apple's SpeechAnalyzer is forced (the user, 2026-11-18): Debug Settings ▸ "Force SpeechAnalyzer" forces it
-    /// whatever the server says, off defers to the server's `ios_dictation_speech_analyzer` (missing = off), and the
-    /// dictation killswitch wins over both (`SpeechAnalyzerGate`). Below iOS 26 never. The one place that answers it: a
-    /// dictation reads it as it starts, a message's transcription as it runs. Main queue.
-    public static func isSpeechAnalyzerForced(context: AccountContext) -> Bool {
-        var hasAnalyzer = false
-        if #available(iOS 26.0, *) {
-            hasAnalyzer = true
+    /// When the list in use was fetched, and when the hourly check last asked for it (Unix seconds). Main queue.
+    private static var listFetchedAt: Int32?
+    private static var listLastAskedAt: Int32?
+
+    /// tinylid is about to run (a dictation, a voice message): the list is asked for again when it is an hour old or more
+    /// (the guide's §2.3), at most once an hour, so a newer tinylid is seen and downloads at once, on any network
+    /// (`SpeechModelLibrary.downloadUpdates`). Main queue.
+    public static func languageIdentifierWillRun() {
+        let now = Int32(Date().timeIntervalSince1970)
+        let last = [ChatInputDictationModels.listFetchedAt, ChatInputDictationModels.listLastAskedAt].compactMap { $0 }.max()
+        guard let engine = ChatInputDictationModels.boundEngine, SpeechModelListCheck.isDueBeforeLanguageIdentification(fetchedAt: last, now: now) else {
+            return
         }
-        return SpeechAnalyzerGate.isForced(debugFlag: context.sharedContext.immediateExperimentalUISettings.forceSpeechAnalyzer, appConfigValue: context.getAppConfigValue(SpeechAnalyzerGate.appConfigKey), killswitchValue: context.getAppConfigValue(ChatInputDictationModels.killswitchKey), hasAnalyzer: hasAnalyzer)
+        ChatInputDictationModels.listLastAskedAt = now
+        dictationLog("models: the list is an hour old or more as tinylid is about to run: asking for it again")
+        engine.messages.requestTranscriptionModelsRefresh()
     }
 
-    /// The speech settings (Settings ▸ Language ▸ Speech Recognition), kept current by `bind`. Any queue (bubbles
+    /// The speech settings (Settings ▸ Data and Storage ▸ Speech to Text), kept current by `bind`. Any queue (bubbles
     /// read it while laying out).
     public static var speechSettings: SpeechRecognitionSettings {
         return ChatInputDictationModels.speechSettingsValue.with { $0 }
@@ -162,13 +193,8 @@ public enum ChatInputDictationModels {
     private static let speechSettingsValue = Atomic<SpeechRecognitionSettings>(value: SpeechRecognitionSettings.defaultSettings)
     private static var settingsDisposable: Disposable?
 
-    /// The primary account's phone number's country ("RU"), a dictation candidate's source. Main queue.
-    public private(set) static var phoneRegion: String?
-    private static var phoneRegionDisposable: Disposable?
-
     private static var bindDisposable: Disposable?
     private static var updatesDisposable: Disposable?
-    private static var reservationsDisposable: Disposable?
     private static var loggedList: [SpeechModelRecord]?
 
     #if DEBUG
@@ -226,29 +252,6 @@ public enum ChatInputDictationModels {
         guard ChatInputDictationModels.bindDisposable == nil else {
             return
         }
-        if sharedContext.immediateExperimentalUISettings.forceSpeechAnalyzer {
-            // SpeechAnalyzer's supported locales, for the synchronous reads before the first recording (the server's
-            // flag warms them at the composer's first `canDictate`).
-            ChatInputDictationSpeechAnalyzer.warm()
-        }
-        // "Force SpeechAnalyzer" off at launch (the debug switch and the primary account's stored app config, as its
-        // context is made): the Apple reservations this app made for it are released, only those (the review of "Force
-        // SpeechAnalyzer", M4). Once.
-        ChatInputDictationModels.reservationsDisposable = (sharedContext.activeAccountContexts
-        |> map { primary, _, _ -> AccountContext? in
-            return primary
-        }
-        |> filter { $0 != nil }
-        |> take(1)
-        |> deliverOnMainQueue).startStrict(next: { primary in
-            guard let primary else {
-                return
-            }
-            if ChatInputDictationModels.isSpeechAnalyzerForced(context: primary) {
-                return
-            }
-            ChatInputDictationSpeechAnalyzer.releaseOurReservations()
-        })
         let production: Signal<(AccountContext?, [AccountContext]), NoError> = sharedContext.activeAccountContexts
         |> map { primary, accounts, _ -> (AccountContext?, [AccountContext]) in
             let contexts = accounts.map(\.1)
@@ -281,23 +284,6 @@ public enum ChatInputDictationModels {
             }
         }
         |> distinctUntilChanged
-        ChatInputDictationModels.phoneRegionDisposable = (sharedContext.activeAccountContexts
-        |> mapToSignal { primary, _, _ -> Signal<String?, NoError> in
-            guard let primary else {
-                return .single(nil)
-            }
-            return primary.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: primary.account.peerId))
-            |> map { peer -> String? in
-                guard case let .user(user)? = peer, let phone = user.phone, !phone.isEmpty else {
-                    return nil
-                }
-                return lookupCountryIdByNumber(phone, configuration: primary.currentCountriesConfiguration.with { $0 })?.0.id
-            }
-        }
-        |> distinctUntilChanged
-        |> deliverOnMainQueue).startStrict(next: { region in
-            ChatInputDictationModels.phoneRegion = region
-        })
         ChatInputDictationModels.settingsDisposable = (sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.speechRecognitionSettings])
         |> map { sharedData -> SpeechRecognitionSettings in
             return sharedData.entries[ApplicationSpecificSharedDataKeys.speechRecognitionSettings]?.get(SpeechRecognitionSettings.self) ?? SpeechRecognitionSettings.defaultSettings
@@ -324,6 +310,7 @@ public enum ChatInputDictationModels {
             }
             library.fetcher = engine.map { ChatInputDictationModelFetcher(engine: $0, files: files) }
             ChatInputDictationModels.boundEngine = engine
+            ChatInputDictationModels.listFetchedAt = list?.fetchedAt
             if ChatInputDictationModels.loggedList != records {
                 ChatInputDictationModels.loggedList = records
                 dictationLog("models list: \(records.count) records\(list == nil ? " (none stored yet)" : "")")
@@ -353,9 +340,12 @@ public enum ChatInputDictationModels {
     /// but lets go once it is empty.
     private static var isDictating = false
     private static var isTranscribing = false
+    /// Story captions' transcriptions running (each holds once and lets go once), separate from the message queue's
+    /// flag so one ending does not release the models under the other.
+    private static var storyTranscriptionCount = 0
 
     private static var isHeld: Bool {
-        return ChatInputDictationModels.isDictating || ChatInputDictationModels.isTranscribing
+        return ChatInputDictationModels.isDictating || ChatInputDictationModels.isTranscribing || ChatInputDictationModels.storyTranscriptionCount > 0
     }
 
     /// Whether deleting the downloaded files (Debug Settings) also releases what is loaded: not while something uses it,
@@ -410,16 +400,34 @@ public enum ChatInputDictationModels {
         ChatInputDictationModels.scheduleIdleReleaseIfUnused()
     }
 
+    /// Whether the message transcriptions' queue has work (from its hold until it is empty): a story's captions
+    /// transcription waits for it, as message transcription waits for a dictation.
+    public static let messageTranscriptionActivity = ValuePromise<Bool>(false, ignoreRepeated: true)
+
     /// The message transcriptions' queue uses the models: no idle release meanwhile.
     public static func holdModels() {
         ChatInputDictationModels.isTranscribing = true
         ChatInputDictationModels.cancelIdleRelease()
+        ChatInputDictationModels.messageTranscriptionActivity.set(true)
     }
 
     /// The message transcriptions' queue is empty: the models go after `idleRelease`, unless a dictation holds them or
     /// something holds them again.
     public static func releaseModelsWhenIdle() {
         ChatInputDictationModels.isTranscribing = false
+        ChatInputDictationModels.messageTranscriptionActivity.set(false)
+        ChatInputDictationModels.scheduleIdleReleaseIfUnused()
+    }
+
+    /// A story's captions transcription uses the models: no idle release until it lets go. Main queue.
+    public static func holdModelsForStory() {
+        ChatInputDictationModels.storyTranscriptionCount += 1
+        ChatInputDictationModels.cancelIdleRelease()
+    }
+
+    /// A story's captions transcription ended: the models go after `idleRelease` unless something else holds them.
+    public static func releaseStoryModelsWhenIdle() {
+        ChatInputDictationModels.storyTranscriptionCount = max(0, ChatInputDictationModels.storyTranscriptionCount - 1)
         ChatInputDictationModels.scheduleIdleReleaseIfUnused()
     }
 

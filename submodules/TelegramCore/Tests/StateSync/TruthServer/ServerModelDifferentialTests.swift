@@ -818,6 +818,10 @@ func modelRequest(_ request: TruthRequest) -> SyncModelWireRequest {
     case .readMessageContents, .channelsReadMessageContents, .readMentions, .readReactions, .readPollVotes, .getUnread:
         // Unread counters read here (plan 2b) and their fills (plan 3): left out of the model diff as the counters are.
         return .other
+    case .getAvailableReactions, .getAttachMenuBots, .getAppConfig, .getTopPeers:
+        // The refresh machine's entries (launch sync time, Part 4a): the truth server's, left out of the model diff as
+        // the counters are.
+        return .other
     case .other:
         return .other
     }

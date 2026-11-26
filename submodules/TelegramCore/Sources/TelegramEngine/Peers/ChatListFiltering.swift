@@ -1428,6 +1428,26 @@ func _internal_unmarkChatListFeaturedFiltersAsSeen(transaction: Transaction) {
     })
 }
 
+/// The suggested folders as the featured state's list, whether they were seen kept.
+private func storeChatListFeaturedFilters(transaction: Transaction, result: [Api.DialogFilterSuggested]) {
+    transaction.updatePreferencesEntry(key: PreferencesKeys.chatListFiltersFeaturedState, { entry in
+        var state = entry?.get(ChatListFiltersFeaturedState.self) ?? ChatListFiltersFeaturedState(filters: [], isSeen: false)
+        state.filters = result.compactMap { item -> ChatListFeaturedFilter? in
+            switch item {
+            case let .dialogFilterSuggested(dialogFilterSuggestedData):
+                let (filter, description) = (dialogFilterSuggestedData.filter, dialogFilterSuggestedData.description)
+                let parsedFilter = ChatListFilter(apiFilter: filter)
+                if case let .filter(_, title, _, data) = parsedFilter {
+                    return ChatListFeaturedFilter(title: title, description: description, data: data)
+                } else {
+                    return nil
+                }
+            }
+        }
+        return PreferencesEntry(state)
+    })
+}
+
 func _internal_updateChatListFeaturedFilters(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
     return network.request(Api.functions.messages.getSuggestedDialogFilters())
     |> `catch` { _ -> Signal<[Api.DialogFilterSuggested], NoError> in
@@ -1435,24 +1455,26 @@ func _internal_updateChatListFeaturedFilters(postbox: Postbox, network: Network)
     }
     |> mapToSignal { result -> Signal<Never, NoError> in
         return postbox.transaction { transaction -> Void in
-            transaction.updatePreferencesEntry(key: PreferencesKeys.chatListFiltersFeaturedState, { entry in
-                var state = entry?.get(ChatListFiltersFeaturedState.self) ?? ChatListFiltersFeaturedState(filters: [], isSeen: false)
-                state.filters = result.compactMap { item -> ChatListFeaturedFilter? in
-                    switch item {
-                    case let .dialogFilterSuggested(dialogFilterSuggestedData):
-                        let (filter, description) = (dialogFilterSuggestedData.filter, dialogFilterSuggestedData.description)
-                        let parsedFilter = ChatListFilter(apiFilter: filter)
-                        if case let .filter(_, title, _, data) = parsedFilter {
-                            return ChatListFeaturedFilter(title: title, description: description, data: data)
-                        } else {
-                            return nil
-                        }
-                    }
-                }
-                return PreferencesEntry(state)
-            })
+            storeChatListFeaturedFilters(transaction: transaction, result: result)
         }
         |> ignoreValues
+    }
+}
+
+/// One refresh of the suggested folders (launch sync time, Part 4b): `messages.getSuggestedDialogFilters`, stored, then
+/// the outcome. Unlike the old path's fetch, an error writes nothing (it stored an empty list).
+func synchronizeSuggestedChatListFiltersOnce(postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.messages.getSuggestedDialogFilters()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                storeChatListFeaturedFilters(transaction: transaction, result: result)
+                return .answered(nextMillis: nil)
+            }
+        }
     }
 }
 
@@ -1483,17 +1505,26 @@ private enum SynchronizeChatListFiltersOperationContent: PostboxCoding {
 
 final class SynchronizeChatListFiltersOperation: PostboxCoding {
     fileprivate let content: SynchronizeChatListFiltersOperationContent
+    /// A pull (the loop's start, the state replay asking for one): the server's folders fetched, no local edit to push;
+    /// the priority hold keeps it while a catch-up runs (launch sync time, Part 4c). Stored under `pl` only when true, so
+    /// an edit's entry is encoded as before and every entry an older build wrote reads as an edit.
+    let isPull: Bool
     
-    fileprivate init(content: SynchronizeChatListFiltersOperationContent) {
+    fileprivate init(content: SynchronizeChatListFiltersOperationContent, isPull: Bool = false) {
         self.content = content
+        self.isPull = isPull
     }
     
     init(decoder: PostboxDecoder) {
         self.content = decoder.decodeObjectForKey("c", decoder: { SynchronizeChatListFiltersOperationContent(decoder: $0) }) as! SynchronizeChatListFiltersOperationContent
+        self.isPull = decoder.decodeOptionalInt32ForKey("pl") == 1
     }
     
     func encode(_ encoder: PostboxEncoder) {
         encoder.encodeObject(self.content, forKey: "c")
+        if self.isPull {
+            encoder.encodeInt32(1, forKey: "pl")
+        }
     }
 }
 
@@ -1559,7 +1590,10 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
     |> switchToLatest
 }
 
-func requestChatListFiltersSync(transaction: Transaction) {
+/// Asks for a folders sync. `isPull`: a fetch of the server's folders with no local edit behind it (the loop's start,
+/// the state replay's request); an edit's sync replacing a stored pull makes the one entry an edit, and a pull replacing a
+/// stored edit leaves it one (launch sync time, Part 4c: the priority hold keeps only a pull).
+func requestChatListFiltersSync(transaction: Transaction, isPull: Bool = false) {
     let tag: PeerOperationLogTag = OperationLogTags.SynchronizeChatListFilters
     let peerId = PeerId(0)
     
@@ -1571,11 +1605,13 @@ func requestChatListFiltersSync(transaction: Transaction) {
         return false
     })
     
+    var keepsAnEdit = false
     if let (topOperation, topLocalIndex) = topOperation, case .sync = topOperation.content {
+        keepsAnEdit = !topOperation.isPull
         let _ = transaction.operationLogRemoveEntry(peerId: peerId, tag: tag, tagLocalIndex: topLocalIndex)
     }
     
-    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeChatListFiltersOperation(content: .sync))
+    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeChatListFiltersOperation(content: .sync, isPull: isPull && !keepsAnEdit))
 }
 
 func _internal_chatListFiltersAreSynced(postbox: Postbox) -> Signal<Bool, NoError> {
@@ -1591,11 +1627,14 @@ func _internal_chatListFiltersAreSynced(postbox: Postbox) -> Signal<Bool, NoErro
 func managedChatListFilters(postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
     if let stateManager, stateManager.usesLeanSyncCore {
         return Signal { _ in
-            let updateFeaturedDisposable = _internal_updateChatListFeaturedFilters(postbox: postbox, network: network).start()
+            // The suggested folders are the refresh machine's on the core path (`synchronizeSuggestedChatListFiltersOnce`;
+            // the main app's `AccountTaskManager` hands the machine its environment and starts this loop).
             let _ = postbox.transaction({ transaction in
-                requestChatListFiltersSync(transaction: transaction)
+                requestChatListFiltersSync(transaction: transaction, isPull: true)
             }).start()
-            let disposable = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .chatListFilters, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+            let disposable = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .chatListFilters, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+                return (contents as? SynchronizeChatListFiltersOperation)?.isPull == true
+            }, run: { transaction, entries, _, attempt in
                 guard let operation = entries.first?.contents as? SynchronizeChatListFiltersOperation else {
                     return .complete()
                 }
@@ -1604,7 +1643,6 @@ func managedChatListFilters(postbox: Postbox, network: Network, accountPeerId: P
                 }
             })).start()
             return ActionDisposable {
-                updateFeaturedDisposable.dispose()
                 disposable.dispose()
             }
         }
@@ -1612,7 +1650,7 @@ func managedChatListFilters(postbox: Postbox, network: Network, accountPeerId: P
     return Signal { _ in
         let updateFeaturedDisposable = _internal_updateChatListFeaturedFilters(postbox: postbox, network: network).start()
         let _ = postbox.transaction({ transaction in
-            requestChatListFiltersSync(transaction: transaction)
+            requestChatListFiltersSync(transaction: transaction, isPull: true)
         }).start()
         
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeChatListFilters

@@ -135,6 +135,23 @@ enum TruthEvent {
     case reaction(chat: TruthPeer, id: Int32)
     /// Unread counters: a member's vote on the account's poll, with no pts (`updateMessagePoll`).
     case pollVote(chat: TruthPeer, id: Int32)
+    /// The refresh machine's entries (launch sync time, Part 4a): the attach-menu bots or the app configuration changed on
+    /// the server, signalled (`updateAttachMenuBots`, `updateConfig`), pushed, never logged (pts 0).
+    case refresh(TruthRefreshEntry)
+}
+
+/// The refresh machine's entries the truth server keeps a version of (launch sync time, Part 4a; `TruthShape.refresh`):
+/// each answer carries its version as its hash. The transcription models are not asked in tests.
+enum TruthRefreshEntry: String, CaseIterable {
+    case availableReactions
+    case attachMenuBots
+    case appConfiguration
+    case recentInlineBots
+
+    /// Whether a change is signalled to the running app by a push of its own (`updateAttachMenuBots`, `updateConfig`).
+    var pushes: Bool {
+        return self == .attachMenuBots || self == .appConfiguration
+    }
 }
 
 /// The installed sets' kinds (decision 6): stickers, or custom emoji. Masks are never installed.
@@ -277,6 +294,12 @@ struct TruthShape {
     /// ids or all), with the server's counts in dialogs and topics. Never set by the model differential's shapes. A shape
     /// without it is the one it always was.
     var counters: Bool = false
+    /// The refresh machine's entries (launch sync time, Part 4a, `truthRefreshOn`): the server keeps a version of the
+    /// available reactions, the attach-menu bots, the app configuration and the recent inline bots
+    /// (`TruthWorld.refreshVersions`), which change elsewhere, signalled by a push or not (`withTruthRefreshSteps`); on the
+    /// core path the app runs its refresh machine and the oracle holds each stored copy to the version its last trigger
+    /// owed (`TruthSessionDriver.judgeRefresh`). A shape without it is the one it always was.
+    var refresh: Bool = false
 
     /// The six chats of `makeTruthSession`: three private chats, a basic group, a broadcast channel and a megagroup.
     static let small = TruthShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], quietChats: [], quietMessages: 1 ... 3, longChats: [:])
@@ -370,6 +393,14 @@ struct TruthShape {
 
     var folderPinnableChats: [TruthPeer] {
         return self.users.prefix(3).map { TruthPeer.user($0) } + self.basicGroups.prefix(1).map { TruthPeer.chat($0) }
+    }
+
+    /// The shape with the refresh machine's entries (launch sync time, Part 4a). Its chats start as the shape's do, every
+    /// entry at version 1.
+    var withRefresh: TruthShape {
+        var shape = self
+        shape.refresh = true
+        return shape
     }
 
     /// The shape with unread mentions and reactions. Its chats start as the shape's do, nothing unseen.
@@ -668,6 +699,29 @@ final class TruthWorld {
 
     /// The root list's pinned order the last difference carried (`truthDifference`), for the session's told signal.
     var carriedPinnedOrder: [TruthPeer]?
+
+    // MARK: - The refresh machine's entries (launch sync time, Part 4a)
+
+    /// Each entry's version on the server (`TruthShape.refresh`), 1 at the start, one more for each change elsewhere: the
+    /// hash its answer carries (`truthAnswer`), so an ask with the stored hash is answered not modified until it changes.
+    private(set) var refreshVersions: [TruthRefreshEntry: Int32] = Dictionary(uniqueKeysWithValues: TruthRefreshEntry.allCases.map { ($0, 1) })
+    /// The `pts_total_limit` the session's app configuration carries (`TruthSessionDriver`'s seed of it, version 1): every
+    /// configuration the server answers carries it too, or a new one would drop the session's limit.
+    var appConfigurationPtsTotalLimit: Int32?
+
+    func refreshVersion(_ entry: TruthRefreshEntry) -> Int32 {
+        return self.refreshVersions[entry] ?? 1
+    }
+
+    /// The entry changed elsewhere: its version goes up; when `signalled` and the entry has a push
+    /// (`TruthRefreshEntry.pushes`), the push's entry (pts 0, never logged).
+    func changeRefresh(_ entry: TruthRefreshEntry, signalled: Bool) -> TruthLogEntry? {
+        self.refreshVersions[entry] = self.refreshVersion(entry) + 1
+        if signalled && entry.pushes {
+            return TruthLogEntry(pts: 0, ptsCount: 0, event: .refresh(entry))
+        }
+        return nil
+    }
 
     // MARK: - Pinned saved chats (decision 7)
 

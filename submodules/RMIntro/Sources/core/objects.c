@@ -1,3 +1,9 @@
+#include <TargetConditionals.h>
+#if TARGET_OS_MACCATALYST
+// Catalyst: this file belongs to the OpenGL ES intro renderer; OpenGL ES does not exist on Mac Catalyst, so it is
+// compiled out (RMIntroViewController shows a static logo on Catalyst and never calls into the renderer).
+typedef int rmintro_objects_unused_on_catalyst_t;
+#else
 //
 //  objects.c
 //  IntroOpenGL
@@ -1330,3 +1336,4 @@ void change_rounded_rectangle_stroked(Shape* shape, CSize size, float radius, __
 }
 
 #pragma clang diagnostic pop
+#endif

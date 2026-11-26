@@ -64,7 +64,6 @@ swift_library(
         "//submodules/TelegramAudio",
         "//submodules/TelegramPresentationData",
         "//submodules/AccountContext",
-        "//submodules/PhoneNumberFormat",
         "//submodules/AppBundle",
         "//submodules/MetalEngine",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
