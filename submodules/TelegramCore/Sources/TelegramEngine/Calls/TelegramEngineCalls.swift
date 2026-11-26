@@ -14,12 +14,41 @@ public struct EngineCallStreamState {
     public var channels: [Channel]
 }
 
+/// `messages.getVoipModels`' answer as the engine gives it: records with an empty document are left out.
+func engineVoipModels(_ models: [Api.VoipModel]) -> [TelegramEngine.Calls.VoipModel] {
+    return models.compactMap { model -> TelegramEngine.Calls.VoipModel? in
+        guard case let .voipModel(data) = model, let document = telegramMediaFileFromApiDocument(data.document, altDocuments: nil) else {
+            return nil
+        }
+        return TelegramEngine.Calls.VoipModel(document: document, version: data.version)
+    }
+}
+
 public extension TelegramEngine {
     final class Calls {
         private let account: Account
 
         init(account: Account) {
             self.account = account
+        }
+
+        /// One record of `messages.getVoipModels`: a model file for the call engine (Opus DRED's neural weights) and
+        /// its version.
+        public struct VoipModel: Equatable {
+            public let document: TelegramMediaFile
+            public let version: Int32
+
+            public init(document: TelegramMediaFile, version: Int32) {
+                self.document = document
+                self.version = version
+            }
+        }
+
+        /// The call engine's model files the server lists for `version` (what the client's engine reads). A record
+        /// whose document is empty is left out.
+        public func getVoipModels(version: Int32) -> Signal<[VoipModel], MTRpcError> {
+            return self.account.network.request(Api.functions.messages.getVoipModels(version: version), automaticFloodWait: false)
+            |> map(engineVoipModels)
         }
 
         public func rateCall(callId: CallId, starsCount: Int32, comment: String = "", userInitiated: Bool) -> Signal<Void, NoError> {

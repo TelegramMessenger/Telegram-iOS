@@ -6790,7 +6790,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateAgentSettings(isAgentLayout: Bool) {
-        guard isAgentLayout, let context = self.context else {
+        // The model chip runs on the agent API: while it is parked (`agentApiIsAvailable` false) there is no settings
+        // context and no chip, and the composer keeps its agent layout.
+        guard isAgentLayout, agentApiIsAvailable, let context = self.context else {
             if self.agentSettingsContext != nil {
                 self.agentSettingsContext = nil
                 self.agentSettings = nil

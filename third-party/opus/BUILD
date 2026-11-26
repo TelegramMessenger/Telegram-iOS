@@ -102,9 +102,9 @@ cc_library(
 
 # libopus is built without its neural weights (USE_WEIGHTS_FILE, build-opus-bazel.sh): DRED and the deep concealment
 # load them from this blob (OPUS_SET_DNN_BLOB), which libopus's own dnn/write_lpcnet_weights.c writes from the same
-# release's weight tables (1,998,208 bytes for 1.6.1: DRED, PLC, FARGAN, PitchDNN). The app downloads it from a
-# public channel post (TelegramCallsUI GroupCallDredWeightsLoader, which pins its sha256: a new Opus release needs a new
-# post); tgcalls takes it as GroupInstanceDescriptor::opusDnnWeights (none: no DRED).
+# release's weight tables (1,998,208 bytes for 1.6.1: DRED, PLC, FARGAN, PitchDNN). The app downloads it as the
+# server lists it in messages.getVoipModels (TelegramCallsUI OpusDredWeightsLoader, which pins its size and sha256: a new
+# Opus release needs a new pin); tgcalls takes it as GroupInstanceDescriptor::opusDnnWeights (none: no DRED).
 genrule(
     name = "opus_dnn_weights",
     srcs = ["opus-1.6.1.tar.gz"],

@@ -506,7 +506,6 @@ updateBotProfileWidgetQuery#a9e0f526 flags:# query_id:long query_type:WidgetQuer
 updateBotProfileWidgetData#e8c61aa8 bot_id:long chat_data:string = Update;
 updateBotProfileWidget#8ecbfbed flags:# bot_id:long widget:flags.0?BotProfileWidget = Update;
 updateReadFeed#74585fb1 flags:# filter_id:int max_position:FeedPosition unread_count:flags.0?int unread_muted_count:flags.0?int = Update;
-updateAgentSettings#ba97db77 settings:agent.Settings = Update;
 
 updates.state#a56c2a3e pts:int qts:int date:int seq:int unread_count:int = updates.State;
 
@@ -2449,20 +2448,9 @@ feed.interestCategory#6c4666e3 flags:# id:int title:string emoji:flags.0?string 
 feed.interestCategoriesNotModified#79cf2195 = feed.InterestCategories;
 feed.interestCategories#ecb62fa0 categories:Vector<feed.InterestCategory> selected:Vector<int> = feed.InterestCategories;
 
-agentModel#d5d43c2a flags:# effort_supported:flags.2?true id:string name:string description:flags.0?string icon_emoji_id:flags.1?long = agent.Model;
-
-agent.models#32d50b38 flags:# models:Vector<agent.Model> next_offset:flags.0?string = agent.Models;
-
-agentProvider#47327c87 flags:# models_searchable:flags.0?true id:string title:string vendor:string key_url:string icon_emoji_id:flags.1?long = agent.Provider;
-
-agent.providersNotModified#43f756ad = agent.Providers;
-agent.providers#872297f2 hash:long providers:Vector<agent.Provider> = agent.Providers;
-
-agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int = agent.ProviderKey;
-
-agent.settings#41ff3dd7 flags:# effort_supported:flags.4?true keys:Vector<agent.ProviderKey> active_provider:flags.0?string model:flags.1?string model_name:flags.2?string effort:flags.3?string = agent.Settings;
-
 inputFeedEvent#6f89170e peer:InputPeer msg_id:int action:string surface:string flags:# recommendation_id:flags.0?long recommendation_rank:flags.1?int recommendation_role:flags.2?string kind:flags.3?string duration_ms:flags.4?int event_time:flags.5?int random_id:flags.6?long = InputFeedEvent;
+
+voipModel#1736aece document:Document version:int = VoipModel;
 
 ---functions---
 
@@ -2950,6 +2938,7 @@ messages.inviteUsersToBot#1db7effb bot:InputUser users:Vector<InputUser> = Bool;
 messages.getTranscriptionModels#81f6321 version:int = Vector<TranscriptionModel>;
 messages.reportFeedEvents#e4a2d5d0 events:Vector<InputFeedEvent> = Bool;
 messages.reportNotSpam#cbc097bb peer:InputPeer = Bool;
+messages.getVoipModels#208de40b version:int = Vector<VoipModel>;
 
 updates.getState#edd4882a = updates.State;
 updates.getDifference#19c2f763 flags:# pts:int pts_limit:flags.1?int pts_total_limit:flags.0?int date:int qts:int qts_limit:flags.2?int = updates.Difference;
@@ -3388,12 +3377,3 @@ feed.getInterestCategories#ba7a1dba hash:long = feed.InterestCategories;
 feed.setInterestCategories#9f2958dc category_ids:Vector<int> = Bool;
 feed.likePost#1b4b627e peer:InputPeer msg_id:int = Bool;
 feed.dislikePost#4d70175c peer:InputPeer msg_id:int = Bool;
-
-agent.getProviders#ce0e7413 hash:long = agent.Providers;
-agent.getSettings#fb0f9757 = agent.Settings;
-agent.getModels#e8d52912 flags:# provider:string query:flags.0?string offset:flags.1?string limit:int = agent.Models;
-agent.setModel#217e5447 model:string = agent.Settings;
-agent.setEffort#78f1d2c7 effort:string = agent.Settings;
-agent.connect#ff2471ec provider:string key:string = agent.Settings;
-agent.disconnect#9abcf719 provider:string = agent.Settings;
-agent.setActiveProvider#bcb25188 provider:string = agent.Settings;

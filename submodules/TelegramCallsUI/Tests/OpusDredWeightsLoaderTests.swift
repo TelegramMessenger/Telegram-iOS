@@ -1,6 +1,7 @@
 import XCTest
 import CryptoKit
 import SwiftSignalKit
+import TelegramCore
 @testable import TelegramCallsUI
 
 // Opus DRED's weights are downloaded on first need (OpusDredWeightsLoader): a group call starts with them when they
@@ -225,5 +226,25 @@ final class OpusDredWeightsLoaderTests: XCTestCase {
     func testTheAppPinsLibopus161sWeights() {
         XCTAssertEqual(OpusDredWeightsLoader.Expected.opus161.size, 1998208)
         XCTAssertEqual(OpusDredWeightsLoader.Expected.opus161.sha256, "f4aed08a74ad36089194989e17514f0d9cd17ecde4d5c866470ea764387a84c8")
+    }
+
+    // The weights are asked for with messages.getVoipModels' version 1.
+    func testTheAppAsksForVersion1() {
+        XCTAssertEqual(OpusDredWeightsLoader.voipModelsVersion, 1)
+    }
+
+    private func model(id: Int64, size: Int64?, version: Int32 = 1) -> TelegramEngine.Calls.VoipModel {
+        let resource = CloudDocumentMediaResource(datacenterId: 2, fileId: id, accessHash: 1, size: size, fileReference: Data([1]), fileName: "weights_blob.bin")
+        let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: id), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/octet-stream", size: size, attributes: [], alternativeRepresentations: [])
+        return TelegramEngine.Calls.VoipModel(document: file, version: version)
+    }
+
+    // The record downloaded is the first of the pinned size, whatever its version or place; none of that size, none.
+    func testTheWeightsAreTheRecordOfThePinnedSize() {
+        let expected = OpusDredWeightsLoader.Expected.opus161
+        let models = [self.model(id: 1, size: 512), self.model(id: 2, size: nil), self.model(id: 3, size: 1998208, version: 2), self.model(id: 4, size: 1998208)]
+        XCTAssertEqual(OpusDredWeightsLoader.weightsDocument(in: models, expected: expected)?.fileId.id, 3)
+        XCTAssertNil(OpusDredWeightsLoader.weightsDocument(in: [self.model(id: 1, size: 512), self.model(id: 2, size: nil)], expected: expected))
+        XCTAssertNil(OpusDredWeightsLoader.weightsDocument(in: [], expected: expected))
     }
 }

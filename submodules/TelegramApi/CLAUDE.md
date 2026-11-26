@@ -103,14 +103,14 @@ Compiler-invisible rules:
 
 ## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **All four are on**
-(layer 235): TelegramCore wraps only the lines that name one of their Api symbols, and its `BUILD` and `Package.swift`
-define all four conditions for TelegramCore and its tests.
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **The agent is parked,
+the other three are on** (layer 235, the server's schema of 2026-11-27): TelegramCore wraps only the lines that name one
+of their Api symbols, and its `BUILD` and `Package.swift` define the three conditions for TelegramCore and its tests.
 
 - **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`,
   `channels.joinChannel`'s `for_news`, `inputFeedEvent`, `messages.reportFeedEvents`, and `inputMessageReadMetric`'s
   recommendation, surface and event-time fields (a read metric is sent without them while parked).
-- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`.
+- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked since 2026-11-27.
 - **The bot profile widget**, `TELEGRAM_BOT_PROFILE_WIDGET_API`: `userFull`'s `bot_profile_widget`,
   `botProfileWidget`, `updateBotProfileWidget`, `updateBotProfileWidgetData`, `updateBotProfileWidgetQuery` and the
   `bots.*ProfileWidget*` calls (`TelegramEngine/Peers/BotProfileWidget.swift`).
@@ -135,8 +135,11 @@ None of this shows up as a build error:
   conditions itself); `pageBlockGroupApiIsAvailable` is internal (only the tests read it).
   `isNewsFeedEnabled` (NewsFeedSupport) is false while the first is: News is off for every account
   (`submodules/TelegramUI/Components/News/CLAUDE.md`).
-  An agent bot's profile shows no provider rows while the second is false (`peerInfoScreenData` checks it beside
-  `isAgentBotPeer`, which stays ungated: the agent chat's composer does not use the API). A bot's widget page shows
+  While the second is false an agent bot's profile shows no provider rows (`peerInfoScreenData` checks it beside
+  `isAgentBotPeer`), its chat's composer no model chip (`ChatTextInputPanelNode.updateAgentSettings` makes no settings
+  context) and its chat title a bot's usual status, not a model name cached before (`observeAgentSettings` in
+  `ChatTitleView` and `ChatTitleComponent`). `isAgentBotPeer` stays ungated: the composer keeps its agent layout,
+  which uses no API. A bot's widget page shows
   only the debug page while the third is false (`ProfileScreen.updateWidgetPage`, the push's wait for its storage and
   the factory's `botProfileIsWidgetPage` read a cached widget only through it). A new entry point to any feature's API
   must go through its gate.

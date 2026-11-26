@@ -205,10 +205,12 @@ lost audio from incoming DRED. `GroupCallDredSettings` reads it when the call cr
 - `ios_killswitch_disable_group_call_dred_receive` (non-zero or `true`): listeners ignore DRED and keep NetEq's own
   concealment.
 - **The neural weights are downloaded** (`OpusDredWeightsLoader`, `Tests/OpusDredWeightsLoaderTests.swift`):
-  libopus is built without them, and they are the document of a public channel post (`OpusDredWeightsLoader.source`,
-  t.me/<channel>/<id>), the blob `//third-party/opus:opus_dnn_weights` (1,998,208 bytes). They are kept in Application
+  libopus is built without them, and the server lists them in `messages.getVoipModels`, asked with version 1
+  (`OpusDredWeightsLoader.voipModelsVersion`): the blob `//third-party/opus:opus_dnn_weights` (1,998,208 bytes). Each
+  download asks for the list again and takes the first record whose document has the pinned size (`weightsDocument`),
+  fetched as a standalone file (the list's file reference is fresh). They are kept in Application
   Support/OpusDredWeights (outside the media cache, as the speech-to-text models) and used only when their size and
-  sha256 match the pin (`Expected.opus161`: a new Opus release means a new post and a new pin).
+  sha256 match the pin (`Expected.opus161`: a new Opus release means a new pin).
   - A call that needs them (DRED on either way, not an RTMP stream) settles them when it is created: cached, at once;
     otherwise the download starts and the call's engine waits for it at most 4 s (`dredWeightsJoinPending` in
     `PresentationGroupCall.updateSessionState`). After 4 s, or at once when the download fails, the call starts
@@ -216,7 +218,9 @@ lost audio from incoming DRED. `GroupCallDredSettings` reads it when the call cr
     failed or refused one is started again by the next call.
   - **Only one call per session waits in vain**: once a call has waited the whole 4 s (the download hangs), later
     calls start at once without DRED, starting a new download when none runs, until one lands.
-  - The call log: `Opus DRED weights: not cached, downloading (the call waits at most 4 s)`; the loader's outcome,
+  - The call log: `Opus DRED weights: not cached, downloading (the call waits at most 4 s)`; what the server listed,
+    `Opus DRED weights: messages.getVoipModels(1) lists N: [v<version> <file name> <mime type> <size> bytes, …]` (or
+    `… failed: <code> <text>`, or `no record of 1998208 bytes`); the loader's outcome,
     `downloaded and kept, 1998208 bytes`, `downloaded N bytes that are not the pinned weights, refused` or `the
     download failed`; then `the call starts with them` or `not here (failed, refused or over 4 s), the call starts
     without DRED`. The `Opus DRED: …` line ends with `weights: 1998208 bytes` or `none`.

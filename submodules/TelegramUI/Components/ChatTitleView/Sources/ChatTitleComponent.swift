@@ -635,7 +635,9 @@ public final class ChatTitleComponent: Component {
         }
         
         private func observeAgentSettings(context: AccountContext) {
-            if self.isObservingAgentSettings {
+            // While the agent API is parked (`agentApiIsAvailable` false) the title keeps a bot's usual status, not a
+            // model name cached before.
+            if self.isObservingAgentSettings || !agentApiIsAvailable {
                 return
             }
             self.isObservingAgentSettings = true

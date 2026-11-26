@@ -1263,7 +1263,7 @@ public final class PresentationCallImpl: PresentationCall {
                             if CallDredSettings.requested(customParameters: customParameters, debugOverride: dredOverride) {
                                 opusDnnWeights = OpusDredWeightsLoader.shared.cachedWeights()
                                 if opusDnnWeights == nil {
-                                    OpusDredWeightsLoader.shared.prefetch(fetch: OpusDredWeightsLoader.channelPostFetch(engine: self.context.engine))
+                                    OpusDredWeightsLoader.shared.prefetch(fetch: OpusDredWeightsLoader.voipModelsFetch(engine: self.context.engine))
                                 }
                             }
                             Logger.shared.log("PresentationCall", CallDredSettings.logLine(customParameters: customParameters, debugOverride: dredOverride, weightsSize: opusDnnWeights?.count))

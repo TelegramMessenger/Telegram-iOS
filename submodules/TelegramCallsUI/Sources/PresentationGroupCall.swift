@@ -1766,7 +1766,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             return
         }
         Logger.shared.log("GroupCall", "Opus DRED weights: not cached, downloading (the call waits at most 4 s)")
-        self.dredWeightsDisposable = (loader.weightsForCallStart(timeout: 4.0, fetch: OpusDredWeightsLoader.channelPostFetch(engine: self.accountContext.engine))
+        self.dredWeightsDisposable = (loader.weightsForCallStart(timeout: 4.0, fetch: OpusDredWeightsLoader.voipModelsFetch(engine: self.accountContext.engine))
         |> deliverOnMainQueue).start(next: { [weak self] weights in
             guard let self, !self.dredWeightsSettled else {
                 return

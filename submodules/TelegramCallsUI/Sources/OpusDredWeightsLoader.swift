@@ -4,8 +4,9 @@ import SwiftSignalKit
 import TelegramCore
 
 /// Opus DRED's weights, for group and 1:1 calls: libopus's neural weights, which libopus is built without (tgcalls
-/// `group/GroupOpusDred.h`). They are a document in a public channel's message, downloaded on first need and kept in
-/// `directory` under their sha256, and are only ever used once their size and sha256 match the pinned ones.
+/// `group/GroupOpusDred.h`). They are a model file the server lists (`messages.getVoipModels`), downloaded on first
+/// need and kept in `directory` under their sha256, and are only ever used once their size and sha256 match the pinned
+/// ones.
 ///
 /// A group call never waits for them for more than its start timeout (4 s in the app): one that starts without cached
 /// weights waits that long at most and then starts without DRED, while the download goes on for the next call. A 1:1
@@ -163,8 +164,15 @@ final class OpusDredWeightsLoader {
 }
 
 extension OpusDredWeightsLoader {
-    /// The public channel post whose document is the weights (t.me/<channel>/<messageId>); nil: none, no DRED.
-    static let source: (channel: String, messageId: Int32)? = (channel: "opusdredfiles", messageId: 2)
+    /// What `messages.getVoipModels` is asked with. Whatever it lists is used only when it is the pinned blob
+    /// (`Expected`, libopus 1.6.1's): a new Opus release means a new pin.
+    static let voipModelsVersion: Int32 = 1
+
+    /// The weights among the server's records: the first whose document has the pinned size (the downloaded bytes'
+    /// sha256 decides). Nil: no record of that size, no download.
+    static func weightsDocument(in models: [TelegramEngine.Calls.VoipModel], expected: Expected) -> TelegramMediaFile? {
+        return models.first(where: { $0.document.size == Int64(expected.size) })?.document
+    }
 
     /// The app's loader: Application Support/OpusDredWeights, outside the media cache (Clear Cache leaves it, as it
     /// leaves the speech-to-text models) and out of backups.
@@ -178,33 +186,34 @@ extension OpusDredWeightsLoader {
         return OpusDredWeightsLoader(directory: directory, expected: .opus161, log: { Logger.shared.log("OpusDred", $0) })
     }()
 
-    /// Downloads `source`'s document through `engine` (a message reference, so an expired file reference is
-    /// refreshed). Nil when there is no source, the post or its file is missing, the download fails, or it takes
-    /// over 2 minutes (the next call then tries again).
-    static func channelPostFetch(engine: TelegramEngine) -> () -> Signal<Data?, NoError> {
+    /// Asks `messages.getVoipModels` with `voipModelsVersion` and downloads the weights' document through `engine`
+    /// (`weightsDocument`), as a standalone file: every download asks for the list again, so the file reference is
+    /// fresh. Nil when the request fails, no record has the pinned size, the download fails, or it all takes over 2
+    /// minutes (the next call then tries again). The call log names what the server listed.
+    static func voipModelsFetch(engine: TelegramEngine, expected: Expected = .opus161) -> () -> Signal<Data?, NoError> {
         return {
-            guard let source = OpusDredWeightsLoader.source else {
+            let version = OpusDredWeightsLoader.voipModelsVersion
+            let download = engine.calls.getVoipModels(version: version)
+            |> map { models -> [TelegramEngine.Calls.VoipModel]? in
+                return models
+            }
+            |> `catch` { error -> Signal<[TelegramEngine.Calls.VoipModel]?, NoError> in
+                Logger.shared.log("OpusDred", "Opus DRED weights: messages.getVoipModels(\(version)) failed: \(error.errorCode) \(error.errorDescription ?? "")")
                 return .single(nil)
             }
-            let download = engine.peers.resolvePeerByName(name: source.channel, referrer: nil)
-            |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
-                guard case let .result(peer) = result else {
-                    return .complete()
-                }
-                return .single(peer)
-            }
-            |> take(1)
-            |> mapToSignal { peer -> Signal<EngineMessage?, NoError> in
-                guard let peer else {
+            |> mapToSignal { models -> Signal<Data?, NoError> in
+                guard let models else {
                     return .single(nil)
                 }
-                return engine.messages.downloadMessage(messageId: EngineMessage.Id(peerId: peer.id, namespace: Namespaces.Message.Cloud, id: source.messageId))
-            }
-            |> mapToSignal { message -> Signal<Data?, NoError> in
-                guard let message, let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
+                let listed = models.map { model in
+                    return "v\(model.version) \(model.document.fileName ?? "-") \(model.document.mimeType) \(model.document.size.flatMap { "\($0)" } ?? "?") bytes"
+                }
+                Logger.shared.log("OpusDred", "Opus DRED weights: messages.getVoipModels(\(version)) lists \(models.count): [\(listed.joined(separator: ", "))]")
+                guard let file = OpusDredWeightsLoader.weightsDocument(in: models, expected: expected) else {
+                    Logger.shared.log("OpusDred", "Opus DRED weights: no record of \(expected.size) bytes")
                     return .single(nil)
                 }
-                let reference = FileMediaReference.message(message: MessageReference(message._asMessage()), media: file).resourceReference(file.resource)
+                let reference = FileMediaReference.standalone(media: file).resourceReference(file.resource)
                 return Signal { subscriber in
                     let fetchDisposable = engine.resources.fetch(reference: reference, userLocation: .other, userContentType: .file).start(error: { _ in
                         subscriber.putNext(nil)
