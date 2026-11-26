@@ -850,6 +850,9 @@ private final class WalletScreenComponent: Component {
         private var existingWaltBalance: WalletExistingBalance?
         private let existingWaltBalanceDisposable = MetaDisposable()
         private var isLoadingExistingWaltBalance = false
+        /// True once the first (cached) Walt balance has been laid out: the banner above the card is in place
+        /// before the screen is pushed, so it doesn't appear a few frames later and shift everything down.
+        let isReady = ValuePromise<Bool>(false, ignoreRepeated: true)
         private var previousWalletsBalance: Int64 = 0
         private let previousWalletsDisposable = MetaDisposable()
         private var previousWalletsGeneration: UInt64 = 0
@@ -1080,11 +1083,13 @@ private final class WalletScreenComponent: Component {
                 if balanceChanged && !self.isUpdating {
                     self.componentState?.updated(transition: self.additionalBalancesTransition)
                 }
+                self.isReady.set(true)
             }, completed: { [weak self] in
                 guard let self, self.accountContext === context else {
                     return
                 }
                 self.isLoadingExistingWaltBalance = false
+                self.isReady.set(true)
                 if self.isWaitingForWaltBalanceUrl {
                     self.presentWaltBalanceError()
                 }
@@ -4265,6 +4270,7 @@ public final class WalletScreen: ViewControllerComponentContainer {
     fileprivate private(set) var backButtonInSideColumn = false
     private var walletScreenUpdatesDisposable: Disposable?
     private var didAppear = false
+    private var didSetReady = false
 
     /// Draws its own header (its Display bar only holds the iPhone Duo side column's back); it takes part in navigation
     /// transitions itself.
@@ -4301,6 +4307,9 @@ public final class WalletScreen: ViewControllerComponentContainer {
 
         self.navigationPresentation = .modalInLargeLayout
 
+        // Set from the component view's first layout (containerLayoutUpdated).
+        self.ready.set(.never())
+
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(customView: UIView())
         
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
@@ -4322,6 +4331,15 @@ public final class WalletScreen: ViewControllerComponentContainer {
             self.navigationItem.setLeftBarButton(backButtonInSideColumn ? nil : UIBarButtonItem(customView: UIView()), animated: false)
         }
         super.containerLayoutUpdated(layout, transition: transition)
+
+        if !self.didSetReady, let componentView = self.node.hostView.componentView as? WalletScreenComponent.View {
+            self.didSetReady = true
+            // The cached value is a local database read; the timeout only guards against a stalled one.
+            self.ready.set(componentView.isReady.get()
+            |> filter { $0 }
+            |> take(1)
+            |> timeout(0.5, queue: Queue.mainQueue(), alternate: .single(true)))
+        }
     }
 
     override public func present(_ controller: ViewController, in context: PresentationContextType, with arguments: Any? = nil, blockInteraction: Bool = false, completion: @escaping () -> Void = {}) {
