@@ -588,12 +588,14 @@ final class VideoContainerView: HighlightTrackingButton {
     }
     
     /// A pinch can zoom the video only while it fills the container: not minimized, not animating to or from the
-    /// avatar, not taken by a group call (`takeIncomingVideoLayer`).
+    /// avatar, not taken by a group call (`takeIncomingVideoLayer`), and not shown as paused on the sender's side,
+    /// whose "Video is paused" overlay sits in the zoomed layer: while paused, and after a resume until its first frame
+    /// (`PrivateCallVideoPauseState`). A video that pauses mid-pinch ends the pinch (`update`).
     var isZoomable: Bool {
         guard let params = self.params, self.videoMetrics != nil, self.fullScreenVideoSize != nil, !self.videoContainerLayerTaken else {
             return false
         }
-        return !params.isMinimized && !params.isAnimatedOut
+        return !params.isMinimized && !params.isAnimatedOut && !params.isPaused && !self.pauseState.isDisplayedAsPaused
     }
     
     /// - Parameters:

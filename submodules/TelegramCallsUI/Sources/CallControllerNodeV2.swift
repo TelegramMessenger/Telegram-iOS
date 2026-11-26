@@ -20,7 +20,7 @@ import DeviceAccess
 import LibYuvBinding
 import TelegramUIPreferences
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -250,7 +250,11 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        // Its delegate is the node's (`gestureRecognizerShouldBegin` below): this node's view is not an `_ASDisplayView`,
+        // which would ask the node, so without a delegate nothing would.
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
 
         if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
             let videoDebugOverlay = CallVideoDebugOverlayView()
@@ -870,7 +874,8 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
             return false
         }
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
     }
     
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
